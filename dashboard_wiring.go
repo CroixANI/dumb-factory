@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -68,15 +70,24 @@ func newDashboardFeed(logger *slog.Logger, path, repository string, slots int) *
 	warn := func(err error) { logger.Warn("dashboard", "err", err) }
 	return &dashboardFeed{
 		logger:    logger,
-		static:    dashboard.NewStatic(path, dashboard.StaticOptions{Repository: repository, Slots: slots, Warn: warn}),
+		static:    dashboard.NewStatic(path, dashboard.StaticOptions{Repository: repository, Slots: slots, Home: userHome(), Warn: warn}),
 		providers: map[string]dashboard.ProviderPause{},
 	}
+}
+
+func userHome() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Clean(home)
 }
 
 func (d *dashboardFeed) listen(addr, repository string, slots int) string {
 	srv := dashboard.NewServer(dashboard.ServerOptions{
 		Repository: repository,
 		Slots:      slots,
+		Home:       userHome(),
 		Warn:       func(err error) { d.logger.Warn("dashboard", "err", err) },
 	})
 	if err := srv.Start(addr); err != nil {

@@ -14,10 +14,11 @@
     return button.parentNode.querySelector("[data-copy-source]");
   }
   function showCopyState(button){
-    var state=copyStates[copyKey(button)];
+    var state=copyStates[copyKey(button)],source=copySource(button);
     button.textContent=state==="copied"?"Copied":"Copy path";
     button.toggleAttribute("data-copied",state==="copied");
-    copySource(button).toggleAttribute("data-open",state==="manual");
+    source.toggleAttribute("data-open",state==="manual");
+    source.textContent=state==="manual"?source.title:source.getAttribute("data-copy-source");
   }
   function applyCopies(root){
     var buttons=root.querySelectorAll("[data-copy]");
@@ -62,7 +63,7 @@
     if(!copied){selectPath(button);}
   }
   function copyPath(button){
-    var key=copyKey(button),text=copySource(button).textContent;
+    var key=copyKey(button),text=copySource(button).title;
     function fallback(){finishCopy(key,copyWithCommand(text));}
     if(!navigator.clipboard||!navigator.clipboard.writeText){
       fallback();

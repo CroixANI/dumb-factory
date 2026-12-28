@@ -12,6 +12,8 @@ import (
 	"dumb-factory/internal/store"
 )
 
+const testHome = "/home/user"
+
 var now = time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC)
 
 func ptr[T any](v T) *T { return &v }
@@ -28,7 +30,7 @@ func slots(working, waiting, free int) fleet.Slots {
 
 func day(runs int, total *float64, measured, eligible int) *store.DaySummary {
 	return &store.DaySummary{
-		Day: "2026-12-27", Runs: store.RunCounts{Total: runs},
+		Day: "2026-12-27", Runs: store.RunCounts{Total: runs, Succeeded: max(runs-2, min(runs, 1))},
 		CostUSD: store.Metric[float64]{Total: total, Measured: measured, Eligible: eligible},
 	}
 }
@@ -43,7 +45,7 @@ func activeRepository(name string) fleet.Repository {
 
 func render(t *testing.T, snap *fleet.Snapshot) string {
 	t.Helper()
-	out, err := renderPage(newPage(snap), 1)
+	out, err := renderPage(newPage(snap, testHome), 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +112,7 @@ func TestRowsShowTheFactoryState(t *testing.T) {
 
 func TestUnreadableRepositoryShowsUnknownValues(t *testing.T) {
 	text := plainText(row(t, render(t, snapshot(fleet.Repository{Name: "o/r", State: fleet.StateUnknown})), "o/r"))
-	requireAll(t, "row", text, "folder unknown", "? unknown state file not readable", "Slots unknown", "Today unknown", "Cost unknown")
+	requireAll(t, "row", text, "folder unknown", "? unknown state file not readable", "Slots unknown", "Today (UTC) unknown", "Cost unknown")
 	if regexp.MustCompile(`\d`).MatchString(text) {
 		t.Errorf("an unreadable repository shows a number: %s", text)
 	}
@@ -156,12 +158,12 @@ func TestDayRunsAndCost(t *testing.T) {
 		today *store.DaySummary
 		want  string
 	}{
-		"measured":      {day(14, ptr(3.421), 18, 18), "Today 14 runs Cost $3.42"},
-		"measured zero": {day(1, ptr(0.0), 1, 1), "Today 1 run Cost $0.00"},
-		"partial":       {day(14, ptr(3.42), 12, 18), "Today 14 runs Cost $3.42 partial, measured on 12 of 18 steps"},
-		"unknown cost":  {day(2, nil, 0, 3), "Today 2 runs Cost unknown measured on 0 of 3 steps"},
-		"no runs":       {day(0, nil, 0, 0), "Today no runs Cost no data"},
-		"older version": {nil, "Today unknown Cost unknown"},
+		"measured":      {day(14, ptr(3.421), 18, 18), "Today (UTC) 14 runs · 12 ✓ succeeded Cost $3.42"},
+		"measured zero": {day(1, ptr(0.0), 1, 1), "Today (UTC) 1 run · 1 ✓ succeeded Cost $0.00"},
+		"partial":       {day(14, ptr(3.42), 12, 18), "Today (UTC) 14 runs · 12 ✓ succeeded Cost $3.42 partial, measured on 12 of 18 steps"},
+		"unknown cost":  {day(2, nil, 0, 3), "Today (UTC) 2 runs · 1 ✓ succeeded Cost unknown measured on 0 of 3 steps"},
+		"no runs":       {day(0, nil, 0, 0), "Today (UTC) no runs Cost no data"},
+		"older version": {nil, "Today (UTC) unknown Cost unknown"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			repo := activeRepository("o/r")
@@ -171,17 +173,24 @@ func TestDayRunsAndCost(t *testing.T) {
 			}
 		})
 	}
-	requireAll(t, "repositories", plainText(render(t, snapshot(activeRepository("o/r")))), "Today is 2026-12-27 UTC", "Today (UTC)")
+	failed := activeRepository("o/r")
+	failed.Today = &store.DaySummary{Day: "2026-12-27", Runs: store.RunCounts{Total: 3, Failed: 3}}
+	page := render(t, snapshot(failed))
+	requireAll(t, "failed runs", row(t, page, "o/r"), `3 runs · 0&nbsp;<span aria-hidden="true">✓</span><span class="sr-only">succeeded</span>`)
+	requireAll(t, "repositories", page, `<h2 class="sr-only" id="repositories-title">Repositories</h2>`, `<span class="label">Today (UTC)</span>`)
+	if strings.Contains(page, "Today is") {
+		t.Error("the page still names the day above the rows")
+	}
 }
 
 func TestTotals(t *testing.T) {
 	snap := snapshot(activeRepository("o/r"))
 	snap.Summary = fleet.Summary{
-		Repositories: 7, Active: 4, BusySlots: 5, Capacity: 12, NeedsAttention: 1,
+		Repositories: 7, Active: 4, BusySlots: 5, WorkingSlots: 3, WaitingSlots: 2, Capacity: 12, NeedsAttention: 1,
 		Cost: fleet.CostSummary{Steps: store.Metric[float64]{Total: ptr(30.78), Measured: 40, Eligible: 43}, MeasuredRepositories: 6, UnmeasuredRepositories: 1},
 	}
 	requireAll(t, "totals", plainText(block(t, render(t, snap), `<section id="totals"`, "</section>")),
-		"Factories 4 / 7 active / all", "Slots 5 / 12 busy / all slots of active factories", "Need attention 1 repository",
+		"Factories 4 / 7 active / all", "Slots busy 5 / 12 3 working · 2 waiting", "Need attention 1 repository",
 		"Cost today (UTC) $30.78 measured in 6 of 7 repositories, 40 of 43 steps")
 
 	for name, tc := range map[string]struct {
@@ -385,7 +394,7 @@ func TestWorkOutsideSlotsIsNamedNextToTheSlotCounts(t *testing.T) {
 		page := render(t, snap)
 		tile := plainText(block(t, page, `data-total="slots"`, "</div>"))
 		line := plainText(row(t, page, "o/r"))
-		requireAll(t, name+" tile", tile, "Slots 0 / 2 busy / all slots of active factories")
+		requireAll(t, name+" tile", tile, "Slots busy 0 / 2 0 working · 0 waiting")
 		requireAll(t, name+" row", line, "0 working · 0 waiting · 2 free")
 		if tc.want == "" {
 			if strings.Contains(page, "outside slots") {
@@ -393,7 +402,7 @@ func TestWorkOutsideSlotsIsNamedNextToTheSlotCounts(t *testing.T) {
 			}
 			continue
 		}
-		if !strings.HasSuffix(tile, "factories "+tc.want) {
+		if !strings.HasSuffix(tile, "0 waiting "+tc.want) {
 			t.Errorf("%s: tile = %q, want the suffix %q", name, tile, tc.want)
 		}
 		requireAll(t, name+" row", line, "2 free "+tc.want)
@@ -401,4 +410,98 @@ func TestWorkOutsideSlotsIsNamedNextToTheSlotCounts(t *testing.T) {
 	stopped := activeRepository("o/r")
 	stopped.State, stopped.Outside = fleet.StateStopped, []fleet.OutsideWork{archiving}
 	requireAll(t, "stopped row", plainText(row(t, render(t, snapshot(stopped)), "o/r")), "last known: + 1 outside slots: release archive")
+}
+
+func TestActiveFactoryShowsItsUptime(t *testing.T) {
+	for name, tc := range map[string]struct {
+		state   fleet.State
+		started *time.Time
+		want    string
+	}{
+		"hours":     {fleet.StateActive, ptr(now.Add(-6*time.Hour - 12*time.Minute)), "● active up 6h 12m Slots"},
+		"days":      {fleet.StateActive, ptr(now.Add(-27*time.Hour - 40*time.Minute)), "● active up 1d 3h Slots"},
+		"minutes":   {fleet.StateActive, ptr(now.Add(-25*time.Minute - 59*time.Second)), "● active up 25m Slots"},
+		"just now":  {fleet.StateActive, ptr(now), "● active up 0m Slots"},
+		"unknown":   {fleet.StateActive, nil, "● active Slots"},
+		"future":    {fleet.StateActive, ptr(now.Add(time.Minute)), "● active Slots"},
+		"stopped":   {fleet.StateStopped, ptr(now.Add(-time.Hour)), "○ stopped since 10:00 UTC Slots"},
+		"stopping":  {fleet.StateStopping, ptr(now.Add(-time.Hour)), "◐ stopping Slots"},
+		"no signal": {fleet.StateNoSignal, ptr(now.Add(-time.Hour)), "⚠ no signal last report 0m ago, 10:00 UTC Slots"},
+	} {
+		repo := activeRepository("o/r")
+		repo.State, repo.StartedAt = tc.state, tc.started
+		requireAll(t, name, plainText(row(t, render(t, snapshot(repo)), "o/r")), tc.want)
+	}
+}
+
+func TestFolderIsShortInsideTheHomeFolder(t *testing.T) {
+	for folder, shown := range map[string]string{
+		"/home/user/projects/r":  "~/projects/r",
+		"/home/user2/projects/r": "/home/user2/projects/r",
+		"/work/r":                "/work/r",
+	} {
+		repo := activeRepository("o/r")
+		repo.Folder = folder
+		requireAll(t, folder, row(t, render(t, snapshot(repo)), "o/r"), ` title="`+folder+`">`+shown+`</span></a>`)
+	}
+}
+
+func TestRowLayoutRules(t *testing.T) {
+	data, err := pageFiles.ReadFile("hub.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	css := string(data)
+	requireAll(t, "hub.css", css,
+		".repo{position:relative;", ".repo:hover{background:var(--hover)}",
+		`.repo-name>a::after{content:"";position:absolute;inset:0}`,
+		".repo-name>a:focus-visible::after{outline:2px solid var(--info);",
+		".repo-cost{align-items:flex-end;text-align:right}", ".repo-head>:last-child{text-align:right}")
+	requireAll(t, "phone rules", block(t, css, "@media (max-width:700px){", "\n}"),
+		".limit>.limit-note{display:none}",
+		".repo{grid-template-columns:minmax(0,1fr) fit-content(48%)}",
+		".repo-name{grid-column:1}", ".repo-state{grid-column:2;",
+		".repo-runs,.repo-cost{display:none}")
+	script, err := pageFiles.ReadFile("hub.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(script), "repo") {
+		t.Error("a row must open its dashboard through its link alone")
+	}
+}
+
+func TestPhoneLimitLineKeepsItsMarks(t *testing.T) {
+	reading := func(provider string, observed time.Time, windows ...store.LimitWindow) store.ProviderLimits {
+		return store.ProviderLimits{Provider: provider, ObservedAt: observed, Windows: windows}
+	}
+	five := func(percent *float64, reset time.Time) store.LimitWindow {
+		return store.LimitWindow{Kind: store.LimitWindow5h, UsedPercent: percent, DurationSeconds: store.LimitWindow5hSeconds, ResetsAt: &reset}
+	}
+	weekly := func(percent *float64, reset time.Time) store.LimitWindow {
+		return store.LimitWindow{Kind: store.LimitWindowWeekly, UsedPercent: percent, DurationSeconds: store.LimitWindowWeeklySeconds, ResetsAt: &reset}
+	}
+	snap := snapshot()
+	snap.Limits = []store.ProviderLimits{
+		reading("calm", now, five(ptr(5.0), now.Add(time.Hour)), weekly(ptr(5.0), now.Add(24*time.Hour))),
+		reading("ahead", now, five(ptr(80.0), now.Add(4*time.Hour))),
+		reading("ended", now, five(ptr(5.0), now.Add(time.Hour)), weekly(ptr(9.0), now.Add(-time.Hour))),
+		reading("stale", now.Add(-time.Hour), five(ptr(5.0), now.Add(time.Hour))),
+		reading("empty", now),
+	}
+	page := render(t, snap)
+	for provider, tc := range map[string]struct{ head, line string }{
+		"calm":  {"calm 5h 5% · wk 5%", `<p class="limit-short">5h resets 11:00 UTC</p>`},
+		"ahead": {"ahead 5h 80%", `<p class="limit-short limit-short-ahead">5h resets 14:00 UTC · limit ~10:15 UTC at this pace</p>`},
+		"ended": {"ended 5h 5% · wk 9% out of date", `<p class="limit-short">5h resets 11:00 UTC · wk window ended 09:00 UTC</p>`},
+		"stale": {"stale stale 5h 5%", `<p class="limit-short">5h resets 11:00 UTC</p>`},
+		"empty": {"empty no data yet", ""},
+	} {
+		markup := block(t, page, `data-provider="`+provider+`">`, "</li>")
+		requireAll(t, provider, plainText(markup), tc.head)
+		requireAll(t, provider, regexp.MustCompile(`</?time[^>]*>`).ReplaceAllString(markup, ""), tc.line)
+		if tc.line == "" && strings.Contains(markup, "limit-short") {
+			t.Errorf("%s: a reading without data has a short line: %s", provider, markup)
+		}
+	}
 }

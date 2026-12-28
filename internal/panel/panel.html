@@ -7,3 +7,6 @@
 {{define "limit-bar"}}<svg class="limit-bar" role="meter" aria-label="{{.Label}}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{.Value}}" aria-valuetext="{{or .Text "no data yet"}}"><rect class="limit-track" y="3" width="100%" height="5"/><rect class="limit-fill" y="3" width="{{.Fill}}" height="5"/>{{if .Tick}}<rect class="limit-tick" x="{{.Tick}}" width="2" height="11"/>{{end}}</svg>{{end}}
 {{define "limit-note"}}{{if .Reported}}<p class="limit-note">{{range .Windows}}{{if .Reported}}{{if .Ahead}}<span class="limit-strong">{{.Label}} limit ~{{template "clock" .LimitAt}} at this pace</span> · {{end}}{{.Label}} {{if .Ended}}window ended{{else}}resets{{end}} {{template "clock" .ResetsAt}} · {{end}}{{end}}read at {{template "clock" .ObservedAt}}</p>
 {{end}}{{end}}
+{{define "limit-reset"}}{{.Label}} {{if .Ended}}window ended{{else}}resets{{end}} {{template "clock" .ResetsAt}}{{end}}
+{{define "limit-short-line"}}{{with .Short}}<p class="limit-short{{if .Ahead}} limit-short-ahead{{end}}">{{template "limit-reset" .}}{{if .Ahead}} · limit ~{{template "clock" .LimitAt}} at this pace{{end}}{{range $.ShortEnded}} · {{template "limit-reset" .}}{{end}}</p>
+{{end}}{{end}}

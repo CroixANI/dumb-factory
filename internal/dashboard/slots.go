@@ -64,6 +64,7 @@ func (v waitingView) Clock() elapsedView {
 
 type waitingView struct {
 	RunID    string
+	Named    bool
 	CycleID  string
 	TaskLink string
 	Target   string
@@ -201,6 +202,7 @@ func newWaitingPRs(snap *store.Snapshot) []waitingView {
 			RunID: c.RunID, CycleID: c.CycleID, TaskLink: "waiting:" + c.CycleID, PRURL: c.PRURL,
 			Title:   cardTitle(c.Title, cycle.ArchiveChange),
 			Target:  cycleTarget(cycle),
+			Named:   cycle.IssueNumber <= 0,
 			Since:   newTimePtr(c.WaitingSince),
 			PRLabel: prLabel(cycle),
 			Rail:    newRail("waiting:"+c.CycleID, c.Rail),

@@ -118,7 +118,7 @@ func TestTaskPageRendersTotalsLoopsReviewsAndTimeline(t *testing.T) {
 		}
 		first := between(t, reviews, `<li class="task-tile" data-review-round="1" data-outcome="changes_requested">`, "</li>")
 		requireAll(t, mode+" round 1", first,
-			`<strong class="mono">Round 1</strong> <span class="task-tile-note">of 3</span></span><span class="chip is-waiting"><span aria-hidden="true">↺</span>changes requested</span>`,
+			`<strong class="mono" title="Round 1 of 3">Round 1</strong><span class="chip is-waiting"><span aria-hidden="true">↺</span>changes requested</span>`,
 			`<p class="task-facts">claude / opus · head <span title="`+slotHead+`">1111111</span> · 3m · <span class="complete" title="$0.5000, 1 of 1 step measured">$0.50</span></p>`,
 			`<p><span data-findings="3" data-files="2">3 findings (2 major, 1 minor) in 2 files</span> · <a href="`+reviewLink+`">review <span aria-hidden="true">↗</span></a></p>`,
 			`<p class="task-facts" data-fix><a href="`+fixLink+`">fix 2222222 <span aria-hidden="true">↗</span></a> · 4m · <span class="complete" title="$0.5000, 1 of 1 step measured">$0.50</span></p>`)
@@ -147,7 +147,7 @@ func TestTaskPageRendersTotalsLoopsReviewsAndTimeline(t *testing.T) {
 			`<span class="chip is-failed"><span aria-hidden="true">✕</span>failed</span>`,
 			`<p class="task-facts">claude / opus · <time datetime="2026-12-18T09:01:00Z" title="2026-12-18 09:01:00 UTC" data-clock="2026-12-18T09:00:00Z">09:01 UTC</time> · 9m · <span class="complete" title="$0.5000, 1 of 1 step measured">$0.50</span></p>`,
 			`data-execution="run-7/review/3" data-key="execution:cycle-7:run-7/review/3" data-result="running" data-active>`,
-			`<code class="task-log-path" title="/logs/review.log" data-copy-source>/logs/review.log</code><button class="btn" type="button" data-copy>Copy path</button><span class="sr-only" role="status" data-copy-status></span>`)
+			`<code class="task-log-path" title="/logs/review.log" data-copy-source="/logs/review.log">/logs/review.log</code><button class="btn" type="button" data-copy>Copy path</button><span class="sr-only" role="status" data-copy-status></span>`)
 		if n := strings.Count(timeline, "data-copy>"); n != 1 {
 			t.Errorf("%s: copy buttons = %d, want one for the only log", mode, n)
 		}
@@ -211,7 +211,7 @@ func TestTaskPageExcludesPrivateText(t *testing.T) {
 				t.Errorf("%s: task page leaks %s", mode, secret)
 			}
 		}
-		if !strings.Contains(section, ` data-copy-source>`+logPath+`</code>`) {
+		if !strings.Contains(section, ` title="`+logPath+`" data-copy-source="`+logPath+`">`+logPath+`</code>`) {
 			t.Errorf("%s: task page does not reference the log path", mode)
 		}
 	}

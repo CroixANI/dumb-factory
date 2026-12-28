@@ -34,6 +34,7 @@ type timeouts struct {
 var defaultTimeouts = timeouts{read: 10 * time.Second, write: 2 * time.Minute, idle: time.Minute, stop: 5 * time.Second}
 
 type Server struct {
+	home       string
 	warn       func(error)
 	instanceID string
 	timeouts   timeouts
@@ -50,8 +51,8 @@ type overviewState struct {
 	repositories map[string]fleet.Repository
 }
 
-func NewServer(warn func(error)) *Server {
-	return &Server{warn: warn, instanceID: panel.NewInstanceID(), timeouts: defaultTimeouts, factories: newFactoryClient()}
+func NewServer(home string, warn func(error)) *Server {
+	return &Server{home: home, warn: warn, instanceID: panel.NewInstanceID(), timeouts: defaultTimeouts, factories: newFactoryClient()}
 }
 
 func (s *Server) Publish(snap *fleet.Snapshot) {
@@ -63,7 +64,7 @@ func (s *Server) Publish(snap *fleet.Snapshot) {
 }
 
 func (s *Server) render(snap *fleet.Snapshot) error {
-	p := newPage(snap)
+	p := newPage(snap, s.home)
 	p.InstanceID = s.instanceID
 	p.Assets = assetFingerprint
 	p.RefreshMS = RefreshInterval.Milliseconds()

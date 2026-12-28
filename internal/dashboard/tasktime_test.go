@@ -208,13 +208,13 @@ func TestMergedTaskPage(t *testing.T) {
 		requireAll(t, mode+" totals", totals,
 			`title="$5.8812">$5.88</span><span class="stat-sub">3 of 3 steps measured</span>`,
 			`title="11,600,000, 1 of 3 steps measured">11.6M</span><span class="stat-sub partial">in · <span class="partial" title="65,000, 1 of 3 steps measured">65K</span> out · partial, 1 of 3 steps measured</span>`,
-			`<svg class="time-bar" aria-hidden="true"><rect class="time-code" x="0.000%"`, "The parts need not add up to Elapsed.")
+			`<svg class="time-bar" aria-hidden="true"><rect class="time-code" x="0.000%"`, `<span data-time="ready"`)
 		requireAll(t, mode+" review", taskBlock(t, article, "reviews"), `>2 suggestions in 2 files</span>`)
 		timeline := taskBlock(t, article, "timeline")
 		requireAll(t, mode+" timeline", timeline,
 			`<p class="task-facts">host · <time datetime="2026-12-18T09:25:00Z" title="2026-12-18 09:25:00 UTC" data-clock="2026-12-18T08:45:00Z">09:25 UTC</time> · waited 5h 10m 44s for merge · no provider cost</p>`,
 			`<span title="run-520-a">run 1</span>`, `<span title="run-520-b">run 2</span>`, ` · quota pause 2m</p>`, `<p class="retry">Retry cause: quota</p>`,
-			`title="`+mergedLog+`" data-copy-source>`+mergedLog+`</code>`,
+			`title="`+mergedLog+`" data-copy-source="`+mergedLog+`">`+mergedLog+`</code>`,
 			`<dt>Run 1</dt><dd><code>run-520-a</code></dd><dt>Run 2</dt><dd><code>run-520-b</code></dd>`)
 	}
 }
@@ -399,7 +399,7 @@ func TestUnknownTaskFactsAreNotZero(t *testing.T) {
 func TestCopyPathScript(t *testing.T) {
 	script := pageAsset(t, "copy.js")
 	requireAll(t, "copy.js", script,
-		`copySource(button).textContent`, `if(!navigator.clipboard||!navigator.clipboard.writeText){`,
+		`text=copySource(button).title;`, `source.textContent=state==="manual"?source.title:source.getAttribute("data-copy-source");`, `if(!navigator.clipboard||!navigator.clipboard.writeText){`,
 		`navigator.clipboard.writeText(text).then(function(){finishCopy(key,true);},fallback);`,
 		`try{copied=document.execCommand("copy");}catch(refused){copied=false;}`,
 		`copyStates[key]=copied?"copied":"manual";`, `if(!copied){selectPath(button);}`, `[data-copy-status]`,

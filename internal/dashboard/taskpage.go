@@ -98,6 +98,7 @@ type executionView struct {
 	Cost        metricView
 	RetryCause  string
 	Log         string
+	ShortLog    string
 }
 
 type taskPageView struct {
@@ -200,7 +201,7 @@ func newTaskPage(c store.CycleOutcome) taskPageView {
 		CycleID:     c.CycleID,
 		Target:      cycleTarget(c),
 		TargetURL:   c.IssueURL,
-		Title:       cardTitle(c.Title, c.ArchiveChange),
+		Title:       listTitle(cardTitle(c.Title, c.ArchiveChange)),
 		Status:      string(c.Status),
 		Reason:      string(c.Reason),
 		Workflow:    c.Kind,
@@ -427,7 +428,7 @@ func newExecution(c store.CycleOutcome, run int, a store.RunAttempt, s store.Ste
 		Attempt: s.Attempt, Round: s.Round, Worker: joinWorker(s.Provider, s.Model),
 		Result: s.Status, Active: active, Host: s.WorkerID == store.WorkerHost,
 		MergeWait: s.StageID == store.StageIDMergeWait,
-		Cost:      compactCost(costMetric(s.Usage.CostUSD), s.Usage.CostUSD.Total), RetryCause: s.RetryCause, Log: s.LogFile,
+		Cost:      compactCost(costMetric(s.Usage.CostUSD), s.Usage.CostUSD.Total), RetryCause: s.RetryCause, Log: s.LogFile, ShortLog: s.LogFile,
 	}
 	if s.StartedAt != nil {
 		v.Started = panel.NewClock(*s.StartedAt, c.StartedAt)
@@ -482,7 +483,7 @@ func lastBranch(attempts []store.RunAttempt) string {
 	return ""
 }
 
-func newTaskPages(t store.TaskSummary, limit int) []taskPageView {
+func newTaskPages(t store.TaskSummary, repository string, limit int) []taskPageView {
 	history := t.History
 	if len(history) > limit {
 		history = history[:limit]
@@ -495,6 +496,9 @@ func newTaskPages(t store.TaskSummary, limit int) []taskPageView {
 				continue
 			}
 			seen[c.CycleID] = true
+			if c.IssueURL == "" && c.Repository == "" {
+				c.IssueURL = store.IssueLink(repository, c.IssueNumber)
+			}
 			out = append(out, newTaskPage(c))
 		}
 	}
@@ -502,4 +506,13 @@ func newTaskPages(t store.TaskSummary, limit int) []taskPageView {
 	add(t.Waiting)
 	add(history)
 	return out
+}
+
+func shortenLogs(pages []taskPageView, home string) {
+	for i := range pages {
+		for j := range pages[i].Timeline {
+			step := &pages[i].Timeline[j]
+			step.ShortLog = panel.ShortenHome(step.Log, home)
+		}
+	}
 }

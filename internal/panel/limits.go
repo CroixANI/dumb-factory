@@ -83,6 +83,8 @@ type LimitReading struct {
 	Windows    []LimitWindow
 	Bar        LimitBar
 	ObservedAt Clock
+	Short      *LimitWindow
+	ShortEnded []LimitWindow
 }
 
 func NewLimitReading(l store.ProviderLimits, at time.Time) LimitReading {
@@ -112,7 +114,32 @@ func NewLimitReading(l store.ProviderLimits, at time.Time) LimitReading {
 	if r.Reported {
 		r.ObservedAt = NewClock(l.ObservedAt, at)
 	}
+	r.Short = shortWindow(r.Windows)
+	r.ShortEnded = EndedBeside(r.Windows, r.Short)
 	return r
+}
+
+func shortWindow(windows []LimitWindow) *LimitWindow {
+	for _, matches := range []func(LimitWindow) bool{
+		func(w LimitWindow) bool { return w.Ahead },
+		func(w LimitWindow) bool { return w.ResetsAt.ISO != "" },
+		func(w LimitWindow) bool { return w.Reported },
+	} {
+		if i := slices.IndexFunc(windows, matches); i >= 0 {
+			return &windows[i]
+		}
+	}
+	return nil
+}
+
+func EndedBeside(windows []LimitWindow, shown *LimitWindow) []LimitWindow {
+	var ended []LimitWindow
+	for _, w := range windows {
+		if w.Ended && (shown == nil || w.Label != shown.Label) {
+			ended = append(ended, w)
+		}
+	}
+	return ended
 }
 
 func shownLimitKinds(windows []store.LimitWindow) []limitKind {

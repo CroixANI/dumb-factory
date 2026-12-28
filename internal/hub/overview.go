@@ -32,7 +32,6 @@ type page struct {
 	Version       uint64
 	RefreshMS     int64
 	Assets        string
-	Day           string
 	SignalSeconds int
 	Limits        []panel.LimitReading
 	Totals        []totalView
@@ -58,18 +57,26 @@ type filterView struct {
 type rowView struct {
 	Name    string
 	Folder  string
+	Path    string
 	Filters []string
 	State   stateView
 	Slots   slotsView
-	Runs    string
+	Runs    *runsView
 	Cost    costView
 	Pauses  []pauseView
+}
+
+type runsView struct {
+	Text      string
+	Any       bool
+	Succeeded int
 }
 
 type stateView struct {
 	Word       string
 	Glyph      string
 	Class      string
+	Uptime     string
 	Since      panel.Clock
 	ReportedAt panel.Clock
 	Age        string
@@ -96,11 +103,10 @@ type pauseView struct {
 	NextAttempt panel.Clock
 }
 
-func newPage(snap *fleet.Snapshot) page {
+func newPage(snap *fleet.Snapshot, home string) page {
 	labels := panel.NewGroupLabels(withShortLabels(snap.Limits))
 	p := page{
 		Favicon:       panel.FaviconURL,
-		Day:           snap.Day,
 		SignalSeconds: int(fleet.SignalTimeout.Seconds()),
 		Totals:        newTotals(snap.Summary),
 	}
@@ -108,7 +114,7 @@ func newPage(snap *fleet.Snapshot) page {
 		p.Limits = append(p.Limits, panel.NewLimitReading(limits, snap.GeneratedAt))
 	}
 	for _, repo := range snap.Repositories {
-		p.Rows = append(p.Rows, newRow(repo, labels, snap.GeneratedAt))
+		p.Rows = append(p.Rows, newRow(repo, labels, home, snap.GeneratedAt))
 	}
 	p.Filters = newFilters(p.Rows)
 	return p
@@ -128,7 +134,7 @@ func newTotals(sum fleet.Summary) []totalView {
 	cost := newTotalCost(sum.Cost)
 	return []totalView{
 		{Key: "factories", Label: "Factories", Value: fmt.Sprintf("%d / %d", sum.Active, sum.Repositories), Sub: "active / all"},
-		{Key: "slots", Label: "Slots", Value: fmt.Sprintf("%d / %d", sum.BusySlots, sum.Capacity), Sub: "busy / all slots of active factories", Extra: outsideText(sum.Outside)},
+		{Key: "slots", Label: "Slots busy", Value: fmt.Sprintf("%d / %d", sum.BusySlots, sum.Capacity), Sub: fmt.Sprintf("%d working · %d waiting", sum.WorkingSlots, sum.WaitingSlots), Extra: outsideText(sum.Outside)},
 		{Key: "attention", Label: "Need attention", Value: strconv.Itoa(sum.NeedsAttention), State: attentionState(sum.NeedsAttention), Sub: plural(sum.NeedsAttention, "repository", "repositories")},
 		{Key: "cost", Label: "Cost today (UTC)", Value: cost.Text, State: cost.State, Sub: cost.Note},
 	}
@@ -178,19 +184,20 @@ func stepCoverage(cost store.Metric[float64]) string {
 	return fmt.Sprintf("%d of %s", cost.Measured, count(cost.Eligible, "step", "steps"))
 }
 
-func newRow(repo fleet.Repository, labels panel.GroupLabels, at time.Time) rowView {
+func newRow(repo fleet.Repository, labels panel.GroupLabels, home string, at time.Time) rowView {
 	row := rowView{
 		Name:    repo.Name,
-		Folder:  repo.Folder,
+		Folder:  panel.ShortenHome(repo.Folder, home),
+		Path:    repo.Folder,
 		Filters: rowFilters(repo),
 		State:   newState(repo, at),
 		Slots:   newSlots(repo),
 		Cost:    newCost(repo.Today),
 	}
 	if repo.Today != nil {
-		row.Runs = "no runs"
-		if total := repo.Today.Runs.Total; total > 0 {
-			row.Runs = count(total, "run", "runs")
+		row.Runs = &runsView{Text: "no runs"}
+		if runs := repo.Today.Runs; runs.Total > 0 {
+			row.Runs = &runsView{Text: count(runs.Total, "run", "runs"), Any: true, Succeeded: runs.Succeeded}
 		}
 	}
 	for _, pause := range repo.Pauses {
@@ -208,6 +215,9 @@ func newState(repo fleet.Repository, at time.Time) stateView {
 	switch repo.State {
 	case fleet.StateActive:
 		v.Glyph, v.Class = "●", "live"
+		if repo.StartedAt != nil && !repo.StartedAt.After(at) {
+			v.Uptime = elapsed(at.Sub(*repo.StartedAt))
+		}
 	case fleet.StateStopping:
 		v.Glyph, v.Class = "◐", "stopping"
 		if repo.StoppingSince != nil {
@@ -228,17 +238,22 @@ func newState(repo fleet.Repository, at time.Time) stateView {
 	return v
 }
 
-func age(elapsed time.Duration) string {
-	minutes := int(elapsed.Minutes())
-	switch {
-	case elapsed < 0:
+func age(since time.Duration) string {
+	if since < 0 {
 		return "in the future"
+	}
+	return elapsed(since) + " ago"
+}
+
+func elapsed(d time.Duration) string {
+	minutes := int(d.Minutes())
+	switch {
 	case minutes < 60:
-		return fmt.Sprintf("%dm ago", minutes)
+		return fmt.Sprintf("%dm", minutes)
 	case minutes < 24*60:
-		return fmt.Sprintf("%dh %dm ago", minutes/60, minutes%60)
+		return fmt.Sprintf("%dh %dm", minutes/60, minutes%60)
 	default:
-		return fmt.Sprintf("%dd %dh ago", minutes/(24*60), minutes/60%24)
+		return fmt.Sprintf("%dd %dh", minutes/(24*60), minutes/60%24)
 	}
 }
 

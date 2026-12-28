@@ -15,8 +15,6 @@ type limitRowView struct {
 	Waiting     bool
 	NextAttempt panel.Clock
 	Deadline    string
-	Short       *panel.LimitWindow
-	ShortEnded  []panel.LimitWindow
 }
 
 func newLimitRows(limits []store.ProviderLimits, entries []providerEntry, at time.Time, live bool) []limitRowView {
@@ -97,36 +95,12 @@ func newLimitRow(l store.ProviderLimits, e providerEntry, at time.Time, live boo
 		Status:       newPause(e), Waiting: e.waiting(),
 		NextAttempt: panel.NewClock(e.NextAttempt, at),
 	}
-	if !row.Waiting {
-		row.Short = shortWindow(row.Windows)
+	if row.Waiting {
+		row.Short, row.ShortEnded = nil, panel.EndedBeside(row.Windows, nil)
 	}
-	row.ShortEnded = endedBeside(row.Windows, row.Short)
 	row.Alert = row.Alert || row.Waiting
 	if live && row.Waiting {
 		row.Deadline = row.Status.NextAttempt.ISO
 	}
 	return row
-}
-
-func shortWindow(windows []panel.LimitWindow) *panel.LimitWindow {
-	for _, matches := range []func(panel.LimitWindow) bool{
-		func(w panel.LimitWindow) bool { return w.Ahead },
-		func(w panel.LimitWindow) bool { return w.ResetsAt.ISO != "" },
-		func(w panel.LimitWindow) bool { return w.Reported },
-	} {
-		if i := slices.IndexFunc(windows, matches); i >= 0 {
-			return &windows[i]
-		}
-	}
-	return nil
-}
-
-func endedBeside(windows []panel.LimitWindow, shown *panel.LimitWindow) []panel.LimitWindow {
-	var ended []panel.LimitWindow
-	for _, w := range windows {
-		if w.Ended && (shown == nil || w.Label != shown.Label) {
-			ended = append(ended, w)
-		}
-	}
-	return ended
 }

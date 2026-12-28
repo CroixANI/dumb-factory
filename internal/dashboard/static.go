@@ -11,6 +11,7 @@ type StaticOptions struct {
 	Repository   string
 	Slots        int
 	HistoryLimit int
+	Home         string
 	Warn         func(error)
 }
 
@@ -47,6 +48,7 @@ func (s *Static) Write(snap *store.Snapshot) error {
 		Snapshot:     snap,
 		Providers:    s.providers,
 		HistoryLimit: s.opts.HistoryLimit,
+		Home:         s.opts.Home,
 	})
 	if err != nil {
 		s.failing++

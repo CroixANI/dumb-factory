@@ -108,7 +108,7 @@ func TestCompactSlotRowsOpenTheTaskPage(t *testing.T) {
 		}
 	}
 	css := pageAsset(t, "dashboard.css")
-	requireAll(t, "dashboard.css", css, ".limit-short{display:none}",
+	requireAll(t, "dashboard.css", css,
 		`[data-page="now"] .slot:not(.is-free)>.slot-head>.label:not(.slot-outside){position:absolute;`,
 		`[data-page="now"] .slot-title{display:flex;`)
 	for _, hidden := range regexp.MustCompile(`([^{}]*)\{display:none\}`).FindAllStringSubmatch(css, -1) {
@@ -240,12 +240,14 @@ func TestNowSectionsAreBorderedSurfaces(t *testing.T) {
 		`[data-page="now"] .slots{display:flex;flex-direction:column;gap:var(--s-2)}`,
 		`[data-page="now"] .limits{gap:var(--s-2)}`,
 		`[data-page="now"] .limit>:is(.limit-note,.limit-foot){display:none}`,
-		".limit-short{display:block;",
-		".limit-short-ahead{color:var(--warn-text)}",
 	)
 	if strings.Count(css, "var(--gutter)") != 1 {
 		t.Error("only the narrow Now page sits on the gutter")
 	}
+	limitsCSS := pageAsset(t, "limits.css")
+	requireAll(t, "limits.css", limitsCSS, "\n.limit-short{display:none}\n")
+	requireAll(t, "narrow limit rules", between(t, limitsCSS, "@media (max-width:700px){", "\n}"),
+		".limit-short{display:block;", ".limit-short-ahead{color:var(--warn-text)}")
 	panelCSS := pageAsset(t, "factory-panel.css")
 	requireAll(t, "factory-panel.css", panelCSS,
 		"--band:#15171B;--tile:#1D2025;--gutter:#050607;",
@@ -350,7 +352,7 @@ func TestNarrowSlotRowsLeaveTaskPagesAlone(t *testing.T) {
 	}
 	_, pages := fullPages(t)
 	for mode, page := range pages {
-		requireAll(t, mode+" task page", taskPage(t, page, "cycle-7"), `<div class="task-head"><a class="task-back"`, `<strong class="mono">Round 1</strong> <span class="task-tile-note">of 3</span>`)
+		requireAll(t, mode+" task page", taskPage(t, page, "cycle-7"), `<div class="task-head"><a class="task-back"`, `<strong class="mono" title="Round 1 of 3">Round 1</strong>`)
 	}
 }
 

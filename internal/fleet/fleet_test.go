@@ -242,7 +242,7 @@ func TestSummaryAndOrder(t *testing.T) {
 		t.Errorf("order = %v, want %v", names, want)
 	}
 	want := Summary{
-		Repositories: 5, Active: 3, BusySlots: 2, Capacity: 5, NeedsAttention: 2,
+		Repositories: 5, Active: 3, BusySlots: 2, WorkingSlots: 1, WaitingSlots: 1, Capacity: 5, NeedsAttention: 2,
 		Cost: CostSummary{Steps: store.Metric[float64]{Total: ptr(2.0), Measured: 2, Eligible: 7}, MeasuredRepositories: 2, UnmeasuredRepositories: 2},
 	}
 	if !reflect.DeepEqual(snap.Summary, want) {
@@ -350,5 +350,25 @@ func TestWorkOutsideSlotsStaysApartFromTheSlotCount(t *testing.T) {
 	}
 	if plain := only(t, runningState("c/plain")); plain.Outside != nil {
 		t.Errorf("outside work without any = %+v", plain.Outside)
+	}
+}
+
+func TestStartOfTheFactoryProcess(t *testing.T) {
+	started := now.Add(-6 * time.Hour)
+	for name, tc := range map[string]struct {
+		recorded time.Time
+		want     *time.Time
+	}{
+		"earlier":         {started.In(time.FixedZone("east", 3600)), &started},
+		"now":             {now, &now},
+		"missing":         {time.Time{}, nil},
+		"future":          {now.Add(time.Nanosecond), nil},
+		"unrepresentable": {time.Date(-1, 1, 1, 0, 0, 0, 0, time.UTC), nil},
+	} {
+		st := runningState("o/r")
+		st.StartedAt = tc.recorded
+		if got := only(t, st).StartedAt; !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: started at %v, want %v", name, got, tc.want)
+		}
 	}
 }

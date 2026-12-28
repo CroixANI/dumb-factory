@@ -548,7 +548,7 @@ func TestHistoryTitlesDropIssueTemplatePrefixes(t *testing.T) {
 	cycle.Title = "[Task]: Cache labels"
 	for mode, page := range historyPages(t, historySnapshot(cycle)) {
 		requireAll(t, mode+" row", taskRow(t, taskBlocks(t, dashboardSection(t, page, "history"))["c-prefixed"]), `<span class="history-title">Cache labels</span>`)
-		requireAll(t, mode+" task page", taskPage(t, page, "c-prefixed"), "[Task]: Cache labels")
+		requireAll(t, mode+" task page", taskPage(t, page, "c-prefixed"), `<span class="text-2">Cache labels</span></h2>`)
 	}
 }
 

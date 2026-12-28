@@ -32,6 +32,7 @@ type Input struct {
 	Snapshot     *store.Snapshot
 	Providers    []ProviderPause
 	HistoryLimit int
+	Home         string
 	live         bool
 }
 
@@ -190,7 +191,7 @@ func buildPage(in Input) page {
 		Trend:       newTrend(snap),
 		SlotCards:   newSlots(withLivePauses(snap, entries), in.Slots),
 		WaitingPRs:  newWaitingPRs(snap),
-		TaskPages:   newTaskPages(snap.Tasks, limit),
+		TaskPages:   newTaskPages(snap.Tasks, in.Repository, limit),
 	}
 	p.Busy, p.Outside = countBusy(p.SlotCards)
 	p.Stats = []statView{
@@ -205,5 +206,6 @@ func buildPage(in Input) page {
 	p.Factory = newFactoryState(snap, p.SlotCards)
 	addTaskSlots(p.TaskPages, p.SlotCards)
 	addTaskWaits(p.TaskPages, p.WaitingPRs)
+	shortenLogs(p.TaskPages, in.Home)
 	return p
 }

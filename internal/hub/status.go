@@ -38,6 +38,7 @@ type repositoryStatus struct {
 	Folder         string            `json:"folder,omitempty"`
 	State          fleet.State       `json:"state"`
 	HeartbeatAt    *time.Time        `json:"heartbeat_at,omitempty"`
+	StartedAt      *time.Time        `json:"started_at,omitempty"`
 	StoppingSince  *time.Time        `json:"stopping_since,omitempty"`
 	Slots          slotCounts        `json:"slots"`
 	OutsideSlots   []outsideStatus   `json:"outside_slots"`
@@ -87,7 +88,7 @@ func newRepositoryStatus(repo fleet.Repository) repositoryStatus {
 		Repository: repo.Name, Folder: repo.Folder, State: repo.State,
 		Slots:      slotCounts{Working: repo.Slots.Working, Waiting: repo.Slots.Waiting, Free: repo.Slots.Free},
 		WaitingPRs: repo.WaitingPRs, Pauses: make([]pauseStatus, 0, len(repo.Pauses)),
-		Today: repo.Today, NeedsAttention: repo.NeedsAttention, StoppingSince: repo.StoppingSince,
+		Today: repo.Today, NeedsAttention: repo.NeedsAttention, StartedAt: repo.StartedAt, StoppingSince: repo.StoppingSince,
 	}
 	st.OutsideSlots = make([]outsideStatus, 0, len(repo.Outside))
 	for _, work := range repo.Outside {

@@ -44,7 +44,11 @@ The hub SHALL list every repository whose state is stored in the user's state di
 - **THEN** its repository stays listed with unknown values and the other repositories are unaffected
 
 ### Requirement: Factory state
-The overview SHALL show each factory as `active`, `stopping`, `stopped` or `no signal`, each with a glyph and a word. A factory SHALL count as active only while its last heartbeat is at most 60 seconds old. A stopping factory SHALL count as active in totals and filters.
+The overview SHALL show each factory as `active`, `stopping`, `stopped` or `no signal`, each with a glyph and a word. A factory SHALL count as active only while its last heartbeat is at most 60 seconds old. A stopping factory SHALL count as active in totals and filters. An `active` factory SHALL show how long its process has run, with minute precision, and an open page SHALL keep that time current. A missing start time or one in the future SHALL show no such time.
+
+#### Scenario: Uptime
+- **WHEN** an active factory started 6 hours and 12 minutes ago
+- **THEN** the overview shows `up 6h 12m` below its state
 
 #### Scenario: Orderly stop
 - **WHEN** a factory shuts down normally
@@ -74,7 +78,11 @@ Each row SHALL show configured slots as `working`, `waiting` or `free` with exac
 - **THEN** the row and the slot total show no busy slot and name one release archive outside the slots that waits for merge
 
 ### Requirement: Day summary
-Each row SHALL show the runs started and the cost measured on the current UTC day, and the page SHALL state that the day is UTC. The values SHALL match the Today summary of the repository dashboard for the same data. Cost SHALL show `unknown` when no step reports it and SHALL NOT read as zero.
+Each row SHALL show the runs started, how many of them succeeded and the cost measured on the current UTC day, and the page SHALL state that the day is UTC. The values SHALL match the Today summary of the repository dashboard for the same data. Cost SHALL show `unknown` when no step reports it and SHALL NOT read as zero. On screens up to 700 CSS pixels wide the rows SHALL leave out runs and cost, and the total cost SHALL stay.
+
+#### Scenario: Runs of the day
+- **WHEN** 14 runs started today and 12 of them succeeded
+- **THEN** the row shows `14 runs · 12 ✓`, and assistive technology reads the check mark as a word
 
 #### Scenario: Partial total
 - **WHEN** one of seven repositories reports no cost for its steps today
@@ -89,7 +97,7 @@ Each row SHALL show the runs started and the cost measured on the current UTC da
 - **THEN** its row shows today's values as unknown
 
 ### Requirement: Fleet summary and filters
-The overview SHALL show active and all factories, busy slots and capacity of active factories with their work outside slots, repositories that need attention and today's cost. Filters SHALL offer all, active, needing attention and stopped repositories without changing the totals. A repository needs attention when it has no signal, a waiting slot, a waiting PR or a paused provider. The last pause of a stopped factory SHALL NOT count.
+The overview SHALL show active and all factories, busy slots and capacity of active factories, split into working and waiting, with their work outside slots, repositories that need attention and today's cost. Filters SHALL offer all, active, needing attention and stopped repositories without changing the totals. A repository needs attention when it has no signal, a waiting slot, a waiting PR or a paused provider. The last pause of a stopped factory SHALL NOT count.
 
 #### Scenario: Provider pause
 - **WHEN** a provider of an active factory is paused
@@ -97,10 +105,10 @@ The overview SHALL show active and all factories, busy slots and capacity of act
 
 #### Scenario: Narrow screen
 - **WHEN** the overview opens on a screen 360 CSS pixels wide
-- **THEN** every row stays readable and the page does not scroll sideways
+- **THEN** every row stays readable, its state stands to the right of the name, also beside a long name, and the page does not scroll sideways
 
 ### Requirement: Provider limits block
-The overview SHALL show the provider limits once in a block above the repositories, not in each row. For each provider it SHALL use the newest reading of all listed repositories and show its time. A reading older than 30 minutes SHALL be marked as stale.
+The overview SHALL show the provider limits once in a block above the repositories, not in each row. For each provider it SHALL use the newest reading of all listed repositories. Screens wider than 700 CSS pixels SHALL show its time, and narrower ones SHALL show the short row of the repository dashboard. A reading older than 30 minutes SHALL be marked as stale.
 
 #### Scenario: Two factories with the same provider
 - **WHEN** two factories have stored limits of the same provider
@@ -122,7 +130,11 @@ An open overview SHALL update itself and keep the filter, focus and scroll posit
 - **THEN** the page reloads as a whole and keeps the filter in its address and the chosen theme
 
 ### Requirement: Repository dashboard through the hub
-The hub SHALL open the dashboard of a listed repository under its own address: the live dashboard while an active factory serves one, otherwise the saved report. Both SHALL link back to the overview. A dashboard that is opened without the hub SHALL NOT show that link.
+The hub SHALL open the dashboard of a listed repository under its own address: the live dashboard while an active factory serves one, otherwise the saved report. Both SHALL link back to the overview. A dashboard that is opened without the hub SHALL NOT show that link. The whole repository row SHALL open the dashboard and SHALL contain exactly one link, whose name starts with the repository name, with a visible focus. The row SHALL show the folder of the clone with `~` for the user's home folder and the full path in a tooltip.
+
+#### Scenario: Folder beside the home folder
+- **WHEN** the home folder is `/home/user` and a clone is in `/home/user2/app`
+- **THEN** the row shows `/home/user2/app`
 
 #### Scenario: Live dashboard on loopback
 - **WHEN** an active factory listens on loopback and the hub is opened from another device

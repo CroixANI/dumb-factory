@@ -179,6 +179,7 @@ a.history-name>.history-title{text-decoration:underline;text-decoration-thicknes
 .limit-name,.limit-strong{font-weight:600}
 .limit-strong{color:var(--warn-text)}
 .limit-note{margin:0;font-size:12px;color:var(--muted)}
+.limit-short{display:none}
 @media (min-width:701px){
 .limit{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:subgrid;grid-row:span 4}
 .limit-head{grid-row:1;align-content:flex-start}
@@ -189,6 +190,8 @@ a.history-name>.history-title{text-decoration:underline;text-decoration-thicknes
 @media (max-width:700px){
 .limits{display:flex;flex-direction:column;border:0;border-top:1px solid var(--line)}
 .limit{padding:var(--s-3) 0;border-right:0;border-bottom:1px solid var(--line-faint)}
+.limit-short{display:block;margin:0;font-size:12px;color:var(--muted)}
+.limit-short-ahead{color:var(--warn-text)}
 }
 *{box-sizing:border-box}
 .fp{min-width:0}
@@ -261,7 +264,6 @@ details>.detail{padding:0 var(--s-3) var(--s-3)}
 #attention li>a{font-weight:600}
 .attention-time,.slot-wait{color:var(--warn-text)}
 .slots-busy{font:600 var(--fs-h2) var(--font-mono);font-variant-numeric:tabular-nums}
-.limit-short{display:none}
 .row-task{min-width:0;font-weight:600;overflow-wrap:anywhere}
 .row-elapsed{margin-left:auto;white-space:nowrap;font-size:var(--fs-data);color:var(--text-2)}
 .row-pr{min-width:0;font-size:var(--fs-data);overflow-wrap:anywhere}
@@ -314,11 +316,12 @@ details>.detail{padding:0 var(--s-3) var(--s-3)}
 [data-page="now"] .slot-free{margin:0;font-size:var(--fs-data)}
 a.row-task{padding:14px 12px 14px 0;margin:-14px 0}
 .row-pr>a{min-height:var(--target);margin:-12px 0}
+.waiting-pr>.slot-head[data-named]{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start}
+.waiting-pr>.slot-head[data-named]>.row-task{padding-right:0}
+.waiting-pr>.slot-head[data-named]>.row-pr{grid-row:2;grid-column:1/-1}
 [data-page="now"] .limits{gap:var(--s-2)}
 [data-page="now"] .limit{padding:var(--s-3)}
 [data-page="now"] .limit>:is(.limit-note,.limit-foot){display:none}
-.limit-short{display:block;margin:0;font-size:12px;color:var(--muted)}
-.limit-short-ahead{color:var(--warn-text)}
 [data-page="now"] .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
 [data-page="now"] .stat-value{font-size:var(--fs-h2)}
 [data-page="now"] .stat-value.unknown,[data-page="now"] .stat-value.nodata{font-size:16px}
@@ -707,7 +710,7 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
 <p class="muted">1 PR waiting for merge. The slots of waiting PRs are free for other work.</p>
 <div class="slots waiting-prs">
 <article class="slot is-waiting waiting-pr" data-cycle="cycle-archive-w" data-run="archive-w" data-key="waiting-card:cycle-archive-w">
-<div class="slot-head"><span class="label">Merge monitoring</span><a class="mono row-task" href="#task=cycle-archive-w" data-task-link="row:waiting:cycle-archive-w">archive release/0.0.10</a><span class="row-pr" data-key="waiting-pr-row:cycle-archive-w"><a class="mono" href="https://github.com/o/r/pull/43">PR #43 <span aria-hidden="true">↗</span></a></span><span class="chip is-waiting"><span aria-hidden="true">‖</span>waiting for merge</span></div>
+<div class="slot-head" data-named><span class="label">Merge monitoring</span><a class="mono row-task" href="#task=cycle-archive-w" data-task-link="row:waiting:cycle-archive-w">archive release/0.0.10</a><span class="row-pr" data-key="waiting-pr-row:cycle-archive-w"><a class="mono" href="https://github.com/o/r/pull/43">PR #43 <span aria-hidden="true">↗</span></a></span><span class="chip is-waiting"><span aria-hidden="true">‖</span>waiting for merge</span></div>
 <div class="slot-title"><span class="text-2">change-a</span><span class="mono row-elapsed"><span class="sr-only">Elapsed </span><span data-since="2026-12-18T09:07:00Z">53m</span></span></div>
 <div class="rail-scroll" data-rail="waiting:cycle-archive-w" data-focus="merge"><ol class="rail" aria-label="Workflow stages"><li class="rail-stage stage-done" data-stage="prepare" data-state="done"><span aria-hidden="true">✓</span>Prepare<span class="sr-only"> done</span></li><li class="rail-stage stage-done" data-stage="archive" data-state="done"><span aria-hidden="true">✓</span>Archive<span class="sr-only"> done</span></li><li class="rail-stage stage-done" data-stage="pr" data-state="done"><span aria-hidden="true">✓</span>PR<span class="sr-only"> done</span></li><li class="rail-stage stage-active" data-stage="merge" data-state="active" aria-current="step"><span aria-hidden="true">●</span>Merge<span class="sr-only"> active</span></li></ol></div>
 </article>
@@ -719,7 +722,7 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
 &lt;p class=&quot;muted&quot;&gt;1 PR waiting for merge. The slots of waiting PRs are free for other work.&lt;/p&gt;
 &lt;div class=&quot;slots waiting-prs&quot;&gt;
 &lt;article class=&quot;slot is-waiting waiting-pr&quot; data-cycle=&quot;cycle-archive-w&quot; data-run=&quot;archive-w&quot; data-key=&quot;waiting-card:cycle-archive-w&quot;&gt;
-&lt;div class=&quot;slot-head&quot;&gt;&lt;span class=&quot;label&quot;&gt;Merge monitoring&lt;/span&gt;&lt;a class=&quot;mono row-task&quot; href=&quot;#task=cycle-archive-w&quot; data-task-link=&quot;row:waiting:cycle-archive-w&quot;&gt;archive release/0.0.10&lt;/a&gt;&lt;span class=&quot;row-pr&quot; data-key=&quot;waiting-pr-row:cycle-archive-w&quot;&gt;&lt;a class=&quot;mono&quot; href=&quot;https://github.com/o/r/pull/43&quot;&gt;PR #43 &lt;span aria-hidden=&quot;true&quot;&gt;↗&lt;/span&gt;&lt;/a&gt;&lt;/span&gt;&lt;span class=&quot;chip is-waiting&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;‖&lt;/span&gt;waiting for merge&lt;/span&gt;&lt;/div&gt;
+&lt;div class=&quot;slot-head&quot; data-named&gt;&lt;span class=&quot;label&quot;&gt;Merge monitoring&lt;/span&gt;&lt;a class=&quot;mono row-task&quot; href=&quot;#task=cycle-archive-w&quot; data-task-link=&quot;row:waiting:cycle-archive-w&quot;&gt;archive release/0.0.10&lt;/a&gt;&lt;span class=&quot;row-pr&quot; data-key=&quot;waiting-pr-row:cycle-archive-w&quot;&gt;&lt;a class=&quot;mono&quot; href=&quot;https://github.com/o/r/pull/43&quot;&gt;PR #43 &lt;span aria-hidden=&quot;true&quot;&gt;↗&lt;/span&gt;&lt;/a&gt;&lt;/span&gt;&lt;span class=&quot;chip is-waiting&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;‖&lt;/span&gt;waiting for merge&lt;/span&gt;&lt;/div&gt;
 &lt;div class=&quot;slot-title&quot;&gt;&lt;span class=&quot;text-2&quot;&gt;change-a&lt;/span&gt;&lt;span class=&quot;mono row-elapsed&quot;&gt;&lt;span class=&quot;sr-only&quot;&gt;Elapsed &lt;/span&gt;&lt;span data-since=&quot;2026-12-18T09:07:00Z&quot;&gt;53m&lt;/span&gt;&lt;/span&gt;&lt;/div&gt;
 &lt;div class=&quot;rail-scroll&quot; data-rail=&quot;waiting:cycle-archive-w&quot; data-focus=&quot;merge&quot;&gt;&lt;ol class=&quot;rail&quot; aria-label=&quot;Workflow stages&quot;&gt;&lt;li class=&quot;rail-stage stage-done&quot; data-stage=&quot;prepare&quot; data-state=&quot;done&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;✓&lt;/span&gt;Prepare&lt;span class=&quot;sr-only&quot;&gt; done&lt;/span&gt;&lt;/li&gt;&lt;li class=&quot;rail-stage stage-done&quot; data-stage=&quot;archive&quot; data-state=&quot;done&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;✓&lt;/span&gt;Archive&lt;span class=&quot;sr-only&quot;&gt; done&lt;/span&gt;&lt;/li&gt;&lt;li class=&quot;rail-stage stage-done&quot; data-stage=&quot;pr&quot; data-state=&quot;done&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;✓&lt;/span&gt;PR&lt;span class=&quot;sr-only&quot;&gt; done&lt;/span&gt;&lt;/li&gt;&lt;li class=&quot;rail-stage stage-active&quot; data-stage=&quot;merge&quot; data-state=&quot;active&quot; aria-current=&quot;step&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;●&lt;/span&gt;Merge&lt;span class=&quot;sr-only&quot;&gt; active&lt;/span&gt;&lt;/li&gt;&lt;/ol&gt;&lt;/div&gt;
 &lt;/article&gt;
@@ -1107,14 +1110,13 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
 <div class="task-time" data-task-time><h4>Where the time went</h4>
 <svg class="time-bar" aria-hidden="true"><rect class="time-code" x="0.000%" width="76.471%" height="8"/><rect class="time-review" x="76.471%" width="23.529%" height="8"/><rect class="time-gap" x="76.471%" width="2" height="8"/></svg>
 <p class="task-facts"><span data-time="code" data-state="complete">Code <span class="complete">13m</span></span> · <span data-time="review" data-state="complete">Review <span class="complete">4m</span> <span class="unknown" data-pending>+ active pending</span></span> · <span data-time="ready" data-state="complete">Ready wait <span class="complete">0s</span></span> · <span data-time="quota" data-state="complete">Quota pauses <span class="complete">0s</span></span></p>
-<p class="cov">Ready wait is wall-clock time between Ready and merge or closure; CI and review may overlap it. The parts need not add up to Elapsed.</p>
 </div>
 </div>
 <div class="task-block" data-task-block="reviews"><h3>Review rounds · 2</h3>
 <p class="cov partial">Details recorded for 1 of 2 rounds.</p>
 <ol class="task-tiles">
 <li class="task-tile" data-review-round="1" data-outcome="changes_requested">
-<div class="task-tile-head"><span><strong class="mono">Round 1</strong> <span class="task-tile-note">of 3</span></span><span class="chip is-waiting"><span aria-hidden="true">↺</span>changes requested</span></div>
+<div class="task-tile-head"><strong class="mono" title="Round 1 of 3">Round 1</strong><span class="chip is-waiting"><span aria-hidden="true">↺</span>changes requested</span></div>
 <p class="task-facts">claude / opus · head <span title="1111111111111111111111111111111111111111">1111111</span> · 3m · <span class="complete" title="$0.5000, 1 of 1 step measured">$0.50</span></p>
 <p><span data-findings="3" data-files="2">3 findings (2 major, 1 minor) in 2 files</span> · <a href="https://github.com/o/r/pull/42#issuecomment-11">review <span aria-hidden="true">↗</span></a></p>
 <p class="task-facts" data-fix><a href="https://github.com/o/r/pull/42/commits/2222222222222222222222222222222222222222">fix 2222222 <span aria-hidden="true">↗</span></a> · 4m · <span class="complete" title="$0.5000, 1 of 1 step measured">$0.50</span></p>
@@ -1126,7 +1128,7 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
 <li class="task-tile" data-execution="run-7/implementation/1" data-key="execution:cycle-7:run-7/implementation/1" data-result="success">
 <div class="task-tile-head"><span><strong>Code</strong> <span class="task-tile-note">attempt 1</span></span><span class="chip is-succeeded"><span aria-hidden="true">✓</span>succeeded</span></div>
 <p class="task-facts">claude / opus · <time datetime="2026-12-18T09:01:00Z" title="2026-12-18 09:01:00 UTC" data-clock="2026-12-18T09:00:00Z">09:01 UTC</time> · 9m · <span class="complete" title="$0.5000, 1 of 1 step measured">$0.50</span></p>
-<div class="task-log"><code class="task-log-path" title="/logs/implementation.log" data-copy-source>/logs/implementation.log</code><button class="btn" type="button" data-copy>Copy path</button><span class="sr-only" role="status" data-copy-status></span></div>
+<div class="task-log"><code class="task-log-path" title="/home/user/.local/state/dumb-factory/o/r/logs/implementation.log" data-copy-source="~/.local/state/dumb-factory/o/r/logs/implementation.log">~/.local/state/dumb-factory/o/r/logs/implementation.log</code><button class="btn" type="button" data-copy>Copy path</button><span class="sr-only" role="status" data-copy-status></span></div>
 </li>
 <li class="task-tile" data-execution="run-7/review/1" data-key="execution:cycle-7:run-7/review/1" data-result="request_changes">
 <div class="task-tile-head"><span><strong>Review</strong> <span class="task-tile-note">round 1</span></span><span class="chip is-waiting"><span aria-hidden="true">↺</span>changes requested</span></div>
@@ -1273,14 +1275,13 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
 &lt;div class=&quot;task-time&quot; data-task-time&gt;&lt;h4&gt;Where the time went&lt;/h4&gt;
 &lt;svg class=&quot;time-bar&quot; aria-hidden=&quot;true&quot;&gt;&lt;rect class=&quot;time-code&quot; x=&quot;0.000%&quot; width=&quot;76.471%&quot; height=&quot;8&quot;/&gt;&lt;rect class=&quot;time-review&quot; x=&quot;76.471%&quot; width=&quot;23.529%&quot; height=&quot;8&quot;/&gt;&lt;rect class=&quot;time-gap&quot; x=&quot;76.471%&quot; width=&quot;2&quot; height=&quot;8&quot;/&gt;&lt;/svg&gt;
 &lt;p class=&quot;task-facts&quot;&gt;&lt;span data-time=&quot;code&quot; data-state=&quot;complete&quot;&gt;Code &lt;span class=&quot;complete&quot;&gt;13m&lt;/span&gt;&lt;/span&gt; · &lt;span data-time=&quot;review&quot; data-state=&quot;complete&quot;&gt;Review &lt;span class=&quot;complete&quot;&gt;4m&lt;/span&gt; &lt;span class=&quot;unknown&quot; data-pending&gt;+ active pending&lt;/span&gt;&lt;/span&gt; · &lt;span data-time=&quot;ready&quot; data-state=&quot;complete&quot;&gt;Ready wait &lt;span class=&quot;complete&quot;&gt;0s&lt;/span&gt;&lt;/span&gt; · &lt;span data-time=&quot;quota&quot; data-state=&quot;complete&quot;&gt;Quota pauses &lt;span class=&quot;complete&quot;&gt;0s&lt;/span&gt;&lt;/span&gt;&lt;/p&gt;
-&lt;p class=&quot;cov&quot;&gt;Ready wait is wall-clock time between Ready and merge or closure; CI and review may overlap it. The parts need not add up to Elapsed.&lt;/p&gt;
 &lt;/div&gt;
 &lt;/div&gt;
 &lt;div class=&quot;task-block&quot; data-task-block=&quot;reviews&quot;&gt;&lt;h3&gt;Review rounds · 2&lt;/h3&gt;
 &lt;p class=&quot;cov partial&quot;&gt;Details recorded for 1 of 2 rounds.&lt;/p&gt;
 &lt;ol class=&quot;task-tiles&quot;&gt;
 &lt;li class=&quot;task-tile&quot; data-review-round=&quot;1&quot; data-outcome=&quot;changes_requested&quot;&gt;
-&lt;div class=&quot;task-tile-head&quot;&gt;&lt;span&gt;&lt;strong class=&quot;mono&quot;&gt;Round 1&lt;/strong&gt; &lt;span class=&quot;task-tile-note&quot;&gt;of 3&lt;/span&gt;&lt;/span&gt;&lt;span class=&quot;chip is-waiting&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;↺&lt;/span&gt;changes requested&lt;/span&gt;&lt;/div&gt;
+&lt;div class=&quot;task-tile-head&quot;&gt;&lt;strong class=&quot;mono&quot; title=&quot;Round 1 of 3&quot;&gt;Round 1&lt;/strong&gt;&lt;span class=&quot;chip is-waiting&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;↺&lt;/span&gt;changes requested&lt;/span&gt;&lt;/div&gt;
 &lt;p class=&quot;task-facts&quot;&gt;claude / opus · head &lt;span title=&quot;1111111111111111111111111111111111111111&quot;&gt;1111111&lt;/span&gt; · 3m · &lt;span class=&quot;complete&quot; title=&quot;$0.5000, 1 of 1 step measured&quot;&gt;$0.50&lt;/span&gt;&lt;/p&gt;
 &lt;p&gt;&lt;span data-findings=&quot;3&quot; data-files=&quot;2&quot;&gt;3 findings (2 major, 1 minor) in 2 files&lt;/span&gt; · &lt;a href=&quot;https://github.com/o/r/pull/42#issuecomment-11&quot;&gt;review &lt;span aria-hidden=&quot;true&quot;&gt;↗&lt;/span&gt;&lt;/a&gt;&lt;/p&gt;
 &lt;p class=&quot;task-facts&quot; data-fix&gt;&lt;a href=&quot;https://github.com/o/r/pull/42/commits/2222222222222222222222222222222222222222&quot;&gt;fix 2222222 &lt;span aria-hidden=&quot;true&quot;&gt;↗&lt;/span&gt;&lt;/a&gt; · 4m · &lt;span class=&quot;complete&quot; title=&quot;$0.5000, 1 of 1 step measured&quot;&gt;$0.50&lt;/span&gt;&lt;/p&gt;
@@ -1292,7 +1293,7 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
 &lt;li class=&quot;task-tile&quot; data-execution=&quot;run-7/implementation/1&quot; data-key=&quot;execution:cycle-7:run-7/implementation/1&quot; data-result=&quot;success&quot;&gt;
 &lt;div class=&quot;task-tile-head&quot;&gt;&lt;span&gt;&lt;strong&gt;Code&lt;/strong&gt; &lt;span class=&quot;task-tile-note&quot;&gt;attempt 1&lt;/span&gt;&lt;/span&gt;&lt;span class=&quot;chip is-succeeded&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;✓&lt;/span&gt;succeeded&lt;/span&gt;&lt;/div&gt;
 &lt;p class=&quot;task-facts&quot;&gt;claude / opus · &lt;time datetime=&quot;2026-12-18T09:01:00Z&quot; title=&quot;2026-12-18 09:01:00 UTC&quot; data-clock=&quot;2026-12-18T09:00:00Z&quot;&gt;09:01 UTC&lt;/time&gt; · 9m · &lt;span class=&quot;complete&quot; title=&quot;$0.5000, 1 of 1 step measured&quot;&gt;$0.50&lt;/span&gt;&lt;/p&gt;
-&lt;div class=&quot;task-log&quot;&gt;&lt;code class=&quot;task-log-path&quot; title=&quot;/logs/implementation.log&quot; data-copy-source&gt;/logs/implementation.log&lt;/code&gt;&lt;button class=&quot;btn&quot; type=&quot;button&quot; data-copy&gt;Copy path&lt;/button&gt;&lt;span class=&quot;sr-only&quot; role=&quot;status&quot; data-copy-status&gt;&lt;/span&gt;&lt;/div&gt;
+&lt;div class=&quot;task-log&quot;&gt;&lt;code class=&quot;task-log-path&quot; title=&quot;/home/user/.local/state/dumb-factory/o/r/logs/implementation.log&quot; data-copy-source=&quot;~/.local/state/dumb-factory/o/r/logs/implementation.log&quot;&gt;~/.local/state/dumb-factory/o/r/logs/implementation.log&lt;/code&gt;&lt;button class=&quot;btn&quot; type=&quot;button&quot; data-copy&gt;Copy path&lt;/button&gt;&lt;span class=&quot;sr-only&quot; role=&quot;status&quot; data-copy-status&gt;&lt;/span&gt;&lt;/div&gt;
 &lt;/li&gt;
 &lt;li class=&quot;task-tile&quot; data-execution=&quot;run-7/review/1&quot; data-key=&quot;execution:cycle-7:run-7/review/1&quot; data-result=&quot;request_changes&quot;&gt;
 &lt;div class=&quot;task-tile-head&quot;&gt;&lt;span&gt;&lt;strong&gt;Review&lt;/strong&gt; &lt;span class=&quot;task-tile-note&quot;&gt;round 1&lt;/span&gt;&lt;/span&gt;&lt;span class=&quot;chip is-waiting&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;↺&lt;/span&gt;changes requested&lt;/span&gt;&lt;/div&gt;
@@ -1475,10 +1476,11 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
     return button.parentNode.querySelector("[data-copy-source]");
   }
   function showCopyState(button){
-    var state=copyStates[copyKey(button)];
+    var state=copyStates[copyKey(button)],source=copySource(button);
     button.textContent=state==="copied"?"Copied":"Copy path";
     button.toggleAttribute("data-copied",state==="copied");
-    copySource(button).toggleAttribute("data-open",state==="manual");
+    source.toggleAttribute("data-open",state==="manual");
+    source.textContent=state==="manual"?source.title:source.getAttribute("data-copy-source");
   }
   function applyCopies(root){
     var buttons=root.querySelectorAll("[data-copy]");
@@ -1523,7 +1525,7 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
     if(!copied){selectPath(button);}
   }
   function copyPath(button){
-    var key=copyKey(button),text=copySource(button).textContent;
+    var key=copyKey(button),text=copySource(button).title;
     function fallback(){finishCopy(key,copyWithCommand(text));}
     if(!navigator.clipboard||!navigator.clipboard.writeText){
       fallback();

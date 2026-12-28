@@ -55,16 +55,16 @@ All three only change backgrounds. Text on them keeps the existing contrast pair
 
 ## Short limit rows on phones
 
-A limit row keeps the name, the percentages, the meter and one short line: the next reset, the projected limit time of a window ahead of pace, or the next attempt of a paused or probing row. The `stale`, `out of date`, `window ended` and `no data yet` marks stay. Desktop rows show both resets on one line, with the projected limit time of a window ahead of pace after its reset. The observation time is in the tooltip. Only a paused or probing row shows its status and the facts of the pause.
+A limit row keeps the name, the percentages, the meter and one short line: the next reset, the projected limit time of a window ahead of pace, or the next attempt of a paused or probing row. The `stale`, `out of date`, `window ended` and `no data yet` marks stay. Desktop rows show both resets on one line, with the projected limit time of a window ahead of pace after its reset. The observation time is in the tooltip. Only a paused or probing row shows its status and the facts of the pause. The overview of all factories uses the same short row on phones.
 
 ## Deviations of the implementation
 
-- Waiting PRs, which the table above does not list, is a section on `--bg`. Its cards are `--tile` tiles, not `--warn-bg`: they occupy no slot.
+- Waiting PRs, which the table above does not list, is a section on `--bg`. Its cards are `--tile` tiles, not `--warn-bg`: they occupy no slot. On phones a card with a name instead of an issue number keeps its chip on the first line and moves the pull request link below the name.
 - Desktop cards keep the stage rail, which the prototype does not have, and show the name of a review fix or conflict repair. Phones hide both.
 - The `No PR yet · opens after coding` line appears only for an issue task before its pull request step, not for an archive, a repair or a task that is publishing.
 - Work without a slot, such as a release archive, has a card on `--tile` labelled `Release archive · outside slots`, and the count adds `+ 1 outside slots`. The prototype does not cover it.
 - A paused or probing limit row keeps its status chip, reason, next attempt and the other facts of the pause on desktop.
 - When two windows of a row are ahead of pace, the short line shows the 5-hour one. Needs attention names both.
 - When a window other than the shown one has ended, the short line also says so.
-- The time bar of a task page adds a `--warn` segment for quota pauses and a `--muted` one for steps outside code and review, and states that its parts need not add up to the elapsed time.
+- The time bar of a task page adds a `--warn` segment for quota pauses and a `--muted` one for steps outside code and review.
 - The dashed `no data yet` label keeps its outline inside a tile.

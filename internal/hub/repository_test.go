@@ -349,7 +349,7 @@ func TestSavedReportStates(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			warns := 0
-			s := NewServer(func(error) { warns++ })
+			s := NewServer(testHome, func(error) { warns++ })
 			s.Publish(snapshot(fleet.Repository{Name: "o/r", State: fleet.StateStopped, ReportPath: tc.path}))
 			rec := request(s, http.MethodGet, "/r/o/r/")
 			if rec.Code != tc.code || rec.Body.String() != tc.body || warns != tc.warns {
@@ -441,6 +441,9 @@ func TestRepositoryAddressGainsItsTrailingSlash(t *testing.T) {
 func TestRowsLinkToTheirDashboards(t *testing.T) {
 	page := render(t, snapshot(activeRepository("o/first"), activeRepository("o-2/se_cond.js")))
 	for _, name := range []string{"o/first", "o-2/se_cond.js"} {
-		requireAll(t, "row", row(t, page, name), `<a class="mono" id="repo-`+name+`" href="r/`+name+`/">`+name+`</a>`)
+		requireAll(t, "row", row(t, page, name), `<a id="repo-`+name+`" href="r/`+name+`/"><strong class="mono">`+name+`</strong> <span class="note" title="/work/`+name+`">/work/`+name+`</span></a>`)
+		if n := strings.Count(row(t, page, name), "<a "); n != 1 {
+			t.Errorf("links in the row of %s = %d, want 1", name, n)
+		}
 	}
 }
