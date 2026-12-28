@@ -649,7 +649,27 @@ func (c *reviewCheckpoint) lapse() {
 	}
 }
 
-func (c *reviewCheckpoint) save(rec store.ReviewRecord) {
+func (c *reviewCheckpoint) pendingReview(maxRounds int, head string) string {
+	if c == nil {
+		return "review records are unavailable"
+	}
+	rec := c.stamp(store.ReviewRecord{
+		HeadSHA:   strings.ToLower(head),
+		Round:     1,
+		MaxRounds: maxRounds,
+		Phase:     store.ReviewPhaseReview,
+	})
+	rec.Coverage, rec.UnstartedReview = store.ReviewCoverageIntentsV1, true
+	saved, err := c.records.Save(rec)
+	if err != nil {
+		c.disabled = true
+		return c.reason(err)
+	}
+	c.rec = saved
+	return ""
+}
+
+func (c *reviewCheckpoint) stamp(rec store.ReviewRecord) store.ReviewRecord {
 	rec.Repository = c.records.Repository()
 	rec.Issue = c.issue
 	rec.PR = c.pr
@@ -660,6 +680,11 @@ func (c *reviewCheckpoint) save(rec store.ReviewRecord) {
 		rec.Coverage = store.ReviewCoverageIntentsV1
 	}
 	rec.Revision = c.rec.Revision
+	return rec
+}
+
+func (c *reviewCheckpoint) save(rec store.ReviewRecord) {
+	rec = c.stamp(rec)
 	saved, err := c.records.Save(rec)
 	if err != nil {
 		c.disabled = true

@@ -89,6 +89,9 @@ func validateReviewRecord(rec ReviewRecord, repo string) error {
 	if err := validateResumeReview(rec); err != nil {
 		return err
 	}
+	if err := validateUnstartedReview(rec); err != nil {
+		return err
+	}
 	if err := validateLegacyPromotion(rec); err != nil {
 		return err
 	}

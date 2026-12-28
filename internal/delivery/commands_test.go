@@ -71,6 +71,12 @@ func runDeliveryCommand(c testcmd.Command) int {
 		fmt.Println(`{"type":"result","subtype":"success","structured_output":{"verdict":"approve","summary":"ok","comments":[]}}`)
 	case "retained-coder":
 		return retainedCoderPeer(c)
+	case "drain-coder":
+		return drainCoder(c)
+	case "drain-reviewer":
+		c.Input()
+		testcmd.Append(c.File("reviews"), "review\n")
+		fmt.Println(`{"type":"result","subtype":"success","structured_output":{"verdict":"approve","summary":"ok","comments":[]}}`)
 	case "archive-merged", "archive-escalation-gh", "archive-external-head-gh", "conflict-report-gh":
 		return archiveCommand(c)
 	case "conflict-git", "publication-git":
@@ -216,6 +222,10 @@ func publicationGit(c testcmd.Command) int {
 	case "push origin":
 		if c.Mode == "publication-git" {
 			testcmd.Append(env("FIXTURE_PUSHES"), c.Arg(4)+"\n")
+			if env("FIXTURE_PUSH_FAIL") != "" {
+				fmt.Fprintln(os.Stderr, "remote: push declined")
+				return 1
+			}
 			break
 		}
 		if code := testcmd.Run(gitPath, c.Args...); code != 0 {

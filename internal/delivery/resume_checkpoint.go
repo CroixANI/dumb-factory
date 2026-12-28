@@ -557,12 +557,13 @@ func (c *ResumeRecordCheckpoint) StepDone(ctx context.Context, d ResumeDecision,
 		})
 		return c.save(ctx, rec)
 	}
-	rec.Phase, rec.Verdict = store.ReviewPhaseVerdict, verdict
+	unstarted := rec.UnstartedReview
+	rec.Phase, rec.Verdict, rec.UnstartedReview = store.ReviewPhaseVerdict, verdict, false
 	b := rec.ResumeHandoff
 	legacyApproval := b != nil && b.LegacyFix != nil && b.LandedFix != nil && b.LandedFix.Preserved &&
 		verdict.Verdict == store.ReviewVerdictApprove
 	recordedApproval := rec.RecordedPreservedHandoff() && verdict.Verdict == store.ReviewVerdictApprove
-	if len(rec.ResumeFixes) != 0 || legacyApproval || recordedApproval {
+	if unstarted || len(rec.ResumeFixes) != 0 || legacyApproval || recordedApproval {
 		m := ReviewMarker{Repo: rec.Repository, PR: rec.PR, HeadSHA: rec.HeadSHA, Round: rec.Round, Kind: ReviewMarkerReview}
 		key, err := m.Key()
 		if err != nil {

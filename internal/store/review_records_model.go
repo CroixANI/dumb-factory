@@ -189,6 +189,7 @@ type ReviewRecord struct {
 	ResumeFixes         []ReviewResumeFix          `json:"resume_fixes,omitempty"`
 	ResumedApproval     bool                       `json:"resumed_approval,omitempty"`
 	UnheldReadyAt       *time.Time                 `json:"unheld_ready_at,omitempty"`
+	UnstartedReview     bool                       `json:"unstarted_review,omitempty"`
 	Coverage            ReviewCoverage             `json:"coverage,omitempty"`
 	Interim             bool                       `json:"interim,omitempty"`
 	UpdatedAt           time.Time                  `json:"updated_at"`
