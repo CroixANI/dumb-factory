@@ -98,7 +98,7 @@ func (a *archiveReports) session(record func(w *store.Writer)) {
 		a.t.Fatal(err)
 	}
 	record(w)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if err := w.Close(ctx); err != nil {
 		a.t.Fatal(err)

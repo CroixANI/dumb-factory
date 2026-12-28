@@ -12,6 +12,7 @@ import (
 
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/hostcmd"
+	"dumb-factory/internal/shutdown"
 )
 
 const operationTimeout = 30 * time.Minute
@@ -130,7 +131,7 @@ func (s *session) operation(parent context.Context, run func() error) error {
 	finished := make(chan struct{})
 	defer close(finished)
 	stop := context.AfterFunc(ctx, func() {
-		timer := time.NewTimer(shutdown)
+		timer := time.NewTimer(shutdownGrace)
 		defer timer.Stop()
 		select {
 		case <-finished:
@@ -218,7 +219,7 @@ func idleError(f frame) error {
 }
 
 func (s *session) shutdown(cause error, expectEOF bool) error {
-	timer := time.AfterFunc(shutdown, s.kill)
+	timer := time.AfterFunc(shutdownGrace, s.kill)
 	defer timer.Stop()
 	c := &s.client
 	if cause != nil && c.session != "" && c.ctx != nil {
@@ -250,6 +251,9 @@ func (s *session) shutdown(cause error, expectEOF bool) error {
 
 func (s *session) prompt(ctx context.Context, assignment string, gate turnGate, report *Report) error {
 	if err := s.client.policy.validateAssignment(assignment); err != nil {
+		return err
+	}
+	if err := shutdown.Admit(ctx); err != nil {
 		return err
 	}
 	turn := turnRequest{ctx: ctx, assignment: assignment, gate: gate, report: report, result: make(chan error)}

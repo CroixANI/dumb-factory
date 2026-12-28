@@ -12,6 +12,7 @@ import (
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/prompts"
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/shutdown"
 	"dumb-factory/internal/store"
 )
 
@@ -240,7 +241,7 @@ func (r *conflictRepairer) checkWithRetry(ctx context.Context) (git.MergeCheck, 
 			return git.MergeCheck{}, r.fail(conflictCheckFailed)
 		}
 		logger.Warn("merge check failed; retrying", "attempt", attempt, "err", err, "wait", (delay * time.Duration(attempt)).String())
-		if sleep(ctx, delay*time.Duration(attempt)) != nil {
+		if scheduledSleep(ctx, sleep, delay*time.Duration(attempt)) != nil {
 			return git.MergeCheck{}, gateCanceled
 		}
 	}
@@ -488,6 +489,10 @@ func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc
 		if ctx.Err() != nil {
 			return nil, nil, gateCanceled
 		}
+		if err := shutdown.Admit(ctx); err != nil {
+			logger.Info("conflict repair not started: stopped by shutdown", "attempt", attempt)
+			return nil, nil, gateCanceled
+		}
 		var prepareErr error
 		prepare := func(ctx context.Context) error {
 			if merge == nil {
@@ -512,8 +517,13 @@ func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc
 			return nil, nil, r.mergeFailure(ctx, merge != nil, prepareErr)
 		}
 		skipped := errors.Is(err, errProviderPaused)
-		if skipped && !resumed {
+		refused := shutdown.IsStopped(err) && ctx.Err() == nil
+		if (skipped || refused) && !resumed {
 			r.repairs = initialRepairs
+		}
+		if refused {
+			logger.Info("conflict repair not started: stopped by shutdown", "attempt", attempt)
+			return nil, nil, gateCanceled
 		}
 		if err == nil {
 			handedOff = true
@@ -560,7 +570,7 @@ func (r *conflictRepairer) revalidateAfterPause(ctx context.Context, logger *slo
 	}
 	retry := func(err error) gateResult {
 		logger.Warn("could not revalidate conflict repair after quota pause; retrying", "err", err, "wait", delay.String())
-		if sleep(ctx, delay) != nil {
+		if scheduledSleep(ctx, sleep, delay) != nil {
 			return gateCanceled
 		}
 		return gateClean
@@ -626,6 +636,16 @@ func buildConflictPrompt(workflowPrompt, subject, branch, prURL string, mc git.M
 	}
 	return prompts.Conflict{Workflow: workflowPrompt, Subject: strings.TrimSpace(subject), Branch: branch, PR: prURL,
 		Head: mc.HeadSHA, Base: mc.BaseSHA, Attempt: attempt, MaxAttempts: maxAttempts}.Render()
+}
+
+func scheduledSleep(ctx context.Context, sleep func(context.Context, time.Duration) error, d time.Duration) error {
+	wait, stop := shutdown.WaitContext(ctx)
+	defer stop()
+	err := sleep(wait, d)
+	if waitErr := shutdown.WaitErr(ctx); waitErr != nil {
+		return waitErr
+	}
+	return err
 }
 
 func sleepCtx(ctx context.Context, d time.Duration) error {

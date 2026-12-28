@@ -14,6 +14,7 @@ import (
 	"dumb-factory/internal/prompts"
 	"dumb-factory/internal/repoid"
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/shutdown"
 	"dumb-factory/internal/store"
 )
 
@@ -186,6 +187,11 @@ func (r *conflictRepairer) runCI(ctx context.Context, s github.PRSnapshot, f *gi
 	if b.Attempts >= maxCIAttempts {
 		return handoff(ciExhausted)
 	}
+	if err := shutdown.Admit(ctx); err != nil {
+		logger.Info("CI recovery not started: stopped by shutdown", "attempts", b.Attempts)
+		return conflictAction{stop: true, outcome: monitorCanceled}, nil
+	}
+	unreserved := b
 	b.Attempts++
 	b.Reserved = time.Now().UTC()
 	if f.Infrastructure {
@@ -204,6 +210,10 @@ func (r *conflictRepairer) runCI(ctx context.Context, s github.PRSnapshot, f *gi
 	prompt := prompts.CIRepair{Workflow: r.workflowPrompt, PR: s.URL, Branch: r.branch, Head: s.HeadSHA,
 		Attempt: b.Attempts, MaxAttempts: maxCIAttempts, RunID: f.RunID, Evidence: f.Evidence}.Render()
 	resp, runErr := r.newCICoder(b.Attempts).Run(ctx, prompt, r.workDir)
+	if shutdown.IsStopped(runErr) && ctx.Err() == nil {
+		logger.Info("CI recovery not started: stopped by shutdown", "attempts", unreserved.Attempts)
+		return conflictAction{stop: true, outcome: monitorCanceled}, unreserved.save(path)
+	}
 	if ctx.Err() != nil {
 		return conflictAction{stop: true, outcome: monitorCanceled}, nil
 	}

@@ -119,6 +119,9 @@ func (r *SubprocessReviewer) Review(ctx context.Context, prompt, workDir string)
 		logger = slog.Default()
 	}
 
+	if err := admitSubprocess(ctx, logger, "reviewer", r.EffectiveProvider()); err != nil {
+		return nil, err
+	}
 	inv, err := r.buildInvocation(workDir)
 	if err != nil {
 		return nil, err
@@ -130,6 +133,9 @@ func (r *SubprocessReviewer) Review(ctx context.Context, prompt, workDir string)
 		if prompt, err = prepareAgyInput(inv, prompt); err != nil {
 			return nil, err
 		}
+	}
+	if err := admitSubprocess(ctx, logger, "reviewer", inv.provider); err != nil {
+		return nil, err
 	}
 	runCtx, cancel := context.WithTimeout(ctx, ReviewerTimeout)
 	defer cancel()

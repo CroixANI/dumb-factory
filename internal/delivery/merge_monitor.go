@@ -11,6 +11,7 @@ import (
 
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/readypr"
+	"dumb-factory/internal/shutdown"
 )
 
 const minMonitorRetry = 10 * time.Second
@@ -201,8 +202,8 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 			}
 			wait = m.delay(true)
 		}
-		if wait > 0 && sleep(ctx, wait) != nil {
-			logger.Info("stopped waiting for PR merge", "reason", ctx.Err())
+		if shutdown.SchedulingStopped(ctx) || wait > 0 && scheduledSleep(ctx, sleep, wait) != nil {
+			logger.Info("stopped waiting for PR merge", "reason", shutdown.WaitErr(ctx))
 			return monitorCanceled
 		}
 	}

@@ -15,6 +15,7 @@ import (
 	"dumb-factory/internal/prompts"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/runner/acp"
+	"dumb-factory/internal/shutdown"
 	"dumb-factory/internal/store"
 )
 
@@ -573,7 +574,7 @@ func (l *reviewLoop) revalidatePR(ctx context.Context, logger *slog.Logger, roun
 			return reviewCanceled, false
 		case err != nil:
 			logger.Warn("could not revalidate PR after quota pause; retrying", "err", err, "wait", delay.String())
-			if sleepCtx(ctx, delay) != nil {
+			if shutdown.Sleep(ctx, delay) != nil {
 				return reviewCanceled, false
 			}
 			continue

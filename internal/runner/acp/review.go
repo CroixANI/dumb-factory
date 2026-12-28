@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/shutdown"
 	"dumb-factory/internal/store"
 )
 
@@ -32,6 +33,9 @@ func ReviewMeasured(ctx context.Context, runtimeRoot string, scope store.Attempt
 
 func review(ctx context.Context, runtimeRoot string, scope store.AttemptScope, a Attempt, launch Launcher, inventory Inventory, report *Report) (*runner.ReviewResult, error) {
 	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := shutdown.Admit(ctx); err != nil {
 		return nil, err
 	}
 	if scope.Role != "reviewer" || scope.Head != a.Head || inventory == nil {

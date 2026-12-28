@@ -15,6 +15,7 @@ import (
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/prompts"
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/shutdown"
 )
 
 const (
@@ -133,6 +134,9 @@ func skipped(provider string, qe *runner.QuotaError) error {
 }
 
 func (g *providerGate) invoke(ctx context.Context, provider, role string, call func(context.Context) error) error {
+	if err := shutdown.Admit(ctx); err != nil {
+		return err
+	}
 	if g == nil {
 		return call(ctx)
 	}
@@ -203,10 +207,12 @@ func (g *providerGate) waitAvailable(ctx context.Context, provider string) error
 		return nil
 	}
 	tr := traceFrom(ctx)
+	wait, stop := shutdown.WaitContext(ctx)
+	defer stop()
 	var waitStart time.Time
 	for {
-		if err := ctx.Err(); err != nil {
-			return err
+		if wait.Err() != nil {
+			return shutdown.WaitErr(ctx)
 		}
 		changes := g.pauses.Changes()
 		if g.pauses.Available(provider) {
@@ -227,7 +233,7 @@ func (g *providerGate) waitAvailable(ctx context.Context, provider string) error
 			timerC = timer.C()
 		}
 		select {
-		case <-ctx.Done():
+		case <-wait.Done():
 		case <-changes:
 		case <-timerC:
 		}
@@ -346,6 +352,9 @@ func (w *issueWorker) implement(ctx context.Context, logger *slog.Logger, issue 
 				return nil, err
 			}
 		}
+		if err := shutdown.Admit(ctx); err != nil {
+			return nil, err
+		}
 		permit, ok := g.pauses.TryAcquire(provider, roleImplementation)
 		if !ok {
 			logger.Info("implementation waiting for provider quota pause; keeping slot, claim and worktree",
@@ -399,12 +408,8 @@ func (w *issueWorker) revalidateAfterPause(ctx context.Context, logger *slog.Log
 			wait = time.Second
 		}
 		logger.Warn("could not revalidate issue after quota pause; retrying", "err", err, "wait", wait.String())
-		t := time.NewTimer(wait)
-		select {
-		case <-ctx.Done():
-			t.Stop()
-			return ctx.Err()
-		case <-t.C:
+		if err := shutdown.Sleep(ctx, wait); err != nil {
+			return err
 		}
 	}
 }

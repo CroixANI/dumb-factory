@@ -18,11 +18,12 @@ import (
 
 	"dumb-factory/internal/jsonwire"
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/shutdown"
 )
 
 const (
-	maxFrame = 1 << 20
-	shutdown = 2 * time.Second
+	maxFrame      = 1 << 20
+	shutdownGrace = 2 * time.Second
 )
 
 type object = map[string]any
@@ -67,6 +68,9 @@ func Run(parent context.Context, a Attempt, launch Launcher) error {
 
 func run(parent context.Context, a Attempt, policy sessionPolicy, launch Launcher, gate turnGate, report *Report) error {
 	if err := policy.validateAssignment(a.Assignment); err != nil {
+		return err
+	}
+	if err := shutdown.Admit(parent); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(parent, operationTimeout)
