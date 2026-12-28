@@ -2,7 +2,6 @@ package dashboard
 
 import (
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -49,6 +48,7 @@ type roundRunsView struct {
 	Running    int
 	Failed     int
 	Finished   int
+	Pending    bool
 	Duration   string
 	Cost       metricView
 }
@@ -195,7 +195,7 @@ var reviewOutcomes = map[string]struct {
 }
 
 func newTaskPage(c store.CycleOutcome) taskPageView {
-	details, rounds := countReviewRounds(c)
+	rounds := newRoundHistory(c)
 	v := taskPageView{
 		CycleID:     c.CycleID,
 		Target:      cycleTarget(c),
@@ -210,9 +210,9 @@ func newTaskPage(c store.CycleOutcome) taskPageView {
 		Started:     panel.NewTime(c.StartedAt),
 		Elapsed:     taskElapsed(c),
 		ElapsedOpen: c.Timing.ElapsedOpen,
-		Rail:        newRail("page:"+c.CycleID, withReviewRounds(c.Rail, rounds)),
+		Rail:        newRail("page:"+c.CycleID, withReviewRounds(c.Rail, rounds.total)),
 		Steps:       c.Steps,
-		Rounds:      rounds,
+		Rounds:      rounds.total,
 		PassLabel:   "code",
 		Occurrences: c.Occurrences,
 		Executions:  c.Executions,
@@ -226,7 +226,7 @@ func newTaskPage(c store.CycleOutcome) taskPageView {
 	if v.Status == "" {
 		v.Status = string(store.TaskUnknown)
 	}
-	v.RoundDetails = details
+	v.RoundDetails = rounds.details
 	if v.Elapsed != "" {
 		v.ElapsedExact = spacedDuration(c.Timing.ElapsedMS)
 	}
@@ -239,18 +239,10 @@ func newTaskPage(c store.CycleOutcome) taskPageView {
 		v.PassLabel = "archive"
 	}
 	v.Transitions, v.Loops = newTransitions(c.Transitions)
-	for _, r := range c.ReviewRounds {
-		v.Reviews = append(v.Reviews, newReviewCard(c, r))
+	for i, r := range c.ReviewRounds {
+		v.Reviews = append(v.Reviews, newReviewCard(c, r, rounds.open[i]))
 	}
 	return v
-}
-
-func countReviewRounds(c store.CycleOutcome) (details, total int) {
-	seen := map[string]bool{}
-	for _, r := range c.ReviewRounds {
-		seen[strings.ToLower(r.PRURL)+"/"+strconv.Itoa(r.Round)+"/"+r.HeadSHA] = true
-	}
-	return len(seen), max(c.Steps.ReviewRounds, len(seen))
 }
 
 func withReviewRounds(r store.StageRail, rounds int) store.StageRail {
@@ -425,7 +417,7 @@ func newSeverities(s store.ReviewSeverities) []severityView {
 	return out
 }
 
-func newReviewCard(c store.CycleOutcome, r store.CycleReviewRound) reviewCardView {
+func newReviewCard(c store.CycleOutcome, r store.CycleReviewRound, open bool) reviewCardView {
 	v := reviewCardView{
 		Round: r.Round, RunID: r.RunID, Started: panel.NewTime(r.StartedAt), VerdictAt: newTimePtr(r.VerdictAt), MaxRounds: r.MaxRounds, Outcome: r.Outcome, Verdict: r.Verdict,
 		Reviewer: joinWorker(r.Provider, r.Model), Head: shortSHA(r.HeadSHA), HeadSHA: r.HeadSHA,
@@ -433,7 +425,10 @@ func newReviewCard(c store.CycleOutcome, r store.CycleReviewRound) reviewCardVie
 		Escalation: string(r.Escalation), ReviewURL: r.ReviewURL, FixURL: r.FixURL, FixSHA: shortSHA(r.FixSHA),
 		Review: newRoundRuns(r.Review, roundCost(c, r, "review")), Fix: newRoundRuns(r.Fix, roundCost(c, r, "fix")),
 	}
-	if o, ok := reviewOutcomes[r.Outcome]; ok {
+	v.Review.Pending = open && r.Review.Executions == 0
+	if r.Outcome == store.ReviewRoundPending && !open {
+		v.Outcome, v.Label, v.Chip = "unknown", "no verdict", chipUnknown
+	} else if o, ok := reviewOutcomes[r.Outcome]; ok {
 		v.Label, v.Chip = o.label, o.chip
 	} else {
 		v.Outcome, v.Label, v.Chip = "unknown", "unknown", chipUnknown

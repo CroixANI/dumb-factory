@@ -335,18 +335,24 @@ func TestNewReviewCardOutcomes(t *testing.T) {
 		"bogus":                           "unknown/unknown/?",
 	}
 	for outcome, want := range cases {
-		v := newReviewCard(store.CycleOutcome{}, store.CycleReviewRound{ReviewRound: store.ReviewRound{Round: 1, Outcome: outcome}})
+		v := newReviewCard(store.CycleOutcome{}, store.CycleReviewRound{ReviewRound: store.ReviewRound{Round: 1, Outcome: outcome}}, true)
 		if got := v.Label + "/" + v.Chip.Class + "/" + v.Chip.Glyph; got != want {
 			t.Errorf("outcome %q = %s, want %s", outcome, got, want)
 		}
 		if _, known := reviewOutcomes[v.Outcome]; !known && v.Outcome != "unknown" {
 			t.Errorf("outcome %q renders data-outcome %q", outcome, v.Outcome)
 		}
+		if outcome == store.ReviewRoundPending {
+			continue
+		}
+		if closed := newReviewCard(store.CycleOutcome{}, store.CycleReviewRound{ReviewRound: store.ReviewRound{Round: 1, Outcome: outcome}}, false); closed.Label != v.Label || closed.Chip != v.Chip {
+			t.Errorf("outcome %q depends on whether its round is open", outcome)
+		}
 	}
 	v := newReviewCard(store.CycleOutcome{}, store.CycleReviewRound{ReviewRound: store.ReviewRound{
 		Round: 2, Model: "opus", HeadSHA: "abc", Severities: store.ReviewSeverities{Blocker: 1, Critical: 2, Suggestion: 3, Other: 4},
 		Review: store.ReviewRoundExecutions{Executions: 2, Measured: 1},
-	}})
+	}}, false)
 	var sev []string
 	for _, s := range v.Severities {
 		sev = append(sev, s.Key+"="+string(rune('0'+s.Count)))

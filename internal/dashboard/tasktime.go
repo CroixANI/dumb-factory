@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -146,6 +147,13 @@ func newTimeSpent(c store.CycleOutcome) timeSpentView {
 			}
 		}
 	}
+	rounds := newRoundHistory(c)
+	if phase := phases[enteredPhase(c)]; phase != nil {
+		phase.pending = true
+	}
+	if slices.Contains(rounds.open, true) {
+		phases[timeReview].pending = true
+	}
 	code, review, other := *phases[timeCode], *phases[timeReview], *phases[timeOther]
 	codeKey, codeLabel := store.RailCode, "Code"
 	if archiveWorkflow(c) {
@@ -160,6 +168,7 @@ func newTimeSpent(c store.CycleOutcome) timeSpentView {
 		code.checkEvidence(c.Rail, codeKey, entered[timeCode], true)
 		code.missing = code.missing || repairedOnly
 		review.checkEvidence(c.Rail, store.RailReview, entered[timeReview], code.missing)
+		review.missing = review.missing || rounds.unexecuted
 	} else {
 		code.missing, review.missing = true, true
 	}
