@@ -246,8 +246,7 @@ func (s *session) prompt(ctx context.Context, assignment string, gate turnGate, 
 	if err := s.client.policy.validateAssignment(assignment); err != nil {
 		return err
 	}
-	ctx, err := shutdown.Admit(ctx)
-	if err != nil {
+	if err := shutdown.Admit(ctx); err != nil {
 		return err
 	}
 	turn := turnRequest{ctx: ctx, assignment: assignment, gate: gate, report: report, result: make(chan error)}

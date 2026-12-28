@@ -120,15 +120,21 @@ func (s *SubprocessCoder) buildInvocation(workDir string) (*harnessInvocation, e
 	return inv, nil
 }
 
+func admitSubprocess(ctx context.Context, logger *slog.Logger, role, provider string) error {
+	if err := shutdown.Admit(ctx); err != nil {
+		logger.Info("subprocess not started: stopped by shutdown", "role", role, "provider", provider)
+		return err
+	}
+	return nil
+}
+
 func (s *SubprocessCoder) Run(ctx context.Context, prompt string, workDir string) (*CoderResult, error) {
 	logger := s.Logger
 	if logger == nil {
 		logger = slog.Default()
 	}
 
-	ctx, err := shutdown.Admit(ctx)
-	if err != nil {
-		logger.Info("coder subprocess not started: stopped by shutdown", "provider", s.EffectiveProvider())
+	if err := admitSubprocess(ctx, logger, "coder", s.EffectiveProvider()); err != nil {
 		return nil, err
 	}
 	inv, err := s.buildInvocation(workDir)
@@ -154,6 +160,9 @@ func (s *SubprocessCoder) Run(ctx context.Context, prompt string, workDir string
 		if prompt, err = prepareAgyInput(inv, prompt); err != nil {
 			return nil, err
 		}
+	}
+	if err := admitSubprocess(ctx, logger, "coder", inv.provider); err != nil {
+		return nil, err
 	}
 	timeout := s.effectiveTimeout()
 	runCtx, cancel := context.WithTimeout(ctx, timeout)

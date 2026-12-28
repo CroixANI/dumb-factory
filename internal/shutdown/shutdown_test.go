@@ -19,9 +19,8 @@ func refused(t *testing.T, err error) {
 
 func TestAdmissionWithoutController(t *testing.T) {
 	ctx := context.WithValue(context.Background(), valueKey{}, "trace")
-	got, err := Admit(ctx)
-	if err != nil || got != ctx {
-		t.Fatalf("admission without controller = %v, %v", got, err)
+	if err := Admit(ctx); err != nil {
+		t.Fatalf("admission without controller = %v", err)
 	}
 	if SchedulingStopped(ctx) || Done(ctx) != nil || From(ctx) != nil {
 		t.Fatal("context without controller reports a shutdown")
@@ -33,16 +32,13 @@ func TestAdmissionWithoutController(t *testing.T) {
 
 func TestAdmissionBeforeStep(t *testing.T) {
 	c := New(context.Background())
+	turn := context.WithValue(c.Execution(), valueKey{}, "turn")
 	admitted := make(chan error)
 	stepped := make(chan struct{})
-	var turn context.Context
 	go func() {
-		var err error
-		turn, err = Admit(c.Execution())
-		admitted <- err
+		admitted <- Admit(turn)
 		<-stepped
-		_, err = Admit(turn)
-		admitted <- err
+		admitted <- Admit(turn)
 	}()
 	if err := <-admitted; err != nil {
 		t.Fatalf("turn admitted before the step was refused: %v", err)
@@ -51,9 +47,7 @@ func TestAdmissionBeforeStep(t *testing.T) {
 		t.Fatal("first step was not reported as first")
 	}
 	close(stepped)
-	if err := <-admitted; err != nil {
-		t.Fatalf("admitted turn lost its admission after the step: %v", err)
-	}
+	refused(t, <-admitted)
 	if turn.Err() != nil || c.Execution().Err() != nil {
 		t.Fatal("first step canceled the admitted turn")
 	}
@@ -68,14 +62,12 @@ func TestAdmissionAfterStep(t *testing.T) {
 	admitted := make(chan error)
 	go func() {
 		<-stepped
-		_, err := Admit(c.Execution())
-		admitted <- err
+		admitted <- Admit(c.Execution())
 	}()
 	c.Stop()
 	close(stepped)
 	refused(t, <-admitted)
-	_, err := Admit(c.Scheduling())
-	refused(t, err)
+	refused(t, Admit(c.Scheduling()))
 }
 
 func TestConcurrentAdmissionIsSerializedWithStep(t *testing.T) {
@@ -88,15 +80,13 @@ func TestConcurrentAdmissionIsSerializedWithStep(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			turn, err := Admit(c.Execution())
-			if err != nil {
-				if !IsStopped(err) {
-					t.Errorf("admission error = %v, want stopped by shutdown", err)
-				}
-				return
+			turn := c.Execution()
+			err := Admit(turn)
+			if err != nil && !IsStopped(err) {
+				t.Errorf("admission error = %v, want stopped by shutdown", err)
 			}
-			if _, err := Admit(turn); err != nil || turn.Err() != nil {
-				t.Errorf("admitted turn lost its admission: %v", err)
+			if err == nil && turn.Err() != nil {
+				t.Errorf("admitted turn was canceled: %v", turn.Err())
 			}
 		}()
 	}
@@ -110,7 +100,7 @@ func TestConcurrentAdmissionIsSerializedWithStep(t *testing.T) {
 		t.Fatal("concurrent step was not the first")
 	}
 	wg.Wait()
-	if _, err := Admit(c.Execution()); err == nil {
+	if err := Admit(c.Execution()); err == nil {
 		t.Fatal("turn admitted after the step returned")
 	}
 	if c.Execution().Err() != nil {
@@ -120,8 +110,8 @@ func TestConcurrentAdmissionIsSerializedWithStep(t *testing.T) {
 
 func TestRepeatedStepsAndForcedCancellation(t *testing.T) {
 	c := New(context.WithValue(context.Background(), valueKey{}, "trace"))
-	turn, err := Admit(c.Execution())
-	if err != nil {
+	turn := c.Execution()
+	if err := Admit(turn); err != nil {
 		t.Fatal(err)
 	}
 	if !c.Stop() || c.Stop() || !c.Stopping() {
@@ -141,8 +131,7 @@ func TestRepeatedStepsAndForcedCancellation(t *testing.T) {
 	if turn.Value(valueKey{}) != "trace" {
 		t.Fatal("execution context lost its values")
 	}
-	_, err = Admit(c.Execution())
-	refused(t, err)
+	refused(t, Admit(c.Execution()))
 }
 
 func TestForceWithoutFirstStep(t *testing.T) {
@@ -151,8 +140,7 @@ func TestForceWithoutFirstStep(t *testing.T) {
 	if !c.Stopping() || c.Scheduling().Err() == nil || c.Execution().Err() == nil {
 		t.Fatal("forced cancellation left a context running")
 	}
-	_, err := Admit(c.Execution())
-	refused(t, err)
+	refused(t, Admit(c.Execution()))
 }
 
 func TestParentCancellationRefusesAdmission(t *testing.T) {
@@ -162,8 +150,7 @@ func TestParentCancellationRefusesAdmission(t *testing.T) {
 	if c.Execution().Err() == nil || c.Scheduling().Err() == nil {
 		t.Fatal("parent cancellation did not reach the controller contexts")
 	}
-	_, err := Admit(c.Execution())
-	refused(t, err)
+	refused(t, Admit(c.Execution()))
 }
 
 func TestWaitContextEndsOnStepAndKeepsValues(t *testing.T) {

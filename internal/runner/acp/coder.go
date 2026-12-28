@@ -65,8 +65,7 @@ func (s *CoderSession) codeMeasured(ctx context.Context, prompt string, begin ru
 	if err := ctx.Err(); err != nil {
 		return nil, report, err
 	}
-	ctx, err := shutdown.Admit(ctx)
-	if err != nil {
+	if err := shutdown.Admit(ctx); err != nil {
 		return nil, report, err
 	}
 	if s.closed {

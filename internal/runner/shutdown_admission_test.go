@@ -64,6 +64,24 @@ func TestRefusedTurnStartsNoProcess(t *testing.T) {
 	}
 }
 
+func TestFirstStepDuringHostEditSetupStartsNoProcess(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "started")
+	binary := writeFakeBinary(t, dir, "fake", "touch", marker)
+	c := shutdown.New(context.Background())
+	begin := func(context.Context, string) (string, func(context.Context, []string, string) error, error) {
+		c.Stop()
+		return "feat/x", func(context.Context, []string, string) error { return nil }, nil
+	}
+	_, err := runAdmissionHarness(c.Execution(), "coder", binary, dir, 0, nil, begin)
+	if !shutdown.IsStopped(err) || IsNotStarted(err) {
+		t.Fatalf("coder after a step during host edit setup = %v, want stopped by shutdown", err)
+	}
+	if testcmd.Exists(marker) || testcmd.Exists(filepath.Join(dir, "logs")) || c.Execution().Err() != nil {
+		t.Fatalf("refused coder started a process = %v or canceled execution", testcmd.Exists(marker))
+	}
+}
+
 func TestAdmittedTurnSurvivesFirstStep(t *testing.T) {
 	for _, tc := range []struct{ role, result, want string }{
 		{"coder", coderSuccessJSON, "success"},

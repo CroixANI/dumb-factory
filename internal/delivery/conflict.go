@@ -489,8 +489,7 @@ func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc
 		if ctx.Err() != nil {
 			return nil, nil, gateCanceled
 		}
-		turn, err := shutdown.Admit(ctx)
-		if err != nil {
+		if err := shutdown.Admit(ctx); err != nil {
 			logger.Info("conflict repair not started: stopped by shutdown", "attempt", attempt)
 			return nil, nil, gateCanceled
 		}
@@ -508,17 +507,23 @@ func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc
 		}
 		coder := r.newCoder(repairAttempt)
 		var resp *runner.CoderResult
+		var err error
 		if gated, ok := coder.(gatedCoder); ok {
-			resp, err = gated.run(turn, attemptPrompt, r.workDir, prepare)
-		} else if prepare(turn) == nil {
-			resp, err = coder.Run(turn, attemptPrompt, r.workDir)
+			resp, err = gated.run(ctx, attemptPrompt, r.workDir, prepare)
+		} else if prepare(ctx) == nil {
+			resp, err = coder.Run(ctx, attemptPrompt, r.workDir)
 		}
 		if prepareErr != nil {
 			return nil, nil, r.mergeFailure(ctx, merge != nil, prepareErr)
 		}
 		skipped := errors.Is(err, errProviderPaused)
-		if skipped && !resumed {
+		refused := shutdown.IsStopped(err) && ctx.Err() == nil
+		if (skipped || refused) && !resumed {
 			r.repairs = initialRepairs
+		}
+		if refused {
+			logger.Info("conflict repair not started: stopped by shutdown", "attempt", attempt)
+			return nil, nil, gateCanceled
 		}
 		if err == nil {
 			handedOff = true

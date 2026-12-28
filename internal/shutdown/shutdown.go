@@ -22,8 +22,6 @@ func IsStopped(err error) bool {
 
 type controllerKey struct{}
 
-type admittedKey struct{}
-
 type Controller struct {
 	mu               sync.Mutex
 	stopping         bool
@@ -61,13 +59,17 @@ func (c *Controller) Force() {
 func (c *Controller) Stopping() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.stopping
+	return c.closed()
+}
+
+func (c *Controller) closed() bool {
+	return c.stopping || c.execution.Err() != nil
 }
 
 func (c *Controller) admit() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.stopping || c.execution.Err() != nil {
+	if c.closed() {
 		return ErrStopped
 	}
 	return nil
@@ -78,18 +80,11 @@ func From(ctx context.Context) *Controller {
 	return c
 }
 
-func Admit(ctx context.Context) (context.Context, error) {
-	c := From(ctx)
-	if c == nil {
-		return ctx, nil
+func Admit(ctx context.Context) error {
+	if c := From(ctx); c != nil {
+		return c.admit()
 	}
-	if admitted, _ := ctx.Value(admittedKey{}).(*Controller); admitted == c {
-		return ctx, nil
-	}
-	if err := c.admit(); err != nil {
-		return ctx, err
-	}
-	return context.WithValue(ctx, admittedKey{}, c), nil
+	return nil
 }
 
 func SchedulingStopped(ctx context.Context) bool {

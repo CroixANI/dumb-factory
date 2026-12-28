@@ -70,8 +70,7 @@ func run(parent context.Context, a Attempt, policy sessionPolicy, launch Launche
 	if err := policy.validateAssignment(a.Assignment); err != nil {
 		return err
 	}
-	parent, err := shutdown.Admit(parent)
-	if err != nil {
+	if err := shutdown.Admit(parent); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(parent, operationTimeout)

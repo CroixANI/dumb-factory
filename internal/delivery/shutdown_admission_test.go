@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/shutdown"
@@ -71,6 +72,57 @@ func TestRefusedTurnRecordsNoProviderFailure(t *testing.T) {
 	defer mu.Unlock()
 	if len(events) != 0 || pc.Status("claude").Paused || !pc.Available("claude") || len(once.ExhaustedProviders()) != 0 {
 		t.Fatalf("refused turns changed provider state: events = %+v, exhausted = %v", events, once.ExhaustedProviders())
+	}
+}
+
+func stoppingGate(c *shutdown.Controller, events *[]runner.PauseEvent) *providerGate {
+	pc := runner.NewPauseCoordinator(runner.PauseOptions{Logger: discardLogger(), Observer: func(ev runner.PauseEvent) {
+		*events = append(*events, ev)
+	}})
+	gate := newProviderGate(pc, nil, false, "claude", discardLogger())
+	gate.authorize = func(context.Context, github.Issue) error {
+		c.Stop()
+		return nil
+	}
+	return gate
+}
+
+func TestFirstStepDuringLaunchAuthorizationRefusesTurn(t *testing.T) {
+	dir := t.TempDir()
+	launches := map[string]func(context.Context, *providerGate, *scriptedCoder, *fakeReviewer) error{
+		"fix": func(ctx context.Context, g *providerGate, coder *scriptedCoder, _ *fakeReviewer) error {
+			_, err := gatedCoder{gate: g, inner: coder, provider: "claude", role: roleFix}.Run(ctx, "p", dir)
+			return err
+		},
+		"review": func(ctx context.Context, g *providerGate, _ *scriptedCoder, reviewer *fakeReviewer) error {
+			_, err := gatedReviewer{gate: g, inner: reviewer, provider: "claude"}.Review(ctx, "p", dir)
+			return err
+		},
+		"implementation": func(ctx context.Context, g *providerGate, coder *scriptedCoder, _ *fakeReviewer) error {
+			_, err := (&issueWorker{gate: g}).implement(ctx, discardLogger(), &github.Issue{Number: 4}, "p", dir, coder, "claude")
+			return err
+		},
+		"implementation in a once batch": func(ctx context.Context, g *providerGate, coder *scriptedCoder, _ *fakeReviewer) error {
+			g.once = true
+			_, err := (&issueWorker{gate: g}).implement(ctx, discardLogger(), &github.Issue{Number: 4}, "p", dir, coder, "claude")
+			return err
+		},
+	}
+	for name, launch := range launches {
+		t.Run(name, func(t *testing.T) {
+			c := shutdown.New(context.Background())
+			var events []runner.PauseEvent
+			gate := stoppingGate(c, &events)
+			coder := &scriptedCoder{step: func(int, string, string) (*runner.CoderResult, error) { return success() }}
+			reviewer := &fakeReviewer{results: []*runner.ReviewResult{approve()}}
+			assertStopped(t, name, launch(c.Execution(), gate, coder, reviewer))
+			if !c.Stopping() || coder.calls() != 0 || reviewer.calls != 0 || c.Execution().Err() != nil {
+				t.Fatalf("turn ran after a step during authorization: coder %d, reviewer %d", coder.calls(), reviewer.calls)
+			}
+			if len(events) != 0 || !gate.pauses.Available("claude") || len(gate.ExhaustedProviders()) != 0 {
+				t.Fatalf("refused turn changed provider state: events = %+v", events)
+			}
+		})
 	}
 }
 
@@ -165,6 +217,50 @@ func TestRefusedConflictRepairSpendsNoAttempt(t *testing.T) {
 	r = e.repairer(testPRURL)
 	if got := r.ensureClean(c.Execution(), nil); got != gateRepaired || r.repairs != 1 || len(e.pushes) != 1 {
 		t.Fatalf("admitted repair = %v, repairs %d, pushes %v", got, r.repairs, e.pushes)
+	}
+}
+
+func TestFirstStepDuringConflictMergeRefusesRepair(t *testing.T) {
+	c := shutdown.New(context.Background())
+	var events []runner.PauseEvent
+	gate := stoppingGate(c, &events)
+	gate.authorize = nil
+	e := newRepairEnv(publishedSHA(0), publishedSHA(0))
+	r := e.repairer(testPRURL)
+	merges := 0
+	r.beginMerge = func(context.Context, string, git.MergeCheck) (conflictMerge, error) {
+		merges++
+		c.Stop()
+		return e, nil
+	}
+	r.newCoder = func(int) runner.Coder {
+		return gatedCoder{gate: gate, inner: repairCoder{e}, provider: "claude", role: roleConflict}
+	}
+	if got := r.ensureClean(c.Execution(), nil); got != gateCanceled {
+		t.Fatalf("gate = %v (%s), want canceled", got, r.failure)
+	}
+	if merges != 1 || r.repairs != 0 || len(e.coderPrompts) != 0 || len(e.pushes) != 0 || r.failure != "" || len(events) != 0 {
+		t.Fatalf("merges %d, repairs %d, coder %d, pushes %v, failure %q, events %+v", merges, r.repairs, len(e.coderPrompts), e.pushes, r.failure, events)
+	}
+}
+
+func TestFirstStepDuringCILaunchSpendsNoAttempt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ci.json")
+	e := newRepairEnv(publishedSHA(0))
+	s := snap("MERGEABLE", "OPEN", e.head)
+	c := shutdown.New(context.Background())
+	var events []runner.PauseEvent
+	gate := stoppingGate(c, &events)
+	r := ciTestRepairer(e)
+	r.newCICoder = func(int) runner.Coder {
+		return gatedCoder{gate: gate, inner: repairCoder{e}, provider: "claude", role: roleFix}
+	}
+	a, err := r.runCI(c.Execution(), s, &github.CIFailure{RunID: 7, Attempt: 1, Evidence: "TestBroken"}, path, false, nil, nil, nil)
+	if err != nil || !a.stop || a.outcome != monitorCanceled || a.escalate != "" {
+		t.Fatalf("CI repair after a step during launch = %+v, %v", a, err)
+	}
+	if b, err := loadCI(path, testPRURL); err != nil || b.Attempts != 0 || len(e.coderPrompts) != 0 || len(events) != 0 {
+		t.Fatalf("budget = %+v, %v; coder calls %d, events %+v", b, err, len(e.coderPrompts), events)
 	}
 }
 

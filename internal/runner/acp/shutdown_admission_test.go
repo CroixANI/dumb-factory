@@ -37,6 +37,26 @@ func TestOpenSessionRefusesPromptAfterFirstStep(t *testing.T) {
 	}
 }
 
+func TestFirstStepDuringSessionStartRefusesPrompt(t *testing.T) {
+	c := shutdown.New(context.Background())
+	ctx, cancel := context.WithTimeout(c.Execution(), 10*time.Second)
+	defer cancel()
+	a := fixture(t.TempDir())
+	a.Binary = testcmd.Install(t, filepath.Join(a.Dir, "agy"), "session", "reuse")
+	launched := 0
+	launch := func(ctx context.Context, a Attempt, args ...string) (*exec.Cmd, error) {
+		launched++
+		c.Stop()
+		return NativeCommand(ctx, a, args...)
+	}
+	if err := run(ctx, a, reviewPolicy, launch, nil, &Report{}); !shutdown.IsStopped(err) {
+		t.Fatalf("turn after a step during session start = %v, want stopped by shutdown", err)
+	}
+	if launched != 1 || testcmd.Exists(filepath.Join(a.Dir, "prompt")) || ctx.Err() != nil {
+		t.Fatalf("launches = %d, prompt sent = %v, context = %v", launched, testcmd.Exists(filepath.Join(a.Dir, "prompt")), ctx.Err())
+	}
+}
+
 func TestRefusedACPTurnLaunchesNothing(t *testing.T) {
 	c := shutdown.New(context.Background())
 	c.Stop()

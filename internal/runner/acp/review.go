@@ -35,8 +35,7 @@ func review(ctx context.Context, runtimeRoot string, scope store.AttemptScope, a
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	ctx, err := shutdown.Admit(ctx)
-	if err != nil {
+	if err := shutdown.Admit(ctx); err != nil {
 		return nil, err
 	}
 	if scope.Role != "reviewer" || scope.Head != a.Head || inventory == nil {

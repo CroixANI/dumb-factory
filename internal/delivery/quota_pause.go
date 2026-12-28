@@ -134,8 +134,7 @@ func skipped(provider string, qe *runner.QuotaError) error {
 }
 
 func (g *providerGate) invoke(ctx context.Context, provider, role string, call func(context.Context) error) error {
-	ctx, err := shutdown.Admit(ctx)
-	if err != nil {
+	if err := shutdown.Admit(ctx); err != nil {
 		return err
 	}
 	if g == nil {
@@ -161,7 +160,7 @@ func (g *providerGate) invoke(ctx context.Context, provider, role string, call f
 		g.logger.Warn("skipping harness call: provider paused", g.pauseAttrs(provider, role)...)
 		return skipped(provider, nil)
 	}
-	err = g.authorizeLaunch(ctx, role)
+	err := g.authorizeLaunch(ctx, role)
 	if err == nil {
 		err = call(ctx)
 	}
@@ -353,8 +352,7 @@ func (w *issueWorker) implement(ctx context.Context, logger *slog.Logger, issue 
 				return nil, err
 			}
 		}
-		turn, err := shutdown.Admit(ctx)
-		if err != nil {
+		if err := shutdown.Admit(ctx); err != nil {
 			return nil, err
 		}
 		permit, ok := g.pauses.TryAcquire(provider, roleImplementation)
@@ -367,11 +365,11 @@ func (w *issueWorker) implement(ctx context.Context, logger *slog.Logger, issue 
 		if attempt > 1 {
 			logger.Info("resuming implementation after quota pause", "provider", provider, "attempt", attempt, "probe", permit.Probe())
 		}
-		if err := g.authorizeLaunch(turn, roleImplementation); err != nil {
+		if err := g.authorizeLaunch(ctx, roleImplementation); err != nil {
 			permit.Done(err)
 			return nil, err
 		}
-		resp, err := tracedCoderRun(turn, coder, roleImplementation, provider, attemptPrompt, dir)
+		resp, err := tracedCoderRun(ctx, coder, roleImplementation, provider, attemptPrompt, dir)
 		permit.Done(err)
 		qe, quota := runner.AsQuotaError(err)
 		if !quota {
