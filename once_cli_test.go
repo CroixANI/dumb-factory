@@ -88,7 +88,7 @@ func TestOnceCLIFinalLine(t *testing.T) {
 		{"failed", "dispatched=1 succeeded=0 failed=1", 1},
 		{"quota", "dispatched=1 succeeded=0 failed=1", 1},
 		{"mixed", "dispatched=2 succeeded=1 failed=1", 1},
-		{"canceled", "", 0},
+		{"canceled", "", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -106,7 +106,7 @@ func TestOnceCLIFinalLine(t *testing.T) {
 			var out []byte
 			var err error
 			if tc.name == "canceled" {
-				out, err = runUntilCoderReady(ctx, t, cmd, dir, nil)
+				out, err = runUntilCoderReady(ctx, t, cmd, dir, nil, cliForce)
 			} else {
 				out, err = cmd.CombinedOutput()
 			}
@@ -121,17 +121,7 @@ func TestOnceCLIFinalLine(t *testing.T) {
 				assertClaudeLimits(t, dir, 100, `<span class="limit-strong">5h 100%</span>`)
 			}
 			if tc.name == "canceled" {
-				events, readErr := os.ReadFile(filepath.Join(dir, "events"))
-				eventLines := strings.Split(strings.TrimSpace(string(events)), "\n")
-				lines := strings.Split(string(out), "\n")
-				worktreeIdx := indexOf(lines, "removed worktree")
-				shutdownIdx := indexOf(lines, "shutting down")
-				runtimeIdx := indexOf(lines, "removed runtime directory")
-				if readErr != nil || len(eventLines) != 2 || eventLines[0] != "discovery" ||
-					!strings.HasPrefix(eventLines[1], "cleanup ") || !strings.HasSuffix(eventLines[1], "/issue-1") ||
-					worktreeIdx < 0 || shutdownIdx <= worktreeIdx || runtimeIdx <= shutdownIdx || strings.Contains(string(out), onceExitMessage) {
-					t.Fatalf("canceled shutdown: events=%q err=%v\n%s", events, readErr, out)
-				}
+				assertForcedOnceStop(t, dir, string(out))
 				return
 			}
 			lines := strings.Split(strings.TrimSpace(string(out)), "\n")
@@ -207,6 +197,7 @@ func onceCLICommand(ctx context.Context, dir, batch string, args ...string) *exe
 		"EVENTS=" + filepath.Join(dir, "events"),
 		"WORKTREE=" + filepath.Join(dir, "worktree"),
 		"READY=" + filepath.Join(dir, "ready"),
+		"RELEASE=" + filepath.Join(dir, "release"),
 
 		"PATH=" + dir,
 		"XDG_CACHE_HOME=" + dir,
@@ -215,69 +206,6 @@ func onceCLICommand(ctx context.Context, dir, batch string, args ...string) *exe
 		"GOCOVERDIR=" + dir,
 	}
 	return cmd
-}
-
-const onceCLIStopGrace = 10 * time.Second
-
-func runUntilCoderReady(ctx context.Context, t *testing.T, cmd *exec.Cmd, dir string, onReady func()) ([]byte, error) {
-	t.Helper()
-	ready := filepath.Join(dir, "ready")
-
-	var output bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &output, &output
-	if cmd.WaitDelay == 0 {
-		cmd.WaitDelay = 2 * time.Second
-	}
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-
-	waitCh := make(chan error, 1)
-	go func() { waitCh <- cmd.Wait() }()
-
-	var (
-		waitErr error
-		reaped  bool
-	)
-	stop := func(graceful bool) {
-		if reaped {
-			return
-		}
-		if graceful {
-			_ = cmd.Process.Signal(os.Interrupt)
-			select {
-			case waitErr = <-waitCh:
-				reaped = true
-				return
-			case <-time.After(onceCLIStopGrace):
-			}
-		}
-		_ = cmd.Process.Kill()
-		waitErr = <-waitCh
-		reaped = true
-	}
-	defer stop(true)
-	ticker := time.NewTicker(10 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ticker.C:
-			if !testcmd.Exists(ready) {
-				continue
-			}
-			if onReady != nil {
-				onReady()
-			}
-			stop(true)
-			return output.Bytes(), waitErr
-		case werr := <-waitCh:
-			reaped, waitErr = true, werr
-			t.Fatalf("CLI exited before coder was ready: %v\n%s", werr, output.String())
-		case <-ctx.Done():
-			stop(false)
-			t.Fatalf("coder did not become ready: %v\n%s", ctx.Err(), output.String())
-		}
-	}
 }
 
 func TestOncePublicApproval(t *testing.T) {

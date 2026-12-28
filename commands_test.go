@@ -165,6 +165,10 @@ func cliGit(c testcmd.Command) int {
 		testcmd.Write(filepath.Join(dir, "branch"), c.Arg(3))
 	case "symbolic-ref":
 		fmt.Println("refs/heads/" + testcmd.Read(filepath.Join(dir, "branch")))
+	case "status":
+		if edit := filepath.Join(dir, "edit.txt"); testcmd.Exists(edit) && testcmd.Read(edit) == "retained" {
+			fmt.Println("?? edit.txt")
+		}
 	case "ls-files":
 		fmt.Print("edit.txt\x00")
 	case "diff":
@@ -205,7 +209,10 @@ func onceClaude(c testcmd.Command) int {
 			fmt.Println(`{"type":"result","subtype":"success","is_error":true,"result":"You have hit your usage limit"}`)
 			return 1
 		case "canceled":
-			return waitForCancellation()
+			testcmd.Write("edit.txt", "retained")
+			if !waitForRelease() {
+				return 99
+			}
 		case "failed":
 			return 1
 		case "mixed":
@@ -229,6 +236,18 @@ func waitForCancellation() int {
 	testcmd.Write(os.Getenv("READY"), "ready\n")
 	time.Sleep(time.Minute)
 	return 99
+}
+
+func waitForRelease() bool {
+	testcmd.Write(os.Getenv("READY"), "ready\n")
+	deadline := time.Now().Add(time.Minute)
+	for time.Now().Before(deadline) {
+		if testcmd.Exists(os.Getenv("RELEASE")) {
+			return true
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return false
 }
 
 func resumeGitHub(c testcmd.Command) int {

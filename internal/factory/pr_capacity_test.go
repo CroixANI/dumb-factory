@@ -59,7 +59,7 @@ func TestDispatchCountsEarlyPublicationAndPendingPR(t *testing.T) {
 	done := make(chan claimCompletion, 2)
 	dispatch := func(want int) {
 		t.Helper()
-		got, ok := p.dispatch(ctx, p.Logger, time.Now(), &run, done)
+		got, ok := p.dispatch(ctx, ctx, p.Logger, time.Now(), &run, done)
 		if !ok || got != want {
 			t.Fatalf("dispatched %d, ok = %v, want %d", got, ok, want)
 		}
@@ -88,7 +88,7 @@ func TestDispatchCountsEarlyPublicationAndPendingPR(t *testing.T) {
 	}
 	p.finish(&run, first, p.Logger, time.Now)
 	gh.claimErr = github.ErrIncomplete
-	if got, ok := p.dispatch(ctx, p.Logger, time.Now(), &run, done); got != 0 || ok {
+	if got, ok := p.dispatch(ctx, ctx, p.Logger, time.Now(), &run, done); got != 0 || ok {
 		t.Fatalf("incomplete discovery dispatched %d, ok = %v", got, ok)
 	}
 	gh.claimErr = nil
@@ -118,7 +118,7 @@ func TestFailedPublicationRequiresFreshCompleteDiscovery(t *testing.T) {
 	done := make(chan claimCompletion, 1)
 	dispatch := func(want int, complete bool) {
 		t.Helper()
-		got, ok := p.dispatch(context.Background(), p.Logger, time.Now(), &run, done)
+		got, ok := p.dispatch(context.Background(), context.Background(), p.Logger, time.Now(), &run, done)
 		if ok != complete || got != want {
 			t.Fatalf("dispatch = (%d, %v), want (%d, %v)", got, ok, want, complete)
 		}
@@ -167,7 +167,7 @@ func TestDispatchRechecksResumedPRDuringIssueSelection(t *testing.T) {
 				return []github.Issue{{Number: 1}}, nil
 			}
 			done := make(chan claimCompletion, 1)
-			got, ok := p.dispatch(context.Background(), p.Logger, time.Now(), &run, done)
+			got, ok := p.dispatch(context.Background(), context.Background(), p.Logger, time.Now(), &run, done)
 			if !ok || got != tc.want {
 				t.Fatalf("started %d, ok = %v, want %d", got, ok, tc.want)
 			}

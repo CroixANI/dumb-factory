@@ -189,6 +189,24 @@ func TestWaitContextRelease(t *testing.T) {
 	}
 }
 
+func TestForcedOnlyAfterSecondStep(t *testing.T) {
+	plain, cancel := context.WithCancel(context.Background())
+	cancel()
+	if Forced(plain) {
+		t.Fatal("a canceled context without a controller reports a forced stop")
+	}
+	c := New(context.Background())
+	turn := context.WithValue(c.Execution(), valueKey{}, "turn")
+	c.Stop()
+	if Forced(turn) {
+		t.Fatal("the first step reports a forced stop")
+	}
+	c.Force()
+	if !Forced(turn) || !Forced(c.Scheduling()) {
+		t.Fatal("the second step does not report a forced stop")
+	}
+}
+
 func TestSleepEndsOnStep(t *testing.T) {
 	c := New(context.Background())
 	if err := Sleep(c.Execution(), time.Millisecond); err != nil {

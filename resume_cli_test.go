@@ -262,8 +262,8 @@ func TestResumeCLIStandaloneCancellation(t *testing.T) {
 			_ = lock.Release()
 			t.Fatalf("repository ownership while resume is running = %v", err)
 		}
-	})
-	if cmd.ProcessState.ExitCode() != exitFailure || !strings.Contains(string(out), "disposition=canceled") ||
+	}, cliDrain)
+	if cmd.ProcessState.ExitCode() != exitFailure || !strings.Contains(string(out), "disposition=stopped") ||
 		!strings.Contains(string(out), "expected_sha="+resumeCLIHead) {
 		t.Fatalf("exit = %v, output = %s", err, out)
 	}

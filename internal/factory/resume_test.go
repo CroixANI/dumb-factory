@@ -404,7 +404,7 @@ func TestResumeCancellationAtPRReservationRollsBack(t *testing.T) {
 			return WorkFailed
 		},
 	}
-	f.p.resolveResume(f.ctx, f.p.Logger, slots, make(chan claimCompletion, 1), resumePreflight{admission: admissions[0], work: work}, false)
+	f.p.resolveResume(f.ctx, f.ctx, f.p.Logger, slots, make(chan claimCompletion, 1), resumePreflight{admission: admissions[0], work: work}, false)
 	if !released || slots.active() != 0 {
 		t.Fatalf("reservation survived cancellation, PR released = %v, occupied slots = %d", released, slots.active())
 	}

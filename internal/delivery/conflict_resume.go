@@ -351,7 +351,7 @@ func (c *conflictReconciler) settledSnapshot(ctx context.Context, logger *slog.L
 }
 
 func (c *conflictReconciler) onIdle(ctx context.Context) IdleResult {
-	if ctx.Err() != nil {
+	if idleStopped(ctx) {
 		return IdleResult{}
 	}
 	logger := c.logger
@@ -371,7 +371,7 @@ func (c *conflictReconciler) onIdle(ctx context.Context) IdleResult {
 	}
 	var res IdleResult
 	for _, pr := range prs {
-		if ctx.Err() != nil {
+		if idleStopped(ctx) {
 			return res
 		}
 		if !c.tracked(pr) || c.registry.watched(pr.URL) {

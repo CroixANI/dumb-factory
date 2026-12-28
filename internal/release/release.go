@@ -150,10 +150,10 @@ func (m *Reconciler) clock() time.Time {
 
 func (m *Reconciler) Reconcile(ctx context.Context) IdleResult {
 	var result IdleResult
-	if m.autoCloseFeatures && ctx.Err() == nil {
+	if m.autoCloseFeatures && !idleStopped(ctx) {
 		result = m.closeCompletedFeatures(ctx)
 	}
-	if m.autoCloseMilestone && ctx.Err() == nil {
+	if m.autoCloseMilestone && !idleStopped(ctx) {
 		result = result.combine(m.closeCompletedMilestones(ctx))
 	}
 	return result

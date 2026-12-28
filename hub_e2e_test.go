@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -31,7 +30,7 @@ type hubFactory struct {
 	dir        string
 	stateRoot  string
 	cmd        *exec.Cmd
-	output     *bytes.Buffer
+	output     *syncBuffer
 }
 
 func newHubFactory(t *testing.T, stateRoot, repository, batch string) *hubFactory {
@@ -54,7 +53,7 @@ func (f *hubFactory) start() {
 	f.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	f.t.Cleanup(cancel)
-	cmd, output := onceCLICommand(ctx, f.dir, f.batch, "--ui", "127.0.0.1:0"), &bytes.Buffer{}
+	cmd, output := onceCLICommand(ctx, f.dir, f.batch, "--ui", "127.0.0.1:0"), &syncBuffer{}
 	cmd.Env = append(cmd.Env, "XDG_STATE_HOME="+f.stateRoot, "FAKE_REPOSITORY="+f.repository)
 	cmd.WaitDelay = 2 * time.Second
 	cmd.Stdout, cmd.Stderr = output, output
@@ -71,7 +70,7 @@ func (f *hubFactory) start() {
 			_ = cmd.Wait()
 		}
 		if f.t.Failed() {
-			f.t.Logf("output of %s:\n%s", f.repository, output)
+			f.t.Logf("output of %s:\n%s", f.repository, output.text())
 		}
 	})
 }
@@ -84,15 +83,24 @@ func (f *hubFactory) waitForDiscovery() {
 	})
 }
 
-func (f *hubFactory) stop() {
+func (f *hubFactory) stop(force bool) {
 	f.t.Helper()
 	if err := f.cmd.Process.Signal(os.Interrupt); err != nil {
 		f.t.Fatal(err)
 	}
-	if err := f.cmd.Wait(); err != nil {
-		f.t.Fatalf("%s did not stop cleanly: %v", f.repository, err)
+	want := exitOK
+	if force {
+		want = exitFailure
+		waitForResumeE2E(f.t, "the first shutdown signal", func() bool { return strings.Contains(f.output.text(), shutdownRequestedMessage) })
+		if err := f.cmd.Process.Signal(syscall.SIGTERM); err != nil {
+			f.t.Fatal(err)
+		}
 	}
-	if !strings.Contains(f.output.String(), "no workable open issues") {
+	_ = f.cmd.Wait()
+	if code := f.cmd.ProcessState.ExitCode(); code != want {
+		f.t.Fatalf("%s stopped with exit code %d, want %d", f.repository, code, want)
+	}
+	if !strings.Contains(f.output.text(), "no workable open issues") {
 		f.t.Errorf("%s never completed its issue discovery", f.repository)
 	}
 }
@@ -250,7 +258,7 @@ func TestHubFollowsTwoFactories(t *testing.T) {
 
 	idle.waitForDiscovery()
 
-	busy.stop()
+	busy.stop(true)
 	waitForResumeE2E(t, "the orderly stop", func() bool { return hubRepositories(t, base) == "ready, o/idle active, o/r stopped" })
 	if _, live := liveThroughHub(t, base, busy.repository); live {
 		t.Error("the dashboard of a stopped factory still answers")
@@ -282,5 +290,5 @@ func TestHubFollowsTwoFactories(t *testing.T) {
 	if after := idle.state(); after.PID != beforeStop.PID || after.Status != store.ProcessRunning {
 		t.Errorf("the factory changed with the hub: %+v", after)
 	}
-	idle.stop()
+	idle.stop(false)
 }

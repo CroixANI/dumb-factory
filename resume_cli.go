@@ -7,9 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"os/signal"
 	"strconv"
-	"syscall"
 	"time"
 
 	"dumb-factory/internal/config"
@@ -17,6 +15,7 @@ import (
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/repoid"
+	"dumb-factory/internal/shutdown"
 	"dumb-factory/internal/store"
 )
 
@@ -68,16 +67,30 @@ func runResumeCLI(args []string, cfgPath string, debug bool) int {
 	}
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: level}))
 	slog.SetDefault(logger)
-	signals, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-	ctx := signalShutdown(signals).Execution()
+	controller, stopSignals := signalShutdown(logger)
+	defer stopSignals()
 
 	report := resumeReport{pr: pr, head: "unknown", disposition: "failed"}
-	err := runResumeCommand(ctx, logger, config.ExpandHome(cfgPath), &report)
+	err := runResumeCommand(controller.Execution(), logger, config.ExpandHome(cfgPath), &report)
 	if errors.Is(err, context.Canceled) && report.disposition == "failed" && report.requestID == "" {
 		report.disposition = "canceled"
 	}
+	report.markStopped(controller.Execution(), err)
 	return report.log(logger, err)
+}
+
+func (r *resumeReport) markStopped(ctx context.Context, err error) {
+	if err == nil || r.disposition != "canceled" || !shutdown.SchedulingStopped(ctx) || shutdown.Forced(ctx) {
+		return
+	}
+	r.disposition = "stopped"
+}
+
+func schedulingContext(ctx context.Context) context.Context {
+	if c := shutdown.From(ctx); c != nil {
+		return c.Scheduling()
+	}
+	return ctx
 }
 
 type resumeReport struct {
@@ -139,12 +152,13 @@ func runResumeCommand(ctx context.Context, logger *slog.Logger, cfgPath string, 
 		defer func() { releaseOwnership(logger, lock, pending) }()
 	}
 
-	repoRoot, err := git.VerifyRepository(ctx, "", cfg.Repo)
+	sched := schedulingContext(ctx)
+	repoRoot, err := git.VerifyRepository(sched, "", cfg.Repo)
 	if err != nil {
 		return fmt.Errorf("verify local checkout: %w", err)
 	}
 	url := fmt.Sprintf("https://github.com/%s/pull/%d", cfg.Repo, report.pr)
-	snap, err := github.FetchPRSnapshot(ctx, cfg.Repo, url)
+	snap, err := github.FetchPRSnapshot(sched, cfg.Repo, url)
 	if err != nil {
 		return fmt.Errorf("observe PR head: %w", err)
 	}
@@ -153,7 +167,7 @@ func runResumeCommand(ctx context.Context, logger *slog.Logger, cfgPath string, 
 	}
 	report.head = snap.HeadSHA
 	if lock == nil {
-		return dispatchResume(ctx, root, owner, repo, report)
+		return dispatchResume(sched, root, owner, repo, report)
 	}
 	if !cfg.Reviewer.Enabled() {
 		report.disposition = "refused"
@@ -184,7 +198,7 @@ func dispatchResume(ctx context.Context, root, owner, repo string, report *resum
 
 func runStandaloneResume(ctx context.Context, logger *slog.Logger, cfg *config.Config, poll time.Duration,
 	lock *store.RepoLock, root, repoRoot, owner, repo string, report *resumeReport) (pending *store.Writer, err error) {
-	if err := ctx.Err(); err != nil {
+	if err := schedulingContext(ctx).Err(); err != nil {
 		return nil, err
 	}
 	records, err := lock.ReviewRecords()

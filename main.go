@@ -33,10 +33,37 @@ func main() {
 	os.Exit(run())
 }
 
-func signalShutdown(signals context.Context) *shutdown.Controller {
-	c := shutdown.New(signals)
-	context.AfterFunc(signals, c.Force)
-	return c
+const (
+	shutdownRequestedMessage = "shutdown requested; running agent turns finish and deliver their results; send the signal again to stop them now"
+	shutdownForcedMessage    = "second shutdown signal; stopping running agents"
+)
+
+func signalShutdown(logger *slog.Logger) (*shutdown.Controller, func()) {
+	signals := make(chan os.Signal, 2)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	c := shutdown.New(context.Background())
+	done := make(chan struct{})
+	go forwardSignals(c, logger, signals, done)
+	return c, func() {
+		signal.Stop(signals)
+		close(done)
+	}
+}
+
+func forwardSignals(c *shutdown.Controller, logger *slog.Logger, signals <-chan os.Signal, done <-chan struct{}) {
+	for {
+		select {
+		case <-done:
+			return
+		case sig := <-signals:
+			if c.Stop() {
+				logger.Warn(shutdownRequestedMessage, "signal", sig.String())
+				continue
+			}
+			logger.Warn(shutdownForcedMessage, "signal", sig.String())
+			c.Force()
+		}
+	}
 }
 
 func verificationCanceled(err, parentErr error) bool {
@@ -102,9 +129,9 @@ func run() int {
 		}
 	}
 
-	signals, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-	ctx := signalShutdown(signals).Execution()
+	controller, stopSignals := signalShutdown(logger)
+	defer stopSignals()
+	ctx, sched := controller.Execution(), controller.Scheduling()
 
 	cfgPath := config.ExpandHome(*configFlag)
 
@@ -153,11 +180,11 @@ func run() int {
 	}
 	defer func() { releaseOwnership(logger, ownership, pending) }()
 
-	repoRoot, err := git.VerifyRepository(ctx, "", cfg.Repo)
+	repoRoot, err := git.VerifyRepository(sched, "", cfg.Repo)
 	if err != nil {
-		if verificationCanceled(err, ctx.Err()) {
+		if verificationCanceled(err, sched.Err()) {
 			logger.Info("shutdown requested during repository verification")
-			return exitOK
+			return stoppedExitCode(ctx)
 		}
 		logger.Error("failed to verify local checkout", "repo", cfg.Repo, "err", err)
 		return exitFailure
@@ -306,7 +333,7 @@ func run() int {
 	}
 	p.OnIdle = factory.CombineIdle(idle...)
 	if !*onceFlag {
-		defer tele.collectLimits(ctx, cfg, repoRoot, runner.SystemClock{})()
+		defer tele.collectLimits(sched, cfg, repoRoot, runner.SystemClock{})()
 	}
 	res = p.Run(ctx)
 	if res.Report == nil {
@@ -368,6 +395,20 @@ func exitCode(r factory.Result) int {
 	return exitOK
 }
 
+func stoppedExitCode(ctx context.Context) int {
+	if shutdown.Forced(ctx) {
+		return exitFailure
+	}
+	return exitOK
+}
+
+func shutdownLabel(state factory.ShutdownState) string {
+	if state == "" {
+		return string(factory.ShutdownNone)
+	}
+	return string(state)
+}
+
 func logOnceReport(logger *slog.Logger, r *factory.Report) {
 	level, code := slog.LevelInfo, exitOK
 	if r.AnyFailed() {
@@ -377,6 +418,8 @@ func logOnceReport(logger *slog.Logger, r *factory.Report) {
 		"dispatched", r.Dispatched,
 		"succeeded", r.Succeeded,
 		"failed", r.Failed,
+		"stopped", r.Stopped,
+		"shutdown", shutdownLabel(r.Shutdown),
 		"discovery_failed", r.DiscoveryFailed,
 		"idle_failed", r.IdleFailed,
 		"quota_exhausted", strings.Join(r.QuotaExhausted, ","),

@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -132,9 +133,7 @@ func TestResumeLegacy116CLIEndToEnd(t *testing.T) {
 			return !gh.Draft
 		})
 		f.assertLockHeld()
-		if err := foreground.cmd.Process.Signal(os.Interrupt); err != nil {
-			t.Fatal(err)
-		}
+		foreground.force(t)
 		requireResumeE2EText(t, foreground.result(t, exitFailure), "disposition=canceled")
 		f.assertStopped()
 
@@ -331,6 +330,19 @@ func (p *resumeE2EProcess) stop(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.result(t, exitOK)
+}
+
+func (p *resumeE2EProcess) force(t *testing.T) {
+	t.Helper()
+	if err := p.cmd.Process.Signal(os.Interrupt); err != nil {
+		t.Fatal(err)
+	}
+	waitForResumeE2E(t, "first shutdown signal", func() bool {
+		return strings.Contains(readResumeE2E(t, p.log), shutdownRequestedMessage)
+	})
+	if err := p.cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (p *resumeE2EProcess) result(t *testing.T, code int) string {

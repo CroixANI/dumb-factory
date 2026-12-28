@@ -40,7 +40,8 @@ func TestACPCoderCLI(t *testing.T) {
 		writeCLIFile(t, f.dir, "hold-fix", "", 0600)
 		owner := f.start("issue", "--once")
 		waitForResumeE2E(t, "ACP fix prompt", func() bool { return testcmd.Exists(filepath.Join(f.dir, "fix-started")) })
-		owner.stop(t)
+		owner.force(t)
+		owner.result(t, exitFailure)
 		f.assertStopped()
 		var checkpoint store.ReviewRecord
 		readResumeE2EJSON(t, resumeE2ERecordPath(f.dir), &checkpoint)

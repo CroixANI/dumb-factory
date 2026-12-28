@@ -63,7 +63,10 @@ dumb-factory --config /absolute/path/to/trial.json --once --slots 1
 
 **This is a paid-capable live run.** Expect a worktree and a PR. Inspect
 the diff and CI yourself, then merge or close the PR on GitHub. The factory
-can wait for that decision. Ctrl+C requests shutdown. Closing a PR can leave
+can wait for that decision. The first Ctrl+C stops new work and lets a running
+agent finish and publish its result, which can take until its time limit. A
+second Ctrl+C stops it at once and keeps its edits in the worktree. A Draft left
+by a stop waits for `dumb-factory resume --pr <number>`. Closing a PR can leave
 the issue open, so remove approval before restarting. Inspect any retained
 work and [run history](operations.md) before deleting the test clone,
 configuration and disposable repository. Revoke test credentials when done.

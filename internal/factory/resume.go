@@ -35,8 +35,8 @@ type resumePreflight struct {
 	err       error
 }
 
-func (p *Pool) startResume(ctx context.Context, logger *slog.Logger, slots *slotClaims, doneCh chan<- claimCompletion) <-chan struct{} {
-	if p.Once || p.Resume == nil || ctx.Err() != nil {
+func (p *Pool) startResume(ctx, sched context.Context, logger *slog.Logger, slots *slotClaims, doneCh chan<- claimCompletion) <-chan struct{} {
+	if p.Once || p.Resume == nil || schedulingEnded(ctx, sched) {
 		return nil
 	}
 	mailbox, err := p.Resume.Owner.StartResumeMailbox()
@@ -49,12 +49,12 @@ func (p *Pool) startResume(ctx context.Context, logger *slog.Logger, slots *slot
 		defer close(done)
 		ticker := time.NewTicker(resumePollInterval)
 		defer ticker.Stop()
-		p.pollResume(ctx, logger, mailbox, ticker.C, slots, doneCh)
+		p.pollResume(ctx, sched, logger, mailbox, ticker.C, slots, doneCh)
 	}()
 	return done
 }
 
-func (p *Pool) pollResume(ctx context.Context, logger *slog.Logger, mailbox *store.ResumeMailbox, ticks <-chan time.Time,
+func (p *Pool) pollResume(ctx, sched context.Context, logger *slog.Logger, mailbox *store.ResumeMailbox, ticks <-chan time.Time,
 	slots *slotClaims, doneCh chan<- claimCompletion,
 ) {
 	var reads sync.WaitGroup
@@ -67,17 +67,19 @@ func (p *Pool) pollResume(ctx context.Context, logger *slog.Logger, mailbox *sto
 	pending := make(map[int]bool)
 	results := make(chan resumePreflight, maxResumePreflights)
 	scanWarned := false
-	for ctx.Err() == nil {
+	for !schedulingEnded(ctx, sched) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-sched.Done():
+			return
 		case prepared := <-results:
 			delete(pending, prepared.admission.Request().PR)
-			p.resolveResume(ctx, logger, slots, doneCh, prepared, false)
+			p.resolveResume(ctx, sched, logger, slots, doneCh, prepared, false)
 		case <-ticks:
-			admissions, err := mailbox.Scan(ctx)
+			admissions, err := mailbox.Scan(sched)
 			if err != nil {
-				if !scanWarned && ctx.Err() == nil {
+				if !scanWarned && sched.Err() == nil {
 					logger.Warn("could not scan resume mailbox")
 				}
 				scanWarned = true
@@ -89,14 +91,14 @@ func (p *Pool) pollResume(ctx context.Context, logger *slog.Logger, mailbox *sto
 				ready, _, _ := p.dispatchReady()
 				if !ready || !slots.canResume() || p.Resume.Watched(req) ||
 					pending[req.PR] || len(pending) >= maxResumePreflights {
-					p.resolveResume(ctx, logger, slots, doneCh, resumePreflight{admission: a}, true)
+					p.resolveResume(ctx, sched, logger, slots, doneCh, resumePreflight{admission: a}, true)
 					continue
 				}
 				pending[req.PR] = true
 				reads.Add(1)
 				go func(a *store.ResumeAdmission, req store.ResumeRequest) {
 					defer reads.Done()
-					readCtx, cancel := context.WithDeadline(ctx, req.Deadline)
+					readCtx, cancel := context.WithDeadline(sched, req.Deadline)
 					defer cancel()
 					work, err := p.Resume.Prepare(readCtx, req)
 					results <- resumePreflight{admission: a, work: work, err: err}
@@ -106,7 +108,7 @@ func (p *Pool) pollResume(ctx context.Context, logger *slog.Logger, mailbox *sto
 	}
 }
 
-func (p *Pool) resolveResume(ctx context.Context, logger *slog.Logger, slots *slotClaims, doneCh chan<- claimCompletion, prepared resumePreflight, busy bool) {
+func (p *Pool) resolveResume(ctx, sched context.Context, logger *slog.Logger, slots *slotClaims, doneCh chan<- claimCompletion, prepared resumePreflight, busy bool) {
 	req := prepared.admission.Request()
 	w := prepared.work
 	var owner claimOwner
@@ -120,12 +122,12 @@ func (p *Pool) resolveResume(ctx context.Context, logger *slog.Logger, slots *sl
 			return store.ResumeBusy
 		case prepared.err != nil || w.Issue <= 0 || w.Reserve == nil || w.Release == nil || w.Run == nil:
 			return store.ResumeRefused
-		case ctx.Err() != nil || !time.Now().Before(req.Deadline):
+		case schedulingEnded(ctx, sched) || !time.Now().Before(req.Deadline):
 			return store.ResumeRefused
 		case !w.Reserve():
 			return store.ResumeBusy
 		}
-		if ctx.Err() != nil || !time.Now().Before(req.Deadline) {
+		if schedulingEnded(ctx, sched) || !time.Now().Before(req.Deadline) {
 			w.Release()
 			return store.ResumeRefused
 		}

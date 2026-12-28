@@ -67,7 +67,7 @@ func runResume(ctx context.Context, a *ResumeEvidenceAuthorizer, step *ResumeSte
 		return result, a.promoteResumed(ctx, rec)
 	}
 
-	az, err := a.Authorize(ctx)
+	az, err := authorizeBeforeFirstTurn(ctx, a)
 	if err != nil {
 		return result, err
 	}
@@ -158,6 +158,16 @@ func runResumeLocal(ctx context.Context, a *ResumeEvidenceAuthorizer, step *Resu
 		return ResumeAuthorization{}, local, ErrResumeRecordChanged
 	}
 	return next, local, nil
+}
+
+func authorizeBeforeFirstTurn(ctx context.Context, a *ResumeEvidenceAuthorizer) (ResumeAuthorization, error) {
+	wait, end := shutdown.WaitContext(ctx)
+	defer end()
+	az, err := a.Authorize(wait)
+	if err != nil && ctx.Err() == nil && shutdown.SchedulingStopped(ctx) {
+		return az, fmt.Errorf("resume stopped before its first step: %w", shutdown.ErrStopped)
+	}
+	return az, err
 }
 
 func stopBeforeResumedTurn(step *ResumeStep, d ResumeDecision) error {

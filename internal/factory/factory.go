@@ -11,6 +11,7 @@ import (
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/readypr"
+	"dumb-factory/internal/shutdown"
 )
 
 type WorkResult int
@@ -64,7 +65,7 @@ func CombineIdle(steps ...func(context.Context) IdleResult) func(context.Context
 	return func(ctx context.Context) IdleResult {
 		var res IdleResult
 		for _, step := range steps {
-			if ctx.Err() != nil {
+			if ctx.Err() != nil || shutdown.SchedulingStopped(ctx) {
 				break
 			}
 			res = res.Combine(step(ctx))
@@ -73,17 +74,41 @@ func CombineIdle(steps ...func(context.Context) IdleResult) func(context.Context
 	}
 }
 
+type ShutdownState string
+
+const (
+	ShutdownNone    ShutdownState = "none"
+	ShutdownDrained ShutdownState = "drained"
+	ShutdownForced  ShutdownState = "forced"
+)
+
 type Report struct {
 	DiscoveryFailed bool
 	Dispatched      int
 	Succeeded       int
 	Failed          int
+	Stopped         int
 	IdleFailed      bool
 	QuotaExhausted  []string
+	Shutdown        ShutdownState
 }
 
 func (r *Report) AnyFailed() bool {
-	return r.DiscoveryFailed || r.Failed > 0 || r.IdleFailed || len(r.QuotaExhausted) > 0
+	return r.DiscoveryFailed || r.Failed > 0 || r.IdleFailed || len(r.QuotaExhausted) > 0 || r.Shutdown == ShutdownForced
+}
+
+func schedulingEnded(ctx, sched context.Context) bool {
+	return ctx.Err() != nil || sched.Err() != nil || shutdown.SchedulingStopped(ctx)
+}
+
+func shutdownState(execution, scheduling context.Context) ShutdownState {
+	switch {
+	case shutdown.Forced(execution):
+		return ShutdownForced
+	case schedulingEnded(execution, scheduling):
+		return ShutdownDrained
+	}
+	return ShutdownNone
 }
 
 type Result struct {
@@ -170,6 +195,7 @@ func (p *Pool) Run(ctx context.Context) Result {
 	}
 
 	claims := newSlotClaims(slots)
+	execution := ctx
 	if p.openIssuePRLimit() > 0 {
 		var cancel context.CancelCauseFunc
 		ctx, cancel = context.WithCancelCause(ctx)
@@ -179,7 +205,9 @@ func (p *Pool) Run(ctx context.Context) Result {
 			logger.Error("Ready handoff cleanup failed; stopping dispatch", "err", err)
 		}
 	}
-	defer p.startOutcomeSettlement(ctx)()
+	sched, endScheduling := shutdown.WaitContext(ctx)
+	defer endScheduling()
+	defer p.startOutcomeSettlement(sched)()
 	run := poolRun{claims: claims, cooldowns: make(map[int]time.Time)}
 	doneCh := make(chan claimCompletion, slots)
 	var resumeDone <-chan struct{}
@@ -187,24 +215,22 @@ func (p *Pool) Run(ctx context.Context) Result {
 	if p.openIssuePRLimit() > 0 && p.RecoverReady != nil {
 		recovered = make(map[readypr.Identity]bool)
 	} else {
-		resumeDone = p.startResume(ctx, logger, claims, doneCh)
+		resumeDone = p.startResume(ctx, sched, logger, claims, doneCh)
 	}
 
 	batchDone := false
-	ctxDone := ctx.Done()
+	ctxDone := sched.Done()
 	dispatchPaused := false
 	var nextDiscovery time.Time
 
 	result := func() Result {
+		state := shutdownState(execution, sched)
 		if !p.Once {
-			return Result{Failed: errors.Is(context.Cause(ctx), errSlotQuarantined)}
+			return Result{Failed: errors.Is(context.Cause(ctx), errSlotQuarantined) || state == ShutdownForced}
 		}
 		run.report.QuotaExhausted = p.exhaustedProviders()
-		res := Result{Failed: run.report.AnyFailed()}
-		if ctx.Err() == nil {
-			res.Report = &run.report
-		}
-		return res
+		run.report.Shutdown = state
+		return Result{Report: &run.report, Failed: run.report.AnyFailed()}
 	}
 
 	for {
@@ -215,11 +241,11 @@ func (p *Pool) Run(ctx context.Context) Result {
 			continue
 		default:
 		}
-		if terminal := run.watchers.poll(ctx, logger, now); terminal != nil {
+		if terminal := run.watchers.poll(sched, logger, now); terminal != nil {
 			p.finish(&run, *terminal, logger, now)
 			nextDiscovery = time.Time{}
 		}
-		stopping := ctx.Err() != nil
+		stopping := schedulingEnded(ctx, sched)
 		if stopping {
 			for len(run.watchers.rotation) > 0 {
 				terminal := run.watchers.finish(run.watchers.rotation[0], readypr.Canceled)
@@ -234,19 +260,19 @@ func (p *Pool) Run(ctx context.Context) Result {
 			}
 		}
 		if p.Once && batchDone && claims.drained() {
-			run.report.IdleFailed = p.idle(ctx, claims).Failed
+			run.report.IdleFailed = p.idle(ctx, sched, claims).Failed
 			return result()
 		}
 
 		if recovered != nil && !stopping && !time.Now().Before(nextDiscovery) {
-			err := p.recoverMonitors(ctx, &run, recovered)
+			err := p.recoverMonitors(sched, &run, recovered)
 			if err == nil {
 				recovered = nil
-				resumeDone = p.startResume(ctx, logger, claims, doneCh)
+				resumeDone = p.startResume(ctx, sched, logger, claims, doneCh)
 				nextDiscovery = time.Time{}
 				continue
 			}
-			if ctx.Err() == nil {
+			if !schedulingEnded(ctx, sched) {
 				p.logFetchFailure(logger, "Ready PR recovery incomplete", err)
 			}
 			nextDiscovery = time.Now().Add(p.Poll)
@@ -275,23 +301,23 @@ func (p *Pool) Run(ctx context.Context) Result {
 
 		canDispatch = canDispatch && !paused
 		if canDispatch && len(run.watchers.queue) != 0 {
-			if p.admitRepair(ctx, &run, logger, now, doneCh) {
+			if p.admitRepair(ctx, sched, &run, logger, now, doneCh) {
 				nextDiscovery = time.Time{}
 			}
 			continue
 		}
 		if canDispatch && !time.Now().Before(nextDiscovery) {
-			dispatched, ok := p.dispatch(ctx, logger, now(), &run, doneCh)
+			dispatched, ok := p.dispatch(ctx, sched, logger, now(), &run, doneCh)
 			if p.Once {
 				batchDone = true
 				run.report.Dispatched = dispatched
-				if !ok && ctx.Err() == nil {
+				if !ok && !schedulingEnded(ctx, sched) {
 					run.report.DiscoveryFailed = true
 				}
 				if dispatched == 0 {
 					if ok {
 						logger.Info("no workable open issues (--once)")
-						run.report.IdleFailed = p.idle(ctx, claims).Failed
+						run.report.IdleFailed = p.idle(ctx, sched, claims).Failed
 					}
 					return result()
 				}
@@ -304,7 +330,7 @@ func (p *Pool) Run(ctx context.Context) Result {
 			nextDiscovery = time.Now().Add(p.Poll)
 			if dispatched == 0 && ok {
 				logger.Info("no workable open issues", "active", claims.active(), "wait", p.Poll.String())
-				if p.idle(ctx, claims).Changed {
+				if p.idle(ctx, sched, claims).Changed {
 					nextDiscovery = time.Time{}
 					continue
 				}
@@ -377,6 +403,8 @@ func (p *Pool) finish(run *poolRun, d claimCompletion, logger *slog.Logger, now 
 		run.report.Succeeded++
 	case WorkFailed, WorkEscalated:
 		run.report.Failed++
+	case WorkCanceled:
+		run.report.Stopped++
 	}
 	message := "slot released"
 	if claim.quarantined {
@@ -428,19 +456,19 @@ func (p *Pool) startOutcomeSettlement(parent context.Context) func() {
 	}
 }
 
-func (p *Pool) idle(ctx context.Context, slots *slotClaims) IdleResult {
-	if p.OnIdle == nil || !slots.startIdle() {
+func (p *Pool) idle(ctx, sched context.Context, slots *slotClaims) IdleResult {
+	if p.OnIdle == nil || schedulingEnded(ctx, sched) || !slots.startIdle() {
 		return IdleResult{}
 	}
 	defer slots.endIdle()
-	if ctx.Err() != nil {
+	if schedulingEnded(ctx, sched) {
 		return IdleResult{}
 	}
 	return p.OnIdle(ctx)
 }
 
 func (p *Pool) dispatch(
-	ctx context.Context,
+	ctx, sched context.Context,
 	logger *slog.Logger,
 	now time.Time,
 	run *poolRun,
@@ -452,8 +480,9 @@ func (p *Pool) dispatch(
 		return 0, true
 	}
 
-	prs, err := p.FetchClaims(ctx)
-	if ctx.Err() != nil {
+	stopped := func() bool { return schedulingEnded(ctx, sched) }
+	prs, err := p.FetchClaims(sched)
+	if stopped() {
 		logger.Info("discovery canceled; dispatching no work")
 		return 0, false
 	}
@@ -496,8 +525,8 @@ func (p *Pool) dispatch(
 		logger.Debug("issue already has an open PR; skipping", "issue", n, "pr_url", claims[n])
 	}
 
-	issues, err := p.FetchIssues(ctx, exclude, free)
-	if ctx.Err() != nil {
+	issues, err := p.FetchIssues(sched, exclude, free)
+	if stopped() {
 		logger.Info("discovery canceled; dispatching no work")
 		return 0, false
 	}
@@ -508,13 +537,13 @@ func (p *Pool) dispatch(
 
 	started := 0
 	for _, issue := range issues {
-		if started >= free || ctx.Err() != nil {
+		if started >= free || stopped() {
 			break
 		}
 		if exclude[issue.Number] {
 			continue
 		}
-		slot, owner := slots.reserveNew(ctx, issue, capacity)
+		slot, owner := slots.reserveNew(sched, issue, capacity)
 		if slot == 0 {
 			continue
 		}
@@ -552,7 +581,9 @@ var errSlotQuarantined = errors.New("worker slot quarantined")
 func (s *slotClaims) runWorker(ctx context.Context, owner claimOwner, doneCh chan<- claimCompletion, work func(context.Context) WorkResult) {
 	var handoff readypr.Handoff
 	if s.stopDispatch != nil {
-		handoff.Accept = func(pr readypr.Identity) bool { return ctx.Err() == nil && s.acceptReady(owner, pr) }
+		handoff.Accept = func(pr readypr.Identity) bool {
+			return ctx.Err() == nil && !shutdown.SchedulingStopped(ctx) && s.acceptReady(owner, pr)
+		}
 		handoff.Quarantine = func(err error) { s.quarantine(owner, err) }
 		ctx = readypr.WithHandoff(ctx, &handoff)
 	}
