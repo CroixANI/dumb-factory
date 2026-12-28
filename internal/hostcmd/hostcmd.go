@@ -28,12 +28,6 @@ type Options struct {
 	ConverseStderr io.Writer
 }
 
-type isolatedProcessGroupKey struct{}
-
-func IsolateProcessGroup(ctx context.Context) context.Context {
-	return context.WithValue(ctx, isolatedProcessGroupKey{}, true)
-}
-
 func Run(ctx context.Context, opts Options, name string, args ...string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", fmt.Errorf("%s not started: %w", name, err)
@@ -52,9 +46,7 @@ func Run(ctx context.Context, opts Options, name string, args ...string) (string
 	defer cancel()
 
 	cmd := exec.CommandContext(cmdCtx, name, args...)
-	if ctx.Value(isolatedProcessGroupKey{}) != nil {
-		isolateProcessGroup(cmd)
-	}
+	tree := NewProcessTree(cmd)
 	cmd.Dir = opts.Dir
 	if opts.Env != nil {
 		cmd.Env = opts.Env
@@ -76,7 +68,7 @@ func Run(ctx context.Context, opts Options, name string, args ...string) (string
 		}
 		return err
 	}
-	err := cmd.Run()
+	err := tree.Run()
 	if err == nil {
 		return strings.TrimSpace(stdout.String()), nil
 	}

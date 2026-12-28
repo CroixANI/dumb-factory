@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"dumb-factory/internal/git"
+	"dumb-factory/internal/hostcmd"
 )
 
 const operationTimeout = 30 * time.Minute
@@ -20,6 +21,7 @@ var errSessionClosed = errors.New("ACP session closed")
 type session struct {
 	client     client
 	cmd        *exec.Cmd
+	tree       *hostcmd.ProcessTree
 	input      io.WriteCloser
 	output     io.ReadCloser
 	readerDone chan struct{}
@@ -86,14 +88,15 @@ func openSession(ctx context.Context, a Attempt, policy sessionPolicy, launch La
 		return nil, err
 	}
 	cmd.Stderr = nil
-	if err := cmd.Start(); err != nil {
+	tree := hostcmd.NewProcessTree(cmd)
+	if err := tree.Start(); err != nil {
 		_ = input.Close()
 		_ = output.Close()
 		return nil, fmt.Errorf("start ACP: %w", err)
 	}
 	a.Assignment = ""
 	s := &session{
-		cmd: cmd, input: input, output: output,
+		cmd: cmd, tree: tree, input: input, output: output,
 		client:     client{Attempt: a, policy: policy, checkout: checkout, report: report, input: input, frames: make(chan frame)},
 		readerDone: make(chan struct{}), stopReader: make(chan struct{}),
 		turns: make(chan turnRequest), done: make(chan struct{}),
@@ -112,7 +115,7 @@ func openSession(ctx context.Context, a Attempt, policy sessionPolicy, launch La
 }
 
 func (s *session) kill() {
-	_ = s.cmd.Process.Kill()
+	_ = s.tree.Kill()
 	_ = s.input.Close()
 	_ = s.output.Close()
 }
@@ -232,6 +235,10 @@ func (s *session) shutdown(cause error, expectEOF bool) error {
 	_ = s.output.Close()
 	<-s.readerDone
 	err := s.cmd.Wait()
+	if cause != nil {
+		_ = s.tree.Kill()
+	}
+	s.tree.Close()
 	if cause != nil {
 		return cause
 	}

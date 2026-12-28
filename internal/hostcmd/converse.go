@@ -36,14 +36,15 @@ func Converse(ctx context.Context, opts Options, talk func(io.Writer, io.Reader)
 		_ = stdin.Close()
 		return fmt.Errorf("open %s output: %w", name, err)
 	}
-	killTree, err := startProcessTree(cmd)
-	if err != nil {
+	tree := NewProcessTree(cmd)
+	if err := tree.Start(); err != nil {
 		return fmt.Errorf("start %s: %w", name, err)
 	}
+	defer tree.Close()
 	var killed sync.Once
 	stop := func() {
 		killed.Do(func() {
-			killTree()
+			_ = tree.Kill()
 			_ = stdout.Close()
 		})
 	}

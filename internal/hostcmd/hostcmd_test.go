@@ -26,7 +26,7 @@ const (
 )
 
 func TestMain(m *testing.M) {
-	testcmd.Dispatch(startHolder)
+	testcmd.Dispatch(runFixture)
 	switch os.Getenv(helperEnv) {
 	case "":
 		os.Exit(m.Run())
@@ -71,6 +71,25 @@ func TestMain(m *testing.M) {
 	}
 	runLockHelper(os.Getenv(helperEnv))
 	os.Exit(5)
+}
+
+func runFixture(c testcmd.Command) int {
+	switch c.Mode {
+	case "parent-of-heartbeat":
+		c.StartHeartbeat(c.Data[0])
+		time.Sleep(holderLifetime)
+		return 0
+	case "await-release":
+		testcmd.Write(c.Data[0], "")
+		for deadline := time.Now().Add(holderLifetime); !testcmd.Exists(c.Data[1]); time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				return 4
+			}
+		}
+		fmt.Println("released")
+		return 0
+	}
+	return startHolder(c)
 }
 
 func startHolder(c testcmd.Command) int {
