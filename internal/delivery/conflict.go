@@ -498,25 +498,24 @@ func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc
 			return nil, nil, gateCanceled
 		}
 		var prepareErr error
-		prepare := func(ctx context.Context) error {
+		prepare := func(ctx context.Context) (string, error) {
+			preparedPrompt := attemptPrompt
 			if merge == nil {
 				merge, prepareErr = r.beginMerge(ctx, r.provider, mc)
+				if prepareErr == nil {
+					var hint string
+					hint, prepareErr = conflictCheckboxHint(ctx, merge)
+					preparedPrompt += hint
+				}
 			} else {
 				prepareErr = merge.Validate(ctx)
 			}
 			if prepareErr == nil {
 				r.repairs = repairAttempt
 			}
-			return prepareErr
+			return preparedPrompt, prepareErr
 		}
-		coder := r.newCoder(repairAttempt)
-		var resp *runner.CoderResult
-		var err error
-		if gated, ok := coder.(gatedCoder); ok {
-			resp, err = gated.run(ctx, attemptPrompt, r.workDir, prepare)
-		} else if prepare(ctx) == nil {
-			resp, err = coder.Run(ctx, attemptPrompt, r.workDir)
-		}
+		resp, err := runPreparedConflictCoder(ctx, r.newCoder(repairAttempt), r.workDir, prepare)
 		if prepareErr != nil {
 			return nil, nil, r.mergeFailure(ctx, merge != nil, prepareErr)
 		}

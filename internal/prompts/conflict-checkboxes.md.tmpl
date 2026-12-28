@@ -1,0 +1,7 @@
+
+### OpenSpec checkbox resolution
+
+Use the stage 1 (merge base) contents for each path below. The line numbers are 1-based in that version. Mark each listed checkbox complete by replacing its space with `x`. Preserve every other byte, including existing completions and line endings. Run the required checks above.
+{{range .}}
+- `{{.Path}}` lines{{range .Lines}} {{.}}{{end}}
+{{- end}}
