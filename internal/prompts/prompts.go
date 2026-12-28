@@ -51,6 +51,15 @@ type Conflict struct {
 
 func (c Conflict) Render() string { return render("conflict", c) }
 
+type CheckboxResolution struct {
+	Path  string
+	Lines []int
+}
+
+func ConflictCheckboxes(hints []CheckboxResolution) string {
+	return render("conflict-checkboxes", hints)
+}
+
 type CIRepair struct {
 	Workflow, PR, Branch, Head, Evidence string
 	Attempt, MaxAttempts                 int
