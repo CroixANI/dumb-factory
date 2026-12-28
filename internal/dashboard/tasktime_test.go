@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -230,12 +231,16 @@ func TestTaskPageKeepsEveryFactOfTheHistoryDetail(t *testing.T) {
 			"<th>Merge state</th><th>Resolved</th><th>Executions</th><th>Worker time</th><th>Quota pauses</th><th>Elapsed Ready wait</th>", "confirmed merged",
 			`data-key="page-run:cycle-520:run-520-a"`, `data-key="page-run:cycle-520:run-520-b"`,
 			"<th>Retry cause</th><th>Started</th><th>Duration</th>", "<th>Log file</th>", "quota pause 2m0s", "<code>"+mergedLog+"</code>")
-		if a, b := strings.Index(records, `data-run="run-520-a"`), strings.Index(records, `data-run="run-520-b"`); a < 0 || b < a {
-			t.Errorf("%s: runs are out of order", mode)
+		var rows []string
+		for _, m := range regexp.MustCompile(`(?:data-run|<tr class="step" data-execution)="([^"]+)"`).FindAllStringSubmatch(records, -1) {
+			rows = append(rows, m[1])
 		}
-		steps := strings.Split(records, `<tr class="step" data-execution="`)
-		if len(steps) != 5 {
-			t.Errorf("%s: step rows = %d, want 4", mode, len(steps)-1)
+		want := []string{
+			"run-520-a", "run-520-a/implementation/1",
+			"run-520-b", "run-520-b/implementation/1", "run-520-b/review/1", "run-520-b/merge-wait/1",
+		}
+		if !slices.Equal(rows, want) {
+			t.Errorf("%s: runs and steps = %q, want %q", mode, rows, want)
 		}
 	}
 }
