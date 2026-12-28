@@ -1,6 +1,8 @@
 package dashboard
 
 import (
+	"cmp"
+	"slices"
 	"strconv"
 	"time"
 
@@ -84,26 +86,6 @@ func limited[T any](s []T, limit int) []T {
 	return s
 }
 
-type sourceCoverageView struct {
-	State    string
-	Reason   string
-	Checked  panel.Time
-	Complete panel.Time
-}
-
-func newSourceCoverage(c store.SourceCoverage) sourceCoverageView {
-	v := sourceCoverageView{
-		State:    c.State,
-		Reason:   c.Reason,
-		Checked:  newTimePtr(c.CheckedAt),
-		Complete: newTimePtr(c.CompleteAt),
-	}
-	if v.State == "" {
-		v.State = store.CoverageUnknown
-	}
-	return v
-}
-
 type chipView struct {
 	Class string
 	Glyph string
@@ -116,33 +98,8 @@ var (
 	chipRunning     = chipView{Class: "running", Glyph: "●"}
 	chipWaiting     = chipView{Class: "waiting", Glyph: "‖"}
 	chipInterrupted = chipView{Class: "interrupted", Glyph: "⊘"}
-	chipSkipped     = chipView{Class: "unknown", Glyph: "–"}
 	chipUnknown     = chipView{Class: "unknown", Glyph: "?"}
 )
-
-var outcomeChips = map[string]chipView{
-	"success":         chipSucceeded,
-	"failure":         chipFailed,
-	"timed_out":       chipFailed,
-	"startup_failure": chipFailed,
-	"cancelled":       chipInterrupted,
-	"skipped":         chipSkipped,
-	"neutral":         chipSkipped,
-	"stale":           chipSkipped,
-	"action_required": chipWaiting,
-	"in_progress":     chipRunning,
-	"queued":          chipRunning,
-	"requested":       chipRunning,
-	"waiting":         chipWaiting,
-	"pending":         chipRunning,
-}
-
-func outcomeChip(outcome string) chipView {
-	if c, ok := outcomeChips[outcome]; ok {
-		return c
-	}
-	return chipUnknown
-}
 
 func releaseChip(state string) chipView {
 	switch state {
@@ -158,51 +115,6 @@ func releaseChip(state string) chipView {
 	return chipUnknown
 }
 
-type publicationView struct {
-	RunID   string
-	Attempt int
-	Event   string
-	Title   string
-	Outcome string
-	Chip    chipView
-	Started panel.Time
-	Updated panel.Time
-	URL     string
-}
-
-func newPublication(a store.PublicationAttempt) publicationView {
-	v := publicationView{
-		RunID:   strconv.FormatInt(a.RunID, 10),
-		Attempt: a.Attempt,
-		Event:   a.Event,
-		Title:   a.DisplayTitle,
-		Outcome: a.Status,
-		Updated: panel.NewTime(a.UpdatedAt),
-		URL:     a.URL,
-	}
-	if a.StartedAt != nil {
-		v.Started = panel.NewTime(*a.StartedAt)
-	} else {
-		v.Started = panel.NewTime(a.CreatedAt)
-	}
-	if a.Completed() {
-		v.Outcome = a.Conclusion
-	}
-	if v.Outcome == "" {
-		v.Outcome = "unknown"
-	}
-	v.Chip = outcomeChip(v.Outcome)
-	return v
-}
-
-func newPublications(in []store.PublicationAttempt) []publicationView {
-	out := make([]publicationView, 0, len(in))
-	for _, a := range in {
-		out = append(out, newPublication(a))
-	}
-	return out
-}
-
 type releaseVersionView struct {
 	Key            string
 	Tag            string
@@ -214,59 +126,50 @@ type releaseVersionView struct {
 	Draft          bool
 	URL            string
 	Published      panel.Time
-	Latest         panel.Time
+	PRsCollected   bool
+	PRCount        int
+	PRs            []int
+	MorePRs        int
+	Milestone      *releaseMilestoneView
+	FromMerge      string
+	Escalation     string
+	Attempts       int
 	FailedAttempts int
-	Attempts       []publicationView
-	Facts          releaseFactsView
+	LatestRun      string
 
 	ReleaseRead  bool
 	AttemptsRead bool
 }
 
-type releasePRView struct {
-	Number int
-	URL    string
-}
-
 type releaseMilestoneView struct {
 	Number int
 	Title  string
-	URL    string
 }
 
-type releaseFactsView struct {
-	PRsCollected bool
-	PRs          []releasePRView
-	Milestone    *releaseMilestoneView
-	FromMerge    string
-	Escalation   string
-	Uncollected  []string
+const shownPullRequests = 5
+
+func latestRunURL(attempts []store.PublicationAttempt) string {
+	if len(attempts) == 0 {
+		return ""
+	}
+	return store.SafeLink(slices.MaxFunc(attempts, compareAttemptStarts).URL)
 }
 
-func newReleaseFacts(r store.ReleaseVersion) releaseFactsView {
-	v := releaseFactsView{PRsCollected: r.PullRequests != nil, FromMerge: timeFromFirstMerge(r)}
-	for _, p := range r.PullRequests {
-		v.PRs = append(v.PRs, releasePRView{Number: p.Number, URL: store.SafeLink(p.URL)})
+func compareAttemptStarts(a, b store.PublicationAttempt) int {
+	if order := attemptStart(a).Compare(attemptStart(b)); order != 0 {
+		return order
 	}
-	if m := r.Milestone; m != nil {
-		v.Milestone = &releaseMilestoneView{Number: m.Number, Title: m.Title, URL: store.SafeLink(m.URL)}
+	if order := cmp.Compare(a.RunID, b.RunID); order != 0 {
+		return order
 	}
-	if !v.PRsCollected {
-		v.Uncollected = append(v.Uncollected, "0 PRs merged")
+	return cmp.Compare(a.Attempt, b.Attempt)
+}
+
+func attemptStart(a store.PublicationAttempt) time.Time {
+	if a.StartedAt != nil && !a.StartedAt.IsZero() {
+		return *a.StartedAt
 	}
-	if v.Milestone == nil {
-		v.Uncollected = append(v.Uncollected, "milestone 0")
-	}
-	if !v.PRsCollected {
-		v.Uncollected = append(v.Uncollected, "0m from first merge")
-	}
-	if r.State == store.ReleaseStateEscalated {
-		v.Escalation = r.EscalationReason
-		if v.Escalation == "" {
-			v.Uncollected = append(v.Uncollected, "no escalation reason")
-		}
-	}
-	return v
+	return a.CreatedAt
 }
 
 func publishedAt(r store.ReleaseVersion) (time.Time, bool) {
@@ -315,7 +218,7 @@ func compactSpan(d time.Duration) string {
 func releaseLabel(state string) string {
 	switch state {
 	case store.ReleaseStatePublished:
-		return "published"
+		return "released"
 	case store.ReleaseStateFailed:
 		return "failed"
 	case store.ReleaseStateEscalated:
@@ -337,48 +240,32 @@ func newReleaseVersion(r store.ReleaseVersion, c store.ReleaseCoverage) releaseV
 		State:          r.State,
 		Label:          releaseLabel(r.State),
 		Recovered:      r.Recovered,
-		Latest:         panel.NewTime(r.LatestAt),
+		PRsCollected:   r.PullRequests != nil,
+		PRCount:        len(r.PullRequests),
+		FromMerge:      timeFromFirstMerge(r),
+		Escalation:     r.EscalationReason,
+		Attempts:       len(r.Attempts),
 		FailedAttempts: r.FailedAttempts,
-		Attempts:       newPublications(r.Attempts),
-		Facts:          newReleaseFacts(r),
+		LatestRun:      latestRunURL(r.Attempts),
 		ReleaseRead:    r.Release != nil || sourceRead(c.Releases),
 		AttemptsRead:   len(r.Attempts) > 0 || sourceRead(c.Attempts),
+	}
+	for _, p := range limited(r.PullRequests, shownPullRequests) {
+		v.PRs = append(v.PRs, p.Number)
+	}
+	v.MorePRs = v.PRCount - len(v.PRs)
+	if m := r.Milestone; m != nil {
+		v.Milestone = &releaseMilestoneView{Number: m.Number, Title: m.Title}
 	}
 	if v.State == "" {
 		v.State = store.ReleaseStateUnknown
 	}
 	v.Chip = releaseChip(v.State)
 	if r.Release != nil {
-		v.Prerelease, v.Draft, v.URL = r.Release.Prerelease, r.Release.Draft, r.Release.URL
+		v.Prerelease, v.Draft, v.URL = r.Release.Prerelease, r.Release.Draft, store.SafeLink(r.Release.URL)
 		v.Published = newTimePtr(r.Release.PublishedAt)
 	}
 	return v
-}
-
-type releaseStatView struct {
-	Key         string
-	Label       string
-	Count       int
-	Detail      int
-	DetailLabel string
-	Note        string
-	NoData      bool
-}
-
-func releaseStats(c store.ReleaseCounts) []releaseStatView {
-	escalated := releaseStatView{Key: "escalated", Label: "Escalated", Note: "handed to a human", NoData: c.Escalated == nil}
-	if c.Escalated != nil {
-		escalated.Count = *c.Escalated
-	}
-	return []releaseStatView{
-		{Key: "versions", Label: "Versions", Count: c.Versions, Note: "counted separately from tasks"},
-		{Key: "published", Label: "Published", Count: c.Published, Detail: c.Recovered, DetailLabel: "recovered after a failed attempt"},
-		{Key: "failed", Label: "Failed", Count: c.Failed, Note: "no release published"},
-		escalated,
-		{Key: "in_progress", Label: "In progress", Count: c.InProgress, Note: "publication still running"},
-		{Key: "unknown", Label: "Unresolved", Count: c.Unknown, Note: "outcome not confirmed"},
-		{Key: "attempts", Label: "Attempts", Count: c.Attempts, Detail: c.FailedAttempts, DetailLabel: "failed"},
-	}
 }
 
 const recentReleaseWindow = 7 * 24 * time.Hour
@@ -431,49 +318,38 @@ func newReleaseDistribution(o *store.ReleaseOutcomes) distributionView {
 	return d
 }
 
+type unassignedView struct {
+	Count int
+	URL   string
+}
+
 type releasesView struct {
 	Distribution distributionView
 	Recent       *recentReleasesView
 	State        string
-	Measured     bool
-	Stats        []releaseStatView
 	Observed     panel.Time
 	LastComplete panel.Time
-	Releases     sourceCoverageView
-	Attempts     sourceCoverageView
-	Assignment   string
-	HistoryStart panel.Time
-	Expired      int
-	Counts       store.ReleaseCounts
+	Total        int
 	Versions     []releaseVersionView
-	Unassigned   []publicationView
+	Unassigned   *unassignedView
 }
 
 func newReleases(o *store.ReleaseOutcomes, limit int) releasesView {
 	v := releasesView{
 		Distribution: newReleaseDistribution(o),
 		State:        releaseDataState(o),
-		Releases:     newSourceCoverage(store.SourceCoverage{}),
-		Attempts:     newSourceCoverage(store.SourceCoverage{}),
 	}
-	v.Measured = v.State != ReleaseDataUnavailable
 	if o == nil {
 		return v
 	}
 	v.Observed = panel.NewTime(o.ObservedAt)
 	v.LastComplete = newTimePtr(staleSince(o.Coverage))
-	v.Releases = newSourceCoverage(o.Coverage.Releases)
-	v.Attempts = newSourceCoverage(o.Coverage.Attempts)
-	v.Assignment = o.Assignment
-	v.HistoryStart = newTimePtr(o.Coverage.HistoryStart)
-	v.Expired = o.Coverage.ExpiredAttempts
-	v.Counts = o.Counts
-	if v.Measured {
-		v.Stats = releaseStats(o.Counts)
-	}
+	v.Total = o.Counts.Versions
 	for _, r := range limited(o.Versions, limit) {
 		v.Versions = append(v.Versions, newReleaseVersion(r, o.Coverage))
 	}
-	v.Unassigned = newPublications(limited(o.Unassigned, limit))
+	if n := len(o.Unassigned); n > 0 {
+		v.Unassigned = &unassignedView{Count: n, URL: latestRunURL(o.Unassigned)}
+	}
 	return v
 }

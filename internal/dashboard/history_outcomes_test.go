@@ -18,7 +18,7 @@ func releaseDistributionCard(t *testing.T, page string) string {
 
 func versionSummary(t *testing.T, page, tag string) string {
 	t.Helper()
-	return between(t, section(t, page, "releases"), `data-tag="`+tag+`"`, "</summary>")
+	return versionRow(t, page, tag)
 }
 
 func versionsSnapshot(now time.Time, counts store.ReleaseCounts, versions ...store.ReleaseVersion) *store.Snapshot {
@@ -83,9 +83,8 @@ func TestReleaseDistributionMeasuredZeroAndUnresolved(t *testing.T) {
 			`<span data-outcome="escalated" data-count="0"><span class="is-escalated" aria-hidden="true">↑</span>0 escalated</span>`,
 			`<span data-outcome="unresolved" data-count="1"><span class="is-unknown" aria-hidden="true">?</span>1 unresolved</span>`,
 		)
-		tile := between(t, section(t, page, "releases"), `data-release-count="escalated"`, "</div>")
-		if strings.Contains(card, "no data yet") || tile != ` data-count="0"><span class="label">Escalated</span><span class="stat-value">0</span><span class="stat-sub">handed to a human</span>` {
-			t.Errorf("%s: a measured zero must not be labelled: %s %s", mode, card, tile)
+		if strings.Contains(card, "no data yet") {
+			t.Errorf("%s: a measured zero must not be labelled: %s", mode, card)
 		}
 		if strings.Contains(card, "is-failed share") || strings.Contains(card, "is-escalated share") {
 			t.Errorf("%s: a zero count must not draw a segment: %s", mode, card)
@@ -93,8 +92,8 @@ func TestReleaseDistributionMeasuredZeroAndUnresolved(t *testing.T) {
 	}
 	counts.Escalated = nil
 	for mode, page := range liveAndOffline(t, versionsSnapshot(t0, counts)) {
-		requireAll(t, mode+" escalated tile", section(t, page, "releases"),
-			`<div class="stat" data-release-count="escalated"><span class="label">Escalated</span><span class="stat-value">0</span><span class="stat-sub">`+uncollectedLabel+`</span></div>`)
+		requireAll(t, mode+" uncollected escalations", releaseDistributionCard(t, page),
+			`<span data-outcome="escalated"><span class="is-escalated" aria-hidden="true">↑</span>0 escalated `+uncollectedLabel+`</span>`)
 	}
 }
 
@@ -138,25 +137,24 @@ func TestReleaseVersionFactsKeepCollectedAndUncollectedApart(t *testing.T) {
 	snap := versionsSnapshot(at, store.ReleaseCounts{Versions: 5, Published: 5}, uncollected, complete, none, later, undated)
 	for mode, page := range liveAndOffline(t, snap) {
 		requireAll(t, mode+" uncollected", versionSummary(t, page, "release/1.0.0"),
-			`<span class="release-facts"><span class="release-fact" data-fact="uncollected">0 PRs merged · milestone 0 · 0m from first merge `+uncollectedLabel+`</span></span>`)
+			`<p class="release-prs">PRs merged: `+uncollectedLabel+`</p>`,
+			`<span class="release-fact" data-fact="milestone">Milestone `+uncollectedLabel+`</span>`,
+			`<span class="release-fact" data-fact="first-merge">time from first merge `+uncollectedLabel+`</span>`)
 		full := versionSummary(t, page, "release/1.0.1")
 		requireAll(t, mode+" complete", full,
-			`<span class="release-fact" data-fact="pull-requests">2 PRs merged: <a href="https://github.com/o/r/pull/55">#2</a>, <a href="https://github.com/o/r/pull/5">#1</a></span>`,
-			`<span class="release-fact" data-fact="milestone"><a href="https://github.com/o/r/milestone/6" title="release/1.0.1 polish">milestone 6</a></span>`,
+			`<p class="release-prs">2 PRs merged: #2, #1.</p>`,
+			`<span class="release-fact" data-fact="milestone" title="release/1.0.1 polish">Milestone 6</span>`,
 			`<span class="release-fact" data-fact="first-merge">38m from first merge</span>`)
-		if strings.Contains(full, "no data yet") {
-			t.Errorf("%s: collected facts must not be labelled: %s", mode, full)
+		if strings.Contains(full, "no data yet") || strings.Contains(full, "milestone/6") {
+			t.Errorf("%s: collected facts must be plain: %s", mode, full)
 		}
 		empty := versionSummary(t, page, "release/1.0.2")
 		requireAll(t, mode+" empty list", empty,
-			`<span class="release-fact" data-fact="pull-requests">0 PRs merged</span>`,
+			`<p class="release-prs">0 PRs merged.</p>`,
 			`<span class="release-fact" data-fact="first-merge">time from first merge <span class="unknown">unknown</span></span>`,
-			`<span class="release-fact" data-fact="uncollected">milestone 0 `+uncollectedLabel+`</span>`)
+			`<span class="release-fact" data-fact="milestone">Milestone `+uncollectedLabel+`</span>`)
 		for _, tag := range []string{"release/1.0.3", "release/1.0.4"} {
-			requireAll(t, mode+" "+tag, versionSummary(t, page, tag), `>1 PR merged: `, `time from first merge <span class="unknown">unknown</span>`)
-		}
-		if strings.Count(section(t, page, "releases"), "no data yet") != 4 {
-			t.Errorf("%s: want one label per version with uncollected facts and one on the escalated tile", mode)
+			requireAll(t, mode+" "+tag, versionSummary(t, page, tag), `>1 PR merged: #1.</p>`, `time from first merge <span class="unknown">unknown</span>`)
 		}
 	}
 }
@@ -181,6 +179,7 @@ func TestEscalatedReleaseShowsReasonAndEscapesUntrustedText(t *testing.T) {
 	handed := store.ReleaseVersion{
 		Tag: "release/2.0.0", State: store.ReleaseStateEscalated, LatestAt: t0, EscalationReason: "needs a human " + evil,
 		Milestone:    &store.ReleaseMilestone{Number: 5, Title: evil, URL: "javascript:alert(1)"},
+		Release:      &store.ReleaseRecord{ID: 1, Tag: "release/2.0.0", URL: "javascript:alert(2)"},
 		PullRequests: []store.ReleasePullRequest{{Number: 9, URL: "https://evil.example/pull/9", MergedAt: t0}},
 	}
 	silent := store.ReleaseVersion{Tag: "release/2.0.1", State: store.ReleaseStateEscalated, LatestAt: t0}
@@ -189,15 +188,16 @@ func TestEscalatedReleaseShowsReasonAndEscapesUntrustedText(t *testing.T) {
 		summary := versionSummary(t, page, "release/2.0.0")
 		requireAll(t, mode+" escalated", summary,
 			`<span class="chip is-escalated"><span aria-hidden="true">↑</span>escalated</span>`,
-			`<span class="release-reason">Escalated: needs a human &lt;script&gt;`,
-			`title="&lt;script&gt;`, `>milestone 5</span>`, `1 PR merged: #9</span>`)
-		for _, bad := range []string{evil, "javascript:", "evil.example", `href=""`} {
+			`<p class="release-reason">Escalated: needs a human &lt;script&gt;`,
+			`title="&lt;script&gt;`, `>Milestone 5</span>`, `1 PR merged: #9.</p>`)
+		for _, bad := range []string{evil, "javascript:", "evil.example", "href"} {
 			if strings.Contains(summary, bad) {
 				t.Errorf("%s: escalated version leaks %q: %s", mode, bad, summary)
 			}
 		}
 		requireAll(t, mode+" no reason", versionSummary(t, page, "release/2.0.1"),
-			`0 PRs merged · milestone 0 · 0m from first merge · no escalation reason `+uncollectedLabel)
+			`<p class="release-reason">No escalation reason: `+uncollectedLabel+`</p>`,
+			`<p class="release-prs">PRs merged: `+uncollectedLabel+`</p>`)
 		requireAll(t, mode+" distribution", releaseDistributionCard(t, page),
 			`<span data-outcome="escalated" data-count="2"><span class="is-escalated" aria-hidden="true">↑</span>2 escalated</span>`,
 			`<span class="is-escalated share-20"></span>`)
@@ -215,7 +215,7 @@ func TestRecentReleasesCaptionOnlyWhenExact(t *testing.T) {
 		publishedVersion("release/3.0.0", now.Add(-7*24*time.Hour)),
 	}
 	snap := versionsSnapshot(now, store.ReleaseCounts{Versions: 4, Published: 3}, versions...)
-	want := `<p class="cov" id="release-recent">Release outcomes for merged work. 2 releases published in the last 7 days, up to <time datetime="2027-01-17T10:30:00Z">`
+	want := `<p class="muted" id="release-recent" title="Up to 2027-01-17 10:30:00 UTC">Release outcomes for merged work. 2 releases published in the last 7 days.</p>`
 	for mode, page := range liveAndOffline(t, snap) {
 		requireAll(t, mode+" caption", section(t, page, "releases"), want)
 	}

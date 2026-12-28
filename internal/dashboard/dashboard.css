@@ -16,12 +16,11 @@ code{font:12px var(--font-mono);word-break:break-all}
 .status-failed,.status-escalated,.status-failure,.status-timed_out{color:var(--bad)}
 .status-succeeded,.status-published,.status-success{color:var(--ok)}
 .status-running{color:var(--info)}
-.status-interrupted,.status-in_progress,.status-queued,.status-cancelled,.coverage-partial,.coverage-unavailable{color:var(--warn-text)}
-.status-unknown,.coverage-unknown{color:var(--muted);font-style:italic}
+.status-interrupted,.status-in_progress,.status-queued,.status-cancelled{color:var(--warn-text)}
+.status-unknown{color:var(--muted);font-style:italic}
 .scroll{overflow-x:auto;max-width:100%;margin:var(--s-2) 0}
 .tasks{display:flex;flex-direction:column;gap:var(--s-2)}
-details.attempt,details.release{background:var(--surface);border:1px solid var(--line)}
-details.attempt{margin:var(--s-2) 0;background:var(--surface-2)}
+details.attempt{margin:var(--s-2) 0;background:var(--surface-2);border:1px solid var(--line)}
 details>summary{cursor:pointer;padding:var(--s-2) var(--s-3)}
 details>.detail{padding:0 var(--s-3) var(--s-3)}
 .retry{color:var(--warn-text)}
@@ -131,15 +130,11 @@ a.row-task{padding:14px 12px 14px 0;margin:-14px 0}
 .fp [data-page="history"] .page-title,.fp [data-page="usage"] .page-title{font:500 var(--fs-data) var(--font-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
 .distribution>.empty{padding:var(--s-3)}
 .distribution>.cov{margin:0}
-.release-stats{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
 .distributions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:var(--s-3)}
 .distributions>.distribution{min-width:0;border-top:1px solid var(--line);padding:14px}
 .distributions .distribution-head{flex-direction:column;align-items:flex-start}
 .distribution-total{margin:0;font:var(--fs-data) var(--font-mono);color:var(--text-2)}
 @media (max-width:700px){
-.release-link>a,.release-fact>a{display:inline-flex;align-items:center;min-width:var(--target);min-height:var(--target)}
-.release-fact>a{justify-content:center}
-.release-facts{align-items:center}
 .history-sort{min-height:var(--target);min-width:var(--target)}
 }
 

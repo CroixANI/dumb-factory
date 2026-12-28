@@ -17,7 +17,7 @@ const (
 	heldSentence      = "automation stopped on the archive pull request"
 	stalledSentence   = "milestone not completed after 5 attempts in a row"
 	escalatedMarkup   = `<span class="chip is-escalated"><span aria-hidden="true">↑</span>escalated</span>`
-	escalatedReasonOf = `<span class="release-reason">Escalated: `
+	escalatedReasonOf = `<p class="release-reason">Escalated: `
 )
 
 func (c *contentsReports) openMilestone() store.MilestoneRecord {
@@ -58,15 +58,13 @@ func (c *contentsReports) restart() {
 
 func (c *contentsReports) requireCount(stage string, count *int) {
 	c.t.Helper()
-	value, attribute, note, label, api := "0", "", uncollectedLabel, " "+uncollectedLabel, "null"
+	value, attribute, label, api := "0", "", " "+uncollectedLabel, "null"
 	if count != nil {
 		value = strconv.Itoa(*count)
-		attribute, note, label, api = ` data-count="`+value+`"`, "handed to a human", "", value
+		attribute, label, api = ` data-count="`+value+`"`, "", value
 	}
 	for mode, page := range c.pages() {
 		where := stage + " " + mode
-		requireAll(c.t, where+" tile", section(c.t, page, "releases"),
-			`<div class="stat" data-release-count="escalated"`+attribute+`><span class="label">Escalated</span><span class="stat-value">`+value+`</span><span class="stat-sub">`+note+`</span></div>`)
 		requireAll(c.t, where+" distribution", releaseDistributionCard(c.t, page),
 			`<span data-outcome="escalated"`+attribute+`><span class="is-escalated" aria-hidden="true">↑</span>`+value+` escalated`+label+`</span>`)
 	}
@@ -87,7 +85,7 @@ func (c *contentsReports) requireEscalated(stage, reason string) {
 	for mode, page := range c.pages() {
 		where := stage + " " + mode
 		row := versionRow(c.t, page, escalatedTag)
-		requireAll(c.t, where, row, `data-state="escalated"`, escalatedMarkup, escalatedReasonOf+reason+`</span>`)
+		requireAll(c.t, where, row, `data-state="escalated"`, escalatedMarkup, escalatedReasonOf+reason+`</p>`)
 		if strings.Contains(row, "no escalation reason") {
 			c.t.Errorf("%s: reason is reported missing: %s", where, row)
 		}
@@ -175,9 +173,9 @@ func TestReleaseEscalationShowsStalledMilestoneWithoutPublication(t *testing.T) 
 			for mode, page := range c.pages() {
 				requireAll(t, name+" "+mode, versionRow(t, page, escalatedTag),
 					`<strong class="mono">`+escalatedTag+`</strong>`,
-					`<span class="release-fact" data-fact="pull-requests">2 PRs merged: <a href="`+c.link("pull/8")+`">#8</a>, <a href="`+c.link("pull/9")+`">#9</a></span>`,
-					`<span class="release-fact" data-fact="milestone"><a href="`+c.link("milestone/7")+`" title="`+escalatedTitle+`">milestone 7</a></span>`,
-					`<span class="cov">not published</span>`)
+					`<p class="release-prs">2 PRs merged: #8, #9.</p>`,
+					`<span class="release-fact" data-fact="milestone" title="`+escalatedTitle+`">Milestone 7</span>`,
+					`<span class="release-fact" data-fact="published">not published</span>`)
 			}
 		})
 	}
@@ -281,8 +279,8 @@ func TestReleaseEscalationBeforeAnyReleaseObservation(t *testing.T) {
 			card := releaseDistributionCard(t, page)
 			requireAll(t, where, card, "Release data unavailable. Counts stay unknown rather than zero.")
 			requireAll(t, where, releases, `attempts <span class="unknown">unknown</span>`,
-				`publication <span class="unknown">unknown</span>`, `release page <span class="unknown">unknown</span>`)
-			for _, bad := range []string{"0 attempts", "not published", "no release page", `id="release-tiles"`, "data-release-count", "data-total", "data-count", "data-outcome"} {
+				`publication <span class="unknown">unknown</span>`)
+			for _, bad := range []string{"0 attempts", "not published", "release-page:", "data-total", "data-count", "data-outcome"} {
 				if strings.Contains(releases+card, bad) {
 					t.Errorf("%s: unread releases show %q: %s%s", where, bad, card, releases)
 				}

@@ -198,13 +198,12 @@ func TestBothViewsRenderEveryBlockFromOneFullSnapshot(t *testing.T) {
 		requireAll(t, mode+" retried task page", taskPage(t, page, "cycle-h"), `data-run="h-1">`, `data-run="h-2">`)
 
 		releases := section(t, page, "releases")
-		requireAll(t, mode+" releases", releases, `<section id="releases" data-state="current">`, `<p class="cov" id="release-state">Observed at`,
-			`<div class="stats release-stats" id="release-tiles">`, `<div class="release-list" id="release-list">`,
+		requireAll(t, mode+" releases", releases, `<section id="releases" data-state="current">`, `<div class="release-list" id="release-list">`,
 			`data-key="release:release/0.0.2"`, `<span class="chip is-recovered"><span aria-hidden="true">↻</span>recovered</span>`,
-			`data-key="release-unassigned"`, `id="release-recent"`, `data-release-count="escalated"`,
-			`<a href="https://github.com/o/r/milestone/4" title="release/0.0.4">milestone 4</a>`,
-			`1 PR merged: <a href="https://github.com/o/r/pull/40">#40</a>`, "15m from first merge",
-			`0 PRs merged · milestone 0 · 0m from first merge `+uncollectedLabel)
+			`data-key="release-unassigned"`, `id="release-recent"`,
+			`<span class="release-fact" data-fact="milestone" title="release/0.0.4">Milestone 4</span>`,
+			`<p class="release-prs">1 PR merged: #40.</p>`, "15m from first merge",
+			`<p class="release-prs">PRs merged: `+uncollectedLabel+`</p>`)
 		requireAll(t, mode+" release distribution", countCard(t, page, "release-distribution"), ` data-total="4">`, "0 escalated "+uncollectedLabel)
 
 		requireAll(t, mode+" trend", dashboardSection(t, page, "trend"), `data-trend-panel="cost"`, `data-trend-panel="tokens"`, `data-day="2026-12-12"`, `data-day="2026-12-18"`)
