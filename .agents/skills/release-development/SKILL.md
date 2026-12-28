@@ -31,10 +31,20 @@ The factory implements releases. This session prepares the work, watches it and 
 
 - Do not implement a planned Task in this session and do not offer it as an alternative. Work outside the factory is an exception that the maintainer requests, for example for a gap found during a release.
 - Hand over the start command only after the issue graph is verified.
-- Creating the milestone and assigning issues to it is the session's work. Check `gh auth status` early. Run every `gh` command as a separate tool call that starts with `gh`, on one line, without `cd`, variables, pipes, loops or chaining. Pass long text with `--body-file`. The host may exempt only such calls from the agent sandbox, and inside the sandbox `gh` reports an invalid token although the maintainer is signed in. If a separate call still fails, say what is blocked. Do not ask for a token.
+- Creating the milestone and assigning issues to it is the session's work. Follow [GitHub access](#github-access).
 - Record agreed but deferred work in the roadmap or in the design of the change. After publication, remind the maintainer of it and discuss it before planning the next release.
 
 Keep changes on dedicated branches and PRs. Never merge a PR, enable auto-merge, use `--admin`, force-push or bypass branch protection. Preserve local changes and active worktrees. Keep secrets out of commands, tool output and reports.
+
+## GitHub access
+
+Before the audit, run `gh auth status` as the whole tool call. Confirm the sign-in before relying on any other `gh` result.
+
+- The host may run `gh` outside the agent sandbox only when every command in the call starts with `gh`. Inside the sandbox the keyring is hidden and `gh` reports an invalid token or HTTP 401 although the maintainer is signed in.
+- Do not combine `gh` with `cd`, a leading variable assignment, a pipe, a loop or another program. Use `--repo`, `--jq` and explicit values. Pass issue and PR text with `--body-file`, because backticks in an argument also keep the call in the sandbox.
+- Do not hide `gh` errors with `2>/dev/null`. Successful reads prove nothing about the sign-in, because this repository is public.
+- After an authentication error, repeat the same operation as a separate `gh` call before drawing any conclusion. If that fails too, check how earlier sessions did it, then report the exact command and error.
+- Never request a token, suggest a new sign-in or hand a step of this session to the maintainer because of an error from a combined call.
 
 ## 1. Synchronize and establish release state
 
