@@ -93,6 +93,15 @@ func (f *resumeExecutionFixture) runGH(ctx context.Context, args ...string) (str
 	switch {
 	case len(args) == 7 && slices.Equal(args[:2], []string{"pr", "comment"}):
 		f.post(args[6])
+	case slices.Equal(args, []string{"label", "list", "--repo", "o/r", "--search", automationStoppedLabel, "--json", "name", "--limit", "1000"}):
+		return `[{"name":"automation-stopped"}]`, nil
+	case slices.Equal(args, []string{"pr", "edit", rsPR, "--repo", "o/r", "--add-label", automationStoppedLabel}):
+		f.gh.set(func(g *authGH) {
+			g.labels = append(g.labels, automationStoppedLabel)
+			at := g.comments[len(g.comments)-1].CreatedAt.Add(time.Second)
+			g.events = append(g.events, labelEvent("LE_suggestions", automationStoppedLabel, g.viewer, at))
+		})
+		f.effect("label")
 	case slices.Equal(args, []string{"api", "--hostname", "github.com", "--method", "DELETE", "repos/o/r/issues/116/labels/" + f.label}):
 		f.gh.set(func(g *authGH) {
 			g.labels = slices.DeleteFunc(g.labels, func(l string) bool { return l == f.label })
@@ -131,7 +140,11 @@ func (f *resumeExecutionFixture) post(body string) {
 			g.comments = append(g.comments, comment)
 		})
 	}
-	f.effect("comment")
+	if strings.Contains(body, string(suggestionOnlyVerdict)) {
+		f.effect("handoff")
+	} else {
+		f.effect("comment")
+	}
 }
 
 func laterTime(a, b time.Time) time.Time {

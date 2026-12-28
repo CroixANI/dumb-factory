@@ -7,6 +7,9 @@ import (
 )
 
 func checkReviewTransition(prev, next ReviewRecord) error {
+	if prev.SuggestionHandoff != nil || next.SuggestionHandoff != nil {
+		return checkSuggestionHandoffTransition(prev, next)
+	}
 	switch {
 	case next.Issue != prev.Issue:
 		return errors.New("issue cannot change")
@@ -138,13 +141,13 @@ func checkReviewResumeHandoffTransition(prev, next ReviewRecord) error {
 			prev.Phase == ReviewPhaseVerdict && (next.Phase != ReviewPhaseVerdict || !sameReviewVerdict(prev.Verdict, next.Verdict)) {
 			return errors.New("landed resume fix evidence and saved verdict cannot change")
 		}
-		if next.HasLegacyApprovalIntent() || next.HasRecordedHandoffApprovalIntent() {
+		if next.hasHeldReviewIntent() {
 			switch {
 			case prev.Phase == ReviewPhaseReview && next.Effects[0].State == ReviewEffectAbsent:
-			case (prev.HasLegacyApprovalIntent() || prev.HasRecordedHandoffApprovalIntent()) &&
+			case prev.hasHeldReviewIntent() &&
 				(prev.Effects[0].State != ReviewEffectPending || next.Effects[0].State != ReviewEffectAbsent):
 			default:
-				return errors.New("a held approval intent must start with the verdict and cannot become absent again")
+				return errors.New("a held review comment intent must start with the verdict and cannot become absent again")
 			}
 		}
 		return nil

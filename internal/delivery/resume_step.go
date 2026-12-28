@@ -193,6 +193,8 @@ func (s *ResumeStep) check(in ResumeStepInput) (int, string) {
 			return 0, "no coder is configured"
 		case d.Review == nil || d.Review.Verdict != runner.VerdictRequestChanges || d.FixSHA != "":
 			return 0, "a fix needs the stored request for changes and no fix commit"
+		case suggestionOnlyRequest(d.Review):
+			return 0, string(suggestionOnlyVerdict)
 		case d.Round+1 > d.MaxRounds:
 			return 0, "no round remains after the fix"
 		}

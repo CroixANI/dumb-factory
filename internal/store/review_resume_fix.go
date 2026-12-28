@@ -4,6 +4,8 @@ import (
 	"errors"
 	"slices"
 	"strings"
+
+	"dumb-factory/internal/runner"
 )
 
 func (rec ReviewRecord) RecordedPreservedHandoff() bool {
@@ -18,8 +20,12 @@ func (rec ReviewRecord) RecordedPreservedHandoff() bool {
 }
 
 func (rec ReviewRecord) HasRecordedHandoffApprovalIntent() bool {
+	return rec.hasRecordedHandoffReviewIntent() && rec.Verdict.Verdict == ReviewVerdictApprove
+}
+
+func (rec ReviewRecord) hasRecordedHandoffReviewIntent() bool {
 	if !rec.RecordedPreservedHandoff() || rec.Phase != ReviewPhaseVerdict || rec.Verdict == nil ||
-		rec.Verdict.Verdict != ReviewVerdictApprove || len(rec.Effects) != 1 {
+		len(rec.Effects) != 1 {
 		return false
 	}
 	b, e := rec.ResumeHandoff, rec.Effects[0]
@@ -28,15 +34,36 @@ func (rec ReviewRecord) HasRecordedHandoffApprovalIntent() bool {
 }
 
 func (rec ReviewRecord) HasLegacyApprovalIntent() bool {
+	return rec.hasLegacyReviewIntent() && rec.Verdict.Verdict == ReviewVerdictApprove
+}
+
+func (rec ReviewRecord) hasLegacyReviewIntent() bool {
 	b := rec.ResumeHandoff
 	if b == nil || b.LegacyFix == nil || b.LandedFix == nil || !b.LandedFix.Preserved ||
 		rec.Coverage != ReviewCoverageNone || rec.Phase != ReviewPhaseVerdict || rec.Verdict == nil ||
-		rec.Verdict.Verdict != ReviewVerdictApprove || len(rec.Effects) != 1 {
+		len(rec.Effects) != 1 {
 		return false
 	}
 	e := rec.Effects[0]
 	return validResumeReviewComment(e, rec.HeadSHA, rec.Round) &&
 		e.CommentID != b.LegacyFix.ReviewCommentID && e.CommentID != b.EscalationCommentID
+}
+
+func (rec ReviewRecord) HasHeldSuggestionIntent() bool {
+	if (!rec.hasLegacyReviewIntent() && !rec.hasRecordedHandoffReviewIntent()) ||
+		rec.Verdict.Verdict != ReviewVerdictRequestChanges || len(rec.Verdict.Findings) == 0 {
+		return false
+	}
+	for _, finding := range rec.Verdict.Findings {
+		if !runner.IsSuggestionSeverity(finding.Severity) {
+			return false
+		}
+	}
+	return true
+}
+
+func (rec ReviewRecord) hasHeldReviewIntent() bool {
+	return rec.HasLegacyApprovalIntent() || rec.HasRecordedHandoffApprovalIntent() || rec.HasHeldSuggestionIntent()
 }
 
 func validateResumeReview(rec ReviewRecord) error {

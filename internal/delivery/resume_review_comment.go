@@ -116,11 +116,11 @@ func (a *ResumeEvidenceAuthorizer) dispatchReviewComment(ctx context.Context, az
 }
 
 func reviewPublicationAllowed(d ResumeDecision, rec store.ReviewRecord) bool {
-	if rec.HasLegacyApprovalIntent() {
+	if rec.HasLegacyApprovalIntent() || rec.HasHeldSuggestionIntent() && rec.ResumeHandoff.LegacyFix != nil {
 		b := rec.ResumeHandoff
 		return d.Legacy && matchesLegacyHandoff(b, d.Handoff, rec.Round-1, b.LandedFix.ReviewedSHA, rec.MaxRounds)
 	}
-	if rec.HasRecordedHandoffApprovalIntent() {
+	if rec.HasRecordedHandoffApprovalIntent() || rec.HasHeldSuggestionIntent() {
 		b := rec.ResumeHandoff
 		return !d.Legacy && matchesBoundHandoff(b, d.Handoff, rec.Round-1, b.LandedFix.ReviewedSHA)
 	}
@@ -128,7 +128,7 @@ func reviewPublicationAllowed(d ResumeDecision, rec store.ReviewRecord) bool {
 }
 
 func nextAfterReview(d ResumeDecision, rec store.ReviewRecord) bool {
-	return (d.Action == ResumeActionPromote || d.Action == ResumeActionFix && !d.Legacy) &&
+	return (d.Action == ResumeActionPromote || d.Action == ResumeActionHandoff || d.Action == ResumeActionFix && !d.Legacy) &&
 		d.reviewCommentID != "" && reviewPublicationAllowed(d, rec)
 }
 
@@ -144,7 +144,7 @@ func (a *ResumeEvidenceAuthorizer) confirmReviewComment(ctx context.Context, az 
 		return ResumeAuthorization{}, ErrResumeRecordChanged
 	}
 	if az.Decision.Action == ResumeActionPublishReview &&
-		(len(pending.ResumeFixes) != 0 || pending.HasLegacyApprovalIntent() || pending.HasRecordedHandoffApprovalIntent()) {
+		(len(pending.ResumeFixes) != 0 || pending.ResumeHandoff != nil) {
 		readback := next.Decision
 		readback.Action, readback.reviewCommentID = az.Decision.Action, ""
 		if !sameResumeStep(readback, az.Decision) {

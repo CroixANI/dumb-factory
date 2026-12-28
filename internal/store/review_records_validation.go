@@ -98,6 +98,9 @@ func validateReviewRecord(rec ReviewRecord, repo string) error {
 	if err := validateUnheldPromotion(rec); err != nil {
 		return err
 	}
+	if err := validateSuggestionHandoff(rec); err != nil {
+		return err
+	}
 	return validateReviewResumeHandoff(rec)
 }
 
@@ -131,8 +134,8 @@ func validateReviewResumeHandoff(rec ReviewRecord) error {
 		}
 		switch {
 		case landed.Preserved && (!rec.RecordedPreservedHandoff() ||
-			len(rec.Effects) != 0 && !rec.HasRecordedHandoffApprovalIntent()):
-			return errors.New("a preserved record-backed handoff permits only its own approval effect")
+			len(rec.Effects) != 0 && !rec.hasHeldReviewIntent()):
+			return errors.New("a preserved record-backed handoff permits only its own review comment effect")
 		case !landed.Preserved && (len(rec.Effects) != 0 || landed.AuthorLogin != "" || landed.AuthorType != ""):
 			return errors.New("a record-backed handoff without preserved provenance permits only a local verdict")
 		case landed.ReviewCommentID == "" || landed.ReviewCommentID == b.EscalationCommentID ||
@@ -168,10 +171,10 @@ func validateLegacyResumeFix(rec ReviewRecord) error {
 			landed.AuthorLogin != "" || landed.AuthorType != "" {
 			return errors.New("legacy landed fix must use the original legacy comment evidence")
 		}
-		if len(rec.Effects) == 0 || rec.HasLegacyApprovalIntent() {
+		if len(rec.Effects) == 0 || rec.hasHeldReviewIntent() {
 			return nil
 		}
-		return errors.New("a landed legacy fix permits only its own approval comment")
+		return errors.New("a landed legacy fix permits only its own review comment effect")
 	case rec.Round >= rec.MaxRounds:
 		return errors.New("legacy resume fix needs a round after the fix")
 	case rec.Phase == ReviewPhaseFix && len(rec.Effects) == 0:

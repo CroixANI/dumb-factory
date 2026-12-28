@@ -19,6 +19,7 @@ type ReviewMarkerKind string
 const (
 	ReviewMarkerReview     ReviewMarkerKind = "review"
 	ReviewMarkerEscalation ReviewMarkerKind = "escalation"
+	reviewMarkerSuggestion ReviewMarkerKind = "suggestion-handoff"
 )
 
 var (
@@ -56,7 +57,7 @@ func (m ReviewMarker) Key() (string, error) {
 		return "", markerRefuse("reviewed commit is not a full commit")
 	case m.Round < 1 || m.Round > store.MaxReviewRounds:
 		return "", markerRefuse("round is outside 1..%d", store.MaxReviewRounds)
-	case m.Kind != ReviewMarkerReview && m.Kind != ReviewMarkerEscalation:
+	case m.Kind != ReviewMarkerReview && m.Kind != ReviewMarkerEscalation && m.Kind != reviewMarkerSuggestion:
 		return "", markerRefuse("kind is unknown")
 	}
 	h := sha256.New()

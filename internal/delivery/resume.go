@@ -90,6 +90,10 @@ func runResume(ctx context.Context, a *ResumeEvidenceAuthorizer, step *ResumeSte
 			}
 		}
 		result.Action, result.Round = az.Decision.Action, az.Decision.Round
+		if az.Decision.Action == ResumeActionHandoff {
+			traceFrom(ctx).stage(store.StagePublishingPR)
+			return result, a.handoffSuggestions(ctx, az)
+		}
 		if az.Decision.Action == ResumeActionPromote {
 			traceFrom(ctx).stage(store.StagePublishingPR)
 			return result, a.promoteResumed(ctx, az.Record)

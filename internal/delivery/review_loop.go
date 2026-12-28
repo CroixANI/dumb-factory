@@ -184,6 +184,10 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 			return reviewCanceled
 		}
 
+		if suggestionOnlyRequest(res) {
+			return l.escalate(ctx, rlog, round, maxRounds, suggestionOnlyVerdict)
+		}
+
 		if res.Verdict == runner.VerdictApprove {
 			repaired, outcome, ok := l.gateConflicts(ctx, rlog, round, maxRounds)
 			if !ok {
@@ -544,17 +548,18 @@ func (l *reviewLoop) pushIntent(ctx context.Context) (string, *pendingPush) {
 type escalationReason string
 
 const (
-	promptFailed    escalationReason = "could not build the review prompt"
-	reviewerFailed  escalationReason = "the reviewer failed"
-	readyFailed     escalationReason = "the reviewer approved, but marking the PR ready failed"
-	roundsExhausted escalationReason = "the reviewer still requests changes after the final round"
-	fixFailed       escalationReason = "the coder could not address review findings"
-	fixIncomplete   escalationReason = "the coder reported an unsuccessful fix"
-	wrongFixBranch  escalationReason = "the coder reported an unexpected branch"
-	pushFailed      escalationReason = "pushing review fixes failed"
-	headUnverified  escalationReason = "the local commit could not be verified as the published Draft head"
-	headChanged     escalationReason = "the branch or published head changed during review, so the reviewed commit is no longer current"
-	pauseHeadMoved  escalationReason = "the published head changed while automated review was paused for a provider usage limit"
+	suggestionOnlyVerdict escalationReason = "the reviewer requested changes but reported only suggestions"
+	promptFailed          escalationReason = "could not build the review prompt"
+	reviewerFailed        escalationReason = "the reviewer failed"
+	readyFailed           escalationReason = "the reviewer approved, but marking the PR ready failed"
+	roundsExhausted       escalationReason = "the reviewer still requests changes after the final round"
+	fixFailed             escalationReason = "the coder could not address review findings"
+	fixIncomplete         escalationReason = "the coder reported an unsuccessful fix"
+	wrongFixBranch        escalationReason = "the coder reported an unexpected branch"
+	pushFailed            escalationReason = "pushing review fixes failed"
+	headUnverified        escalationReason = "the local commit could not be verified as the published Draft head"
+	headChanged           escalationReason = "the branch or published head changed during review, so the reviewed commit is no longer current"
+	pauseHeadMoved        escalationReason = "the published head changed while automated review was paused for a provider usage limit"
 )
 
 func isQuotaPause(err error) bool {
@@ -770,4 +775,16 @@ func verifyHeadWithRetry(ctx context.Context, logger *slog.Logger, previous, exp
 			return "", err
 		}
 	}
+}
+
+func suggestionOnlyRequest(res *runner.ReviewResult) bool {
+	if res == nil || res.Verdict != runner.VerdictRequestChanges || len(res.Comments) == 0 {
+		return false
+	}
+	for _, c := range res.Comments {
+		if !runner.IsSuggestionSeverity(c.Severity) {
+			return false
+		}
+	}
+	return true
 }

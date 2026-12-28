@@ -5,10 +5,11 @@ import (
 	"slices"
 
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
 )
 
-func recordedHandoffApprovalDecision(in ResumeInput, rec store.ReviewRecord, proof *HandoffProof, approvalID string) (ResumeDecision, error) {
+func recordedHandoffReviewDecision(in ResumeInput, rec store.ReviewRecord, proof *HandoffProof, reviewID string) (ResumeDecision, error) {
 	b := rec.ResumeHandoff
 	if !matchesBoundHandoff(b, proof, rec.Round-1, b.LandedFix.ReviewedSHA) {
 		return ResumeDecision{}, resumeRefuse(ResumeRefusedHandoff, "the original technical stop differs from the recorded handoff")
@@ -20,29 +21,38 @@ func recordedHandoffApprovalDecision(in ResumeInput, rec store.ReviewRecord, pro
 	}
 	maxRounds := min(rec.MaxRounds, in.ConfiguredMaxRounds)
 	if rec.Round > maxRounds {
-		return ResumeDecision{}, resumeRefuse(ResumeRefusedRounds, "the approved round exceeds the effective budget")
+		return ResumeDecision{}, resumeRefuse(ResumeRefusedRounds, "the reviewed round exceeds the effective budget")
 	}
 	d := ResumeDecision{
 		Action: ResumeActionPublishReview, Round: rec.Round, MaxRounds: maxRounds, RecordedMax: rec.MaxRounds,
-		HeadSHA: rec.HeadSHA, Handoff: proof, reviewCommentID: approvalID,
+		HeadSHA: rec.HeadSHA, Handoff: proof, reviewCommentID: reviewID,
 		Provider: rec.Verdict.Provider, Model: rec.Verdict.Model, Review: reviewResult(rec.Verdict),
 	}
-	if approvalID != "" {
-		d.Action = ResumeActionPromote
-	}
+	d.Action = heldReviewAction(d)
 	return d, nil
 }
 
-func heldApprovalHistory(in ResumeInput, rec store.ReviewRecord) (github.PRHistory, string, error) {
+func heldReviewAction(d ResumeDecision) ResumeAction {
+	switch {
+	case d.reviewCommentID == "":
+		return ResumeActionPublishReview
+	case d.Review.Verdict == runner.VerdictApprove:
+		return ResumeActionPromote
+	default:
+		return ResumeActionHandoff
+	}
+}
+
+func heldReviewHistory(in ResumeInput, rec store.ReviewRecord) (github.PRHistory, string, error) {
 	h, e := in.History, rec.Effects[0]
 	m := ReviewMarker{Repo: rec.Repository, PR: rec.PR, HeadSHA: rec.HeadSHA, Round: rec.Round, Kind: ReviewMarkerReview}
 	key, err := m.Key()
 	if err != nil || e.Key != key {
-		return github.PRHistory{}, "", resumeRefuse(ResumeRefusedRecord, "the held approval intent has the wrong marker")
+		return github.PRHistory{}, "", resumeRefuse(ResumeRefusedRecord, "the held review intent has the wrong marker")
 	}
 	body, err := recordedReviewBody(rec, m)
 	if err != nil {
-		return github.PRHistory{}, "", resumeRefuse(ResumeRefusedRecord, "the stored held approval cannot be rendered as its marked comment")
+		return github.PRHistory{}, "", resumeRefuse(ResumeRefusedRecord, "the stored held review cannot be rendered as its marked comment")
 	}
 	id, err := FindReviewMarker(h, in.Candidate.Evidence.Viewer, m, body)
 	switch {
@@ -50,12 +60,12 @@ func heldApprovalHistory(in ResumeInput, rec store.ReviewRecord) (github.PRHisto
 		return h, "", nil
 	case err != nil || e.State != store.ReviewEffectPending && e.State != store.ReviewEffectConfirmed ||
 		e.State == store.ReviewEffectConfirmed && e.CommentID != id:
-		return github.PRHistory{}, "", resumeRefuse(ResumeRefusedUnsettled, "the held approval does not match the recorded comment intent")
+		return github.PRHistory{}, "", resumeRefuse(ResumeRefusedUnsettled, "the held review does not match the recorded comment intent")
 	}
 	event := slices.IndexFunc(h.LabelEvents, func(e github.PRLabelEvent) bool { return e.ID == rec.ResumeHandoff.LabelEventID })
 	comment := slices.IndexFunc(h.Comments, func(c github.PRComment) bool { return c.ID == id })
 	if event < 0 || comment < 0 || !h.Comments[comment].CreatedAt.After(h.LabelEvents[event].CreatedAt) {
-		return github.PRHistory{}, "", resumeRefuse(ResumeRefusedHandoff, "the held approval is not proven later than the original hold label")
+		return github.PRHistory{}, "", resumeRefuse(ResumeRefusedHandoff, "the held review is not proven later than the original hold label")
 	}
 	h.Comments = slices.Delete(slices.Clone(h.Comments), comment, comment+1)
 	return h, id, nil

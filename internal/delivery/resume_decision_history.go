@@ -34,6 +34,9 @@ func escalationMarkerShown(h github.PRHistory, repo string, pr int, head string,
 }
 
 func reviewResult(v *store.ReviewVerdict) *runner.ReviewResult {
+	if v == nil {
+		return nil
+	}
 	r := &runner.ReviewResult{Verdict: v.Verdict, Summary: v.Summary}
 	for _, f := range v.Findings {
 		r.Comments = append(r.Comments, runner.ReviewComment{File: f.File, Line: f.Line, Severity: f.Severity, Comment: f.Comment})
