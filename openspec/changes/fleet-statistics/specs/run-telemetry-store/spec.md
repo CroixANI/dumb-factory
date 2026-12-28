@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Daily records
-The writer SHALL keep one versioned file with a record per UTC day for at most the newest 90 days that have data. It SHALL replace the file atomically at most once a minute and at stop, and SHALL repeat a failed write. The file SHALL hold agent usage by provider, model and role on the day each step finished, including release archives and unfinished or failed tasks. A write failure SHALL NOT affect delivery. Run records SHALL stay unchanged.
+The writer SHALL keep one versioned file with a record per UTC day for at most the newest 90 days that have data. It SHALL replace the file atomically once a minute, also without changes, and at stop, and SHALL repeat a failed write. The file SHALL say when it was written and whether the last write of the task records succeeded. It SHALL hold agent usage by provider, model and role on the day each step finished, including release archives and unfinished or failed tasks.
 
 #### Scenario: Long-running repository
 - **WHEN** a factory has worked every day for 200 days
@@ -16,6 +16,21 @@ The writer SHALL keep one versioned file with a record per UTC day for at most t
 #### Scenario: Damaged file
 - **WHEN** the file cannot be decoded at start
 - **THEN** the factory logs a warning, rebuilds agent usage from the run records and starts slot time and limit use again
+
+### Requirement: Order of writes
+If the daily records are more than a minute old, and always at start and at stop, the writer SHALL write changed task records first, then the daily records, then `state.json`. A failed write SHALL NOT hold back `state.json` or affect delivery. If the previous `heartbeat_at` is more than 5 minutes later than the daily records at start, the writer SHALL mark the UTC days between the two times as incomplete.
+
+#### Scenario: Normal stop
+- **WHEN** a factory stops and all writes succeed
+- **THEN** the daily records confirm the last task records and are not older than 5 minutes compared with the last heartbeat
+
+#### Scenario: Failed last write
+- **WHEN** the last write of the task records before a stop fails and the write of the daily records succeeds
+- **THEN** the daily records say that the task records were not written
+
+#### Scenario: Return after a rollback
+- **WHEN** an older version works from Tuesday to Thursday and a version with daily records starts on Friday
+- **THEN** tasks and agent usage include the work of the older version, and the days from the last daily record to Thursday are marked as incomplete
 
 ### Requirement: Slot time
 In continuous mode the writer SHALL add elapsed time per day to slots that are working, waiting for a merge, paused or free. Time without a running factory and gaps of more than one minute SHALL NOT count. Free slots SHALL NOT count after a stop signal or a quarantined slot. `--once` and a separate `resume` SHALL add no slot time.
@@ -33,7 +48,7 @@ In continuous mode the writer SHALL add elapsed time per day to slots that are w
 - **THEN** these minutes add 5 minutes of working time and no free time
 
 ### Requirement: Reasons for free slots
-The writer SHALL add free slot time to the first reason that applies: provider pause, pull request limit, blocked by a Ready pull request that this factory watches until its merge, unknown, blocked by other issues or no eligible task. Recording the reason SHALL NOT cause a GitHub request or delay dispatch.
+The writer SHALL add free slot time to the first reason that applies: provider pause, pull request limit, blocked by a Ready pull request that this factory watches, unknown, blocked by other issues or no eligible task. Whether a watched pull request is a Draft SHALL come from the latest snapshot that its watcher has read. If a task waits for a pull request without a snapshot since the start, the task SHALL count as unknown. Recording the reason SHALL NOT cause a GitHub request or delay dispatch.
 
 #### Scenario: Blocked by an open pull request
 - **WHEN** the only waiting task is blocked by an issue whose Ready pull request this factory watches
@@ -43,12 +58,20 @@ The writer SHALL add free slot time to the first reason that applies: provider p
 - **WHEN** the only waiting task is blocked by an issue whose pull request is a Draft
 - **THEN** the free slots have the reason `blocked`
 
+#### Scenario: Returned to Draft
+- **WHEN** a person returns the watched pull request to Draft and its watcher reads it before the next discovery
+- **THEN** the free slots have the reason `blocked` after that discovery
+
+#### Scenario: No snapshot after a start
+- **WHEN** the only waiting task is blocked by a watched pull request that the factory has not read since its start
+- **THEN** the free slots have the reason `unknown`
+
 #### Scenario: Incomplete data
 - **WHEN** discovery fails, or the blockers of the only waiting task cannot be read
 - **THEN** the free slots have the reason `unknown`
 
 ### Requirement: Observed limit use
-For each provider, model group and window the writer SHALL add to the day of a reading the points by which the reading exceeds the highest share already seen in that window. The first reading of a day SHALL add nothing. A window SHALL be new, and count from zero, only when its reset time is more than one hour later than before. A day with fewer than two readings SHALL be unknown. The writer SHALL NOT start an additional read.
+For each provider, model group and window the writer SHALL add to the day of a reading the points by which the reading exceeds the highest share already seen in that window. The first reading of a day SHALL add nothing. A window SHALL be new, and count from zero, only when its reset time is more than one hour later than before. The writer SHALL NOT start an additional read.
 
 #### Scenario: Reading falls and rises
 - **WHEN** the readings of one window on one day are 10%, 30%, 29% and 30%
@@ -66,8 +89,19 @@ For each provider, model group and window the writer SHALL add to the day of a r
 - **WHEN** the last reading was 10% on Monday and the next readings are 40% and 45% on Thursday
 - **THEN** Thursday has 5 points
 
+### Requirement: Readings that count
+Only readings with a used share SHALL count. A reading whose request starts and ends on different UTC days SHALL only update the highest share of its window and SHALL count for neither day. A day with fewer than two readings that count SHALL be unknown.
+
+#### Scenario: Request over midnight
+- **WHEN** the last reading of Monday is 30%, a request from 23:59:50 to 00:00:05 returns 34%, and Tuesday's readings are 35% and 37%
+- **THEN** the request adds nothing to Monday, and Tuesday has 2 points
+
+#### Scenario: Reading without a used share
+- **WHEN** a day has one reading of 30% and one with only a reset time
+- **THEN** the use of the day is unknown
+
 ### Requirement: Command time of agents
-For providers that report the start and end of a command, a step SHALL store the observed time in test commands, check commands and other commands and the number of test commands. Start and end SHALL be paired by call ID. Each moment SHALL count once, in the first of these categories that applies. An unpaired or unreadable event SHALL add no time and SHALL mark the step as partial. The command text SHALL NOT be stored. For other providers the values SHALL be unknown.
+For providers that report the start and end of a command, a step SHALL store the observed time in test, check and other commands and the number of test commands. Both SHALL be paired by call ID. Each moment SHALL count once, in the first category that applies. An unpaired or unreadable event SHALL add no time and SHALL mark the step as partial. A step without any command event SHALL have a measured zero. The command text SHALL NOT be stored. For other providers the values SHALL be unknown.
 
 #### Scenario: Parallel commands
 - **WHEN** two test commands run at the same time for 60 seconds
@@ -85,8 +119,12 @@ For providers that report the start and end of a command, a step SHALL store the
 - **WHEN** a step ends while a test command runs
 - **THEN** that command adds no time and the step's command time is partial
 
-#### Scenario: No commands reported
-- **WHEN** a provider reports no command events
+#### Scenario: No command used
+- **WHEN** a provider that reports commands finishes a step without one
+- **THEN** the command time is zero and the step is complete
+
+#### Scenario: Provider without command events
+- **WHEN** a provider never reports command events
 - **THEN** the command time is unknown and not zero
 
 ### Requirement: Change size
@@ -139,7 +177,11 @@ The writer SHALL store one versioned record per issue task that ended in the las
 - **THEN** the file holds all current records
 
 ### Requirement: Content of a task record
-A record SHALL hold identity, outcome, times, phases, usage, review rounds, conflicts, CI results after Ready, escalations, command time, change size and whether the dashboard still lists the task. It SHALL contain no log path, agent text or comment body.
+A record SHALL hold identity, outcome, times, phases, usage, review rounds as counted on the task page, conflicts, CI results after Ready, escalations, command time, change size and whether the dashboard still lists the task. It SHALL contain no log path, agent text or comment body.
+
+#### Scenario: Round without a reviewer
+- **WHEN** a second round is recorded, the factory stops before its reviewer starts, and the pull request is merged later
+- **THEN** the record has two rounds, as on the task page
 
 #### Scenario: Task beyond the dashboard's history
 - **WHEN** newer tasks have pushed a task out of the dashboard's history

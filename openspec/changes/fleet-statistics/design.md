@@ -32,15 +32,28 @@ Figures per task describe the tasks delivered in the period. Totals by provider,
 
 | File | Content | Written |
 | --- | --- | --- |
-| `daily.json` | One record per UTC day, at most the newest 90: running time, slot time, limit use, and agent usage by provider, model and role | At most once a minute and at stop |
+| `daily.json` | One record per UTC day, at most the newest 90: running time, slot time, limit use, and agent usage by provider, model and role. Also the result of the last `tasks.json` write. | Once a minute, also without changes, and at stop |
 | `tasks.json` | One record per finished issue task of the last 90 days | At start and when its content changes |
 
-Both are versioned and replaced atomically. A failed write is repeated at the next heartbeat. Agent usage and task records are always rebuilt from the run records, so they cover earlier runs after the first start of a new version. Slot time and limit use exist nowhere else. A crash loses about a minute of them. A damaged `daily.json` is replaced. A file of a newer version stays untouched, and nothing is recorded in it.
+Both are versioned and replaced atomically. A failed write is repeated at the next heartbeat. Agent usage and task records are always rebuilt from the run records, so they cover earlier runs after the first start of a new version. Slot time and limit use exist nowhere else. A crash loses about a minute of them. A damaged `daily.json` is replaced. A file of a newer version stays untouched, and nothing is recorded in it. For `tasks.json` this counts as a failed write.
 
 Alternatives:
 
 - **Journals of every change.** They need rules for open intervals, restarts, damaged lines and compaction. Periods consist of whole days, so daily sums are enough.
 - **Reading all run records in the hub.** The hub would repeat the recovery and grouping rules and could disagree with the dashboard of the factory. The change `cloud-publishing` rejected this for the same reason.
+
+### Outdated files
+
+`state.json` shows when a factory last worked, because every version updates its `heartbeat_at`. The data of a repository is outdated if one of these is true:
+
+- `daily.json` is more than 5 minutes older than `heartbeat_at`.
+- `daily.json` does not confirm that the last write of `tasks.json` succeeded.
+
+This detects an older factory after a rollback and failed writes. If `daily.json` is more than a minute old, the writer first writes `tasks.json` if it changed, then `daily.json`, then `state.json`. It keeps this order at start and at stop, so a stopped factory does not look outdated. A failed write does not hold back `state.json`.
+
+The hub leaves a repository out of all figures, comparisons and signals of both periods if its data is outdated, if one of the two files is missing, or if `state.json` or one of them cannot be used, for example because it is damaged or too large. Its row says `recorded until <time>`, `no data yet` or another reason. The page says how many repositories it counts.
+
+The next start of a version with statistics brings the repository back, because tasks and agent usage are rebuilt from the runs. At start the writer compares the two times of the previous process in the same way. It marks the UTC days between them as incomplete. Slot time and limit use that nobody recorded on these days stay unknown, and the coverage shows the days.
 
 ### Slot time
 
@@ -57,19 +70,20 @@ All free slots share one reason, the first that applies:
 | `paused` | The coder's provider is paused |
 | `pr_limit` | The limit of open pull requests is reached |
 | `blocked_by_merge` | An otherwise eligible task waits only for issues whose Ready pull requests this factory watches until their merge |
-| `unknown` | The last discovery failed or has not finished, or a task was deferred because its data could not be read |
+| `unknown` | The last discovery failed or has not finished, a task was deferred because its data could not be read, or the Draft state of a watched pull request that blocks a task is not known |
 | `blocked` | Other open issues block an otherwise eligible task |
 | `no_tasks` | No other task is eligible: the queue is empty, or its tasks are in progress or wait for a label, an approval or a retry |
 
-The scheduler has the blockers after a discovery, and the writer knows which runs wait for a merge. No further GitHub call is made. A blocker in another repository, a Draft or a pull request that this factory does not watch counts as `blocked`. The last four reasons describe the last discovery and hold until the next one.
+The scheduler has the blockers after a discovery, and the writer knows which runs wait for a merge. The Draft state comes from the latest snapshot that the watcher of the pull request has read anyway. It is not known until the first snapshot after a start. No further GitHub call is made. A blocker in another repository, a Draft or a pull request that this factory does not watch counts as `blocked`. The last four reasons describe the last discovery and hold until the next one.
 
 ### Limit use is a lower bound
 
-The writer uses the readings that it accepts for `limits.json`. For each provider, model group and window, a day record holds the observed increase in points:
+The writer uses the readings that it accepts for `limits.json` and that have a used share. A reading with only a reset time does not count. For each provider, model group and window, a day record holds the observed increase in points:
 
 - The first reading of a day only sets the starting share. It is never below the highest share already seen in the same window.
 - A later reading adds what exceeds the highest share of its window. A fall adds nothing.
 - A window is new when its reset time is more than one hour later than before. It counts from zero. A smaller shift or a missing reset time does not open a window.
+- `RecordLimits` receives the start of a request and runs after its end. If the two are on different UTC days, the day of the reading is unknown. It then only updates the highest share of its window. It adds no points and counts for neither day.
 
 Use before the first reading of a day and between the last reading and a reset stays unknown. A day with fewer than two readings is unknown.
 
@@ -79,7 +93,7 @@ Factories on one account see the same increases, so the hub takes the largest va
 
 A record exists for each issue task that the History of the dashboard would list without its limit: neither active nor waiting. A resumed task therefore disappears from the file until it ends again. Release archives have no record. A merge that the existing reconciliation finds later updates the record. That reconciliation does not check a pull request again after it confirmed its closure.
 
-Each record says whether the dashboard still lists the task. The hub then links to its task page, otherwise to its pull request.
+Each record says whether the dashboard still lists the task.
 
 ### Each moment has one phase
 
@@ -89,10 +103,17 @@ Step durations can overlap and leave gaps, so their sum is not the delivery time
 | --- | --- |
 | Coding, review, fix, conflict repair | An agent works in this role. A repair of failed CI is a fix. |
 | Limit pause | A recorded pause of the task's provider |
-| After Ready | From Ready until a repair starts, the pull request closes or it is merged. A restart does not end it. |
+| After Ready | From a confirmed start until a repair starts, the pull request closes or it is merged. A restart does not end it. |
 | Other | Everything else, such as preparation, publication or time between two runs |
 
-The last wait after Ready, the one that ends with the merge, is split into CI and merge at the first passed CI of the merged head. This needs the head in the merge evidence, which the snapshot of the pull request already contains. The split is known only when one run observed both the start of this wait and that result. Otherwise only the whole wait is known.
+A wait after Ready has a confirmed start in two cases:
+
+- The run recorded that the factory opened the pull request as Ready or made it Ready.
+- The run waits for the merge again after a repair that left the pull request Ready. Without a handoff of the slot, no second Ready is recorded here.
+
+A recovered run writes a Ready milestone at its own start. This is an observation of an open pull request, not a transition, and confirms no start. If an earlier run recorded the start of the wait, the wait continues through the restart. If a wait has no confirmed start, its time stays in Other, and the task's time after Ready is unknown and marked.
+
+The last wait after Ready, the one that ends with the merge, is split into CI and merge at the first passed CI of the merged head. This needs the head in the merge evidence, which the snapshot of the pull request already contains. The split is known only when one run recorded both the confirmed start of this wait and that result. Otherwise it is unknown, also when the whole wait is known.
 
 A run stores each limit pause with its start and end, also when a stop ends it. If the end is missing after a crash, or an older version wrote a run, the pause of the task is unknown and its time stays in Other.
 
@@ -107,6 +128,10 @@ The runner measures the observed time of an agent's commands from the arrival of
 
 Claude and Codex report both events. For other providers the value is unknown.
 
+A step is complete if its provider reports commands, its version records them and no event is missing or unreadable. A complete step without a command has a measured zero.
+
+The share of test time is the summed test time divided by the summed duration of the complete coding and fix steps of the delivered tasks. Other steps enter neither sum. The page and the signal use the same share. The page shows how many of these steps and tasks it covers.
+
 ### Change size
 
 After publication and after each push the host counts added and deleted lines between the merge base and the published head, by path: code, tests, documentation and other files. It reads commits, not the checkout, so a released slot does not matter. A renamed file counts only its changed lines, under its new path. A binary file has no lines.
@@ -115,7 +140,7 @@ The count is stored with its base and head. It is the size of the task only if t
 
 ### Review rounds
 
-Rounds are logical rounds as in #458: a retry or a `resume` of the same round adds none. The count comes from reviewer steps, as in the dashboard, so it includes rounds during `resume`. Verdicts come from recorded rounds. Until #539 is done, a `resume` records no verdict. A task whose first round has no recorded verdict is left out of the first-round approvals.
+Rounds are logical rounds as in #458 and on the task page: a retry or a `resume` of the same round adds none, and a recorded round counts even if its reviewer never started. The grouping rule moves from `internal/dashboard` to `internal/store`, so that both use the same one. The dashboard shows the same as before. Verdicts come from recorded rounds. Until #539 is done, a `resume` records no verdict. A task whose first round has no recorded verdict is left out of the first-round approvals.
 
 ### Computation
 
@@ -126,7 +151,7 @@ Rounds are logical rounds as in #458: a retry or a `resume` of the same round ad
 | `internal/stats` | Compute figures, comparisons and signals from values. No I/O, HTTP or HTML. |
 | `internal/hub` | Render the page |
 
-The overview never waits for statistics. `daily.json` may have 4 MiB and `tasks.json` 16 MiB. A larger or damaged file makes only the figures of its repository unknown. After one failed read the last values stay, as with `limits.json`.
+The overview never waits for statistics. `daily.json` may have 4 MiB and `tasks.json` 16 MiB. After one failed read the last values stay, as with `limits.json`. After a second one the repository is left out.
 
 ### Median and 90th percentile
 
@@ -136,7 +161,7 @@ One pull request that waits overnight dominates an average. Cost and time per ta
 
 A period is the last 7 or 30 UTC days, including the unfinished current day. Only medians, shares and averages are compared with the period before, never sums. Shares change in percentage points, other figures in percent. If the earlier value is zero, the page shows both values without a percentage.
 
-Each figure has its own start of recording. The files store it, and the day of the repository's first run. Cost, tokens, delivery time and review figures come from existing run records. Slot use, command time, change size, limit pauses and the CI split start with the version that records them. A figure is compared only if every repository that worked in the earlier period recorded it from the start of that period or from its own first run.
+Each figure has its own start of recording. The files store it, and the day of the repository's first run. Cost, tokens, delivery time and review figures come from existing run records. Slot use, command time, change size, limit pauses and the CI split start with the version that records them. A figure is compared only if every counted repository that worked in the earlier period recorded it from the start of that period or from its own first run. For figures that need the new version, neither period may contain an incomplete day.
 
 ### Signals
 
@@ -154,9 +179,9 @@ A signal is a fact with its numbers, not a diagnosis. Signals use the selected p
 | Conflicts | Delivered tasks | At least 10% had a conflict repair |
 | Failed CI after Ready | Delivered tasks with a passed or failed CI result | At least 10% had a failed one |
 | Escalations | All finished tasks | At least 10% had an escalated run |
-| Test time | Coding and fix steps of delivered tasks with complete command time | Tests take at least 40% of their duration |
+| Test time | Complete coding and fix steps of delivered tasks | The share of test time is at least 40% |
 
-The first four compare two periods and need at least 10 tasks of their sample in each. Conflicts, failed CI and escalations need at least 10 tasks. Slot signals need 24 hours of running time of that repository. Test time needs at least 10 tasks with a measured step, and complete command time in at least half of the coding and fix steps of all delivered tasks.
+The first four compare two periods and need at least 10 tasks of their sample in each. Conflicts, failed CI and escalations need at least 10 tasks. Slot signals need 24 hours of running time of that repository. Test time needs complete steps in at least 10 different tasks. These steps must be at least half of all coding and fix steps of the delivered tasks.
 
 The thresholds are constants. They are starting values, and the maintainer reviews them after the first weeks. Signals do not change `Needs attention` in the overview, because that list is for things that stop work now.
 
@@ -167,16 +192,16 @@ The thresholds are constants. They are starting values, and the maintainer revie
 1. Five figures with their change: cost per task, delivery time, first-round approvals, review rounds per reviewed task and working share of slot time.
 2. Signals.
 3. Time by phase and use of slot time.
-4. Repositories side by side.
+4. Repositories side by side, each with its figures or the reason why it is left out.
 5. All agent work by provider, model and role: tokens, reported cost and steps, with the observed use of the weekly limits.
 6. Share of test time, and shares of changed lines in code, tests, documentation and other files, with their change.
 7. The five most expensive and the five slowest delivered tasks, with links.
 
-The last list leads from a number to its cause.
+The last list leads from a number to its cause. Each row links to the pull request. If the record says that the dashboard lists the task, a second link opens its task page. The saved dashboard can be missing or older than `tasks.json`, so the pull request link never depends on it.
 
 ### Local only
 
-Statistics, the link to them and the number of signals appear only in the local page. The planned change `cloud-publishing` sends the overview from an allowlist and has no route for statistics. Whichever change ships second adds a test that the published data contains none of them.
+Statistics, the link to them and the number of signals appear only in the local page. The planned change `cloud-publishing` sends the overview from an allowlist and has no route for statistics. Whichever change ships second adds a test that the published data contains none of them. The test for the number of signals uses a number above zero.
 
 ## Risks / Trade-offs
 
@@ -186,9 +211,10 @@ Statistics, the link to them and the number of signals appear only in the local 
 - Repositories with different accounts of one provider hide part of the limit use → the page states the assumption, and the view of one repository uses only its own readings.
 - Unknown test programs count as `other` → the test share is a lower bound.
 - Old runs lack new measurements → they stay unknown and fill up as tasks are delivered.
-- `tasks.json` cannot be written until the factory stops → the hub shows the earlier records until the next start.
+- An outdated repository is missing from the figures of both periods → its row shows the reason, and the page shows how many repositories it counts.
+- Writes of both files fail in the last minutes before a stop → up to 5 minutes can be missing without a mark until the next start.
 - Task titles are visible to anyone who can reach the hub, also of tasks that left the dashboard's history → the hub already shows issue titles at the same address.
 
 ## Migration Plan
 
-All new fields and files are optional. An older hub ignores them. A new hub shows a repository of an older factory as `no data yet`. A rollback needs no cleanup.
+All new fields and files are optional. An older hub ignores them. A new hub shows a repository of an older factory as `no data yet`, and after a rollback as `recorded until <time>`. A rollback needs no cleanup.

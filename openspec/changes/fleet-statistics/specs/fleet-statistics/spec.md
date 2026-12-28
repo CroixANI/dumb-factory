@@ -15,18 +15,33 @@ The hub SHALL serve a Statistics page for all listed repositories or one of them
 
 #### Scenario: Factory of an older version
 - **WHEN** a repository has no daily or task records
-- **THEN** its row says `no data yet` and the other repositories are unaffected
+- **THEN** its row says `no data yet`, and the figures cover the other repositories
 
 #### Scenario: Stopped factory
 - **WHEN** a factory that delivered tasks in the period is stopped
 - **THEN** its tasks count as before
 
 ### Requirement: Separate reading
-The hub SHALL read statistics data apart from the overview, with a size limit per file, and SHALL NOT delay the overview for it. A file that is too large or damaged SHALL make only the figures of its repository unknown. After one failed read the last values SHALL stay.
+The hub SHALL read statistics data apart from the overview, with a size limit per file, and SHALL NOT delay the overview for it. After one failed read the last values SHALL stay.
 
 #### Scenario: Oversized file
 - **WHEN** the task records of one of three repositories exceed the limit
-- **THEN** its figures are unknown, the other two repositories keep theirs and the overview keeps updating
+- **THEN** its row gives the reason, the figures cover the other two repositories and the overview keeps updating
+
+### Requirement: Outdated or unusable data
+The data of a repository SHALL be outdated if its daily records are more than 5 minutes older than the `heartbeat_at` in its `state.json`, or do not confirm that the last write of the task records succeeded. A repository with outdated, missing, damaged or too large data SHALL be left out of all figures, comparisons and signals of both periods. Its row SHALL say `recorded until <time>` or another reason. The page SHALL say how many of the selected repositories it counts.
+
+#### Scenario: Rollback
+- **WHEN** one of three repositories has worked for two days with an older factory that writes no statistics
+- **THEN** its row says `recorded until <time>`, and the figures of both periods cover 2 of 3 repositories
+
+#### Scenario: Failed last write
+- **WHEN** a factory stopped after a failed write of its task records
+- **THEN** its row gives the reason, and its tasks count in no figure
+
+#### Scenario: Return after a rollback
+- **WHEN** a version with statistics starts again in that repository
+- **THEN** the repository counts again, and the coverage of slot use shows the incomplete days
 
 ### Requirement: Figures per delivered task
 Cost, tokens, delivery time and phases SHALL be computed per task over all its runs. A task SHALL count in the period of its merge. Cost and time per task SHALL show the median, the 90th percentile and the number of tasks. Tasks that ended without a merge SHALL be shown separately with their cost and tokens, in the period in which they ended.
@@ -47,7 +62,7 @@ Totals by provider, model and role SHALL cover all agent steps that finished in 
 - **THEN** today's totals include $4 and the figures of delivered tasks do not
 
 ### Requirement: Comparison with the previous period
-Medians, shares and averages SHALL show their change against the period of equal length directly before. Sums SHALL NOT be compared. A figure SHALL be compared only if every repository that worked in the previous period recorded that figure from the start of that period or from its own first run. If the previous value is zero, the page SHALL show both values without a percentage.
+Medians, shares and averages SHALL show their change against the period of equal length directly before. Sums SHALL NOT be compared. A figure SHALL be compared only if every counted repository that worked in the previous period recorded that figure from the start of that period or from its own first run. A figure that needs the new records SHALL NOT be compared if a period contains an incomplete day. If the previous value is zero, both values SHALL appear without a percentage.
 
 #### Scenario: Upgraded factory
 - **WHEN** a factory with 60 days of runs was upgraded five days ago
@@ -61,7 +76,7 @@ Every figure SHALL state how many tasks, steps, days or hours it covers when som
 - **THEN** the median cost covers 14 of 20 tasks and the provider's cost reads `unknown`
 
 ### Requirement: Time by phase
-The page SHALL split delivery time into coding, review, fix, conflict repair, limit pause, after Ready and other. These phases SHALL NOT overlap and SHALL add up to the delivery time. The wait after Ready SHALL end with a repair, closure or merge. The last wait SHALL be split into CI and merge at the first passed CI of the merged head, but only if one run observed the start of this wait and that result. Otherwise the split SHALL be unknown and the whole wait SHALL stay known.
+The page SHALL split delivery time into coding, review, fix, conflict repair, limit pause, after Ready and other. These phases SHALL NOT overlap and SHALL add up to the delivery time. The last wait after Ready SHALL be split into CI and merge at the first passed CI of the merged head, but only if one run recorded the confirmed start of this wait and that result. Otherwise the split SHALL be unknown.
 
 #### Scenario: Merge the next morning
 - **WHEN** a pull request becomes Ready, CI passes after 4 minutes and the merge follows 8 hours later
@@ -71,12 +86,27 @@ The page SHALL split delivery time into coding, review, fix, conflict repair, li
 - **WHEN** CI fails 10 minutes after Ready, a fix takes 20 minutes, the pull request becomes Ready again, CI passes after 5 minutes and the merge follows 60 minutes later
 - **THEN** the task has 75 minutes after Ready and 20 minutes of fix, and the last wait has 5 minutes of CI and 60 minutes of merge
 
+### Requirement: Wait after Ready
+A wait after Ready SHALL start when a run records that the factory made the pull request Ready, or when the run waits again after a repair that left it Ready. It SHALL end with a repair, closure or merge, and SHALL continue through a restart. A pull request that is found Ready after a restart SHALL NOT confirm a start. Without a confirmed start the time SHALL stay in other, and the time after Ready SHALL be unknown and marked.
+
+#### Scenario: Repair without a second Ready
+- **WHEN** a pull request waits 10 minutes, a fix of 20 minutes leaves it Ready, and the merge follows 60 minutes later
+- **THEN** the task has 70 minutes after Ready and 20 minutes of fix
+
+#### Scenario: Crash right after Ready
+- **WHEN** the factory dies after GitHub made the pull request Ready but before the run records it, CI passes during the downtime, and the next run finds the pull request Ready with a passed CI and later sees the merge
+- **THEN** the time after Ready and its split are unknown, and the time since the last recorded phase is in other
+
+#### Scenario: Restart during the wait
+- **WHEN** a run records Ready, the factory restarts, and the next run sees the passed CI and the merge
+- **THEN** the whole wait after Ready is known and its split is unknown
+
 #### Scenario: Another head merged
 - **WHEN** CI passed on one head and a later head is merged without an observed CI result
 - **THEN** the wait after Ready is known and its split is unknown
 
 ### Requirement: Review rounds
-The page SHALL show the average number of logical review rounds per delivered task with a review, and the share of these tasks approved in the first round. A retry or resume of the same round SHALL NOT add a round. A task whose first round has no recorded verdict SHALL be left out of the share.
+The page SHALL show the average number of logical review rounds per delivered task with a review, and the share of these tasks approved in the first round. A retry or resume of the same round SHALL NOT add a round. A recorded round SHALL count even if its reviewer never started. A task whose first round has no recorded verdict SHALL be left out of the share.
 
 #### Scenario: More rounds
 - **WHEN** 8 of 10 tasks need one round, and the other 2 need two rounds in one period and five in the next
@@ -96,6 +126,13 @@ The page SHALL show the shares of code, tests, documentation and other files in 
 #### Scenario: More documentation than code
 - **WHEN** the tasks of a period changed 300 lines of code, 100 of tests, 500 of documentation and 100 of other files
 - **THEN** the page shows 30% code, 10% tests, 50% documentation and 10% other
+
+### Requirement: Share of test time
+The page SHALL show the summed test time divided by the summed duration of the coding and fix steps with complete command time of the delivered tasks. Steps with partial or unknown command time SHALL enter neither sum. The page SHALL show how many of the coding and fix steps and of the delivered tasks the share covers.
+
+#### Scenario: Partial step
+- **WHEN** one task has a complete step of 60 minutes with 30 minutes of tests and a partial step of 100 minutes, and another task has a complete step of 40 minutes without commands
+- **THEN** the page shows 30% test time for 2 of 3 steps and 2 of 2 tasks
 
 ### Requirement: Slot use
 The page SHALL show the share of slot time spent working, waiting for a merge, paused and free, and split free time by its reason. Time without a running factory SHALL NOT count.
@@ -127,7 +164,7 @@ The page SHALL show a signal when a figure meets its documented threshold and mi
 - **THEN** the page says that there are no signals
 
 ### Requirement: Minimum samples of signals
-A comparison of tasks SHALL need at least 10 tasks with a known value in both periods, and other task signals at least 10 tasks. Slot signals SHALL be computed for each repository and SHALL need 24 hours of its own running time. The test time signal SHALL also need complete command time in at least half of the coding and fix steps. A limit reading older than 30 minutes SHALL NOT cause a signal.
+A comparison of tasks SHALL need at least 10 tasks with a known value in both periods, and other task signals at least 10 tasks. Slot signals SHALL be computed for each repository and SHALL need 24 hours of its own running time. The test time signal SHALL need steps with complete command time in at least 10 different tasks, and these SHALL be at least half of all coding and fix steps of the delivered tasks. A limit reading older than 30 minutes SHALL NOT cause a signal.
 
 #### Scenario: Too few tasks
 - **WHEN** the median cost of 6 tasks is $8 after $5 for 15 tasks in the period before
@@ -138,23 +175,27 @@ A comparison of tasks SHALL need at least 10 tasks with a known value in both pe
 - **THEN** no slot signal appears
 
 #### Scenario: Few measured steps
-- **WHEN** tests took 80% of the only coding step with complete command time
+- **WHEN** one task has nine steps with complete command time and nine other tasks have one partial step each
 - **THEN** no signal for test time appears
 
 ### Requirement: Tasks behind the figures
-The page SHALL list the five most expensive and the five slowest delivered tasks of the period. Each SHALL link to its task page in the repository dashboard while the dashboard lists the task, and otherwise to its pull request.
+The page SHALL list the five most expensive and the five slowest delivered tasks of the period. Each SHALL link to its pull request. If its record says that the dashboard lists the task, a second link SHALL open its task page in the repository dashboard.
 
 #### Scenario: Expensive task
 - **WHEN** the operator opens a task that the dashboard lists
-- **THEN** the task page of that repository opens through the hub
+- **THEN** one link opens the task page through the hub and another opens the pull request
 
 #### Scenario: Older task
 - **WHEN** a listed task is no longer in the dashboard's history
-- **THEN** its link opens the pull request
+- **THEN** it has only the link to the pull request
+
+#### Scenario: Saved dashboard is missing or older
+- **WHEN** the factory is stopped and its saved dashboard is missing or older than the task records
+- **THEN** the link to the pull request still works
 
 ### Requirement: Local statistics only
 Statistics data, the link to the page and the number of signals SHALL appear only in the local output of the hub. Published data SHALL NOT contain them.
 
 #### Scenario: Hub with publishing
-- **WHEN** a hub serves the local page and also publishes to a site
+- **WHEN** a hub with two signals serves the local page and also publishes to a site
 - **THEN** the published overview has no Statistics link and no number of signals
