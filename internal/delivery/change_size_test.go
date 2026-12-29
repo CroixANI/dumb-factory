@@ -328,3 +328,66 @@ func TestCIFixPushRecordsChangeSize(t *testing.T) {
 		t.Errorf("CI sizes = %+v, want %+v", got, want)
 	}
 }
+
+func TestResumeRecordsPendingPushSize(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		stop             repairedFixStop
+		afterFix         int
+		afterApproval    bool
+		wantOtherAdded   uint64
+		foreign, missing bool
+	}{
+		{name: "review fix", stop: stopAfterPendingPush, wantOtherAdded: 2},
+		{name: "last conflict resolution after approval", afterApproval: true, wantOtherAdded: 3},
+		{name: "conflict resolution after fix", stop: stopAfterPendingPush, afterFix: 1, wantOtherAdded: 3},
+		{name: "confirmed fix", stop: stopAfterPush},
+		{name: "foreign head", stop: stopAfterPendingPush, foreign: true},
+		{name: "missing local commit", stop: stopAfterPendingPush, missing: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var k *ckEnv
+			if tc.afterApproval {
+				k = ordinaryRepair(t, true, false, true, 2).ckEnv
+			} else {
+				k = ordinaryRepairedFix(t, 0, tc.afterFix, tc.stop)
+			}
+			base := gitFixture(t, k.f.clone, "rev-parse", "origin/main")
+			if !tc.missing {
+				gitFixture(t, k.f.clone, "fetch", "-q", "origin", rsBranch)
+			}
+			head := k.f.head
+			if tc.foreign {
+				head = base
+				k.e.gh.set(func(g *authGH) { g.head = head })
+			}
+			a, err := NewResumeEvidenceAuthorizer(k.e.cfg, k.e.gh.client(), k.e.recs, ResumeTarget{Repo: "o/r", PR: handoffPR, Head: head})
+			if err != nil {
+				t.Fatal(err)
+			}
+			k.f.step.WaitProvider = nil
+			k.f.reviewer.errs = []error{quotaErr(time.Time{})}
+			k.f.reviewer.results = []*runner.ReviewResult{nil}
+			env := startTeleEnv(t, 1, nil)
+			tr := env.tele.begin(store.BlueprintIssue, store.RunSummary{Kind: store.KindResume, Slot: 1, IssueNumber: 97, PRURL: rsPR, Branch: rsBranch})
+			result, err := runResume(withTrace(context.Background(), tr), a, k.f.step)
+			if tc.foreign {
+				wantAuthRefusal(t, err, ResumeRefusedForeign)
+			} else if result.Action != ResumeActionReview || result.LastStep.Reason != ResumeStepQuota || k.f.reviewer.calls != 1 {
+				t.Fatalf("resume = %+v, %v, reviewer calls = %d", result, err, k.f.reviewer.calls)
+			}
+			tr.finishIssue(ResultCanceled)
+			var want []store.ChangeSize
+			if tc.wantOtherAdded != 0 {
+				want = []store.ChangeSize{{BaseSHA: base, HeadSHA: head, Documentation: store.LineCounts{Added: 1, Deleted: 1},
+					Other: store.LineCounts{Added: tc.wantOtherAdded}}}
+			}
+			if got := runForIssue(t, env.runs(), 97).ChangeSizes; !slices.Equal(got, want) {
+				t.Errorf("sizes = %+v, want %+v", got, want)
+			}
+			if logs := logText(env.logs); strings.Contains(logs, "change size unavailable") != tc.missing {
+				t.Errorf("logs = %s", logs)
+			}
+		})
+	}
+}

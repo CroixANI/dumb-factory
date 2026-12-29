@@ -64,7 +64,7 @@ func (p ResumeFixPush) Run(ctx context.Context, a *ResumeEvidenceAuthorizer, az 
 	if err != nil {
 		return ResumeAuthorization{}, errors.Join(ErrResumeFixPushUnconfirmed, pushErr, err)
 	}
-	if pushErr != nil || landed && rec.Effects[len(rec.Effects)-1].State == store.ReviewEffectPending {
+	if pushErr != nil {
 		traceFrom(ctx).recordChangeSize(ctx, p.Worktrees.RepositoryDir(), rec.FixSHA)
 	}
 	return next, nil

@@ -155,6 +155,8 @@ The first matching group wins. Directory and extension checks ignore case. Camel
 3. **Code.** Source extensions `.go`, `.rs`, `.py`, `.pyi`, `.rb`, `.php`, `.java`, `.kt`, `.kts`, `.scala`, `.groovy`, `.cs`, `.fs`, `.fsx`, `.vb`, `.swift`, `.m`, `.mm`, `.c`, `.h`, `.cc`, `.cpp`, `.cxx`, `.hpp`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts`, `.cts`, `.vue`, `.svelte`, `.astro`, `.css`, `.scss`, `.sass`, `.less`, `.html`, `.htm`, `.sql`, `.sh`, `.bash`, `.zsh`, `.fish`, `.ps1`, `.psm1`, `.lua`, `.r`, `.ex`, `.exs`, `.erl`, `.hs`, `.clj`, `.cljs` and `.dart`.
 4. **Other.** All remaining paths.
 
+If a factory push went unconfirmed, `resume` records the size once per run when it accepts the pushed commit as the current PR head. If the PR merges before that happens and no measurement exists, the size stays unknown.
+
 The factory leaves the size unknown for a head pushed outside the factory. Release archive runs omit change sizes. A missing commit, Git error, five-second deadline or Git output over 1 MiB leaves the size unknown and logs a warning. Delivery continues.
 
 Merge evidence includes `head_sha` when GitHub reports the merged PR branch head, including merges found after a restart. Older run summaries can omit either field.

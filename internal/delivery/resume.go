@@ -75,6 +75,9 @@ func runResume(ctx context.Context, a *ResumeEvidenceAuthorizer, step *ResumeSte
 	if err := checkResumeBudget(az.Decision); err != nil {
 		return result, err
 	}
+	if pendingResumePush(az) {
+		traceFrom(ctx).recordChangeSize(ctx, step.RepoRoot, az.Decision.HeadSHA)
+	}
 	push := ResumeFixPush{Worktrees: step.Worktrees, Git: step.Git}
 	for remaining := 4 * (az.Decision.MaxRounds - az.Decision.Round + 1); remaining > 0; remaining-- {
 		if err := ctx.Err(); err != nil {
@@ -189,6 +192,12 @@ func checkResumeBudget(d ResumeDecision) error {
 		return resumeRefuse(ResumeRefusedRounds, "round %d exceeds the effective resume budget of %d", d.Round, d.MaxRounds)
 	}
 	return nil
+}
+
+func pendingResumePush(az ResumeAuthorization) bool {
+	return slices.ContainsFunc(az.Record.Effects, func(e store.ReviewEffect) bool {
+		return e.Kind == store.ReviewEffectPush && e.Target == az.Decision.HeadSHA && e.State == store.ReviewEffectPending
+	})
 }
 
 func pendingResumeComment(az ResumeAuthorization) bool {

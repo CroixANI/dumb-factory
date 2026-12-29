@@ -15,6 +15,7 @@ import (
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/hostcmd"
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/shutdown"
 	"dumb-factory/internal/store"
 	"dumb-factory/internal/testcmd"
 )
@@ -107,6 +108,29 @@ func (k *resumePushFixture) reportLanded() {
 	k.e.gh.set(func(g *authGH) { g.head = k.result.FixSHA })
 }
 
+func (k *resumePushFixture) resumeLanded(ctx context.Context, a *ResumeEvidenceAuthorizer) {
+	k.t.Helper()
+	control := shutdown.New(ctx)
+	defer control.Force()
+	k.f.step.Git = func(ctx context.Context, dir string, args ...string) (string, error) {
+		if isFixturePush(args) {
+			k.t.Fatal("resume tried to push the landed fix again")
+		}
+		if slices.Contains(args, "ls-remote") {
+			control.Stop()
+		}
+		return hostcmd.Git(ctx, dir, args...)
+	}
+	result, err := runResume(control.Execution(), a, k.f.step)
+	if !shutdown.IsStopped(err) || result.Action != ResumeActionReview || result.Target.Head != k.result.FixSHA {
+		k.t.Fatalf("restart = %+v, %v", result, err)
+	}
+	rec := k.record()
+	if rec.Effects[len(rec.Effects)-1].State != store.ReviewEffectConfirmed {
+		k.t.Fatalf("landed push was not confirmed: %+v", rec)
+	}
+}
+
 func (k *resumePushFixture) beginPushTrace() (*runTrace, func(bool)) {
 	k.t.Helper()
 	base := gitFixture(k.t, k.f.clone, "rev-parse", "origin/main")
@@ -192,10 +216,8 @@ func TestResumePushPublishesOnePreservedFix(t *testing.T) {
 			if _, err := k.push.Run(ctx, k.a, k.az); err == nil {
 				t.Fatal("duplicate request for the old head succeeded")
 			}
-			a, landed := resumePushAuthorization(t, k.e, handoffPR, k.result.FixSHA)
-			if _, err := k.push.Run(ctx, a, landed); err != nil {
-				t.Fatal(err)
-			}
+			a, _ := resumePushAuthorization(t, k.e, handoffPR, k.result.FixSHA)
+			k.resumeLanded(ctx, a)
 			if got := gitFixture(t, k.f.remote, "for-each-ref", "--format=%(refname)"); got != "refs/heads/"+rsBranch+"\nrefs/heads/main" {
 				t.Errorf("remote refs = %q", got)
 			}
@@ -216,11 +238,9 @@ func TestResumeOmitsSizeForPreservedFixPushedOutsideFactory(t *testing.T) {
 	k := newResumePushFixture(t, fixRow)
 	gitFixture(t, k.f.clone, "push", k.f.remote, k.result.FixSHA+":refs/heads/"+rsBranch)
 	k.reportLanded()
-	a, landed := resumePushAuthorization(t, k.e, handoffPR, k.result.FixSHA)
+	a, _ := resumePushAuthorization(t, k.e, handoffPR, k.result.FixSHA)
 	tr, checkSize := k.beginPushTrace()
-	if _, err := k.push.Run(withTrace(context.Background(), tr), a, landed); err != nil {
-		t.Fatal(err)
-	}
+	k.resumeLanded(withTrace(context.Background(), tr), a)
 	tr.finishIssue(ResultMerged)
 	checkSize(false)
 }
@@ -305,9 +325,7 @@ func TestResumePushReconcilesUncertainDispatch(t *testing.T) {
 					}
 				}
 				retry, checkRetrySize := k.beginPushTrace()
-				if next, err := k.push.Run(withTrace(context.Background(), retry), a, landed); err != nil || next.Decision.Action != ResumeActionReview {
-					t.Fatalf("restart = %+v, %v", next, err)
-				}
+				k.resumeLanded(withTrace(context.Background(), retry), a)
 				retry.finishIssue(ResultMerged)
 				checkRetrySize(name != "lost reply")
 			} else {
