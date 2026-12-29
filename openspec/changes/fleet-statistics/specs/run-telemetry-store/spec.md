@@ -33,7 +33,11 @@ If the daily records are more than a minute old, and always at start and at stop
 - **THEN** tasks and agent usage include the work of the older version, and the days from the last daily record to Thursday are marked as incomplete
 
 ### Requirement: Slot time
-In continuous mode the writer SHALL add elapsed time to factory running time and to slots that are working, waiting for a merge, paused or free. Each day SHALL store this time by UTC hour. Hours and states without elapsed time SHALL be omitted. Time without a running factory and gaps of more than one minute SHALL NOT count. Free slots SHALL NOT count after a stop signal or a quarantined slot. `--once` and a separate `resume` SHALL add no running time or slot time.
+In continuous mode the writer SHALL use monotonic time for factory running time and slot time by UTC hour. Slot states SHALL match the hub overview (working, waiting for merge, paused or free). The writer SHALL omit empty hours and states. Downtime and gaps over one minute SHALL NOT count. Free slots SHALL NOT count after a stop signal or slot quarantine. `--once` and standalone `resume` SHALL add no running time or slot time.
+
+#### Scenario: Clock correction during a provider pause
+- **WHEN** the clock moves back past startup during a pause and the provider recovers
+- **THEN** the next 30 seconds of work count as working time and the recorded pause keeps its original UTC hour
 
 #### Scenario: Crash
 - **WHEN** a factory is killed, a separate `resume` runs, and the factory starts again three hours later

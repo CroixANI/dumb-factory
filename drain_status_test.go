@@ -3,11 +3,15 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"dumb-factory/internal/factory"
+	"dumb-factory/internal/github"
+	"dumb-factory/internal/readypr"
 	"dumb-factory/internal/shutdown"
 	"dumb-factory/internal/store"
 )
@@ -94,6 +98,54 @@ func TestFirstSignalPublishesDrainingUntilTheWorkersStop(t *testing.T) {
 	}
 	if got := strings.Count(logText(env.logs), drainStartedMessage); got != 1 {
 		t.Errorf("drain start logged %d times", got)
+	}
+}
+
+func TestTelemetryStartsDrainBeforeSchedulingEnds(t *testing.T) {
+	controller := shutdown.New(context.Background())
+	start := time.Now().UTC()
+	env := startTeleEnvAt(t, t.TempDir(), 1, func() time.Time {
+		if controller.Scheduling().Err() != nil {
+			return start.Add(time.Second)
+		}
+		return start
+	})
+	defer env.tele.drainOnShutdown(controller.Execution())()
+	controller.Stop()
+	st := env.state("draining state", func(st store.FactoryState) bool { return st.Status == store.ProcessDraining })
+	if st.DrainingSince == nil || !st.DrainingSince.Equal(start) {
+		t.Errorf("draining since %v, want %v before scheduling ended", st.DrainingSince, start)
+	}
+}
+
+func TestPoolQuarantineStopsFreeSlotTime(t *testing.T) {
+	clock := &syncClock{at: time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)}
+	env := startTeleEnvMode(t, t.TempDir(), 2, clock.now, true)
+	env.beginIssueRun(1, 7)
+	env.state("one busy slot", func(st store.FactoryState) bool { return st.BusySlots == 1 })
+	p := newTestPool(&fakeGitHub{issues: []int{7}}, 2, false, func(ctx context.Context, _ int, _ github.Issue, _ func(string)) factory.WorkResult {
+		clock.advance(time.Second)
+		readypr.FromContext(ctx).Quarantine(errors.New("checkout removal failed"))
+		clock.advance(30 * time.Second)
+		return factory.WorkFailed
+	})
+	p.MaxOpenIssuePRs = 2
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if result := runPool(ctx, p, env.tele); !result.Failed || ctx.Err() != nil {
+		t.Fatalf("quarantine result = %+v, context error = %v", result, ctx.Err())
+	}
+	env.tele.close(5 * time.Second)
+	daily, err := store.ReadDaily(env.store().DailyPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(daily.Days) != 1 || len(daily.Days[0].Hours) != 1 {
+		t.Fatalf("expected one recorded hour, got %+v", daily.Days)
+	}
+	hour := daily.Days[0].Hours[0]
+	if hour.WorkingNS != (31*time.Second).Nanoseconds() || hour.FreeByReason["unknown"] != time.Second.Nanoseconds() {
+		t.Errorf("slot time = %+v, want 31s working and 1s free", hour)
 	}
 }
 

@@ -200,6 +200,7 @@ type Writer struct {
 	stateDirty      bool
 	stateFailing    int64
 	providers       []ProviderEvent
+	transitions     providerTransitions
 	confirmed       map[string]time.Time
 	changed         bool
 	changedAt       time.Time
@@ -271,21 +272,22 @@ func newWriter(st *Store, be backend, ids []string, runs []RunSummary, opts Writ
 		opts.ProviderHistoryLimit = DefaultProviderHistoryLimit
 	}
 	w := &Writer{
-		st:        st,
-		be:        be,
-		opts:      opts,
-		ch:        make(chan update, 2*opts.QueueSize+2),
-		reserve:   opts.QueueSize,
-		wake:      make(chan struct{}, 1),
-		done:      make(chan struct{}),
-		reserved:  make(map[string]struct{}, len(ids)+len(runs)),
-		progress:  map[string]progressUpdate{},
-		runs:      make(map[string]*runState, len(runs)),
-		cycles:    newCycleIndex(opts.Repository, runs),
-		runDirty:  true,
-		confirmed: map[string]time.Time{},
-		changed:   true,
-		process:   ProcessRunning,
+		st:          st,
+		be:          be,
+		opts:        opts,
+		ch:          make(chan update, 2*opts.QueueSize+2),
+		reserve:     opts.QueueSize,
+		wake:        make(chan struct{}, 1),
+		done:        make(chan struct{}),
+		reserved:    make(map[string]struct{}, len(ids)+len(runs)),
+		progress:    map[string]progressUpdate{},
+		runs:        make(map[string]*runState, len(runs)),
+		cycles:      newCycleIndex(opts.Repository, runs),
+		runDirty:    true,
+		transitions: providerTransitions{},
+		confirmed:   map[string]time.Time{},
+		changed:     true,
+		process:     ProcessRunning,
 	}
 	started := opts.Now()
 	w.startedAt = started.UTC()
@@ -585,7 +587,7 @@ func (w *Writer) admit(u update) bool {
 		return false
 	}
 	*n++
-	if w.opts.Continuous {
+	if w.opts.Continuous || u.prov != nil {
 		u.at = w.opts.Now()
 	}
 	w.ch <- u
@@ -820,7 +822,7 @@ func (w *Writer) apply(u update) {
 		return
 	}
 	if u.prov != nil {
-		w.applyProvider(*u.prov)
+		w.applyProvider(*u.prov, u.at)
 		return
 	}
 	if u.delivery != nil {
@@ -990,9 +992,10 @@ func (w *Writer) cycleRuns(id string) []*RunSummary {
 	return out
 }
 
-func (w *Writer) applyProvider(e ProviderEvent) {
+func (w *Writer) applyProvider(e ProviderEvent, receivedAt time.Time) {
 	w.changed = true
 	w.stateDirty = true
+	w.transitions.record(e, receivedAt)
 	w.providers = append(w.providers, e)
 	if n := len(w.providers) - w.opts.ProviderHistoryLimit; n > 0 {
 		w.providers = append([]ProviderEvent(nil), w.providers[n:]...)
@@ -1225,7 +1228,7 @@ func (w *Writer) publish() {
 	for i, rs := range w.recent {
 		snap.Recent[i] = cloneSummary(rs.sum)
 	}
-	snap.Availability = buildAvailability(w.opts.Providers, w.providers, w.confirmed, w.startedAt, snap.Active)
+	snap.Availability = buildAvailability(w.opts.Providers, w.transitions, w.confirmed, snap.Active)
 	unresolved := slices.Clone(w.unresolved)
 	w.unresolvedSnap.Store(&unresolved)
 	targets := slices.Clone(w.targets)

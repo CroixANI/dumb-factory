@@ -313,9 +313,6 @@ func run() int {
 	}
 	if !*onceFlag {
 		p.Resume = resumeOptions(ownership, d, logger)
-		if tele != nil {
-			p.OnSlotQuarantine = tele.w.StopSlotDispatch
-		}
 	}
 	p.SettleOutcomes = tele.outcomeSettler(cfg.Repo, cfg.HumanReviewLogins, tele.publicationCollector(owner, repo))
 	idle := []func(context.Context) factory.IdleResult{
@@ -339,11 +336,18 @@ func run() int {
 	if !*onceFlag {
 		defer tele.collectLimits(sched, cfg, repoRoot, runner.SystemClock{})()
 	}
-	res = p.Run(ctx)
+	res = runPool(ctx, p, tele)
 	if res.Report == nil {
 		logger.Info("shutting down")
 	}
 	return exitCode(res)
+}
+
+func runPool(ctx context.Context, p *factory.Pool, tele *telemetry) factory.Result {
+	if !p.Once && tele != nil {
+		p.OnSlotQuarantine = tele.w.StopSlotDispatch
+	}
+	return p.Run(ctx)
 }
 
 const (

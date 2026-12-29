@@ -45,7 +45,7 @@ func (w *Writer) updateSlotCounts(freeAllowed bool) {
 	}
 	sort.Slice(active, func(i, j int) bool { return activeRunLess(&active[i], &active[j]) })
 	snap := &Snapshot{
-		Active: active, Availability: buildAvailability(nil, w.providers, nil, w.startedAt, active),
+		Active: active, Availability: buildAvailability(nil, w.transitions, nil, active),
 	}
 	state := buildState(FactoryState{Slots: w.opts.Slots}, snap, nil)
 	var counts slotCounts

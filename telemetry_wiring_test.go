@@ -37,12 +37,17 @@ func stateRootFunc(root string) func() (string, error) {
 
 func startTeleEnvAt(t *testing.T, root string, slots int, now func() time.Time) *teleEnv {
 	t.Helper()
+	return startTeleEnvMode(t, root, slots, now, false)
+}
+
+func startTeleEnvMode(t *testing.T, root string, slots int, now func() time.Time, continuous bool) *teleEnv {
+	t.Helper()
 	if now == nil {
 		now = time.Now
 	}
 	logs := &syncBuffer{}
 	env := &teleEnv{t: t, root: root, logs: logs, logger: slog.New(slog.NewTextHandler(logs, nil)), ticker: newManualTicker()}
-	env.tele = startTelemetry(env.logger, stateRootFunc(root), "O", "R", testFolder, slots, false, nil, "", now, func(time.Duration) store.Ticker { return env.ticker })
+	env.tele = startTelemetry(env.logger, stateRootFunc(root), "O", "R", testFolder, slots, continuous, nil, "", now, func(time.Duration) store.Ticker { return env.ticker })
 	if env.tele == nil {
 		t.Fatalf("telemetry did not start:\n%s", logText(logs))
 	}

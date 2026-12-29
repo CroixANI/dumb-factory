@@ -179,6 +179,112 @@ func TestDailySlotTimeUsesElapsedTimeAcrossClockCorrections(t *testing.T) {
 	requireSlotHours(t, f, fast, slotHour(2, 15*time.Second, 15*time.Second, 0, 0, 0))
 }
 
+func TestDailySlotTimeKeepsMonotonicClock(t *testing.T) {
+	start := time.Now()
+	clock := &manualClock{now: start}
+	be := newFakeBackend()
+	ready := make(chan struct{})
+	samples := make(chan time.Time, 3)
+	var w *Writer
+	w, _ = newFakeWriter(t, be, WriterOptions{
+		Continuous: true, Slots: 1, Now: clock.Now,
+		NewTicker: func(time.Duration) Ticker { return &fakeTicker{} },
+		OnSnapshot: func(*Snapshot) {
+			<-ready
+			samples <- w.slotAt
+		},
+	})
+	close(ready)
+	check := func(stage string, want time.Time) {
+		t.Helper()
+		select {
+		case got := <-samples:
+			if reflect.DeepEqual(got, got.Round(0)) || !got.Equal(want) {
+				t.Errorf("%s slot clock = %v, want %v with monotonic time", stage, got, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no slot clock sample at %s", stage)
+		}
+	}
+	check("start", start)
+	waitStateWith(t, be, func(st FactoryState) bool { return st.HeartbeatAt.Equal(start) })
+	updated := start.Add(time.Second)
+	clock.set(updated)
+	beginTimedRun(t, w, 1, KindIssue)
+	check("update", updated)
+	waitStateWith(t, be, func(st FactoryState) bool { return st.BusySlots == 1 })
+
+	end := time.Now()
+	for i := 0; i < 1000 && end.Sub(start) == end.Round(0).Sub(start); i++ {
+		end = time.Now()
+	}
+	end = end.Add(2*time.Second - end.Sub(start))
+	clock.set(end)
+	closeWriter(t, w)
+	check("close", end)
+	var running, working int64
+	for _, day := range be.daily[len(be.daily)-1].Days {
+		for _, hour := range day.Hours {
+			running += hour.RunningNS
+			working += hour.WorkingNS
+		}
+	}
+	if running != (2*time.Second).Nanoseconds() || working != time.Second.Nanoseconds() {
+		t.Errorf("running %d ns, working %d ns, want 2s and 1s", running, working)
+	}
+}
+
+func TestDailySlotRecoveryAfterClockCorrection(t *testing.T) {
+	s, _ := openTest(t)
+	start := t0.Add(time.Hour)
+	w, clock, ticker := startSlotClock(t, s, start, 1, true)
+	run := beginTimedRun(t, w, 1, KindIssue)
+	if !w.RecordProvider(ProviderEvent{Kind: "paused", Provider: "claude", Runs: []string{run.RunID}}) {
+		t.Fatal("pause was refused")
+	}
+	waitFor(t, w, "pause", func(s *Snapshot) bool { return len(s.Providers) == 1 })
+	slotHeartbeat(t, w, ticker, clock.Advance(5*time.Second))
+
+	corrected := clock.Advance(-time.Hour)
+	if !w.RecordProvider(ProviderEvent{Kind: "recovered", Provider: "claude"}) {
+		t.Fatal("recovery was refused")
+	}
+	clock.Advance(30 * time.Second)
+	closeWriter(t, w)
+	got := availabilityOf(t, w.Snapshot().Availability, "claude")
+	if got.Status != ProviderAvailable || got.ObservedAt == nil || !got.ObservedAt.Equal(corrected) {
+		t.Errorf("availability = %+v, want recovered at %v", got, corrected)
+	}
+	requireSlotHours(t, mustReadDaily(t, s), t0,
+		slotHour(t0.Hour(), 30*time.Second, 30*time.Second, 0, 0, 0),
+		slotHour(start.Hour(), 5*time.Second, 0, 0, 5*time.Second, 0))
+}
+
+func TestDailySlotPauseBeforeStartupTimeSurvivesHistoryLimit(t *testing.T) {
+	clock := &fakeClock{now: t0.Add(time.Hour)}
+	be := newFakeBackend()
+	w, _ := newFakeWriter(t, be, WriterOptions{
+		Continuous: true, Slots: 1, Now: clock.Now, ProviderHistoryLimit: 1,
+	})
+	run := beginTimedRun(t, w, 1, KindIssue)
+	clock.Advance(-time.Hour)
+	if !w.RecordProvider(ProviderEvent{Kind: "paused", Provider: "claude", Runs: []string{run.RunID}}) ||
+		!w.RecordProvider(ProviderEvent{Kind: "recovered", Provider: "codex"}) {
+		t.Fatal("provider transition was refused")
+	}
+	clock.Advance(30 * time.Second)
+	closeWriter(t, w)
+	snap := w.Snapshot()
+	if len(snap.Providers) != 1 || snap.Providers[0].Provider != "codex" {
+		t.Fatalf("provider history = %+v, want only codex", snap.Providers)
+	}
+	got := availabilityOf(t, snap.Availability, "claude")
+	if got.Status != ProviderPaused || got.ObservedAt == nil || !got.ObservedAt.Equal(t0) {
+		t.Errorf("availability = %+v, want paused at %v", got, t0)
+	}
+	requireSlotHours(t, be.daily[len(be.daily)-1], t0, slotHour(t0.Hour(), 30*time.Second, 0, 0, 30*time.Second, 0))
+}
+
 func TestDailySlotTimeWhileDispatchStops(t *testing.T) {
 	for _, mode := range []string{"signal", "quarantine"} {
 		t.Run(mode, func(t *testing.T) {

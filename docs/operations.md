@@ -149,7 +149,9 @@ The writer replaces `daily.json` atomically at startup, once a minute and at shu
 
 In continuous mode, the writer records factory running time and slot time in nanoseconds for each UTC hour with data. Each slot is working, waiting for merge, paused for a provider or free. Free time has the reason `unknown`. Release archives and released pull requests run outside slots. After a stop signal or slot quarantine, only occupied slots accrue slot time until their work ends.
 
-The writer splits elapsed time at UTC hour boundaries and skips gaps longer than one minute. After a clock correction, hours already recorded keep their original UTC dates. A crash can lose time since the last write. Slot time continues across restarts, including after a change in the number of slots. `--once` and standalone `resume` add no running time or slot time. A resume accepted by a running factory uses a slot.
+The writer measures elapsed time with the monotonic clock. It splits time at UTC hour boundaries and skips gaps longer than one minute. After a clock correction, hours already recorded keep their original UTC dates. Provider pauses and recoveries still update both slot time and the hub overview, even if the clock moves back past startup.
+
+A crash can lose time since the last write. Slot time continues across restarts, including after a change in the number of slots. `--once` and standalone `resume` add no running time or slot time. A resume accepted by a running factory uses a slot.
 
 The file records the start of slot time separately from the start of limit use. Hours without a time record are unknown. During a temporary read failure, the writer accumulates time in memory and adds it to the saved hours when it can read the file again.
 
