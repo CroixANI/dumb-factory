@@ -1,0 +1,269 @@
+package delivery
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"dumb-factory/internal/github"
+	"dumb-factory/internal/runner"
+	"dumb-factory/internal/store"
+	"dumb-factory/internal/testcmd"
+)
+
+func TestChangeSizePathGroups(t *testing.T) {
+	cases := map[string]string{
+		"src/program.go": "code", "src/lib.rs": "code", "app/view.tsx": "code", "lib/parse.py": "code",
+		"pkg/foo_test.go": "tests", "py/test_utils.py": "tests", "web/app.test.tsx": "tests",
+		"api/foo.spec.ts": "tests", "ruby/item_spec.rb": "tests", "java/ParserTest.java": "tests",
+		"dotnet/ParserTests.cs": "tests", "ios/ParserSpec.swift": "tests", "src/test/scala/Helper.scala": "tests",
+		"pkg/TESTDATA/input.json": "tests", "web/__tests__/README.md": "tests", "docs/tests/setup.json": "tests",
+		"docs/examples/setup.py": "documentation", "docs/example.test.js": "tests",
+		"openspec/specs/transport/spec.md": "documentation", "guide.MDX": "documentation", "LICENSE": "documentation",
+		"Readme.TXT": "documentation", ".github/actions.yml": "other", "data.csv": "other", "feature.txt": "other",
+	}
+	for name, group := range cases {
+		var counts store.ChangeSize
+		got := changeSizeGroup(&counts, name)
+		want := map[string]*store.LineCounts{"code": &counts.Code, "tests": &counts.Tests,
+			"documentation": &counts.Documentation, "other": &counts.Other}
+		if got != want[group] {
+			t.Errorf("%q did not count under %s", name, group)
+		}
+	}
+}
+
+func TestChangeSizeNumstatPathsAndInvalidOutput(t *testing.T) {
+	var got store.ChangeSize
+	raw := "2\t1\tsrc/a \"é\"\n.go\x00" +
+		"3\t4\t\x00old\tpath.go\x00tests/new \"名\"\nname.go\x00" +
+		"-\t-\tassets/file.png\x00" +
+		"-\t-\t\x00old.png\x00tests/new.png\x00"
+	if err := accumulateNumstat(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if want := (store.ChangeSize{Code: store.LineCounts{Added: 2, Deleted: 1}, Tests: store.LineCounts{Added: 3, Deleted: 4}}); got != want {
+		t.Fatalf("size = %+v, want %+v", got, want)
+	}
+	for _, invalid := range []string{
+		"0\t1\tfile.go", "0\t1\t\x00old.go\x00", "0\t1\t\x00\x00new.go\x00",
+		"-\t1\tfile.go\x00", "x\t1\tfile.go\x00", "18446744073709551615\t0\ta.go\x001\t0\tb.go\x00",
+	} {
+		if err := accumulateNumstat(invalid, &store.ChangeSize{}); err == nil {
+			t.Errorf("accepted invalid numstat %q", invalid)
+		}
+	}
+}
+
+func TestChangeSizeFromCommitsAfterSlotReuse(t *testing.T) {
+	const branch = "feat/issue-7-size"
+	ctx := context.Background()
+	repo, _, main := newTaskRoot(t, branch)
+	gitFixture(t, repo, "checkout", "-q", "main")
+	oldText := strings.Repeat("Unchanged line for rename similarity.\n", 12) + "before\n"
+	writeFixture(t, repo, "rename.go", oldText)
+	writeFixture(t, repo, "move.py", oldText)
+	writeFixture(t, repo, "asset.bin", "\x00original\n")
+	gitFixture(t, repo, "add", "-A")
+	gitFixture(t, repo, "commit", "-qm", "rename candidates")
+	base := gitFixture(t, repo, "rev-parse", "HEAD")
+
+	worktree := t.TempDir()
+	gitFixture(t, repo, "worktree", "add", "-qb", "feat/rename", worktree, base)
+	newName := "testdata/renamed.go"
+	if runtime.GOOS != "windows" {
+		newName = "testdata/an \"é\"\nname\t.go"
+	}
+	writeFixture(t, worktree, newName, strings.TrimSuffix(oldText, "before\n")+"after\n")
+	gitFixture(t, worktree, "rm", "-q", "rename.go")
+	writeFixture(t, worktree, "docs/moved.py", oldText)
+	gitFixture(t, worktree, "rm", "-q", "move.py")
+	writeFixture(t, worktree, "asset.bin", "\x00new\nbinary\n")
+	writeFixture(t, worktree, "new.go", "package feature\n")
+	gitFixture(t, worktree, "add", "-A")
+	gitFixture(t, worktree, "commit", "-qm", "rename and update")
+	head := gitFixture(t, worktree, "rev-parse", "HEAD")
+
+	commitFix(t, repo, "main-only.txt")
+	gitFixture(t, repo, "update-ref", "refs/remotes/origin/main", "HEAD", main)
+	writeFixture(t, repo, ".gitattributes", "*.go -diff\n")
+	gitFixture(t, repo, "worktree", "remove", worktree)
+	gitFixture(t, repo, "worktree", "add", "-q", "--detach", worktree, "main")
+	t.Cleanup(func() { gitFixture(t, repo, "worktree", "remove", worktree) })
+
+	env := startTeleEnv(t, 1, nil)
+	tr := env.tele.beginIssue(1, &github.Issue{Number: 7})
+	tr.published(testPRURL, branch)
+	tr.releaseSlot()
+	other := env.tele.beginIssue(1, &github.Issue{Number: 8})
+	tr.recordChangeSize(ctx, repo, head)
+	other.finishIssue(ResultFailed)
+	tr.finishIssue(ResultMerged)
+	want := store.ChangeSize{BaseSHA: base, HeadSHA: head, Code: store.LineCounts{Added: 1}, Tests: store.LineCounts{Added: 1, Deleted: 1}}
+	runs := env.runs()
+	run := runForIssue(t, runs, 7)
+	if !run.SlotReleased() || !slices.Equal(run.ChangeSizes, []store.ChangeSize{want}) {
+		t.Fatalf("released run size = %+v, want %+v", run.ChangeSizes, want)
+	}
+	if other := runForIssue(t, runs, 8); other.CurrentSlot() != 1 || len(other.ChangeSizes) != 0 {
+		t.Fatalf("reused slot run size = %+v", other.ChangeSizes)
+	}
+	log, err := env.store().ReadEvents(run.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range log.Events {
+		if event.Type == store.EventChangeSize && event.ChangeSize != nil && *event.ChangeSize == want {
+			return
+		}
+	}
+	t.Fatal("change size event missing")
+}
+
+func TestPublicationRecordsChangeSizeAndIgnoresGitFailure(t *testing.T) {
+	const branch = "feat/issue-7-x"
+	for _, scenario := range []string{"issue", "archive", "failed count"} {
+		scenario := scenario
+		t.Run(scenario, func(t *testing.T) {
+			dir, head, _ := newTaskRoot(t, branch)
+			base := gitFixture(t, dir, "rev-parse", head+"^")
+			env := startTeleEnv(t, 1, nil)
+			tr := env.tele.beginIssue(1, &github.Issue{Number: 7})
+			state := cleanState("1")
+			state.ref, state.sha = "refs/heads/"+branch, head
+			gh := &fakeRunner{respond: func([]string) (string, error) { return testPRURL, nil }}
+			gitRun := fakeGit(state)
+			publisher := newTestPublisher(t, gh, gitRun)
+			opts := publishOptions{Repo: "o/r", RepoDir: dir, WorkDir: dir, Branch: branch, IssueNumber: 7, Milestone: "m1"}
+			switch scenario {
+			case "archive":
+				opts.IssueNumber = 0
+			case "failed count":
+				bin := t.TempDir()
+				testcmd.Install(t, filepath.Join(bin, "git"), "fail")
+				t.Setenv("PATH", bin)
+			}
+			url, err := publisher.publishPR(withTrace(context.Background(), tr), opts)
+			if err != nil || url != testPRURL || len(gh.calls) != 1 || len(pushCalls(gitRun)) != 1 {
+				t.Fatalf("publication = %q, %v, GitHub calls %v, pushes %v", url, err, gh.calls, pushCalls(gitRun))
+			}
+			tr.published(url, branch)
+			tr.finishIssue(ResultMerged)
+			var want []store.ChangeSize
+			if scenario == "issue" {
+				want = []store.ChangeSize{{BaseSHA: base, HeadSHA: head, Documentation: store.LineCounts{Added: 1, Deleted: 1}, Other: store.LineCounts{Added: 1}}}
+			}
+			if got := runForIssue(t, env.runs(), 7).ChangeSizes; !slices.Equal(got, want) {
+				t.Errorf("sizes = %+v, want %+v", got, want)
+			}
+			if logs := logText(env.logs); strings.Contains(logs, "change size unavailable") != (scenario == "failed count") {
+				t.Errorf("logs = %s", logs)
+			}
+		})
+	}
+}
+
+func TestChangeSizeGitBoundsAndMissingCommit(t *testing.T) {
+	dir, head, _ := newTaskRoot(t, "feat/size")
+	if got, err := measureChangeSize(context.Background(), dir, publishedSHA(0)); err == nil || got != (store.ChangeSize{}) {
+		t.Fatalf("missing head size = %+v, %v", got, err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
+	defer cancel()
+	if got, err := measureChangeSize(ctx, dir, head); !errors.Is(err, context.DeadlineExceeded) || got != (store.ChangeSize{}) {
+		t.Fatalf("timed out size = %+v, %v", got, err)
+	}
+	var output changeSizeOutput
+	if _, err := output.Write(make([]byte, maxChangeSizeBytes)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := output.Write([]byte("x")); err == nil || output.data.Len() != maxChangeSizeBytes {
+		t.Fatalf("oversized output length = %d, err = %v", output.data.Len(), err)
+	}
+}
+
+func TestReviewPushRecordsOnlyFactoryHead(t *testing.T) {
+	const branch = "feat/issue-7-x"
+	dir, initial, _ := newTaskRoot(t, branch)
+	base := gitFixture(t, dir, "rev-parse", initial+"^")
+	commitFix(t, dir, "main_test.go")
+	pushed := gitFixture(t, dir, "rev-parse", "HEAD")
+	commitFix(t, dir, "human.go")
+	external := gitFixture(t, dir, "rev-parse", "HEAD")
+	for _, head := range []string{pushed, external} {
+		head := head
+		t.Run(head, func(t *testing.T) {
+			gh := &fakeGH{initialHead: initial, pushHead: pushed}
+			rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), approve()}}
+			coder := successCoder()
+			loop := newTestLoop(t, 3, rev, coder, gh)
+			skill := filepath.Join(".agents", "skills", "review-pr", "SKILL.md")
+			writeFixture(t, dir, skill, "REVIEW SKILL")
+			loop.repoRoot = dir
+			loop.newCoder = func(int) runner.Coder {
+				coder.onCall = func() { gh.fixHead = pushed }
+				return coder
+			}
+			env := startTeleEnv(t, 1, nil)
+			tr := env.tele.beginIssue(1, &github.Issue{Number: 7})
+			tr.published(testPRURL, branch)
+			ctx := withTrace(context.Background(), tr)
+			tr.recordChangeSize(ctx, dir, initial)
+			if got := loop.run(ctx); got != reviewApproved || len(gh.pushes) != 1 || gh.remoteHead != pushed {
+				t.Fatalf("review = %v, pushes = %v, head = %s", got, gh.pushes, gh.remoteHead)
+			}
+			snap := mergedSnapshot(testPRURL, time.Now())
+			snap.HeadSHA = head
+			obs := staticObserver(snap)
+			if o := obs.read(ctx); o.kind != observedMerged {
+				t.Fatalf("observation = %+v", o)
+			}
+			tr.finishIssue(ResultMerged)
+			r := runForIssue(t, env.runs(), 7)
+			want := []store.ChangeSize{
+				{BaseSHA: base, HeadSHA: initial, Documentation: store.LineCounts{Added: 1, Deleted: 1}, Other: store.LineCounts{Added: 1}},
+				{BaseSHA: base, HeadSHA: pushed, Documentation: store.LineCounts{Added: 1, Deleted: 1},
+					Tests: store.LineCounts{Added: 1}, Other: store.LineCounts{Added: 1}},
+			}
+			if !slices.Equal(r.ChangeSizes, want) || r.Delivery == nil || r.Delivery.HeadSHA != head {
+				t.Fatalf("sizes = %+v, delivery = %+v", r.ChangeSizes, r.Delivery)
+			}
+		})
+	}
+}
+
+func TestCIFixPushRecordsChangeSize(t *testing.T) {
+	const branch = "feat/issue-7-x"
+	dir, initial, _ := newTaskRoot(t, branch)
+	base := gitFixture(t, dir, "rev-parse", initial+"^")
+	coder := successCoder()
+	coder.onCall = func() { commitFix(t, dir, "main_test.go") }
+	var pushes []string
+	r := realRepairer(t, dir, branch, testPRURL, coder, &pushes)
+	r.newCICoder = r.newCoder
+	r.snapshot = func(context.Context, string, string) (github.PRSnapshot, error) {
+		s := snap("MERGEABLE", "OPEN", r.expectedHead)
+		s.HeadRefName = branch
+		return s, nil
+	}
+	env := startTeleEnv(t, 1, nil)
+	tr := env.tele.beginIssue(1, &github.Issue{Number: 7})
+	tr.published(testPRURL, branch)
+	s := snap("MERGEABLE", "OPEN", initial)
+	action, err := r.runCI(withTrace(context.Background(), tr), s, &github.CIFailure{RunID: 1, Attempt: 1}, filepath.Join(t.TempDir(), "ci.json"), false, nil, nil, nil)
+	head := gitFixture(t, dir, "rev-parse", "HEAD")
+	if err != nil || action.stop || action.head != head || head == initial || len(pushes) != 1 {
+		t.Fatalf("CI repair = %+v, %v, head = %s, pushes = %v", action, err, head, pushes)
+	}
+	tr.finishIssue(ResultMerged)
+	want := store.ChangeSize{BaseSHA: base, HeadSHA: head, Tests: store.LineCounts{Added: 1},
+		Documentation: store.LineCounts{Added: 1, Deleted: 1}, Other: store.LineCounts{Added: 1}}
+	if got := runForIssue(t, env.runs(), 7).ChangeSizes; !slices.Equal(got, []store.ChangeSize{want}) {
+		t.Errorf("CI sizes = %+v, want %+v", got, want)
+	}
+}

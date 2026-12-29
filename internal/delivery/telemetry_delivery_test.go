@@ -286,7 +286,7 @@ func TestTerminalDeliveryMilestonesRecordedOnce(t *testing.T) {
 }
 
 func mergedSnapshot(url string, at time.Time) github.PRSnapshot {
-	return github.PRSnapshot{URL: url, State: "MERGED", Merged: true, MergedAt: at}
+	return github.PRSnapshot{URL: url, State: "MERGED", Merged: true, MergedAt: at, HeadSHA: "pr-head"}
 }
 
 func staticObserver(snap github.PRSnapshot) mergeObserver {
@@ -334,12 +334,42 @@ func TestMergeObservationRecordsVerifiedMergeEvidence(t *testing.T) {
 		if r.Delivery == nil || r.Delivery.Kind != store.DeliveryMerged || r.Delivery.PRURL != issuePR(c.issue) || !r.Delivery.At.Equal(c.wantAt) {
 			t.Errorf("issue %d: evidence = %+v, want merge of %s at %s", c.issue, r.Delivery, issuePR(c.issue), c.wantAt)
 		}
+		if r.Delivery != nil {
+			want := ""
+			if c.issue == 1 || c.issue == 2 {
+				want = "pr-head"
+			}
+			if r.Delivery.HeadSHA != want {
+				t.Errorf("issue %d: merged head = %q, want %q", c.issue, r.Delivery.HeadSHA, want)
+			}
+		}
 	}
 }
 
 func ptrTo[T any](v T) *T { return &v }
 
 func issuePR(n int) string { return fmt.Sprintf("https://github.com/o/r/pull/%d", 100+n) }
+
+func TestMergeEvidenceWhenPRClosesBeforeWrite(t *testing.T) {
+	env := startTeleEnv(t, 1, nil)
+	tr := env.tele.beginIssue(1, &github.Issue{Number: 7})
+	tr.published(testPRURL, "feat/issue-7-x")
+	ctx := withTrace(context.Background(), tr)
+	at := time.Now().Add(-time.Minute).UTC()
+	snap := mergedSnapshot(testPRURL, at)
+	snap.URLVerified, snap.Number = true, 9
+	loop := &reviewLoop{repo: "o/r", prURL: testPRURL, branch: "feat/issue-7-x",
+		snapshot: func(context.Context, string, string) (github.PRSnapshot, error) { return snap, nil }}
+	if got, ok := reviewEnded(loop.verifyPublishedHead(ctx, "previous", "")); !ok || got != reviewMerged {
+		t.Fatalf("admission = %v, %v", got, ok)
+	}
+	tr.observeMerge(github.PRSnapshot{URL: testPRURL, State: "MERGED"})
+	tr.finishIssue(ResultMerged)
+	r := runForIssue(t, env.runs(), 7)
+	if ev := r.Delivery; ev == nil || ev.HeadSHA != snap.HeadSHA || !ev.At.Equal(at) {
+		t.Fatalf("delivery evidence = %+v, want head %s at %s", ev, snap.HeadSHA, at)
+	}
+}
 
 func TestNonMergeResultsCarryNoDeliveryEvidence(t *testing.T) {
 	env := startTeleEnv(t, 2, nil)

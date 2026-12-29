@@ -136,9 +136,15 @@ func TestRunResumeRestartsAtPushFixWithBusyBranch(t *testing.T) {
 func TestResumePushPublishesOnePreservedFix(t *testing.T) {
 	held := inputAt(store.ReviewPhaseVerdict, store.ReviewVerdictRequestChanges, fixFailed)
 	for name, row := range map[string]func(*testing.T, string) ResumeInput{"unheld": fixRow, "technical": held, "legacy": legacy116Row} {
+		name, row := name, row
 		t.Run(name, func(t *testing.T) {
 			k := newResumePushFixture(t, row)
-			ctx := context.Background()
+			env := startTeleEnv(t, 1, nil)
+			tr := env.tele.begin(store.BlueprintIssue, store.RunSummary{
+				Kind: store.KindResume, Slot: 1, IssueNumber: k.az.Issue.Number, PRURL: k.az.PRURL, Branch: rsBranch,
+			})
+			ctx := withTrace(context.Background(), tr)
+			base := gitFixture(t, k.f.clone, "rev-parse", "origin/main")
 			gitFixture(t, k.f.clone, "tag", "-a", "fixture-tag", "-m", "tag", k.result.FixSHA)
 			gitFixture(t, k.f.clone, "config", "push.followTags", "true")
 			gitFixture(t, k.f.clone, "config", "remote.origin.mirror", "true")
@@ -165,6 +171,10 @@ func TestResumePushPublishesOnePreservedFix(t *testing.T) {
 			if _, err := k.push.Run(ctx, k.a, k.az); err == nil {
 				t.Fatal("duplicate request for the old head succeeded")
 			}
+			a, landed := resumePushAuthorization(t, k.e, handoffPR, k.result.FixSHA)
+			if _, err := k.push.Run(ctx, a, landed); err != nil {
+				t.Fatal(err)
+			}
 			if got := gitFixture(t, k.f.remote, "for-each-ref", "--format=%(refname)"); got != "refs/heads/"+rsBranch+"\nrefs/heads/main" {
 				t.Errorf("remote refs = %q", got)
 			}
@@ -175,6 +185,12 @@ func TestResumePushPublishesOnePreservedFix(t *testing.T) {
 				t.Fatalf("push calls = %d, remote = %s", calls, k.f.remoteHead())
 			}
 			k.assertKept()
+			tr.finishIssue(ResultMerged)
+			want := store.ChangeSize{BaseSHA: base, HeadSHA: k.result.FixSHA,
+				Documentation: store.LineCounts{Added: 1, Deleted: 1}, Other: store.LineCounts{Added: 3}}
+			if sizes := runForIssue(t, env.runs(), k.az.Issue.Number).ChangeSizes; !slices.Equal(sizes, []store.ChangeSize{want}) {
+				t.Errorf("preserved fix sizes = %+v, want %+v", sizes, want)
+			}
 		})
 	}
 }

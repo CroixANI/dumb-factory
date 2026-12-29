@@ -31,6 +31,7 @@ func productionPublisher() *publisher {
 
 type publishOptions struct {
 	Repo          string
+	RepoDir       string
 	WorkDir       string
 	Branch        string
 	ExpectedHead  string
@@ -95,6 +96,11 @@ func (p *publisher) publishPR(ctx context.Context, opts publishOptions) (string,
 		var ok bool
 		if prURL, ok = p.confirmCreatedPR(ctx, req, head, started, p.now(), logger); !ok {
 			return "", err
+		}
+	}
+	if opts.IssueNumber > 0 {
+		if repo, _, err := github.ParsePRURL(prURL); err == nil && strings.EqualFold(repo, opts.Repo) {
+			traceFrom(ctx).recordChangeSize(ctx, opts.RepoDir, head)
 		}
 	}
 

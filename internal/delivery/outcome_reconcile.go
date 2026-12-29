@@ -157,7 +157,7 @@ func terminalEvidence(snap github.PRSnapshot, prURL string) (store.DeliveryEvide
 		if snap.MergedAt.IsZero() {
 			return store.DeliveryEvidence{}, false
 		}
-		return store.DeliveryEvidence{Kind: store.DeliveryMerged, At: snap.MergedAt.UTC(), PRURL: prURL}, true
+		return store.DeliveryEvidence{Kind: store.DeliveryMerged, At: snap.MergedAt.UTC(), PRURL: prURL, HeadSHA: snap.HeadSHA}, true
 	case snap.IsClosed():
 		if snap.ClosedAt.IsZero() {
 			return store.DeliveryEvidence{}, false

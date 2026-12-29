@@ -88,6 +88,7 @@ type conflictRepairer struct {
 	*prRepairState
 
 	repo            string
+	repoDir         string
 	workDir         string
 	branch          string
 	prURL           string
@@ -452,6 +453,7 @@ func (r *conflictRepairer) pushResolution(ctx context.Context, logger *slog.Logg
 		return r.fail(conflictPushFailed)
 	}
 	r.recordPush(previous, pushed)
+	traceFrom(ctx).recordChangeSize(ctx, r.repoDir, pushed)
 	traceFrom(ctx).milestone(store.MilestoneHeadChanged, r.prURL, pushed)
 	logger.Info("pushed conflict resolution", "branch", r.branch, "new_head", pushed)
 	return gateRepaired
@@ -666,9 +668,14 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 }
 
 func newHostRepairer(wm *git.WorktreeManager, repo, workDir, branch, subject, workflowPrompt string, logger *slog.Logger, newCoder func(attempt int) runner.Coder) *conflictRepairer {
+	var repoDir string
+	if wm != nil {
+		repoDir = wm.RepositoryDir()
+	}
 	return &conflictRepairer{
 		prRepairState:  &prRepairState{},
 		repo:           repo,
+		repoDir:        repoDir,
 		workDir:        workDir,
 		branch:         branch,
 		subject:        subject,
