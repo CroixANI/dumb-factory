@@ -19,10 +19,14 @@ const (
 	maxLabelLength = 64
 )
 
-//go:embed overview.html hub.css hub.js
+//go:embed overview.html hub.css hub.js statistics.html statistics.css
 var pageFiles embed.FS
 
-var pageTemplate = template.Must(panel.Templates().ParseFS(pageFiles, "*.html", "*.css", "*.js")).Lookup("overview.html")
+var (
+	pageTemplates      = template.Must(panel.Templates().ParseFS(pageFiles, "*.html", "*.css", "*.js"))
+	pageTemplate       = pageTemplates.Lookup("overview.html")
+	statisticsTemplate = pageTemplates.Lookup("statistics.html")
+)
 
 var assetFingerprint = panel.AssetFingerprint(panel.Files, pageFiles)
 
@@ -123,11 +127,16 @@ func newPage(snap *fleet.Snapshot, home string) page {
 func withShortLabels(limits []store.ProviderLimits) []store.ProviderLimits {
 	short := slices.Clone(limits)
 	for i := range short {
-		if label := []rune(short[i].Label); len(label) > maxLabelLength {
-			short[i].Label = string(label[:maxLabelLength]) + "…"
-		}
+		short[i].Label = shorten(short[i].Label, maxLabelLength)
 	}
 	return short
+}
+
+func shorten(text string, limit int) string {
+	if runes := []rune(text); len(runes) > limit {
+		return string(runes[:limit]) + "…"
+	}
+	return text
 }
 
 func newTotals(sum fleet.Summary) []totalView {

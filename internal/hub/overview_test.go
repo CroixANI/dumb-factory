@@ -352,7 +352,7 @@ func TestPageIsSelfContained(t *testing.T) {
 		}
 	}
 	for _, link := range regexp.MustCompile(`\shref="[^"]*"`).FindAllString(page, -1) {
-		if link != ` href="r/o/r/"` {
+		if link != ` href="r/o/r/"` && link != ` href="statistics"` {
 			t.Errorf("the page links outside the hub: %s", link)
 		}
 	}
@@ -360,17 +360,19 @@ func TestPageIsSelfContained(t *testing.T) {
 }
 
 func TestStylesUseOnlyFactoryPanelTokens(t *testing.T) {
-	css, err := pageFiles.ReadFile("hub.css")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if found := regexp.MustCompile(`#[0-9A-Fa-f]{3,8}\b|rgba?\(|hsla?\(`).FindString(string(css)); found != "" {
-		t.Errorf("hub.css has the literal colour %q", found)
-	}
 	page := render(t, snapshot())
-	for _, token := range regexp.MustCompile(`var\((--[a-z0-9-]+)\)`).FindAllStringSubmatch(string(css), -1) {
-		if !strings.Contains(page, token[1]+":") {
-			t.Errorf("hub.css uses the undefined token %s", token[1])
+	for _, name := range []string{"hub.css", "statistics.css"} {
+		css, err := pageFiles.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if found := regexp.MustCompile(`#[0-9A-Fa-f]{3,8}\b|rgba?\(|hsla?\(`).FindString(string(css)); found != "" {
+			t.Errorf("%s has the literal colour %q", name, found)
+		}
+		for _, token := range regexp.MustCompile(`var\((--[a-z0-9-]+)\)`).FindAllStringSubmatch(string(css), -1) {
+			if !strings.Contains(page, token[1]+":") {
+				t.Errorf("%s uses the undefined token %s", name, token[1])
+			}
 		}
 	}
 }

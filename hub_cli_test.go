@@ -4,6 +4,9 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
+	"go/parser"
+	"go/token"
 	"io"
 	"net"
 	"net/http"
@@ -91,6 +94,111 @@ func TestHubCLIInvalidArguments(t *testing.T) {
 	}
 }
 
+func TestHubCLIRejectsInvalidSchedule(t *testing.T) {
+	for name, tc := range map[string]struct {
+		flag, value string
+	}{
+		"empty zone":     {"time-zone", ""},
+		"local zone":     {"time-zone", "Local"},
+		"unknown zone":   {"time-zone", "Europe/Nowhere"},
+		"no hours":       {"quiet-hours", ""},
+		"malformed":      {"quiet-hours", "midnight"},
+		"outside a day":  {"quiet-hours", "00:00-24:00"},
+		"equal ends":     {"quiet-hours", "10:00-10:00"},
+		"single digit":   {"quiet-hours", "8:00-10:00"},
+		"minute too big": {"quiet-hours", "08:60-10:00"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			cmd := hubCLICommand(t, dir, "hub", "--ui=127.0.0.1:0", "--"+tc.flag, tc.value)
+			out, _ := cmd.CombinedOutput()
+			if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != exitUsage {
+				t.Fatalf("exit = %v, output = %s", cmd.ProcessState, out)
+			}
+			if !strings.Contains(string(out), fmt.Sprintf("invalid value %q for flag -%s", tc.value, tc.flag)) || !strings.Contains(string(out), "Usage: dumb-factory hub --ui") || strings.Contains(string(out), "hub listening") {
+				t.Errorf("output = %s", out)
+			}
+			if entries := dirNames(t, dir); len(entries) != 0 {
+				t.Errorf("the command wrote %v", entries)
+			}
+		})
+	}
+}
+
+func TestHubCLINamesTheRightPlaceOfItsFlags(t *testing.T) {
+	const usage = "hub --ui <host:port> [--time-zone <IANA name>] [--quiet-hours <HH:MM-HH:MM>]"
+	for name, tc := range map[string]struct {
+		args []string
+		want string
+	}{
+		"address before": {[]string{"--ui=127.0.0.1:0", "hub", "--time-zone=UTC"}, "hub cannot follow --ui; it accepts only --ui, --time-zone and --quiet-hours after the command"},
+		"zone before":    {[]string{"--time-zone=UTC", "hub", "--ui=127.0.0.1:0"}, "flag provided but not defined: -time-zone"},
+		"hours before":   {[]string{"--quiet-hours=00:00-10:00", "hub", "--ui=127.0.0.1:0"}, "flag provided but not defined: -quiet-hours"},
+		"factory zone":   {[]string{"--once", "--time-zone=UTC"}, "flag provided but not defined: -time-zone"},
+	} {
+		cmd := hubCLICommand(t, t.TempDir(), tc.args...)
+		out, _ := cmd.CombinedOutput()
+		if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != exitUsage || !strings.Contains(string(out), tc.want) || !strings.Contains(string(out), usage) {
+			t.Errorf("%s: %v, output = %s", name, cmd.ProcessState, out)
+		}
+	}
+}
+
+func TestHubEmbedsTheTimeZones(t *testing.T) {
+	file, err := parser.ParseFile(token.NewFileSet(), "hub_cli.go", nil, parser.ImportsOnly)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, imported := range file.Imports {
+		if imported.Path.Value == `"time/tzdata"` {
+			return
+		}
+	}
+	t.Error("a named time zone depends on the files of the system")
+}
+
+func TestHubCLIServesStatistics(t *testing.T) {
+	testnet.RequireLoopback(t)
+	dir := t.TempDir()
+	root := hubStateRoot(dir)
+	writeHubState(t, root, "first")
+	at := time.Now().UTC()
+	for name, value := range map[string]any{
+		store.DailyFileName: store.DailyFile{SchemaVersion: store.DailySchemaVersion, WrittenAt: at, TasksWritten: true, LimitUseStartedAt: at, Days: []store.DailyRecord{}},
+		store.TasksFileName: store.TasksFile{SchemaVersion: store.TasksSchemaVersion, Tasks: []store.TaskRecord{{
+			CycleID: "cycle", IssueNumber: 7, Title: "A delivered task", Status: store.TaskSucceeded, Reason: store.DeliveryMerged, StartedAt: at.Add(-time.Hour), EndedAt: at, Listed: true,
+		}}},
+	} {
+		data, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFixture(t, root, filepath.Join(store.AppDirName, "o", "first", name), string(data))
+	}
+	cmd, base := startHubCLIAt(t, dir, "127.0.0.1:0", "--time-zone", "Asia/Kathmandu", "--quiet-hours", "22:00-06:00")
+	var page string
+	waitFor(t, "the statistics", func() bool {
+		var code int
+		code, page = get(t, base+hub.StatisticsPath+"?days=30&repository=o/first")
+		return code == http.StatusOK
+	})
+	for _, want := range []string{"Quiet hours 22:00–06:00 · Asia/Kathmandu, UTC&#43;05:45", "#7 A delivered task", `href="r/o/first/#task=cycle"`, "Figures count 1 of 1 selected repository"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page lacks %q", want)
+		}
+	}
+	waitFor(t, "the overview", func() bool { return hubRepositories(t, base) == "ready, o/first active" })
+	if runtime.GOOS == "windows" {
+		return
+	}
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Errorf("exit after SIGTERM = %v", err)
+	}
+}
+
 func TestHubCLIAddressInUse(t *testing.T) {
 	testnet.RequireLoopback(t)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -113,9 +221,9 @@ func startHubCLI(t *testing.T, dir string) (*exec.Cmd, string) {
 	return startHubCLIAt(t, dir, "127.0.0.1:0")
 }
 
-func startHubCLIAt(t *testing.T, dir, addr string) (*exec.Cmd, string) {
+func startHubCLIAt(t *testing.T, dir, addr string, args ...string) (*exec.Cmd, string) {
 	t.Helper()
-	cmd := hubCLICommand(t, dir, "hub", "--ui", addr)
+	cmd := hubCLICommand(t, dir, append([]string{"hub", "--ui", addr}, args...)...)
 	output, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)

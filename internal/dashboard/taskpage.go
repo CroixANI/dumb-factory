@@ -179,7 +179,7 @@ func newTaskPage(c store.CycleOutcome) taskPageView {
 		CycleID:     c.CycleID,
 		Target:      cycleTarget(c),
 		TargetURL:   c.IssueURL,
-		Title:       listTitle(cardTitle(c.Title, c.ArchiveChange)),
+		Title:       panel.TaskTitle(cardTitle(c.Title, c.ArchiveChange)),
 		Status:      string(c.Status),
 		Reason:      string(c.Reason),
 		Workflow:    c.Kind,

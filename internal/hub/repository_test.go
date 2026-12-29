@@ -349,7 +349,7 @@ func TestSavedReportStates(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			warns := 0
-			s := NewServer(testHome, func(error) { warns++ })
+			s := NewServer(testHome, Schedule{}, func(error) { warns++ })
 			s.Publish(snapshot(fleet.Repository{Name: "o/r", State: fleet.StateStopped, ReportPath: tc.path}))
 			rec := request(s, http.MethodGet, "/r/o/r/")
 			if rec.Code != tc.code || rec.Body.String() != tc.body || warns != tc.warns {

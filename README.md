@@ -68,7 +68,7 @@ dumb-factory resume --pr 116          # continue an interrupted automated review
 |---|---|---|
 | `--once` | Processes one batch and exits. | [CLI flags](docs/tool-setup.md#cli-flags) |
 | `--ui <host:port>` | Serves the live dashboard. Without it, the factory writes an offline `dashboard.html` only. It has no authentication, so use a loopback address. | [Dashboard](docs/dashboard.md) |
-| `hub --ui <host:port>` | Read-only overview of all factories of the current user. Needs no configuration, `git` or `gh`. | [Overview](docs/hub.md) |
+| `hub --ui <host:port>` | Read-only overview and statistics of all factories of the current user. Optional: `--time-zone` and `--quiet-hours`. Needs no configuration, `git` or `gh`. | [Overview](docs/hub.md) |
 | `resume --pr <n>` | Continues an interrupted review through verified Ready. | [Resume](docs/operations.md#resume-an-interrupted-review) |
 
 By default each worker keeps its slot while its PR waits for merge. To free the slot after a verified Ready handoff, set `"slots": 2` and `"max_open_issue_prs": 3`. See [bounded Ready handoff](docs/operations.md#bounded-ready-handoff).

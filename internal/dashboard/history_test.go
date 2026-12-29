@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"dumb-factory/internal/panel"
 	"dumb-factory/internal/store"
 )
 
@@ -530,7 +531,7 @@ func TestHistoryTitlesDropIssueTemplatePrefixes(t *testing.T) {
 		}
 	}
 	slices.Sort(prefixes)
-	want := slices.Clone(issueTitlePrefixes)
+	want := slices.Clone(panel.IssueTitlePrefixes)
 	slices.Sort(want)
 	if !slices.Equal(prefixes, want) {
 		t.Errorf("issue template prefixes = %q, list strips %q", prefixes, want)
@@ -540,8 +541,8 @@ func TestHistoryTitlesDropIssueTemplatePrefixes(t *testing.T) {
 		"[WIP] Draft": "[WIP] Draft", "[agy] limits": "[agy] limits", "[Task]: ": "[Task]: ", "[Task]:   ": "[Task]:   ",
 		"Fix [Task]: prefix": "Fix [Task]: prefix", "": "",
 	} {
-		if got := listTitle(title); got != shown {
-			t.Errorf("listTitle(%q) = %q, want %q", title, got, shown)
+		if got := panel.TaskTitle(title); got != shown {
+			t.Errorf("panel.TaskTitle(%q) = %q, want %q", title, got, shown)
 		}
 	}
 	cycle := historyCycle("c-prefixed", store.TaskSucceeded, t0, t0.Add(time.Minute))

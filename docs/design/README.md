@@ -116,6 +116,8 @@ Stage rail: `.rail-scroll` wraps one `ol.rail` that never wraps. Each `li.rail-s
 - The check mark of the succeeded runs has a word for screen readers. Cost and its caption are aligned right.
 - On phones the state chip and its line stand to the right of the name, and a long name wraps beside them. The runs and cost columns are hidden. The limits block comes first and uses the short line of Now.
 
+`statistics.html` and `statistics.css` draw the [statistics page](../hub.md#statistics). It adds its own styles to `hub.css` and shares `hub.js`. Up to 900 pixels wide, each table row becomes a block with a label above each value. The bars are inline SVG and hidden from screen readers, because the numbers stand beside them as text.
+
 ## Verification
 
 Go tests check the rendered markup and claim no visual verification. `internal/dashboard/full_snapshot_test.go` renders the offline report and the live page from one full snapshot: an occupied slot paused by its provider with two review rounds, free slots, a waiting PR, finished tasks with retries and an unmeasured cost, limit windows with a group, a window ahead of pace and a pause, release versions with a recovery, collected and uncollected facts and unassigned attempts, three usage tabs and a task page per retained cycle. The tests check that:

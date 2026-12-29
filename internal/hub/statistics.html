@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="generator" content="dumb-factory">
+<link rel="icon" type="image/svg+xml" href="{{.Favicon}}">
+<title>dumb-factory · statistics</title>
+<style>
+{{template "factory-panel.css"}}{{template "hub.css"}}{{template "statistics.css"}}</style>
+<script>
+(function(){
+{{template "theme.js"}}})();
+</script>
+</head>
+<body class="fp" data-status="api/statistics" data-page="statistics" data-instance-id="{{.InstanceID}}" data-version="{{.Version}}" data-refresh="{{.RefreshMS}}" data-assets="{{.Assets}}">
+{{define "statistics-change"}}<span class="change" data-change="{{.Kind}}">{{if eq .Kind "up"}}<span aria-hidden="true">▲ </span>{{else if eq .Kind "down"}}<span aria-hidden="true">▼ </span>{{end}}{{.Text}}</span>{{end}}
+{{define "statistics-details"}}{{range .Notes}} <span class="note">{{.}}</span>{{end}}{{with .Coverage}} <span class="note" data-coverage>{{.}}</span>{{end}}{{with .Change}} {{template "statistics-change" .}}{{end}}{{end}}
+{{define "statistics-figure"}}<span class="figure">{{with .Label}}<span class="note">{{.}}</span> {{end}}{{if eq .State "absent"}}<span class="muted" aria-hidden="true">{{.Value}}</span><span class="sr-only">not calculated</span>{{else}}<strong class="figure-value {{.State}}">{{.Value}}</strong>{{end}}{{template "statistics-details" .}}</span>{{end}}
+{{define "statistics-tile"}}<div class="stat" data-tile="{{.Key}}"><span class="label">{{.Label}}</span>{{range $i, $figure := .Figures}}{{if $i}}<span class="stat-second">{{template "statistics-figure" .}}</span>{{else}}<span class="stat-value {{.State}}">{{.Value}}</span><span class="figure">{{template "statistics-details" .}}</span>{{end}}{{end}}</div>{{end}}
+{{define "statistics-bar"}}{{if .}}<svg class="share-bar" aria-hidden="true">{{range .}}<rect class="part-{{.Key}}" x="{{.Start}}" width="{{.Width}}" height="12"/>{{end}}</svg>
+{{end}}{{end}}
+{{define "statistics-link"}}<a id="{{.ID}}" href="{{.Href}}">{{.Text}}<span class="sr-only"> {{.Context}}</span>{{if .External}}<span aria-hidden="true"> ↗</span>{{end}}</a>{{end}}
+{{define "statistics-name"}}<span class="row-name">{{with .Swatch}}<svg class="swatch" aria-hidden="true"><rect class="part-{{.}}" width="12" height="12"/></svg>{{end}}{{if .Href}}<a id="row-{{.Key}}" href="{{.Href}}">{{.Name}}</a>{{else}}<span>{{.Name}}</span>{{end}}</span>{{with .Sub}} <span class="row-sub note">{{.}}</span>{{end}}{{if .Links}}<span class="row-links">{{range .Links}}{{template "statistics-link" .}} {{end}}</span>{{end}}{{with .Bar}}<svg class="row-bar" aria-hidden="true"><rect width="{{.}}" height="4"/></svg>{{end}}{{end}}
+{{define "statistics-excluded"}}<span class="excluded"><span aria-hidden="true">⚠ </span>{{.Text}}{{with .Until}} {{template "clock" .}}{{end}}</span> <span class="note">not counted</span>{{end}}
+{{define "statistics-table"}}<table class="facts facts-{{len .Head}}" role="table" aria-labelledby="{{.Key}}-title" data-table="{{.Key}}">
+<thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader" class="label">{{.Name}}</th>{{range .Head}}<th scope="col" role="columnheader" class="label">{{.}}</th>{{end}}</tr></thead>
+<tbody role="rowgroup">
+{{$columns := len .Head}}{{range .Rows}}<tr role="row" data-row="{{.Key}}"{{if .Nested}} class="is-nested"{{end}}><th scope="row" role="rowheader">{{template "statistics-name" .}}</th>{{with .Excluded}}<td role="cell" class="is-wide" colspan="{{$columns}}">{{template "statistics-excluded" .}}</td>{{end}}{{range .Cells}}<td role="cell"{{if .Absent}} class="is-absent"{{end}}><span class="fact-name" aria-hidden="true">{{.Label}}</span>{{range .Figures}}{{template "statistics-figure" .}} {{end}}</td>{{end}}</tr>
+{{end}}</tbody>
+</table>{{end}}
+{{define "statistics-selection"}}<section id="selection" aria-label="Selection">
+<nav class="seg" aria-label="Period">{{range .Periods}}<a class="btn choice" id="period-{{.Days}}" href="{{.Href}}"{{if .Selected}} aria-current="true"{{end}}>{{.Days}} days</a>{{end}}</nav>
+<ul class="selection-facts">
+{{if .Dates}}<li>{{.Dates}} (UTC), compared with {{.PreviousDates}}</li>
+{{end}}<li>Repository: {{if .Selected.UnknownRepository}}not listed{{else if .Selected.Repository}}<strong class="mono">{{.Selected.Repository}}</strong>{{else}}all{{end}}{{if or .Selected.Repository .Selected.UnknownRepository}} · <a id="repository-all" href="{{.AllHref}}">show all</a>{{else if .Repositories}} · <a id="repository-choose" href="#repositories">choose one</a>{{end}}</li>
+<li data-schedule>{{if .QuietHours}}Quiet hours {{.QuietHours}}{{else}}Quiet hours are off{{end}} · {{.Zone}}</li>
+{{if .Total}}<li data-counted>Figures count {{.Counted}} of {{.Total}} selected {{if eq .Total 1}}repository{{else}}repositories{{end}}</li>
+{{end}}</ul>
+</section>{{end}}
+{{define "statistics-reasons"}}<div class="reasons" id="missing-reasons">
+<p>Human wait{{if .QuietHours}} and times outside quiet hours {{end}} can be unknown for some tasks. Possible reasons:</p>
+<ul><li>no CI result recorded</li><li>merge without a recorded pass</li><li>restart before the first pass</li><li>Draft outside repair</li><li>escalation without a later run</li><li>run of an older version</li></ul>
+</div>{{end}}
+{{define "statistics-cost-note"}}Cost is the amount that the provider reported. It can differ from the bill of a subscription.{{end}}
+{{define "statistics-figures"}}<section id="delivered" aria-labelledby="delivered-title">
+<h2 id="delivered-title">Delivered tasks</h2>
+<div class="stats">
+{{range .Tiles}}{{template "statistics-tile" .}}
+{{end}}</div>
+<p class="note">A task counts in the period of its merge, with all its runs. Cost and time are medians, p90 is the 90th percentile. {{template "statistics-cost-note"}}</p>
+<h3 id="outcomes-title">Finished tasks</h3>
+{{template "statistics-table" .Outcomes}}
+</section>
+<section id="time" aria-labelledby="phases-title">
+<h2 id="phases-title">Time by phase</h2>
+{{template "statistics-table" .Phases}}
+<p class="note">Phases do not overlap. Their medians do not add up to the median delivery time.</p>
+{{template "statistics-reasons" .}}
+</section>
+<section id="slots" aria-labelledby="slots-title">
+<h2 id="slots-title">Use of slot time</h2>
+{{template "statistics-bar" .SlotBar}}{{template "statistics-table" .Slots}}
+<p class="note">Time without a running factory does not count. All rows cover the same hours.{{range .SlotTime}} {{.}}{{end}}</p>
+</section>{{end}}
+{{define "statistics-repositories"}}<section id="repositories" aria-labelledby="repositories-title">
+<h2 id="repositories-title">Repositories</h2>
+{{template "statistics-table" .Compared}}
+</section>{{end}}
+{{define "statistics-work"}}<section id="agents" aria-labelledby="work-title">
+<h2 id="work-title">All agent work</h2>
+{{if .Work.Rows}}{{template "statistics-table" .Work}}
+{{else}}<p class="empty">No agent step finished in this period.</p>
+{{end}}<p class="note">Every agent step that finished in the period, also of release archives and of unfinished and failed tasks. It does not add up to the delivered tasks. {{template "statistics-cost-note"}}</p>
+<h3 id="limits-title">Use of weekly limits</h3>
+{{if .Limits.Rows}}{{template "statistics-table" .Limits}}
+{{else}}<p class="empty">No weekly limit was recorded in this period.</p>
+{{end}}<p class="note">A lower bound in percentage points of the limit. It assumes one account per provider and includes use outside the factories.</p>
+</section>
+<section id="work-mix" aria-label="Tests and changes">
+<h2 id="tests-title">Test time</h2>
+{{template "statistics-table" .Tests}}
+<h2 id="changes-title">Changed lines</h2>
+{{template "statistics-bar" .ChangeBar}}{{template "statistics-table" .Changes}}
+<p class="note">Added and deleted lines of the delivered tasks. Lines measure neither effort nor time.</p>
+</section>
+<section id="tasks" aria-label="Tasks behind the figures">
+{{range .Tasks}}<h2 id="{{.Key}}-title">{{.Name}} delivered tasks</h2>
+{{if .Rows}}{{template "statistics-table" .}}
+{{else}}<p class="empty">No delivered task with a known value in this period.</p>
+{{end}}{{end}}</section>{{end}}
+<div class="container">
+<header class="fp-header">
+<div><a class="back" href="./"><span aria-hidden="true">← </span>All repositories</a><h1>Statistics</h1></div>
+<div class="header-meta">
+<span class="badge is-live" data-mode="live"><span aria-hidden="true">●</span>Live</span><span class="badge is-lost" data-mode="lost" hidden><span aria-hidden="true">⚠</span>Connection lost</span>
+<div class="meta"><span class="label">Last check</span><span data-last-check>at page load</span></div>
+{{template "theme-switch"}}
+</div>
+</header>
+<div class="banner" id="connection" role="status" hidden><strong>⚠ Connection lost</strong><span>Showing the last data. Last successful check <span data-last-check>at page load</span>.</span></div>
+<main id="view" class="blocks">
+{{if .Selected.UnknownPeriod}}<p class="banner" data-notice="period">The address has an unknown period. The page shows 7 days.</p>
+{{end}}{{if .Selected.UnknownRepository}}<p class="banner" data-notice="repository">The address names a repository that this hub does not list.</p>
+{{end}}{{template "statistics-selection" .}}
+{{if .Selected.UnknownRepository}}{{else if not .Total}}<p class="empty">No factory of this user has stored its state on this machine yet.</p>
+{{else if not .Counted}}<p class="empty">No selected repository has usable statistics, so there are no figures.</p>
+{{template "statistics-repositories" .}}
+{{else}}{{template "statistics-figures" .}}
+{{template "statistics-repositories" .}}
+{{template "statistics-work" .}}
+{{end}}</main>
+<footer class="fp-footer"><p>Days are UTC days. The page only reads stored factory data.</p></footer>
+</div>
+<script>
+(function(){
+{{template "localize.js"}}
+{{template "hub.js"}}})();
+</script>
+</body>
+</html>
