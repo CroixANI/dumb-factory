@@ -115,8 +115,9 @@ func TestReviewFixQuotaSnapshotUsesPublishedHead(t *testing.T) {
 }
 
 func TestHeadlessResumeFixRefreshesQuotaSnapshot(t *testing.T) {
-	for _, stageEdit := range []bool{false, true} {
-		t.Run(fmt.Sprintf("staged edit %t", stageEdit), func(t *testing.T) {
+	for _, name := range []string{"staged edit false", "staged edit true", "drain during retry preparation"} {
+		t.Run(name, func(t *testing.T) {
+			drain := shutdown.New(context.Background())
 			f := newResumeStepFixture(t)
 			useResumePushTransport(t, f)
 			binDir := t.TempDir()
@@ -124,24 +125,41 @@ func TestHeadlessResumeFixRefreshesQuotaSnapshot(t *testing.T) {
 			w := &issueWorker{cfg: f.step.Config, wm: f.wm, repoRoot: f.clone, logDir: t.TempDir(), slots: 2, gate: implementationTestGate(nil)}
 			f.step = w.resumeStep(discardLogger())
 			f.authorize = func(n int) (ResumeDecision, error) {
-				if n == 3 && stageEdit {
-					gittest.Git(t, f.wtPath(), false, "add", "README.md")
+				if n == 3 {
+					switch name {
+					case "staged edit true":
+						gittest.Git(t, f.wtPath(), false, "add", "README.md")
+					case "drain during retry preparation":
+						drain.Stop()
+					}
 				}
 				return f.in.Decision, nil
 			}
 
-			res := f.run(context.Background())
+			res := f.run(drain.Execution())
 			f.assertNothingPublished()
 			if first := testcmd.Read(filepath.Join(binDir, "prompt-1")); strings.Contains(first, "Resuming after a provider quota pause") {
 				t.Errorf("first fix prompt includes retry instructions: %q", first)
 			}
-			if stageEdit {
+			switch name {
+			case "staged edit true":
 				wantOutcome(t, res, ResumeStepRefused, ResumeStepCheckout)
 				if res.Calls != 1 || res.Waits != 1 || res.Retained == nil || testcmd.Exists(filepath.Join(binDir, "prompt-2")) {
 					t.Fatalf("unexpected result with staged edit: %+v", res)
 				}
 				if got := testcmd.Read(filepath.Join(f.wtPath(), "README.md")); got != "retained edit" {
 					t.Errorf("staged edit = %q, want retained edit", got)
+				}
+				return
+			case "drain during retry preparation":
+				wantOutcome(t, res, ResumeStepCanceled, ResumeStepStopRequested)
+				if f.auths != 3 || res.Calls != 1 || res.Waits != 1 || res.Retained == nil ||
+					!shutdown.IsStopped(res.Err) || testcmd.Exists(filepath.Join(binDir, "prompt-2")) {
+					t.Fatalf("resume fix = %+v after %d authorizations", res, f.auths)
+				}
+				assertUnstagedRetryEdit(t, f.wtPath())
+				if got := gittest.Git(t, f.wtPath(), false, "diff", "--name-only", "--", "README.md"); got != "README.md" {
+					t.Errorf("unstaged README.md diff lists %q", got)
 				}
 				return
 			}
