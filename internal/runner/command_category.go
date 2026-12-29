@@ -39,10 +39,8 @@ type heredoc struct {
 
 func (w *commandWords) segment() []string {
 	var words []string
-	for w.rest != "" {
+	for w.rest = trimCommandSpace(w.rest); w.rest != ""; w.rest = trimCommandSpace(w.rest) {
 		switch w.rest[0] {
-		case ' ', '\t', '\r':
-			w.rest = w.rest[1:]
 		case '&', '|', ';', '(', ')', '`':
 			w.rest = w.rest[1:]
 			return words
@@ -71,6 +69,28 @@ func (w *commandWords) segment() []string {
 	return words
 }
 
+func trimCommandSpace(text string) string {
+	for {
+		text = strings.TrimLeft(text, " \t\r")
+		length := lineContinuationLength(text)
+		if length == 0 {
+			return text
+		}
+		text = text[length:]
+	}
+}
+
+func lineContinuationLength(text string) int {
+	switch {
+	case strings.HasPrefix(text, "\\\n"):
+		return 2
+	case strings.HasPrefix(text, "\\\r\n"):
+		return 3
+	default:
+		return 0
+	}
+}
+
 func startsHeredoc(text string) bool {
 	return strings.HasPrefix(text, "<<") && !strings.HasPrefix(text, "<<<")
 }
@@ -81,7 +101,7 @@ func (w *commandWords) readHeredoc() {
 	if stripTabs {
 		w.rest = w.rest[1:]
 	}
-	w.rest = strings.TrimLeft(w.rest, " \t")
+	w.rest = trimCommandSpace(w.rest)
 	before := len(w.rest)
 	delimiter := w.word(true)
 	w.invalid = w.invalid || len(w.rest) == before
@@ -113,8 +133,12 @@ func (w *commandWords) word(heredocDelimiter bool) string {
 		case c == quote:
 			quote = 0
 		case c == '\\' && quote != '\'' && i+1 < len(w.rest):
+			if length := lineContinuationLength(w.rest[i:]); length > 0 {
+				i += length - 1
+				continue
+			}
 			next := rune(w.rest[i+1])
-			if strings.ContainsRune(" \\;&|\"'\n`", next) || quote == 0 && (heredocDelimiter || strings.ContainsRune("()<", next)) {
+			if strings.ContainsRune(" \\;&|\"'`", next) || quote == 0 && (heredocDelimiter || strings.ContainsRune("()<", next)) {
 				i++
 				c = w.rest[i]
 			}
@@ -172,7 +196,13 @@ func classifyProgram(words []string, depth int) commandCategory {
 			words = skipOptions(args, "-n", "--adjustment")
 		case "nohup":
 			words = skipCommandFlags(args)
+		case "bundle":
+			if len(args) == 0 || args[0] != "exec" {
+				return commandOther
+			}
+			words = args[1:]
 		case "npm", "pnpm", "yarn", "bun":
+			args = skipPackageManagerOptions(program, args)
 			switch {
 			case len(args) == 0:
 				return commandOther
@@ -180,7 +210,7 @@ func classifyProgram(words []string, depth int) commandCategory {
 				words = skipCommandFlags(args[1:], "-y", "--yes")
 			default:
 				if args[0] == "run" || args[0] == "run-script" {
-					args = args[1:]
+					args = skipPackageManagerOptions(program, args[1:])
 				}
 				if category := packageScriptCategory(args); category != commandOther || program == "npm" {
 					return category
@@ -202,6 +232,41 @@ func classifyProgram(words []string, depth int) commandCategory {
 		}
 	}
 	return commandOther
+}
+
+func skipPackageManagerOptions(program string, args []string) []string {
+	var valueFlags, switches []string
+	switch program {
+	case "npm":
+		valueFlags = []string{"-C", "--prefix", "-w", "--workspace", "--loglevel", "--script-shell", "--userconfig"}
+		switches = []string{"-s", "--silent", "-q", "--quiet", "--verbose", "-y", "--yes", "--no-yes", "--if-present", "--ignore-scripts", "--workspaces", "--ws", "--include-workspace-root", "--iwr"}
+	case "pnpm":
+		valueFlags = []string{"-C", "--dir", "-F", "--filter", "--filter-prod", "--reporter"}
+		switches = []string{"-w", "--workspace-root", "-r", "--recursive", "-s", "--silent", "--if-present", "--parallel", "--sequential", "--stream"}
+	case "yarn":
+		valueFlags = []string{"--cwd", "--mutex", "--registry"}
+		switches = []string{"-s", "--silent", "--verbose", "--no-progress", "--non-interactive", "-T", "--top-level"}
+	case "bun":
+		valueFlags = []string{"--cwd", "-F", "--filter", "-c", "--config", "--env-file", "--shell", "--elide-lines"}
+		switches = []string{"-b", "--bun", "--silent", "--if-present", "--workspaces", "--parallel", "--sequential", "--watch", "--hot"}
+	}
+	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+		flag, _, inline := strings.Cut(args[0], "=")
+		args = args[1:]
+		switch {
+		case slices.Contains(valueFlags, flag):
+			if !inline {
+				if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+					return nil
+				}
+				args = args[1:]
+			}
+		case slices.Contains(switches, flag) && !inline:
+		default:
+			return nil
+		}
+	}
+	return args
 }
 
 func skipOptions(words []string, valueFlags ...string) []string {
