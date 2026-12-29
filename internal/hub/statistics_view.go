@@ -53,7 +53,7 @@ type statisticsPage struct {
 
 type choiceView struct {
 	Name     string
-	Href     string
+	Value    string
 	Selected bool
 }
 
@@ -174,9 +174,9 @@ func newStatisticsPage(snapshot *statisticsSnapshot, selected selection, schedul
 	for _, days := range statisticsPeriods {
 		p.Periods = append(p.Periods, periodView{Days: days, Href: statisticsHref(days, selected.Repository), Selected: days == selected.Days})
 	}
-	p.Choices = []choiceView{{Name: fmt.Sprintf("All (%d)", len(snapshot.repositories)), Href: p.AllHref, Selected: selected.Repository == "" && !selected.Unusable()}}
+	p.Choices = []choiceView{{Name: fmt.Sprintf("All (%d)", len(snapshot.repositories)), Selected: selected.Repository == "" && !selected.Unusable()}}
 	for _, r := range snapshot.repositories {
-		p.Choices = append(p.Choices, choiceView{Name: r.Name, Href: statisticsHref(selected.Days, r.Name), Selected: r.Name == selected.Repository && !selected.Unusable()})
+		p.Choices = append(p.Choices, choiceView{Name: r.Name, Value: r.Name, Selected: r.Name == selected.Repository && !selected.Unusable()})
 	}
 	if selected.Unusable() {
 		return p

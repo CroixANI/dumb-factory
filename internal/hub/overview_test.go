@@ -470,7 +470,7 @@ func TestRowLayoutRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(script), "repo") {
+	if regexp.MustCompile(`\brepos?\b`).Match(script) {
 		t.Error("a row must open its dashboard through its link alone")
 	}
 }

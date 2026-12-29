@@ -35,7 +35,7 @@
 </table>{{end}}
 {{define "statistics-selection"}}<section id="selection" class="selection" aria-label="Selection">
 <nav class="seg" aria-label="Period">{{range .Periods}}<a class="btn choice" id="period-{{.Days}}" href="{{.Href}}"{{if .Selected}} aria-current="true"{{end}}>{{.Days}} days</a>{{end}}</nav>
-<label class="selection-repository"><span class="label">Repository</span><select class="btn" id="repository" data-navigate autocomplete="off">{{if .Selected.Unusable}}<option value="{{.AllHref}}" selected disabled>{{if .Selected.UnknownRepository}}not listed{{else}}not readable{{end}}</option>{{end}}{{range .Choices}}<option value="{{.Href}}"{{if .Selected}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>
+<label class="selection-repository"><span class="label">Repository</span><select class="btn" id="repository" data-days="{{.Selected.Days}}" autocomplete="off">{{if .Selected.Unusable}}<option value="" selected disabled>{{if .Selected.UnknownRepository}}not listed{{else}}not readable{{end}}</option>{{end}}{{range .Choices}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>
 <p class="note mono" data-schedule>{{if .Dates}}{{.Dates}} · vs {{.PreviousDates}} · {{end}}{{.Schedule}}</p>
 </section>{{end}}
 {{define "check-bar"}}{{if .Fill}}<svg class="check-bar" aria-hidden="true"><rect class="check-track" y="3" width="100%" height="6"/><rect class="check-fill" y="3" width="{{.Fill}}" height="6"/><rect class="check-mark" x="{{.Mark}}" width="2" height="12"/></svg>

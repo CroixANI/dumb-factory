@@ -153,7 +153,7 @@ func TestAddressKeepsPeriodAndRepository(t *testing.T) {
 		}
 	}
 	selected := block(t, statisticsPageOf(t, s, "?days=30&repository=o/a"), `<section id="selection"`, "</section>")
-	requireAll(t, "links", html.UnescapeString(selected), `href="statistics?days=7&repository=o%2Fa"`, `href="statistics?days=30&repository=o%2Fa" aria-current="true"`, `<option value="statistics?days=30">All (2)</option>`, `<option value="statistics?days=30&repository=o%2Fa" selected>o/a</option>`)
+	requireAll(t, "links", html.UnescapeString(selected), `href="statistics?days=7&repository=o%2Fa"`, `href="statistics?days=30&repository=o%2Fa" aria-current="true"`, `data-days="30"`, `<option value="">All (2)</option>`, `<option value="o/a" selected>o/a</option>`)
 	requireAll(t, "7 days", plainText(statisticsPageOf(t, s, "")), "Dec 21 – Dec 27 · vs Dec 14 – Dec 20 · quiet hours off")
 	requireAll(t, "row link", html.UnescapeString(statisticsPageOf(t, s, "?days=30")), `<a id="row-o/b" href="statistics?days=30&repository=o%2Fb">o/b</a>`)
 }
@@ -516,12 +516,12 @@ func TestFoldsKeepTheirStateOverARefresh(t *testing.T) {
 
 func TestRepositoryChoiceNavigates(t *testing.T) {
 	page := statisticsPageOf(t, newStatisticsServer(t, Schedule{}, fullStatistics()...), "")
-	requireAll(t, "page", page, `<select class="btn" id="repository" data-navigate`)
+	requireAll(t, "page", page, `<select class="btn" id="repository" data-days="7"`)
 	script, err := pageFiles.ReadFile("hub.js")
 	if err != nil {
 		t.Fatal(err)
 	}
-	requireAll(t, "script", block(t, string(script), `document.addEventListener("change",`, "\n  });\n"), "data-navigate", "window.location")
+	requireAll(t, "script", block(t, string(script), `document.addEventListener("change",`, "\n  });\n"), `"?days="+encodeURIComponent(choice.getAttribute("data-days"))`, `"&repository="+encodeURIComponent(choice.value)`, `window.location.assign("statistics"+query)`)
 }
 
 func TestDefaultScheduleShowsServerTime(t *testing.T) {

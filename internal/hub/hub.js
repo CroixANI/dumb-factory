@@ -44,7 +44,11 @@
     target.scrollIntoView();
   }
   document.addEventListener("change",function(event){
-    if(event.target.matches("select[data-navigate]")){window.location.assign(event.target.value);}
+    var choice=event.target;
+    if(!choice.matches("select[data-days]")){return;}
+    var query="?days="+encodeURIComponent(choice.getAttribute("data-days"));
+    if(choice.value){query+="&repository="+encodeURIComponent(choice.value);}
+    window.location.assign("statistics"+query);
   });
   window.addEventListener("hashchange",revealTarget);
   revealTarget();
