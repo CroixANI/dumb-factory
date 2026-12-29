@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -154,6 +155,7 @@ type archiveRunner struct {
 	logger   *slog.Logger
 	registry *prRegistry
 	gate     *providerGate
+	now      func() time.Time
 }
 
 func archiveWorktreeName(milestoneNumber int) string {
@@ -169,8 +171,12 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 	name := archiveWorktreeName(ms.Number)
 	logger = logger.With("milestone", ms.Title, "worktree_name", name)
 
-	build := func(changes []string) (string, error) {
-		return buildArchivePrompt(a.cfg, a.repoRoot, ms, changes)
+	now := a.now
+	if now == nil {
+		now = time.Now
+	}
+	build := func(changes []string) (archiveRender, error) {
+		return buildArchivePrompt(a.cfg, a.repoRoot, ms, changes, now())
 	}
 	if _, err := build(changes); err != nil {
 		return github.ArchivePR{}, err
@@ -204,6 +210,7 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 		build:    build,
 		resume:   resume,
 		collect:  edits.ImplementationSnapshot,
+		evidence: edits,
 	}
 	res, err := loop.run(context.WithValue(ctx, launchArchiveKey{}, ms), changes)
 	if err != nil {
@@ -219,6 +226,12 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 		"branch", deref(resp.Branch),
 		"log_file", resp.LogFile,
 		"summary", resp.Summary,
+		"archive_date", res.attempt.assignment.date,
+		"changes", res.attempt.assignment.changes,
+		"resumed", res.attempt.resumed,
+		"base", res.attempt.baseSHA,
+		"committed", res.attempt.committedSHA,
+		"commit_evidence", res.attempt.hasCommit(),
 	)
 	if resp.Status != "success" {
 		return github.ArchivePR{}, fmt.Errorf("archive coder status %q: %s", resp.Status, resp.Summary)
@@ -336,15 +349,58 @@ type archiveCoderLoop struct {
 	provider string
 	dir      string
 	logger   *slog.Logger
-	build    func(changes []string) (string, error)
+	build    func(changes []string) (archiveRender, error)
 	resume   ArchiveResumeFunc
 	collect  implementationSnapshot
+	evidence archiveCommitEvidence
+}
+
+type archiveAssignment struct {
+	date    string
+	changes []string
+}
+
+type archiveRender struct {
+	prompt     string
+	assignment archiveAssignment
+}
+
+type archiveCommitEvidence interface {
+	BaseHead() string
+	CommittedHead() string
+}
+
+type archiveAttempt struct {
+	assignment   archiveAssignment
+	resumed      bool
+	baseSHA      string
+	committedSHA string
+}
+
+func (a archiveAttempt) hasCommit() bool {
+	return a.baseSHA != "" && a.committedSHA != "" && a.baseSHA != a.committedSHA
 }
 
 type archiveCoderResult struct {
-	resp   *runner.CoderResult
-	prompt string
-	openPR github.ArchivePR
+	resp    *runner.CoderResult
+	prompt  string
+	openPR  github.ArchivePR
+	attempt archiveAttempt
+}
+
+func (l archiveCoderLoop) bindAttempt(assignment archiveAssignment, resumed bool) archiveAttempt {
+	attempt := archiveAttempt{assignment: assignment, resumed: resumed}
+	if l.evidence == nil {
+		return attempt
+	}
+	base, committed := l.evidence.BaseHead(), l.evidence.CommittedHead()
+	if git.IsFullCommitSHA(base) {
+		attempt.baseSHA = strings.ToLower(base)
+	}
+	if git.IsFullCommitSHA(committed) {
+		attempt.committedSHA = strings.ToLower(committed)
+	}
+	return attempt
 }
 
 func (l archiveCoderLoop) run(ctx context.Context, changes []string) (archiveCoderResult, error) {
@@ -352,16 +408,17 @@ func (l archiveCoderLoop) run(ctx context.Context, changes []string) (archiveCod
 	if logger == nil {
 		logger = slog.Default()
 	}
-	prompt, err := l.build(changes)
+	render, err := l.build(changes)
 	if err != nil {
 		return archiveCoderResult{}, err
 	}
+	prompt := render.prompt
 	attemptPrompt := prompt
 	resumed := false
 	for attempt := 1; ; attempt++ {
 		resp, err := l.coder.Run(ctx, attemptPrompt, l.dir)
 		if err == nil {
-			return archiveCoderResult{resp: resp, prompt: prompt}, nil
+			return archiveCoderResult{resp: resp, prompt: prompt, attempt: l.bindAttempt(render.assignment, resumed)}, nil
 		}
 		if !isQuotaPause(err) || l.gate == nil || l.gate.once || l.resume == nil {
 			return archiveCoderResult{}, fmt.Errorf("archive coder run: %w", err)
@@ -388,9 +445,10 @@ func (l archiveCoderLoop) run(ctx context.Context, changes []string) (archiveCod
 		if len(plan.Changes) == 0 {
 			return archiveCoderResult{}, ErrArchiveNotNeeded
 		}
-		if prompt, err = l.build(plan.Changes); err != nil {
+		if render, err = l.build(plan.Changes); err != nil {
 			return archiveCoderResult{}, err
 		}
+		prompt = render.prompt
 		traceFrom(ctx).archiveChanges(plan.Changes)
 		resumed = resumed || interrupted
 		attemptPrompt = prompt
@@ -425,16 +483,18 @@ func archiveRepairRevalidator(resume ArchiveResumeFunc) func(ctx context.Context
 	}
 }
 
-func buildArchivePrompt(cfg *config.Config, repoRoot string, ms github.MilestoneInfo, changes []string) (string, error) {
+func buildArchivePrompt(cfg *config.Config, repoRoot string, ms github.MilestoneInfo, changes []string, now time.Time) (archiveRender, error) {
 	if cfg == nil {
-		return "", errors.New("build archive prompt: nil config")
+		return archiveRender{}, errors.New("build archive prompt: nil config")
 	}
 	skillPath := filepath.Join(repoRoot, cfg.EffectiveArchiveSkill())
 	skill, err := os.ReadFile(skillPath)
 	if err != nil {
-		return "", fmt.Errorf("read archive skill file %s: %w", skillPath, err)
+		return archiveRender{}, fmt.Errorf("read archive skill file %s: %w", skillPath, err)
 	}
-
-	return prompts.Archive{Skill: string(skill), Number: ms.Number, Title: ms.Title, Branch: github.ArchiveBranchName(ms.Number),
-		Date: time.Now().Format("2006-01-02"), Changes: changes, Description: strings.TrimSpace(ms.Description)}.Render(), nil
+	assignment := archiveAssignment{date: now.Format("2006-01-02"), changes: slices.Clone(changes)}
+	slices.Sort(assignment.changes)
+	prompt := prompts.Archive{Skill: string(skill), Number: ms.Number, Title: ms.Title, Branch: github.ArchiveBranchName(ms.Number),
+		Date: assignment.date, Changes: assignment.changes, Description: strings.TrimSpace(ms.Description)}.Render()
+	return archiveRender{prompt: prompt, assignment: assignment}, nil
 }

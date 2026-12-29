@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/git"
@@ -190,6 +191,7 @@ func TestArchiveRunnerCollectsQuotaSnapshot(t *testing.T) {
 	a := archiveRunner{
 		cfg:      &config.Config{Repo: "o/r", ArchiveSkill: skill, Coder: config.AgentConfig{Provider: "claude", Binary: bin}},
 		repoRoot: clone, logDir: t.TempDir(), wm: wm, logger: discardLogger(), gate: implementationTestGate(nil),
+		now: func() time.Time { return time.Date(2026, time.December, 29, 12, 0, 0, 0, time.Local) },
 	}
 	dir := wm.NamedWorktreePath(archiveWorktreeName(ms.Number))
 	var rechecks int
@@ -210,7 +212,7 @@ func TestArchiveRunnerCollectsQuotaSnapshot(t *testing.T) {
 	}
 	retry := testcmd.Read(filepath.Join(binDir, "prompt-2"))
 	head := gittest.Git(t, clone, false, "rev-parse", "origin/main")
-	for _, required := range []string{fmt.Sprintf("Branch %q", pr.Branch), fmt.Sprintf("Current HEAD %q", head), `" M" "README.md"`, "openspec/changes/late/"} {
+	for _, required := range []string{fmt.Sprintf("Branch %q", pr.Branch), fmt.Sprintf("Current HEAD %q", head), `" M" "README.md"`, "openspec/changes/late/", "**Date:** 2026-12-29"} {
 		if !strings.Contains(retry, required) {
 			t.Errorf("archive retry lacks %q: %q", required, retry)
 		}
@@ -241,9 +243,18 @@ func TestArchiveQuotaSnapshotFollowsRefreshedChanges(t *testing.T) {
 		}
 	})
 	loop.collect = edits.ImplementationSnapshot
+	loop.evidence = edits
 	res, err := loop.run(context.Background(), []string{"a"})
 	if err != nil || res.resp == nil || res.resp.Status != "success" || rechecks != 2 || testcmd.Exists(filepath.Join(binDir, "prompt-4")) {
 		t.Fatalf("archive = %+v, %v after %d rechecks", res, err, rechecks)
+	}
+	committed := gittest.Git(t, dir, false, "rev-parse", "HEAD")
+	if parents := gittest.Git(t, dir, false, "rev-list", "--parents", "-n", "1", committed); parents != committed+" "+head {
+		t.Fatalf("host commit parents = %q, want %s on %s", parents, committed, head)
+	}
+	if a := res.attempt; a.baseSHA != head || a.committedSHA != committed || !a.resumed || !a.hasCommit() ||
+		!slices.Equal(a.assignment.changes, []string{"late"}) {
+		t.Errorf("attempt = %+v, want base %s, committed %s and the final resumed assignment", a, head, committed)
 	}
 	if first := testcmd.Read(filepath.Join(binDir, "prompt-1")); first != prompts.HostCommit(branch, "archive a") {
 		t.Fatalf("first archive prompt = %q", first)
