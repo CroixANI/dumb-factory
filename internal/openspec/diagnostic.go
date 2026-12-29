@@ -60,6 +60,12 @@ const (
 	CodeOverlappingChanges   Code = "overlapping-changes"
 	CodeCompetingCreation    Code = "competing-creation"
 	CodeIdenticalSpec        Code = "identical-spec"
+	CodeWorkLimit            Code = "work-limit"
+	CodeEditBudget           Code = "edit-budget"
+	CodeDuplicateEdit        Code = "duplicate-edit"
+	CodeUnexpectedEdit       Code = "unexpected-edit"
+	CodeMoveMismatch         Code = "move-mismatch"
+	CodeStaleContent         Code = "stale-content"
 )
 
 type Diagnostic struct {
