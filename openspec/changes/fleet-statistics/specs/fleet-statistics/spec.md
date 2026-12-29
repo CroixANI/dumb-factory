@@ -21,6 +21,32 @@ The hub SHALL serve a Statistics page for all listed repositories or one of them
 - **WHEN** a factory that delivered tasks in the period is stopped
 - **THEN** its tasks count as before
 
+### Requirement: Hub quiet hours
+The hub SHALL accept `--time-zone <IANA name>` and `--quiet-hours <HH:MM-HH:MM>` after the `hub` command. The defaults SHALL be the server's local time zone and no quiet hours. A range SHALL use two distinct 24-hour clock times. The hub SHALL report the invalid flag and value, open no port and exit with code `2` for an invalid value.
+
+#### Scenario: Server defaults
+- **WHEN** the hub starts with only `--ui`
+- **THEN** it uses the server's local time zone and the figures and signals use elapsed times and slot shares over all hours
+
+#### Scenario: Invalid settings
+- **WHEN** the hub receives an unknown time zone, a malformed range, a time outside the 24-hour clock or equal range endpoints
+- **THEN** it names the invalid flag and value, opens no port and exits with code `2`
+
+### Requirement: Apply the current schedule
+The hub SHALL apply the current schedule to recorded data in both UTC periods. The range SHALL repeat daily, include its start and exclude its end. An end earlier than the start SHALL wrap past local midnight. The hub SHALL use the local clock time at each UTC instant, including during clock changes. Periods and task membership SHALL stay in UTC.
+
+#### Scenario: Warsaw clock changes
+- **WHEN** the hub uses `Europe/Warsaw` and `00:00-10:00` and a human wait runs from local midnight to 10:00 on the spring or autumn clock-change day
+- **THEN** the elapsed duration is 9 hours in spring and 11 hours in autumn, and the duration outside quiet hours is zero on both days
+
+#### Scenario: Range across midnight
+- **WHEN** quiet hours are `22:00-06:00` in UTC and a human wait lasts from 21:00 to 07:00
+- **THEN** two of its ten hours are outside quiet hours
+
+#### Scenario: Recalculate recorded history
+- **WHEN** a wait from 02:00 to 08:00 UTC was recorded in each period and the hub is restarted in UTC with quiet hours changing from `00:00-06:00` to `00:00-04:00`
+- **THEN** both periods show four hours of the wait outside quiet hours instead of two, using the same records and the same UTC periods
+
 ### Requirement: Separate reading
 The hub SHALL read statistics data apart from the overview, with a size limit per file, and SHALL NOT delay the overview for it. After one failed read the last values SHALL stay.
 
@@ -86,6 +112,25 @@ The page SHALL split delivery time into coding, review, fix, conflict repair, li
 - **WHEN** CI fails 10 minutes after Ready, a fix takes 20 minutes, the pull request becomes Ready again, CI passes after 5 minutes and the merge follows 60 minutes later
 - **THEN** the task has 75 minutes after Ready and 20 minutes of fix, and the last wait has 5 minutes of CI and 60 minutes of merge
 
+### Requirement: Task time outside quiet hours
+The page SHALL name the time zone and show the range or say that quiet hours are off. With a range set, it SHALL show elapsed and adjusted human wait and delivery time. The hub SHALL subtract only quiet-hours overlap of human waits from delivery time. It SHALL count known zero and mark an adjustment unknown if it could depend on an unknown wait. Human-wait figures SHALL use only pull requests that require a human merge.
+
+#### Scenario: Delivery across quiet hours
+- **WHEN** a task takes 12 hours to deliver, including 9 hours waiting for a human merge of which 5 hours are quiet
+- **THEN** the page shows 12 hours elapsed and 7 hours adjusted delivery time, and a 9-hour merge wait with 4 hours outside quiet hours
+
+#### Scenario: Wait entirely outside quiet hours
+- **WHEN** a known two-hour return-to-Draft wait lies entirely outside quiet hours
+- **THEN** both values for that wait are two hours and its contribution to delivery time stays the same
+
+#### Scenario: Unknown split during quiet hours
+- **WHEN** a task has a known delivery time and an unsplit After Ready wait that overlaps quiet hours
+- **THEN** the elapsed delivery time is known and the adjusted value is unknown
+
+#### Scenario: Automatic merge
+- **WHEN** a task waits three hours for an automatic merge during quiet hours
+- **THEN** those hours stay in delivery time and the wait contributes no sample to the human merge figures
+
 ### Requirement: Wait after Ready
 A wait after Ready SHALL start when a run records that the factory made the pull request Ready, or when the run waits again after a repair that left it Ready. It SHALL end with a repair, closure or merge, or when the watcher sees the pull request in Draft, and SHALL continue through a restart. A pull request that is found Ready after a restart SHALL NOT confirm a start. Without a confirmed start the time SHALL stay in other, and the time after Ready SHALL be unknown and marked.
 
@@ -148,6 +193,17 @@ The page SHALL show the share of slot time spent working, waiting for a merge, p
 - **WHEN** a factory with two slots runs for 10 hours, works in one slot for 5 hours and has no other eligible task
 - **THEN** the page shows 25% working and 75% free with the reason `no_tasks`
 
+### Requirement: Merge-related slot time outside quiet hours
+With quiet hours set, the page SHALL show both elapsed and outside-hours slot time for merge waits and `blocked_by_merge`. For a UTC hour partly in quiet hours it SHALL use the fraction outside quiet hours to estimate the outside-hours total and label it as estimated. Slot time waiting on automatic merges SHALL keep its full duration and appear separately.
+
+#### Scenario: Partial UTC hour
+- **WHEN** one UTC hour holds 20 slot minutes waiting for merge and 10 slot minutes with `blocked_by_merge`, and half of that hour is in quiet hours
+- **THEN** the page shows both elapsed values and estimates 10 and 5 slot minutes outside quiet hours, respectively
+
+#### Scenario: Slot waiting for an automatic merge
+- **WHEN** one slot waits three hours for an automatic merge during quiet hours
+- **THEN** the page shows three slot hours of automatic merge wait
+
 ### Requirement: Limit use
 The page SHALL show the observed use of each weekly limit in points as a lower bound, with the number of days it covers. For several repositories it SHALL take the largest value of each day and add up the days. It SHALL say that this assumes one account per provider and includes use outside the factories. It SHALL NOT divide the use among tasks.
 
@@ -184,6 +240,28 @@ A comparison of tasks SHALL need at least 10 tasks with a known value in both pe
 #### Scenario: Few measured steps
 - **WHEN** one task has nine steps with complete command time and nine other tasks have one partial step each
 - **THEN** no signal for test time appears
+
+### Requirement: Quiet hours in merge and After Ready signals
+With a range set, the merge and After Ready signals SHALL compare adjusted times under the current schedule. Each sample SHALL use delivered tasks with positive known elapsed time and known adjusted time, including adjusted zero. Merge SHALL use only human-owned waits. After Ready SHALL subtract only the quiet-hours overlap of its human waits.
+
+#### Scenario: Merge signal with a measured zero
+- **WHEN** ten human merge waits in each period have positive elapsed times, the earlier waits all fall within quiet hours, and the current waits each have ten minutes outside quiet hours
+- **THEN** the merge signal compares a known median of zero with ten minutes and counts ten tasks in each sample
+
+#### Scenario: CI stays in After Ready
+- **WHEN** a known After Ready wait has 20 minutes of CI and 60 minutes of human merge wait, all in quiet hours
+- **THEN** the After Ready signal sample uses 20 minutes, and the merge signal sample uses zero
+
+### Requirement: Quiet hours in slot signals
+The `Blocked by merges` share SHALL divide `blocked_by_merge` slot time outside quiet hours by all recorded slot time outside quiet hours of the same repository. It SHALL produce no signal when the denominator is zero. The 24-hour running-time gate SHALL use elapsed running time. `No eligible tasks` SHALL use all hours for both parts of its share.
+
+#### Scenario: Slot denominators
+- **WHEN** a one-slot factory has 24 hours of running time, 10 recorded quiet slot hours with `no_tasks` and 3 of its 14 outside slot hours with `blocked_by_merge`
+- **THEN** `Blocked by merges` uses 3 of 14 slot hours and `No eligible tasks` uses 10 of 24, and both signals appear
+
+#### Scenario: No recorded slot time outside quiet hours
+- **WHEN** a factory runs only in quiet hours and reaches 24 recorded running hours across several days
+- **THEN** it has no `Blocked by merges` signal
 
 ### Requirement: Tasks behind the figures
 The page SHALL list the five most expensive and the five slowest delivered tasks of the period. Each SHALL link to its pull request. If its record says that the dashboard lists the task, a second link SHALL point to its task page in the repository dashboard that the hub serves. The second link is best effort: it may not open if the saved dashboard is missing or older than the task records. Only the link to the pull request is guaranteed.

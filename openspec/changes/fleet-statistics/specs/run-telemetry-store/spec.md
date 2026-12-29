@@ -193,3 +193,58 @@ A record SHALL hold identity, outcome, times, phases, usage, review rounds as co
 #### Scenario: Task beyond the dashboard's history
 - **WHEN** newer tasks have pushed a task out of the dashboard's history
 - **THEN** its record stays and says that the dashboard no longer lists it
+
+### Requirement: Human-wait intervals
+The factory SHALL store each known human wait's UTC start, end and reason in `tasks.json`. Agent work, CI, provider pauses and factory retries SHALL take precedence. Intervals SHALL NOT overlap. Escalation SHALL take precedence over a Draft wait. The record SHALL distinguish unknown waits from a confirmed absence of waiting.
+
+#### Scenario: Known wait with an overlapping pause
+- **WHEN** a human-wait interval contains a recorded provider pause
+- **THEN** the record holds the UTC endpoints and reason of each remaining part of the wait and omits the pause from those intervals
+
+### Requirement: Human wait after Ready
+The merge portion of the final After Ready wait SHALL count as human wait when the CI split is known and a human must merge the pull request.
+
+#### Scenario: Merge with recorded CI
+- **WHEN** one run records a confirmed Ready start, passed CI of the merged head and a human merge
+- **THEN** the record has a merge wait from the passed CI to the merge and includes no time before CI passed
+
+#### Scenario: Merge without the CI split
+- **WHEN** a restart separates the confirmed Ready start and the CI result
+- **THEN** the record keeps the elapsed After Ready time and marks the merge wait unknown
+
+### Requirement: Human wait in Draft
+After a return to Draft with evidence that the next action belongs to a person, the wait SHALL start at the watcher's first observation and end at a recorded factory takeover of that Draft. A return to Draft for a factory repair SHALL NOT start a human wait.
+
+#### Scenario: Draft with a known end
+- **WHEN** a watcher records a return to Draft with a manual hold and a later factory run resumes that Draft
+- **THEN** the record has a human wait from the Draft observation to the start of the resume
+
+#### Scenario: Repair in Draft
+- **WHEN** the factory returns a pull request to Draft to repair it
+- **THEN** the record adds no human wait for the return to Draft
+
+#### Scenario: Draft with an unknown end
+- **WHEN** the watcher sees a return to Draft and later sees the pull request Ready without a confirmed transition
+- **THEN** the record marks the Draft wait unknown
+
+### Requirement: Human wait after escalation
+Time in Other between a recorded escalation to a person and the start of the next run of the same task SHALL count as human wait.
+
+#### Scenario: Escalation followed by a resume
+- **WHEN** a run ends in escalation to a person and a later run resumes the task
+- **THEN** the part of that gap in Other is a human wait and the later run's retry and repair time adds no human wait
+
+#### Scenario: Escalation without a next run
+- **WHEN** a run escalates to a person and no later run exists
+- **THEN** the escalation wait has no measured duration
+
+### Requirement: Responsibility for a merge wait
+A factory version that can merge pull requests SHALL record who is responsible for every merge wait. It SHALL separately account for occupied slots awaiting an automatic merge and free slots blocked by automatic merges. A missing merge owner SHALL mean a human.
+
+#### Scenario: Manual-merge version
+- **WHEN** a factory that cannot merge records a merge wait without an owner
+- **THEN** the wait is human-owned
+
+#### Scenario: Automatic merge pending
+- **WHEN** a factory owns a merge wait and one slot is waiting for it while a free slot has only work blocked by that merge
+- **THEN** the wait names the factory and both kinds of slot time are identifiable as waiting on an automatic merge
