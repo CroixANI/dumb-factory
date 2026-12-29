@@ -17,11 +17,11 @@ const (
 	MaxDailyFileSize   = 4 << 20
 	dailyDays          = 90
 	dailyInterval      = time.Minute
-	dailyStaleAfter    = 5 * time.Minute
+	DailyStaleAfter    = 5 * time.Minute
 	maxDailyPending    = 4096
 )
 
-var errNewerDailyFile = errors.New("unsupported daily records schema version")
+var ErrNewerDailyFile = errors.New("unsupported daily records schema version")
 
 type DailyFile struct {
 	SchemaVersion     int                `json:"schema_version"`
@@ -72,10 +72,10 @@ func ReadDaily(path string) (DailyFile, error) {
 	if err != nil {
 		return DailyFile{}, fmt.Errorf("read daily records: %w", err)
 	}
-	return decodeDaily(data)
+	return DecodeDaily(data)
 }
 
-func decodeDaily(data []byte) (DailyFile, error) {
+func DecodeDaily(data []byte) (DailyFile, error) {
 	var header struct {
 		SchemaVersion int `json:"schema_version"`
 	}
@@ -83,7 +83,7 @@ func decodeDaily(data []byte) (DailyFile, error) {
 		return DailyFile{}, fmt.Errorf("decode daily records: %w", err)
 	}
 	if header.SchemaVersion > DailySchemaVersion {
-		return DailyFile{}, fmt.Errorf("%w %d", errNewerDailyFile, header.SchemaVersion)
+		return DailyFile{}, fmt.Errorf("%w %d", ErrNewerDailyFile, header.SchemaVersion)
 	}
 	var file DailyFile
 	if err := json.Unmarshal(data, &file); err != nil {
@@ -140,7 +140,7 @@ func (w *Writer) initDaily() {
 func (w *Writer) loadDaily() {
 	data, err := ReadSharedFileUpTo(w.st.DailyPath(), MaxDailyFileSize)
 	switch {
-	case errors.Is(err, errSharedFileTooLarge):
+	case errors.Is(err, ErrSharedFileTooLarge):
 		w.warn(fmt.Errorf("telemetry daily.json: %w", err))
 	case errors.Is(err, os.ErrNotExist):
 	case err != nil:
@@ -150,11 +150,11 @@ func (w *Writer) loadDaily() {
 		w.daily.readFailed = true
 		return
 	default:
-		file, decodeErr := decodeDaily(data)
+		file, decodeErr := DecodeDaily(data)
 		if decodeErr == nil {
 			w.daily.restore(file)
 		} else {
-			w.daily.disabled = errors.Is(decodeErr, errNewerDailyFile)
+			w.daily.disabled = errors.Is(decodeErr, ErrNewerDailyFile)
 			w.warn(fmt.Errorf("telemetry daily.json: %w", decodeErr))
 		}
 	}
@@ -193,7 +193,7 @@ func (h *dailyHistory) restore(file DailyFile) {
 	for _, window := range file.LimitWindows {
 		h.windows[window.LimitKey] = window
 	}
-	if h.previousHeartbeat.Sub(file.WrittenAt) > dailyStaleAfter {
+	if h.previousHeartbeat.Sub(file.WrittenAt) > DailyStaleAfter {
 		h.markIncomplete(file.WrittenAt, h.previousHeartbeat)
 	}
 }

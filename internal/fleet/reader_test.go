@@ -290,7 +290,7 @@ func TestScanDropsUnreadableLimits(t *testing.T) {
 
 func TestScanChangesNothing(t *testing.T) {
 	d := newStateDir(t)
-	d.writeState("o/r", runningState("o/r"))
+	d.writeStatistics("o/r")
 	list := func() []string {
 		t.Helper()
 		var entries []string
@@ -307,6 +307,7 @@ func TestScanChangesNothing(t *testing.T) {
 	}
 	before := list()
 	d.scan(d.reader())
+	scanStatistics(t, NewStatisticsReader(d.root, Options{}))
 	if after := list(); !reflect.DeepEqual(before, after) {
 		t.Errorf("scan changed files:\n%v\n%v", before, after)
 	}

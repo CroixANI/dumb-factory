@@ -363,7 +363,7 @@ func TestTaskPhasesReadOldFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := decodeTasks(data)
+	got, err := DecodeTasks(data)
 	if err != nil || got.PhasesStartedAt != nil || got.Tasks[0].Phases != nil {
 		t.Fatalf("old file = %+v, %v", got, err)
 	}

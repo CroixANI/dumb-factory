@@ -18,12 +18,12 @@ import (
 const (
 	RecentHeartbeat = 30 * time.Second
 
-	maxSharedFileSize = 1 << 20
+	MaxSharedFileSize = 1 << 20
 	maxReportedSlots  = 64
 	maxReportedText   = 120
 )
 
-var errSharedFileTooLarge = errors.New("file exceeds size limit")
+var ErrSharedFileTooLarge = errors.New("file exceeds size limit")
 
 type ContentionStatus int
 
@@ -100,7 +100,7 @@ func readStateFile(path string) (FactoryState, error) {
 }
 
 func ReadSharedFile(path string) ([]byte, error) {
-	return ReadSharedFileUpTo(path, maxSharedFileSize)
+	return ReadSharedFileUpTo(path, MaxSharedFileSize)
 }
 
 func ReadSharedFileUpTo(path string, limit int64) ([]byte, error) {
@@ -121,7 +121,7 @@ func ReadSharedFileUpTo(path string, limit int64) ([]byte, error) {
 		return nil, err
 	}
 	if int64(len(data)) > limit {
-		return nil, fmt.Errorf("%s: %w", path, errSharedFileTooLarge)
+		return nil, fmt.Errorf("%s: %w", path, ErrSharedFileTooLarge)
 	}
 	return data, nil
 }

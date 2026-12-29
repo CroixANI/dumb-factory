@@ -27,7 +27,7 @@ func (h *heartbeatHarness) lastTasks(t *testing.T) []TaskRecord {
 	t.Helper()
 	h.be.mu.Lock()
 	defer h.be.mu.Unlock()
-	file, err := decodeTasks(h.be.tasks[len(h.be.tasks)-1])
+	file, err := DecodeTasks(h.be.tasks[len(h.be.tasks)-1])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +249,7 @@ func TestTaskRecordsVersionsAndDamage(t *testing.T) {
 			if err == nil {
 				t.Fatal("accepted invalid file")
 			}
-			newer := errors.Is(err, errNewerTasksFile)
+			newer := errors.Is(err, ErrNewerTasksFile)
 			if newer != strings.Contains(contents, `":2`) {
 				t.Fatalf("version check = %v", err)
 			}
@@ -288,7 +288,7 @@ func TestTaskRecordsConcurrentReader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f, err := decodeTasks(data); err != nil || len(f.Tasks) != 0 {
+	if f, err := DecodeTasks(data); err != nil || len(f.Tasks) != 0 {
 		t.Fatalf("original = %+v, %v", f, err)
 	}
 }
