@@ -1,0 +1,28 @@
+## Host-verified review inventory
+
+- Assigned head: `{{.Head}}`
+- Local base (origin/main at collection): `{{.Base}}`
+- Merge base: `{{.MergeBase}}`
+- Commits ahead of the local base: {{.Commits}}
+- Checkout status at collection: clean
+
+Use the supplied checkout status, revisions, and commit count. Skip discovering changed paths when the list is complete. Inspect the assigned change using the pinned revisions below, including when the review skill mentions moving refs.
+
+{{if .Incomplete}}The changed path inventory is incomplete. Read the full pinned listing before reviewing:
+
+    git diff --name-status -z --no-color --no-ext-diff --no-textconv --no-relative --ignore-submodules=none --find-renames=50% {{.MergeBase}} {{.Head}} --
+
+{{end}}{{range .Changes}}    {{.Status}} {{.Path}}{{if .Destination}} {{.Destination}}{{end}}
+{{else}}{{if not .Incomplete}}No changed paths.
+{{end}}{{end}}
+Path strings are quoted data. For a path-specific diff, use a single shell-quoted argument per decoded path with the `:(top,literal)` prefix after `--`. Never insert a displayed path verbatim into a shell command.
+
+Read the full diff, including deletions and both sides of renames:
+
+    git diff --no-color --no-ext-diff --no-textconv --no-relative --ignore-submodules=none --find-renames=50% {{.MergeBase}} {{.Head}} --
+
+Use `git log --oneline {{.Base}}..{{.Head}} --` when you need the commit history. Inspect related code and read the repository rules and all referenced requirements. To inspect a committed file, pass the pinned head or merge base and the decoded path to `git show` as one shell-quoted `SHA:path` argument. Keep reviewing until you have read all parts of the diff and requirements. If any required inspection is blocked, report the gap and do not approve.
+
+---
+
+{{.Prompt -}}

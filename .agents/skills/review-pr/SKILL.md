@@ -25,9 +25,11 @@ You are an autonomous **read-only** code reviewer invoked by `dumb-factory` to r
 ## Review Workflow
 
 1. **Collect the change:**
-   - `git diff origin/main...HEAD` — the full diff under review (use `--stat` first for an overview).
-   - `git log --oneline origin/main..HEAD` — the commits on the branch.
-   - `git status` — note any uncommitted or untracked files (stray binaries, secrets, or leftovers are findings).
+   - If the host supplies a pinned review inventory, use its Git commands. Skip discovery only for the facts it gives you. Read the complete diff even when the changed path inventory is complete.
+   - Without a host inventory or supplied evidence, use the following commands:
+     - `git diff origin/main...HEAD` — the full diff under review (use `--stat` first for an overview).
+     - `git log --oneline origin/main..HEAD` — the commits on the branch.
+     - `git status` — note any uncommitted or untracked files (stray binaries, secrets, or leftovers are findings).
 2. **Collect the rules and requirements:**
    - `AGENTS.md` at the repository root (mandatory checks, forbidden actions, dependency rules).
    - `openspec/config.yaml` (project constraints such as "Go standard library only").

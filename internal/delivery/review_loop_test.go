@@ -231,6 +231,7 @@ func newTestLoop(t *testing.T, maxRounds int, rev *fakeReviewer, coder *fakeCode
 		workDir:        t.TempDir(),
 		workflowPrompt: "WORKFLOW PROMPT",
 		logger:         discardLogger(),
+		prepareReview:  prepareSimulatedReview,
 		newReviewer:    func(int) runner.Reviewer { return rev },
 		newCoder:       func(int) runner.Coder { return fixCoder{inner: coder, gh: gh} },
 		comment:        gh.comment,

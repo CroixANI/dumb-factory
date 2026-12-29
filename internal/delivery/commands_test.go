@@ -84,6 +84,15 @@ func runDeliveryCommand(c testcmd.Command) int {
 		return archiveCommand(c)
 	case "conflict-git", "publication-git":
 		return publicationGit(c)
+	case "hold-pinned-review-dispatch":
+		if c.Arg(0) == "--no-replace-objects" && c.Arg(5) == "status" && c.Arg(6) == "--porcelain=v1" {
+			if !testcmd.Exists(c.File("inventory-status")) {
+				testcmd.Write(c.File("inventory-status"), "")
+			} else if !testcmd.Exists(c.File("holding")) {
+				holdFixture(c)
+			}
+		}
+		return testcmd.Run(c.Data[0], c.Args...)
 	case "conflict-gh", "publication-gh":
 		return publicationGH(c)
 	case "conflict-claude", "publication-claude":
