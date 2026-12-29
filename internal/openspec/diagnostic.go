@@ -32,6 +32,21 @@ const (
 	CodeDuplicateRequirement Code = "duplicate-requirement"
 	CodeEmptyRequirements    Code = "empty-requirements"
 	CodeMissingScenario      Code = "missing-scenario"
+	CodeRevision             Code = "revision"
+	CodeDate                 Code = "date"
+	CodeChangeName           Code = "change-name"
+	CodeUnavailable          Code = "unavailable"
+	CodeInconsistent         Code = "inconsistent-inventory"
+	CodeDuplicateRecord      Code = "duplicate-record"
+	CodeDuplicateEntry       Code = "duplicate-entry"
+	CodeCaseAlias            Code = "case-alias"
+	CodeUnsafePath           Code = "unsafe-path"
+	CodeUnsafeMode           Code = "unsafe-mode"
+	CodePathConflict         Code = "path-conflict"
+	CodeDestinationExists    Code = "destination-exists"
+	CodeEmptyTree            Code = "empty-tree"
+	CodeAbsentChange         Code = "absent-change"
+	CodeUncheckedTask        Code = "unchecked-task"
 )
 
 type Diagnostic struct {
