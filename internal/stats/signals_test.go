@@ -440,9 +440,45 @@ func TestCostSignalDecimalMedians(t *testing.T) {
 			signalKinds(t, Calculate([]fleet.RepositoryStatistics{r}, Query{Now: now}), CostPerTask)
 			for i := 1; i < len(r.Tasks.Tasks); i += 2 {
 				cost := r.Tasks.Tasks[i].Usage.CostUSD.Total
-				*cost = math.Nextafter(*cost, 0)
+				*cost -= 1e-9
 			}
 			signalKinds(t, Calculate([]fleet.RepositoryStatistics{r}, Query{Now: now}))
+		})
+	}
+}
+
+func TestCostSignalWithMultipleRuns(t *testing.T) {
+	task := func(end time.Time, coder, reviewer float64) store.TaskRecord {
+		runs := []store.RunSummary{
+			{CycleID: "task", RunID: "coder", Steps: []store.Step{{CostUSD: &coder}}},
+			{CycleID: "task", RunID: "reviewer", Steps: []store.Step{{CostUSD: &reviewer}}},
+		}
+		record := merged(end, 0)
+		record.Usage = store.ReduceCycles(runs, nil, end)[0].Usage
+		return record
+	}
+	previous := task(now.AddDate(0, 0, -8), .10, .20)
+	for _, tc := range []struct {
+		name            string
+		coder, reviewer float64
+		want            []SignalKind
+	}{
+		{"at threshold", .13, .26, []SignalKind{CostPerTask}},
+		{"at threshold with both sums inexact", .04, .35, []SignalKind{CostPerTask}},
+		{"below threshold", .13, .259999, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			current := task(now, tc.coder, tc.reviewer)
+			r := repo("o/r")
+			for i := 0; i < 10; i++ {
+				r.Tasks.Tasks = append(r.Tasks.Tasks, previous, current)
+			}
+			got := Calculate([]fleet.RepositoryStatistics{r}, Query{Now: now})
+			signalKinds(t, got, tc.want...)
+			if *got.Previous.CostUSD.Median.Value != *previous.Usage.CostUSD.Total ||
+				*got.Current.CostUSD.Median.Value != *current.Usage.CostUSD.Total {
+				t.Fatal("cost signal changed the reported medians")
+			}
 		})
 	}
 }

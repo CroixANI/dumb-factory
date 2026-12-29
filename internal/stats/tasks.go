@@ -5,6 +5,7 @@ import (
 	"math"
 	"math/big"
 	"slices"
+	"strconv"
 	"time"
 
 	"dumb-factory/internal/store"
@@ -133,12 +134,17 @@ func addMetric[T int64 | float64](m *store.Metric[T], v *T, measured, eligible i
 	}
 }
 
+func signalCost(usd float64) *big.Rat {
+	cost, _ := new(big.Rat).SetString(strconv.FormatFloat(usd, 'f', 9, 64))
+	return cost
+}
+
 func (s *taskSamples) finish(p *Period) {
 	n := p.Delivered.Count
 	p.CostUSD = distribution(s.costs, n)
 	if count := len(s.costs); count > 0 {
 		a, b := s.costs[(count-1)/2], s.costs[count/2]
-		sum := new(big.Rat).Add(decimal(a), decimal(b))
+		sum := new(big.Rat).Add(signalCost(a), signalCost(b))
 		p.CostUSD.Median.exact = sum.Quo(sum, big.NewRat(2, 1))
 	}
 	p.Tokens = distribution(s.tokens, n)
