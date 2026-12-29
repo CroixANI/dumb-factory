@@ -507,6 +507,18 @@ After publication and after each push the factory SHALL record the added and del
 - **WHEN** a change edits `tests/testdata/example_test.go` and `docs/__fixtures__/README.md`
 - **THEN** both files count as test data
 
+#### Scenario: Fixture and snapshot directories at any depth
+- **WHEN** a change edits `tests/Fixtures/trace.ts`, `docs/fixtures/readme.md`, `src/__SNAPSHOTS__/App.test.tsx.snap` and `fixtures/multi/Lib.Tests/Lib.Tests.csproj`
+- **THEN** all four files count as test data
+
+#### Scenario: Directory names match in full
+- **WHEN** a change edits `myfixtures/trace.ts` and `src/__snapshots__old/App.snap`
+- **THEN** the first file counts as code and the second as other
+
+#### Scenario: .NET projects in test directories
+- **WHEN** a change edits `tests/App.csproj`, `Lib.Tests/Lib.fsproj`, `spec/App.vbproj` and `src/App.Tests.csproj`
+- **THEN** the first three files count as tests and the last counts as other
+
 #### Scenario: Test directory
 - **WHEN** a change edits `tests/helper.go`, `tests/output.golden` and `tests/readme.md`
 - **THEN** the source counts as tests and the other two files count as test data

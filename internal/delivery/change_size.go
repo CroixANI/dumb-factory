@@ -110,7 +110,7 @@ func changeSizeGroup(size *store.ChangeSize, name string) *store.LineCounts {
 	documentation := strings.HasPrefix(lower, "openspec/")
 	for _, dir := range strings.Split(path.Dir(lower), "/") {
 		switch dir {
-		case "testdata", "__fixtures__":
+		case "testdata", "fixtures", "__fixtures__", "__snapshots__":
 			return size.TestData
 		case "test", "tests", "__tests__", "__mocks__",
 			"spec", "e2e", "cypress", "integrationtest", "androidtest":
@@ -127,7 +127,7 @@ func changeSizeGroup(size *store.ChangeSize, name string) *store.LineCounts {
 	stem := strings.TrimSuffix(file, ext)
 	code := sourceExtension(ext)
 	if testDir {
-		if code {
+		if code || ext == ".csproj" || ext == ".fsproj" || ext == ".vbproj" {
 			return &size.Tests
 		}
 		return size.TestData

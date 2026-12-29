@@ -29,7 +29,7 @@ func TestChangeSizePathGroups(t *testing.T) {
 		"conftest.py": "tests", "spec/spec_helper.rb": "tests", "spec/factories/users.rb": "tests",
 		"spec/support/login.rb": "tests", "spec/fixtures/a.json": "data", "e2e/login.ts": "tests",
 		"cypress/e2e/a.cy.ts": "tests", "cypress/support/setup.ts": "tests", "App.Tests/AppFactory.cs": "tests",
-		"App.Tests/App.Tests.csproj": "data", "App.Test/data.json": "data", "src/integrationTest/java/Base.java": "tests",
+		"App.Tests/App.Tests.csproj": "tests", "App.Test/data.json": "data", "src/integrationTest/java/Base.java": "tests",
 		"src/androidTest/kotlin/Helper.kt": "tests", "test.json": "other", "contest.py": "code",
 		"openspec/changes/demo/tasks.md": "documentation", "openspec/config.yaml": "documentation",
 		"docs/examples/setup.py": "documentation", "docs/example.test.js": "tests",
@@ -41,13 +41,26 @@ func TestChangeSizePathGroups(t *testing.T) {
 		"internal/openspec/README.md": "documentation", "tools/OpenSpec/config.yaml": "other",
 		"web/src/openspec/view.ts": "code", "docs/openspec/setup.py": "documentation",
 	}
-	for _, dir := range []string{"testdata", "__FIXTURES__"} {
-		for _, name := range []string{"foo_test.go", "README.md", "snapshot"} {
+	cases["tests/fixtures/trace.ts"] = "data"
+	cases["spike/fixtures/multi/Lib/Calc.cs"] = "data"
+	cases["src/__snapshots__/App.test.tsx.snap"] = "data"
+	cases["docs/fixtures/readme.md"] = "data"
+	cases["myfixtures/trace.ts"] = "code"
+	cases["src/__snapshots__old/App.snap"] = "other"
+	cases["tests/App.csproj.bak"] = "data"
+	for _, ext := range []string{".csproj", ".fsproj", ".vbproj"} {
+		cases["src/Lib.Tests"+ext] = "other"
+		cases["tests/Lib"+ext] = "tests"
+	}
+	for _, dir := range []string{"testdata", "FiXtUrEs", "__FIXTURES__", "__SNAPSHOTS__"} {
+		cases[dir+"/multi/Lib.Tests/Lib.Tests.csproj"] = "data"
+		for _, name := range []string{"foo_test.go", "README.md", "snapshot", "Lib.fsproj", "Lib.vbproj"} {
 			cases["tests/"+dir+"/nested/"+name] = "data"
 		}
 	}
 	for _, dir := range []string{"test", "tests", "__tests__", "__mocks__", "spec", "e2e", "cypress", "integrationTest", "androidTest", "App.Test", "App.Tests"} {
 		cases[dir+"/nested/source.GO"] = "tests"
+		cases[dir+"/nested/Lib.CSPROJ"] = "tests"
 		cases[dir+"/nested/output.golden"] = "data"
 		cases[dir+"/README.md"] = "data"
 	}
