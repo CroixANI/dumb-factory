@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -17,7 +19,8 @@ type Schedule struct {
 }
 
 func (s *Schedule) SetTimeZone(name string) error {
-	if name == "" || name == "Local" {
+	irregular := slices.ContainsFunc(strings.Split(name, "/"), func(part string) bool { return part == "" || part == "." })
+	if irregular || name == "Local" {
 		return errors.New("use an IANA time zone name such as Europe/Warsaw")
 	}
 	location, err := time.LoadLocation(name)

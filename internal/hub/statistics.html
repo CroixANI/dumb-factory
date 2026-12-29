@@ -26,22 +26,24 @@
 {{define "statistics-table"}}<table class="facts facts-{{len .Head}}" role="table" aria-labelledby="{{.Key}}-title" data-table="{{.Key}}">
 <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader" class="label">{{.Name}}</th>{{range .Head}}<th scope="col" role="columnheader" class="label">{{.}}</th>{{end}}</tr></thead>
 <tbody role="rowgroup">
-{{$columns := len .Head}}{{range .Rows}}<tr role="row" data-row="{{.Key}}"{{if .Nested}} class="is-nested"{{end}}><th scope="row" role="rowheader">{{template "statistics-name" .}}</th>{{with .Excluded}}<td role="cell" class="is-wide" colspan="{{$columns}}">{{template "statistics-excluded" .}}</td>{{end}}{{range .Cells}}<td role="cell"{{if .Absent}} class="is-absent"{{end}}><span class="fact-name" aria-hidden="true">{{.Label}}</span>{{range .Figures}}{{template "statistics-figure" .}} {{end}}</td>{{end}}</tr>
+{{$columns := len .Head}}{{range .Rows}}<tr role="row" data-row="{{.Key}}"{{if .Nested}} class="is-nested"{{end}}><th scope="row" role="rowheader">{{template "statistics-name" .}}</th>{{with .Excluded}}<td role="cell" class="is-wide" colspan="{{$columns}}">{{template "statistics-excluded" .}}</td>{{end}}{{range .Cells}}<td role="cell"{{if .Absent}} class="is-absent"{{end}}><span class="fact-name">{{.Label}}</span>{{range .Figures}}{{template "statistics-figure" .}} {{end}}</td>{{end}}</tr>
 {{end}}</tbody>
 </table>{{end}}
 {{define "statistics-selection"}}<section id="selection" aria-label="Selection">
 <nav class="seg" aria-label="Period">{{range .Periods}}<a class="btn choice" id="period-{{.Days}}" href="{{.Href}}"{{if .Selected}} aria-current="true"{{end}}>{{.Days}} days</a>{{end}}</nav>
 <ul class="selection-facts">
 {{if .Dates}}<li>{{.Dates}} (UTC), compared with {{.PreviousDates}}</li>
-{{end}}<li>Repository: {{if .Selected.UnknownRepository}}not listed{{else if .Selected.Repository}}<strong class="mono">{{.Selected.Repository}}</strong>{{else}}all{{end}}{{if or .Selected.Repository .Selected.UnknownRepository}} · <a id="repository-all" href="{{.AllHref}}">show all</a>{{else if .Repositories}} · <a id="repository-choose" href="#repositories">choose one</a>{{end}}</li>
+{{end}}<li>Repository: {{if .Selected.UnknownRepository}}not listed{{else if .Selected.Repository}}<strong class="mono">{{.Selected.Repository}}</strong>{{else if .Selected.Malformed}}not readable{{else}}all{{end}}{{if or .Selected.Repository .Selected.Unusable}} · <a id="repository-all" href="{{.AllHref}}">show all</a>{{else if .Repositories}} · <a id="repository-choose" href="#repositories">choose one</a>{{end}}</li>
 <li data-schedule>{{if .QuietHours}}Quiet hours {{.QuietHours}}{{else}}Quiet hours are off{{end}} · {{.Zone}}</li>
 {{if .Total}}<li data-counted>Figures count {{.Counted}} of {{.Total}} selected {{if eq .Total 1}}repository{{else}}repositories{{end}}</li>
 {{end}}</ul>
 </section>{{end}}
 {{define "statistics-reasons"}}<div class="reasons" id="missing-reasons">
-<p>Human wait{{if .QuietHours}} and times outside quiet hours {{end}} can be unknown for some tasks. Possible reasons:</p>
+<p>Human wait{{if .QuietHours}} and adjusted times{{end}} can be unknown for some tasks. Possible reasons:</p>
 <ul><li>no CI result recorded</li><li>merge without a recorded pass</li><li>restart before the first pass</li><li>Draft outside repair</li><li>escalation without a later run</li><li>run of an older version</li></ul>
 </div>{{end}}
+{{define "statistics-adjusted-note"}}{{if .QuietHours}}<p class="note">Adjusted time is elapsed time without human wait during quiet hours. CI and agent work during quiet hours still count.</p>
+{{end}}{{end}}
 {{define "statistics-cost-note"}}Cost is the amount that the provider reported. It can differ from the bill of a subscription.{{end}}
 {{define "statistics-figures"}}<section id="delivered" aria-labelledby="delivered-title">
 <h2 id="delivered-title">Delivered tasks</h2>
@@ -49,14 +51,14 @@
 {{range .Tiles}}{{template "statistics-tile" .}}
 {{end}}</div>
 <p class="note">A task counts in the period of its merge, with all its runs. Cost and time are medians, p90 is the 90th percentile. {{template "statistics-cost-note"}}</p>
-<h3 id="outcomes-title">Finished tasks</h3>
+{{template "statistics-adjusted-note" .}}<h3 id="outcomes-title">Finished tasks</h3>
 {{template "statistics-table" .Outcomes}}
 </section>
 <section id="time" aria-labelledby="phases-title">
 <h2 id="phases-title">Time by phase</h2>
 {{template "statistics-table" .Phases}}
 <p class="note">Phases do not overlap. Their medians do not add up to the median delivery time.</p>
-{{template "statistics-reasons" .}}
+{{template "statistics-adjusted-note" .}}{{template "statistics-reasons" .}}
 </section>
 <section id="slots" aria-labelledby="slots-title">
 <h2 id="slots-title">Use of slot time</h2>
@@ -100,10 +102,11 @@
 </header>
 <div class="banner" id="connection" role="status" hidden><strong>⚠ Connection lost</strong><span>Showing the last data. Last successful check <span data-last-check>at page load</span>.</span></div>
 <main id="view" class="blocks">
-{{if .Selected.UnknownPeriod}}<p class="banner" data-notice="period">The address has an unknown period. The page shows 7 days.</p>
+{{if .Selected.Malformed}}<p class="banner" data-notice="address">The address is malformed, so the page shows no figures.</p>
+{{end}}{{if .Selected.UnknownPeriod}}<p class="banner" data-notice="period">The address has an unknown period. The page shows 7 days.</p>
 {{end}}{{if .Selected.UnknownRepository}}<p class="banner" data-notice="repository">The address names a repository that this hub does not list.</p>
 {{end}}{{template "statistics-selection" .}}
-{{if .Selected.UnknownRepository}}{{else if not .Total}}<p class="empty">No factory of this user has stored its state on this machine yet.</p>
+{{if .Selected.Unusable}}{{else if not .Total}}<p class="empty">No factory of this user has stored its state on this machine yet.</p>
 {{else if not .Counted}}<p class="empty">No selected repository has usable statistics, so there are no figures.</p>
 {{template "statistics-repositories" .}}
 {{else}}{{template "statistics-figures" .}}

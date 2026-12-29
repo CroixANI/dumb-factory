@@ -152,7 +152,33 @@ func TestUnknownSelectionIsNamedWithoutItsInput(t *testing.T) {
 		requireAll(t, name, page, `data-notice="repository"`, `id="repository-all" href="statistics?days=7"`)
 		requireNone(t, name, page, "evil-name", `data-tile=`, `data-table=`)
 	}
-	requireNone(t, "malformed query", statisticsPageOf(t, s, "?days=30%zz"), "%zz")
+}
+
+func TestMalformedAddressShowsNoFigures(t *testing.T) {
+	s := newStatisticsServer(t, Schedule{}, recorded("o/r", delivered(1, now, time.Hour, 2)), recorded("o/x", delivered(2, now, time.Hour, 4)))
+	usable := statisticsVersion(t, s, "").Version
+	for query, want := range map[string]struct{ days, repository string }{
+		"?repository=o%zz":              {"7", "not readable"},
+		"?days=30&repository=o%zz":      {"30", "not readable"},
+		"?days=30%zz":                   {"7", "not readable"},
+		"?repository=o/r&days=30%zz":    {"7", "o/r"},
+		"?repository%zz=o/r":            {"7", "not readable"},
+		"?days=30;repository=o/r":       {"7", "not readable"},
+		"?repository=o/none&days=30%zz": {"7", "not listed"},
+	} {
+		page := statisticsPageOf(t, s, query)
+		requireAll(t, query, page, `data-notice="address"`, `id="repository-all" href="statistics?days=`+want.days+`"`)
+		requireAll(t, query, plainText(block(t, page, `<section id="selection"`, "</section>")), "Repository: "+want.repository+" ·")
+		if selected := plainText(block(t, page, ` aria-current="true">`, "</a>")); selected != want.days+" days" {
+			t.Errorf("%s selects %q", query, selected)
+		}
+		requireNone(t, query, page, "zz", "data-tile=", "data-table=", "data-counted", "$2.00", "$4.00", "$6.00")
+		status := statisticsVersion(t, s, query)
+		requireAll(t, query, page, `data-version="`+status.Version+`"`)
+		if status.Version == usable {
+			t.Errorf("%s has the version of all repositories", query)
+		}
+	}
 }
 
 func TestStatisticsSectionsFollowTheDesign(t *testing.T) {
@@ -268,6 +294,15 @@ func TestFigureTexts(t *testing.T) {
 			t.Errorf("change %v = %q, want %q", value, got, want)
 		}
 	}
+	for value, want := range map[float64]string{
+		0: "at least 0 points", 1e-12: "more than 0 points", 0.03: "more than 0 points", 0.09: "more than 0 points", 0.1: "at least 0.1 points",
+		0.7999999999999999: "at least 0.8 points", 9.96: "at least 9.9 points", 57.5: "at least 57.5 points", 57.59: "at least 57.5 points", 60: "at least 60 points",
+		99.99: "at least 99.9 points", 1e300: "at least 9999 points",
+	} {
+		if got := observedPointsText(value); got != want {
+			t.Errorf("observed use %v = %q, want %q", value, got, want)
+		}
+	}
 	if got := tokensText(1 << 63); strings.Contains(got, "-") {
 		t.Errorf("the largest token count = %q", got)
 	}
@@ -285,24 +320,41 @@ func TestQuietHoursPairElapsedAndAdjustedTimes(t *testing.T) {
 
 	off := statisticsPageOf(t, newStatisticsServer(t, newSchedule(t, "UTC", ""), r), "")
 	requireAll(t, "off", plainText(off), "Quiet hours are off · UTC, UTC+00:00", "Human wait within these phases Median per task 5h 0m")
-	requireNone(t, "off", plainText(off), "outside quiet hours", "estimated")
+	requireNone(t, "off", plainText(off), "outside quiet hours", "estimated", "adjusted", "Adjusted")
 
 	page := statisticsPageOf(t, newStatisticsServer(t, newSchedule(t, "UTC", "00:00-05:30"), r), "")
 	requireAll(t, "schedule", plainText(page), "Quiet hours 00:00–05:30 · UTC, UTC+00:00")
-	if got, want := tile(t, page, "delivery"), "Delivery time 12h 0m p90 12h 0m 10 tasks no comparison outside quiet hours 9h 30m p90 9h 30m 10 tasks no comparison"; got != want {
+	if got, want := tile(t, page, "delivery"), "Delivery time 12h 0m p90 12h 0m 10 tasks no comparison adjusted 9h 30m p90 9h 30m 10 tasks no comparison"; got != want {
 		t.Errorf("delivery = %q, want %q", got, want)
 	}
-	requireAll(t, "human wait", tableRow(t, page, "phases", "human_wait"), "Median per task 5h 0m", "Median outside quiet hours 2h 30m")
+	requireAll(t, "human wait", tableRow(t, page, "phases", "human_wait"), "Median per task 5h 0m", "Adjusted median 2h 30m")
 	requireAll(t, "waiting", tableRow(t, page, "slots", "waiting"), "67%", "20m of slot time 10m outside quiet hours, estimated")
 	requireAll(t, "blocked", tableRow(t, page, "slots", "free-blocked_by_merge"), "33%", "10m of slot time 5m outside quiet hours, estimated")
-	requireAll(t, "task", tableRow(t, page, "slowest", "slowest-1"), "Delivery time 12h 0m outside quiet hours 9h 30m")
+	requireAll(t, "task", tableRow(t, page, "slowest", "slowest-1"), "Delivery time 12h 0m adjusted 9h 30m")
 
 	zero := statisticsPageOf(t, newStatisticsServer(t, newSchedule(t, "UTC", "00:00-10:00"), r), "")
-	requireAll(t, "zero wait", tableRow(t, zero, "phases", "human_wait"), "Median outside quiet hours 0m p90 0m 10 tasks")
-	requireAll(t, "zero merge", tableRow(t, zero, "phases", "merge"), "Median per task 5h 0m", "Median outside quiet hours 0m")
+	requireAll(t, "zero wait", tableRow(t, zero, "phases", "human_wait"), "Adjusted median 0m p90 0m 10 tasks")
+	requireAll(t, "zero merge", tableRow(t, zero, "phases", "merge"), "Median per task 5h 0m", "Adjusted median 0m")
 	requireAll(t, "zero slots", tableRow(t, zero, "slots", "waiting"), "20m of slot time 0m outside quiet hours recorded")
 	requireNone(t, "whole hour", plainText(zero), "estimated")
 	requireAll(t, "phase without human wait", tableRow(t, zero, "phases", "coding"), "not calculated")
+}
+
+func TestAdjustedTimesKeepWorkDuringQuietHours(t *testing.T) {
+	end := time.Date(2026, 12, 26, 3, 0, 0, 0, time.UTC)
+	task := withWait(delivered(1, end, 80*time.Minute, 1), 0, 20*time.Minute)
+	page := statisticsPageOf(t, newStatisticsServer(t, newSchedule(t, "UTC", "00:00-10:00"), recorded("o/r", task)), "")
+	requireAll(t, "delivery", tile(t, page, "delivery"), "Delivery time 1h 20m", "adjusted 20m")
+	requireAll(t, "after ready", tableRow(t, page, "phases", "after_ready"), "Median per task 1h 20m", "Adjusted median 20m")
+	requireAll(t, "human wait", tableRow(t, page, "phases", "human_wait"), "Median per task 1h 0m", "Adjusted median 0m")
+	requireAll(t, "repository", tableRow(t, page, "repositories", "o/r"), "Delivery time 1h 20m", "adjusted 20m")
+	for _, list := range []string{"expensive", "slowest"} {
+		requireAll(t, list, tableRow(t, page, list, list+"-1"), "Delivery time 1h 20m adjusted 20m")
+	}
+	for _, section := range []string{"delivered", "time"} {
+		requireAll(t, section, plainText(block(t, page, `<section id="`+section+`"`, "</section>")), "Adjusted time is elapsed time without human wait during quiet hours. CI and agent work during quiet hours still count.")
+	}
+	requireNone(t, "page", plainText(page), "outside quiet hours")
 }
 
 func TestMissingAdjustmentsNameTheirPossibleReasons(t *testing.T) {
@@ -314,8 +366,8 @@ func TestMissingAdjustmentsNameTheirPossibleReasons(t *testing.T) {
 		tasks = append(tasks, task)
 	}
 	page := statisticsPageOf(t, newStatisticsServer(t, newSchedule(t, "UTC", "00:00-10:00"), recorded("o/r", tasks...)), "")
-	requireAll(t, "delivery", tile(t, page, "delivery"), "Delivery time 10h 0m", "outside quiet hours unknown known for 0 of 10 tasks")
-	requireAll(t, "human wait", tableRow(t, page, "phases", "human_wait"), "Median per task unknown known for 0 of 10 tasks", "Median outside quiet hours unknown known for 0 of 10 tasks")
+	requireAll(t, "delivery", tile(t, page, "delivery"), "Delivery time 10h 0m", "adjusted unknown known for 0 of 10 tasks")
+	requireAll(t, "human wait", tableRow(t, page, "phases", "human_wait"), "Median per task unknown known for 0 of 10 tasks", "Adjusted median unknown known for 0 of 10 tasks")
 	reasons := plainText(block(t, page, `id="missing-reasons">`, "</div>"))
 	requireAll(t, "reasons", reasons, "no CI result recorded", "merge without a recorded pass", "restart before the first pass", "Draft outside repair", "escalation without a later run")
 	if strings.Index(page, `id="missing-reasons"`) > strings.Index(page, `data-table="slots"`) {
@@ -395,7 +447,7 @@ func TestAgentWorkAndLimits(t *testing.T) {
 			t.Errorf("work %s = %q, want %q", key, got, want)
 		}
 	}
-	requireAll(t, "claude limit", tableRow(t, page, "limits", "0"), "claude Observed use at least 58 points known for 5 of 7 days")
+	requireAll(t, "claude limit", tableRow(t, page, "limits", "0"), "claude Observed use at least 57.5 points known for 5 of 7 days")
 	requireAll(t, "codex limit", tableRow(t, page, "limits", "1"), "codex Observed use unknown known for 0 of 7 days")
 }
 
@@ -418,10 +470,10 @@ func TestTasksLinkToPullRequestAndDashboard(t *testing.T) {
 	for _, unsafe := range []string{"", "javascript:alert(1)", "http://github.com/o/r/pull/3", "https://github.com.evil.example/pull/3"} {
 		page := statisticsPageOf(t, newStatisticsServer(t, Schedule{}, taskRepositories(unsafe)), "")
 		requireAll(t, "links", page,
-			`<a id="expensive-1-pr" href="https://github.com/o/r/pull/1">PR #1<span class="sr-only"> for #1 of o/r</span>`,
-			`<a id="expensive-1-page" href="r/o/r/#task=cycle-1">Task page<span class="sr-only"> for #1 of o/r</span></a>`,
-			`id="expensive-2-pr"`, `id="expensive-3-page" href="r/o/r/#task=odd%20%22cycle%22%2F3"`)
-		requireNone(t, "links", page, `id="expensive-2-page"`, `id="slowest-2-page"`, `id="expensive-3-pr"`, "javascript:", "evil.example", "http://")
+			`<a id="expensive-o/r/cycle-1-pr" href="https://github.com/o/r/pull/1">PR #1<span class="sr-only"> for #1 of o/r</span>`,
+			`<a id="expensive-o/r/cycle-1-page" href="r/o/r/#task=cycle-1">Task page<span class="sr-only"> for #1 of o/r</span></a>`,
+			`id="expensive-o/r/cycle-2-pr"`, `id="expensive-o/r/odd%20%22cycle%22%2F3-page" href="r/o/r/#task=odd%20%22cycle%22%2F3"`)
+		requireNone(t, "links", page, `id="expensive-o/r/cycle-2-page"`, `id="slowest-o/r/cycle-2-page"`, `id="expensive-o/r/odd%20%22cycle%22%2F3-pr"`, "javascript:", "evil.example", "http://")
 	}
 	requireAll(t, "title", tableRow(t, statisticsPageOf(t, newStatisticsServer(t, Schedule{}, taskRepositories("")), ""), "expensive", "expensive-1"), "#1 Deliver part 1 o/r PR #1")
 }
@@ -433,7 +485,7 @@ func TestTaskPageLinkFollowsTheDashboardOfTheHub(t *testing.T) {
 	s := newStatisticsServer(t, Schedule{}, taskRepositories(""))
 	s.Publish(snapshot(repo))
 	page := statisticsPageOf(t, s, "")
-	target := "/" + strings.TrimSuffix(regexp.MustCompile(`id="slowest-1-page" href="([^"#]+)#`).FindStringSubmatch(page)[1], "#")
+	target := "/" + strings.TrimSuffix(regexp.MustCompile(`id="slowest-o/r/cycle-1-page" href="([^"#]+)#`).FindStringSubmatch(page)[1], "#")
 	if rec := request(s, http.MethodGet, target); rec.Code != http.StatusNotFound {
 		t.Errorf("a missing saved dashboard = %d, want 404", rec.Code)
 	}
@@ -445,6 +497,37 @@ func TestTaskPageLinkFollowsTheDashboardOfTheHub(t *testing.T) {
 	}
 	if statisticsPageOf(t, s, "") != page {
 		t.Error("the state of the saved dashboard changes the statistics")
+	}
+}
+
+func TestTaskPageLinkOpensATaskOfTheLiveDashboard(t *testing.T) {
+	live, addr := startDashboard(t, "o/r")
+	live.Publish(&store.Snapshot{GeneratedAt: now, Tasks: store.TaskSummary{History: []store.CycleOutcome{
+		{CycleID: "cycle-1", Kind: store.KindIssue, IssueNumber: 1, Status: store.TaskSucceeded},
+		{CycleID: `odd "cycle"/3`, Kind: store.KindIssue, IssueNumber: 3, Status: store.TaskSucceeded},
+	}}})
+	s := newStatisticsServer(t, Schedule{}, taskRepositories(""))
+	s.Publish(snapshot(dashboardAt(t, addr)))
+	page := statisticsPageOf(t, s, "")
+	links := regexp.MustCompile(`<a id="(?:expensive|slowest)-[^"]*-page" href="([^"#]+)#task=([^"]+)"`).FindAllStringSubmatch(page, -1)
+	if len(links) != 4 {
+		t.Fatalf("links to task pages = %q, want both listed tasks in both lists", links)
+	}
+	for _, link := range links {
+		cycle, err := url.PathUnescape(link[2])
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := request(s, http.MethodGet, "/"+link[1])
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `data-task-page="`+html.EscapeString(cycle)+`"`) {
+			t.Errorf("%s#task=%s = %d without its task page", link[1], link[2], rec.Code)
+		}
+	}
+	for _, list := range []string{"expensive", "slowest"} {
+		unlisted := block(t, page, `data-row="`+list+`-2"`, "</tr>")
+		if !strings.Contains(unlisted, `href="https://github.com/o/r/pull/2"`) || strings.Count(unlisted, "<a ") != 1 {
+			t.Errorf("the unlisted task does not have only its PR link: %s", unlisted)
+		}
 	}
 }
 
@@ -519,6 +602,30 @@ func TestStatisticsRefreshKeepsFocusTargets(t *testing.T) {
 	for _, link := range regexp.MustCompile(`<a [^>]*>`).FindAllString(view, -1) {
 		if !strings.Contains(link, ` id="`) {
 			t.Errorf("the refresh loses the focus of %s", link)
+		}
+	}
+}
+
+func TestTaskLinksKeepTheirIDsWhenTheOrderChanges(t *testing.T) {
+	links := func(repositories ...fleet.RepositoryStatistics) map[string]string {
+		targets := map[string]string{}
+		page := statisticsPageOf(t, newStatisticsServer(t, Schedule{}, repositories...), "")
+		for _, link := range regexp.MustCompile(`<a id="((?:expensive|slowest)-[^"]+)" href="([^"]+)"`).FindAllStringSubmatch(page, -1) {
+			targets[link[1]] = link[2]
+		}
+		return targets
+	}
+	other := delivered(9, now, time.Hour, 3)
+	other.PRURL = "https://github.com/o/x/pull/9"
+	task := delivered(9, now, 2*time.Hour, 5)
+	before := links(recorded("o/r", task), recorded("o/x", other))
+	after := links(recorded("o/r", task, delivered(999, now, 9*time.Hour, 50)), recorded("o/x", other))
+	if len(before) != 8 || len(after) != 12 {
+		t.Fatalf("links = %d and %d after a new task, want 8 and 12", len(before), len(after))
+	}
+	for id, target := range before {
+		if after[id] != target {
+			t.Errorf("%s leads to %q after a new task, want %q", id, after[id], target)
 		}
 	}
 }
@@ -622,5 +729,17 @@ func TestStatisticsLayoutRules(t *testing.T) {
 	}
 	narrow := block(t, string(css), "@media (max-width:900px){", "\n}")
 	requireAll(t, "narrow tables", narrow, ".facts>thead{display:none}", "grid-template-columns:repeat(2,minmax(0,1fr))", ".fact-name{display:block;")
+	requireNone(t, "narrow tables", narrow, ".fact-name{display:none")
 	requireAll(t, "statistics.css", string(css), "table-layout:fixed", "overflow-wrap:anywhere")
+	page := statisticsPageOf(t, newStatisticsServer(t, newSchedule(t, "UTC", "00:00-10:00"), fullStatistics()...), "")
+	cells := regexp.MustCompile(`<td role="cell"(?: class="is-absent")?>(<span class="fact-name">[^<]+</span>)?`).FindAllStringSubmatch(page, -1)
+	if len(cells) == 0 {
+		t.Fatal("the page has no table cells")
+	}
+	for _, cell := range cells {
+		if cell[1] == "" {
+			t.Errorf("a cell has no label that a screen reader can read: %s", cell[0])
+		}
+	}
+	requireAll(t, "test time", tableRow(t, page, "tests", "tests"), "Share of coding and fix time")
 }

@@ -39,12 +39,16 @@ type statisticsStatus struct {
 type selection struct {
 	Days              int
 	Repository        string
+	Malformed         bool
 	UnknownPeriod     bool
 	UnknownRepository bool
 }
 
-func newSelection(query url.Values, repositories []fleet.RepositoryStatistics) selection {
-	s := selection{Days: defaultPeriod}
+func (s selection) Unusable() bool { return s.Malformed || s.UnknownRepository }
+
+func newSelection(rawQuery string, repositories []fleet.RepositoryStatistics) selection {
+	query, err := url.ParseQuery(rawQuery)
+	s := selection{Days: defaultPeriod, Malformed: err != nil}
 	if days := query.Get("days"); days != "" {
 		i := slices.IndexFunc(statisticsPeriods, func(period int) bool { return fmt.Sprint(period) == days })
 		if s.UnknownPeriod = i < 0; !s.UnknownPeriod {
@@ -71,7 +75,7 @@ func (s *Server) serveStatistics(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, noScanYet, http.StatusServiceUnavailable)
 		return
 	}
-	html, version, err := s.statistics.render(*repositories, newSelection(r.URL.Query(), *repositories))
+	html, version, err := s.statistics.render(*repositories, newSelection(r.URL.RawQuery, *repositories))
 	if err != nil {
 		s.warn(fmt.Errorf("statistics: %w", err))
 		http.Error(w, "the statistics cannot be shown", http.StatusInternalServerError)

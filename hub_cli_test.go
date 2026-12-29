@@ -101,6 +101,8 @@ func TestHubCLIRejectsInvalidSchedule(t *testing.T) {
 		"empty zone":     {"time-zone", ""},
 		"local zone":     {"time-zone", "Local"},
 		"unknown zone":   {"time-zone", "Europe/Nowhere"},
+		"empty part":     {"time-zone", "Europe//Warsaw"},
+		"dot part":       {"time-zone", "./UTC"},
 		"no hours":       {"quiet-hours", ""},
 		"malformed":      {"quiet-hours", "midnight"},
 		"outside a day":  {"quiet-hours", "00:00-24:00"},

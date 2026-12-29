@@ -53,7 +53,6 @@
 .row-name{font-weight:600}
 .is-nested .row-name{font-weight:400}
 .fact-name{display:block;font-size:12px;color:var(--muted)}
-.facts-1 .fact-name{display:none}
 }
 @media (max-width:700px){
 .stats{grid-template-columns:minmax(0,1fr)}

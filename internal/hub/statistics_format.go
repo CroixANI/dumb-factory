@@ -48,6 +48,8 @@ func (s sample) coverage(c stats.Coverage) string {
 	return fmt.Sprintf("%s %d of %s", s.verb, c.Counted, s.count(c.Total))
 }
 
+const maxShownPoints = 9999
+
 type unit func(float64) string
 
 func costText(usd float64) string { return panel.CompactCost(usd) }
@@ -146,6 +148,15 @@ func deltaText(delta float64) string {
 	default:
 		return ">9999"
 	}
+}
+
+func observedPointsText(points float64) string {
+	const roundingError = 1e-9
+	tenths := math.Floor(min(points, maxShownPoints)*10 + roundingError)
+	if points > 0 && tenths == 0 {
+		return "more than 0 points"
+	}
+	return "at least " + strconv.FormatFloat(tenths/10, 'f', -1, 64) + " points"
 }
 
 func metricFigure[T int64 | float64](u unit, m store.Metric[T], of sample) figureView {

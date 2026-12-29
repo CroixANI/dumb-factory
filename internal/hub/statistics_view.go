@@ -17,6 +17,7 @@ import (
 
 const (
 	maxTitleLength = 160
+	adjustedLabel  = "adjusted"
 	outsideLabel   = "outside quiet hours"
 )
 
@@ -116,7 +117,7 @@ func newStatisticsPage(repositories []fleet.RepositoryStatistics, selected selec
 	for _, days := range statisticsPeriods {
 		p.Periods = append(p.Periods, periodView{Days: days, Href: statisticsHref(days, selected.Repository), Selected: days == selected.Days})
 	}
-	if selected.UnknownRepository {
+	if selected.Unusable() {
 		return p
 	}
 	report := stats.Calculate(repositories, stats.Query{
@@ -164,9 +165,9 @@ type statisticsBuilder struct {
 func (b statisticsBuilder) times(current, previous stats.TimeStats) []figureView {
 	figures := []figureView{unit(secondsText).distribution(current.Elapsed, previous.Elapsed, tasksSample)}
 	if b.quiet {
-		outside := unit(secondsText).distribution(current.Adjusted, previous.Adjusted, tasksSample)
-		outside.Label = outsideLabel
-		figures = append(figures, outside)
+		adjusted := unit(secondsText).distribution(current.Adjusted, previous.Adjusted, tasksSample)
+		adjusted.Label = adjustedLabel
+		figures = append(figures, adjusted)
 	}
 	return figures
 }
@@ -221,7 +222,7 @@ var phaseRows = []struct {
 func (b statisticsBuilder) phases(current, previous stats.Period) tableView {
 	t := tableView{Key: "phases", Name: "Phase", Head: []string{"Median per task"}}
 	if b.quiet {
-		t.Head = append(t.Head, "Median outside quiet hours")
+		t.Head = append(t.Head, "Adjusted median")
 	}
 	var longest float64
 	for _, row := range phaseRows {
@@ -233,12 +234,12 @@ func (b statisticsBuilder) phases(current, previous stats.Period) tableView {
 		figures := b.times(current.Seconds[row.phase], previous.Seconds[row.phase])
 		cells := [][]figureView{figures[:1]}
 		if b.quiet {
-			outside := figures[1]
-			outside.Label = ""
+			adjusted := figures[1]
+			adjusted.Label = ""
 			if !row.human {
-				outside = absentFigure()
+				adjusted = absentFigure()
 			}
-			cells = append(cells, []figureView{outside})
+			cells = append(cells, []figureView{adjusted})
 		}
 		cellsRow := rowCells{Key: string(row.phase), Name: row.name, Nested: row.nested}
 		if median := current.Seconds[row.phase].Elapsed.Median.Value; median != nil && *median > 0 {
@@ -422,7 +423,7 @@ func (b statisticsBuilder) limits(limits []stats.WeeklyLimit) tableView {
 	for i, limit := range limits {
 		figure := figureView{Value: "unknown", State: "unknown", Coverage: daysSample.coverage(limit.Days)}
 		if limit.Points != nil {
-			figure.Value, figure.State = "at least "+pointsText(*limit.Points), "complete"
+			figure.Value, figure.State = observedPointsText(*limit.Points), "complete"
 		}
 		name := shorten(firstText(limit.Provider, "unknown provider"), maxLabelLength)
 		if limit.Group != "" {
@@ -431,13 +432,6 @@ func (b statisticsBuilder) limits(limits []stats.WeeklyLimit) tableView {
 		t.add(rowCells{Key: strconv.Itoa(i), Name: name}, []figureView{figure})
 	}
 	return t
-}
-
-func pointsText(points float64) string {
-	if points == 0 {
-		return "0 points"
-	}
-	return deltaText(points) + " points"
 }
 
 func (b statisticsBuilder) tests(current, previous stats.Period) tableView {
@@ -471,23 +465,24 @@ func (b statisticsBuilder) tasks(key, name string, tasks []stats.Task) tableView
 	for i, task := range tasks {
 		cost, seconds := []figureView{valueFigure(costText, task.CostUSD)}, []figureView{valueFigure(secondsText, durationSeconds(task.Elapsed))}
 		if b.quiet {
-			outside := valueFigure(secondsText, durationSeconds(task.Adjusted))
-			outside.Label = outsideLabel
-			seconds = append(seconds, outside)
+			adjusted := valueFigure(secondsText, durationSeconds(task.Adjusted))
+			adjusted.Label = adjustedLabel
+			seconds = append(seconds, adjusted)
 		}
 		title := shorten(panel.TaskTitle(task.Title), maxTitleLength)
 		if task.IssueNumber > 0 {
 			title = strings.TrimSpace("#" + strconv.Itoa(task.IssueNumber) + " " + title)
 		}
-		id := key + "-" + strconv.Itoa(i+1)
-		row := rowCells{Key: id, Name: firstText(title, "Untitled task"), Sub: task.Repository, Links: taskLinks(id, task)}
+		row := rowCells{Key: key + "-" + strconv.Itoa(i+1), Name: firstText(title, "Untitled task"), Sub: task.Repository, Links: taskLinks(key, task)}
 		t.add(row, cost, seconds)
 	}
 	return t
 }
 
-func taskLinks(id string, task stats.Task) []linkView {
+func taskLinks(list string, task stats.Task) []linkView {
 	var links []linkView
+	cycle := url.PathEscape(task.CycleID)
+	id := list + "-" + task.Repository + "/" + cycle
 	context := "of " + task.Repository
 	if task.IssueNumber > 0 {
 		context = "for #" + strconv.Itoa(task.IssueNumber) + " " + context
@@ -500,7 +495,7 @@ func taskLinks(id string, task stats.Task) []linkView {
 		links = append(links, linkView{ID: id + "-pr", Text: text, Context: context, Href: href, External: true})
 	}
 	if task.Listed {
-		links = append(links, linkView{ID: id + "-page", Text: "Task page", Context: context, Href: strings.TrimPrefix(repositoryPrefix, "/") + task.Repository + "/#task=" + url.PathEscape(task.CycleID)})
+		links = append(links, linkView{ID: id + "-page", Text: "Task page", Context: context, Href: strings.TrimPrefix(repositoryPrefix, "/") + task.Repository + "/#task=" + cycle})
 	}
 	return links
 }

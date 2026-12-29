@@ -6,7 +6,7 @@ import (
 )
 
 func TestScheduleRejectsInvalidValues(t *testing.T) {
-	for _, zone := range []string{"", "Local", "Europe/Nowhere", "../etc/localtime", "/etc/localtime", "UTC+1"} {
+	for _, zone := range []string{"", "Local", "Europe/Nowhere", "../etc/localtime", "/etc/localtime", "UTC+1", "Europe//Warsaw", "Europe/./Warsaw", "./UTC", "UTC/.", "UTC/", "."} {
 		var s Schedule
 		if err := s.SetTimeZone(zone); err == nil || s != (Schedule{}) {
 			t.Errorf("time zone %q = %v, %+v", zone, err, s)
