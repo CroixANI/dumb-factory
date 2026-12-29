@@ -67,6 +67,7 @@ func (p *PreparedResume) mergeMonitor(result ResumeResult, logger *slog.Logger, 
 				if checkIdentity(fresh) == nil {
 					switch {
 					case fresh.IsMerged():
+						traceFrom(ctx).observeMerge(fresh)
 						return conflictAction{stop: true, outcome: monitorMerged}
 					case fresh.IsClosed():
 						return conflictAction{stop: true, outcome: monitorClosed}

@@ -107,5 +107,8 @@ func readPRSnapshot(ctx context.Context, p publishedPR, read func(context.Contex
 	if ctx.Err() != nil {
 		return github.PRSnapshot{}, ctx.Err()
 	}
+	if err == nil && s.IsMerged() && p.verifyIdentity(s) == nil {
+		traceFrom(ctx).observeMerge(s)
+	}
 	return s, err
 }

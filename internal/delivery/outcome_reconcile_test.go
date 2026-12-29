@@ -243,6 +243,31 @@ func TestOutcomeReconcilerSettlesDowntimeThroughWriter(t *testing.T) {
 	}
 }
 
+func TestOutcomeReconcilerRecordsMergedHeadOnStartup(t *testing.T) {
+	before := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	merged := before.Add(time.Hour)
+	env := startTeleEnv(t, 1, func() time.Time { return before })
+	run := beginWaiting(t, env.w, issueAt(1), store.StatusSucceeded, store.SummaryReady)
+	old := runForIssue(t, env.runs(), 1)
+	if old.Delivery != nil || old.ChangeSizes != nil {
+		t.Fatalf("old run = %+v", old)
+	}
+	gh := installOutcomeGH(t, map[int]string{1: outcomeSnapshot(1, "MERGED", merged.Format(time.RFC3339), "")})
+	restarted := startTeleEnvAt(t, env.root, 1, func() time.Time { return merged.Add(time.Hour) })
+	reconciler := NewOutcomeReconciler("o/r", restarted.w, github.FetchPRSnapshot, restarted.w.Now, restarted.logger)
+	if got := reconciler.Reconcile(context.Background()); got.Checked != 1 || got.Settled != 1 || got.Failed {
+		t.Fatalf("startup reconciliation = %+v", got)
+	}
+	waitTasks(t, restarted, run.RunID, store.TaskSucceeded)
+	recovered := runForIssue(t, restarted.runs(), 1)
+	if ev := recovered.Delivery; ev == nil || ev.Kind != store.DeliveryMerged || !ev.At.Equal(merged) || ev.HeadSHA != "abc" {
+		t.Fatalf("startup merge evidence = %+v", ev)
+	}
+	if got := gh.viewed(t); len(got) != 1 || got[0] != "1" {
+		t.Fatalf("GitHub reads = %v", got)
+	}
+}
+
 func TestOutcomeReconcilerGitHubFailureLeavesCyclesEligible(t *testing.T) {
 	gh := installOutcomeGH(t, map[int]string{
 		1: outcomeSnapshot(1, "MERGED", "2026-12-24T22:00:00Z", ""),
@@ -357,5 +382,14 @@ func TestTerminalEvidence(t *testing.T) {
 		if ok != (c.want != "") || got.Kind != c.want || !got.At.Equal(c.at) || ok && got.PRURL != pr {
 			t.Errorf("%s = %+v %v, want %q at %s", c.name, got, ok, c.want, c.at)
 		}
+	}
+}
+
+func TestTerminalEvidencePreservesMergedHead(t *testing.T) {
+	pr := outcomePR(9)
+	snap := github.PRSnapshot{URL: pr, URLVerified: true, State: "MERGED", Merged: true, MergedAt: time.Now(), HeadSHA: "pr-head"}
+	got, ok := terminalEvidence(snap, pr)
+	if !ok || got.HeadSHA != snap.HeadSHA {
+		t.Fatalf("evidence = %+v, %v", got, ok)
 	}
 }

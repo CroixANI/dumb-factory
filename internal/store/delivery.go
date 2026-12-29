@@ -372,9 +372,10 @@ var (
 )
 
 type DeliveryEvidence struct {
-	Kind  DeliveryKind `json:"kind"`
-	At    time.Time    `json:"at"`
-	PRURL string       `json:"pr_url,omitempty"`
+	Kind    DeliveryKind `json:"kind"`
+	At      time.Time    `json:"at"`
+	PRURL   string       `json:"pr_url,omitempty"`
+	HeadSHA string       `json:"head_sha,omitempty"`
 }
 
 func (e *DeliveryEvidence) strength() int {

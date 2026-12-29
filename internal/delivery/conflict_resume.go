@@ -164,6 +164,7 @@ func (p *publishedRepair) repair(ctx context.Context, snap github.PRSnapshot, st
 	if err := pr.admit(snap, snap.HeadSHA); err != nil {
 		logger.Warn("PR is not eligible for conflict repair", "err", err)
 		if outcome, ok := endedPR(err); ok {
+			traceFrom(ctx).observeMerge(snap)
 			return conflictAction{stop: true, outcome: outcome}, nil
 		}
 		if p.attributed {

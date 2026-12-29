@@ -18,6 +18,7 @@ import (
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/hostcmd"
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/store"
 	"dumb-factory/internal/testcmd"
 )
 
@@ -176,8 +177,11 @@ func TestAdjacentTaskConflictIssuePRRepaired(t *testing.T) {
 	coder := &mergingCoder{t: t, branch: branch, resolved: fixtureTaskList("3.5", "3.6")}
 	var pushes []string
 	r := realRepairer(t, dir, branch, "https://github.com/o/r/pull/70", coder, &pushes)
+	env := startTeleEnv(t, 1, nil)
+	tr := env.tele.beginIssue(1, &github.Issue{Number: 70})
+	tr.published(r.prURL, branch)
 
-	if got := r.ensureClean(context.Background(), nil); got != gateRepaired {
+	if got := r.ensureClean(withTrace(context.Background(), tr), nil); got != gateRepaired {
 		t.Fatalf("gate = %v (%s), want repaired", got, r.failure)
 	}
 	if len(coder.prompts) != 1 || !strings.Contains(coder.prompts[0], main) || len(pushes) != 1 {
@@ -199,6 +203,12 @@ func TestAdjacentTaskConflictIssuePRRepaired(t *testing.T) {
 	}
 	if _, err := gitFixtureErr(dir, "merge-base", "--is-ancestor", head, newHead); err != nil {
 		t.Fatal("published head is not an ancestor of the resolution")
+	}
+	tr.finishIssue(ResultMerged)
+	want := store.ChangeSize{BaseSHA: main, HeadSHA: newHead,
+		Documentation: store.LineCounts{Added: 1, Deleted: 1}, Other: store.LineCounts{Added: 1}}
+	if sizes := runForIssue(t, env.runs(), 70).ChangeSizes; len(sizes) != 1 || sizes[0] != want {
+		t.Errorf("repair sizes = %+v, want %+v", sizes, want)
 	}
 }
 

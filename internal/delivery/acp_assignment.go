@@ -93,7 +93,7 @@ func acpChecker() git.Checker {
 
 func acpGitOutput(ctx context.Context, dir string, args ...string) (string, error) {
 	var b reviewEvidence
-	if err := readReviewGit(ctx, dir, &b, append([]string{"--no-lazy-fetch", "-c", "status.showUntrackedFiles=all"}, args...)...); err != nil {
+	if err := readLocalGit(ctx, dir, &b, append([]string{"--no-lazy-fetch", "-c", "status.showUntrackedFiles=all"}, args...)...); err != nil {
 		return "", fmt.Errorf("read pinned ACP Git output: %w", err)
 	}
 	return b.String(), nil

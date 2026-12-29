@@ -69,6 +69,7 @@ func publish(ctx context.Context, req publishRequest, r *conflictRepairer) publi
 
 	opts := req.create
 	opts.Repo, opts.WorkDir, opts.Branch = req.repo, req.workDir, req.checkout.Branch
+	opts.RepoDir = r.repoDir
 	opts.ExpectedHead, opts.Draft, opts.Logger = r.head, req.draft, r.log()
 	url, err := productionPublisher().publishPR(ctx, opts)
 	if err != nil {

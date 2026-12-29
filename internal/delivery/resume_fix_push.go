@@ -56,10 +56,16 @@ func (p ResumeFixPush) Run(ctx context.Context, a *ResumeEvidenceAuthorizer, az 
 		if err != nil {
 			return ResumeAuthorization{}, err
 		}
+		if pushErr == nil {
+			traceFrom(ctx).recordChangeSize(ctx, p.Worktrees.RepositoryDir(), rec.FixSHA)
+		}
 	}
 	next, err := confirmResumeFix(ctx, a, az, rec, records, plan)
 	if err != nil {
 		return ResumeAuthorization{}, errors.Join(ErrResumeFixPushUnconfirmed, pushErr, err)
+	}
+	if pushErr != nil {
+		traceFrom(ctx).recordChangeSize(ctx, p.Worktrees.RepositoryDir(), rec.FixSHA)
 	}
 	return next, nil
 }

@@ -84,6 +84,14 @@ func runDeliveryCommand(c testcmd.Command) int {
 		return archiveCommand(c)
 	case "conflict-git", "publication-git":
 		return publicationGit(c)
+	case "git-without-attr-source":
+		for _, arg := range c.Args {
+			if arg == "--attr-source" || strings.HasPrefix(arg, "--attr-source=") {
+				return 129
+			}
+		}
+		testcmd.Must(os.Unsetenv("GIT_ATTR_SOURCE"))
+		return testcmd.Run(c.Data[0], c.Args...)
 	case "hold-pinned-review-dispatch":
 		if c.Arg(0) == "--no-replace-objects" && c.Arg(5) == "status" && c.Arg(6) == "--porcelain=v1" {
 			if !testcmd.Exists(c.File("inventory-status")) {

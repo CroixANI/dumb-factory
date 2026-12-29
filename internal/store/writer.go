@@ -402,6 +402,7 @@ func (w *Writer) Update(r RunSummary, ev *Event) bool {
 			e.ReviewRound = &rr
 		}
 		e.Delivery = cloneDelivery(e.Delivery)
+		e.ChangeSize = clonePtr(e.ChangeSize)
 		if e.Time.IsZero() {
 			e.Time = now
 		} else {
@@ -1286,6 +1287,7 @@ func cloneSummary(r RunSummary) RunSummary {
 	r.DeliveryMilestones = slices.Clone(r.DeliveryMilestones)
 	r.StageTransitions = slices.Clone(r.StageTransitions)
 	r.CIObservations = slices.Clone(r.CIObservations)
+	r.ChangeSizes = slices.Clone(r.ChangeSizes)
 	r.ReviewRounds = cloneReviewRounds(r.ReviewRounds)
 	r.FinishedAt = clonePtr(r.FinishedAt)
 	r.Delivery = clonePtr(r.Delivery)

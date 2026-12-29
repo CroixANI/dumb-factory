@@ -457,6 +457,9 @@ func (l *reviewLoop) fix(ctx context.Context, logger *slog.Logger, round, maxRou
 	}
 	fixHead, err := l.push(ctx, l.repo, l.workDir, l.branch, pin, logger)
 	l.checkpoint.pushed(ctx, pending, fixHead, err)
+	if err == nil {
+		traceFrom(ctx).recordChangeSize(ctx, l.repoRoot, fixHead)
+	}
 	if l.session != nil && l.checkpoint.disabled {
 		return l.rejectWrite(ctx, logger, round, maxRounds, pushFailed, errors.Join(errPRWriteBlocked, err)), false
 	}

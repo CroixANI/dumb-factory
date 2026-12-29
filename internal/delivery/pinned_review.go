@@ -4,14 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"os/exec"
 	"strconv"
 	"strings"
 	"time"
 
 	"dumb-factory/internal/git"
-	"dumb-factory/internal/hostcmd"
 	"dumb-factory/internal/prompts"
 )
 
@@ -21,18 +18,9 @@ const (
 	reviewGitTimeout   = 30 * time.Second
 )
 
-func readReviewGit(ctx context.Context, dir string, stdout io.Writer, args ...string) error {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"--no-replace-objects", "--literal-pathspecs", "--no-optional-locks", "-c", "core.fsmonitor=false"}, args...)...)
-	cmd.Dir = dir
-	cmd.Env = append(cmd.Environ(), "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=")
-	cmd.Stdout = stdout
-	cmd.WaitDelay = 2 * time.Second
-	return hostcmd.NewProcessTree(cmd).Run()
-}
-
 func pinnedReviewGitOutput(ctx context.Context, dir string, args ...string) (string, error) {
 	var out reviewEvidence
-	if err := readReviewGit(ctx, dir, &out, args...); err != nil {
+	if err := readLocalGit(ctx, dir, &out, args...); err != nil {
 		return "", fmt.Errorf("read pinned review Git output: %w", err)
 	}
 	return strings.TrimSpace(out.String()), nil
@@ -96,7 +84,7 @@ func (a reviewAssignment) preparePinnedReview(ctx context.Context, prompt string
 	}
 	assignment := prompts.PinnedReview{Prompt: prompt, Base: base, Head: head, MergeBase: mergeBase, Commits: commits}
 	var output reviewPathOutput
-	if err := readReviewGit(ctx, a.workDir, &output, "diff", "--name-status", "-z", "--no-color", "--no-ext-diff", "--no-textconv", "--no-relative", "--ignore-submodules=none", "--find-renames=50%", mergeBase, head, "--"); err != nil {
+	if err := readLocalGit(ctx, a.workDir, &output, "diff", "--name-status", "-z", "--no-color", "--no-ext-diff", "--no-textconv", "--no-relative", "--ignore-submodules=none", "--find-renames=50%", mergeBase, head, "--"); err != nil {
 		return preparedReview{}, fmt.Errorf("collect pinned review paths: %w", err)
 	}
 	assignment.Changes, assignment.Incomplete, err = reviewPaths(output.data.String(), output.overflow)

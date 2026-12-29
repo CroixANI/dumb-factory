@@ -102,6 +102,8 @@ func newWorktreeManager(repoDir, baseDir, owner, repo string, now time.Time, pid
 
 func (m *WorktreeManager) RuntimeRoot() string { return m.runtimeRoot }
 
+func (m *WorktreeManager) RepositoryDir() string { return m.repoDir }
+
 func (m *WorktreeManager) WorktreesDir() string { return m.worktreesDir }
 
 func (m *WorktreeManager) WorktreePath(issueNumber int) string {

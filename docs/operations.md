@@ -144,6 +144,23 @@ After it takes the lock and before the first dispatch, the factory starts one te
 - **Telemetry never blocks work.** The writer uses a bounded queue. If storage fails or the queue fills, the factory logs a warning (once per failure streak) and keeps processing issues. If telemetry cannot start, it logs `telemetry disabled` and runs without history. A run's final summary has its own reserve. If that reserve is full, the factory logs `terminal reserve full`, and the run can stay `running` until the next start marks it `interrupted`.
 - **Shutdown.** The workers stop first. Then the writer stores every accepted update and publishes a final `stopped` snapshot. Only after that, the factory removes the runtime directory and releases the lock. The wait for the writer is bounded (10 seconds). If storage is stuck, the factory logs `telemetry did not drain before shutdown` and continues. A process that stays alive keeps the lock until the writer finishes.
 
+### Change sizes
+
+The factory records added and deleted lines in `run.json` under `change_sizes` and in `change_size` events. It records these after it publishes an issue PR and after it pushes a review fix, CI fix, conflict resolution or saved `resume` fix. Each record contains the pushed commit and its merge base with the local `origin/main` at the time of measurement. The factory reads commits from the repository even if the run has released its slot. Git detects renames at 50% similarity and counts their edited lines under the destination path. Binary files and submodule updates contribute no lines. Records contain totals and commit IDs.
+
+The first matching group wins. Directory and extension checks ignore case. CamelCase test suffixes use the case shown here.
+
+1. **Tests.** Any file under `test`, `tests`, `testdata`, `__tests__`, `__fixtures__`, `__mocks__`, `spec`, `e2e`, `cypress`, `integrationTest`, `androidTest` or a directory ending in `.Test` or `.Tests`. This includes documentation and fixtures. For source files, the name before the extension also matches if it is `test`, `tests` or `conftest`, starts with `test_` or ends in `_test`, `.test`, `.spec`, `_spec`, `Test`, `Tests` or `Spec`.
+2. **Documentation.** Any file under `doc`, `docs`, `documentation` or `openspec`. Markdown (`.md`, `.markdown`, `.mdx`), reStructuredText and AsciiDoc (`.rst`, `.adoc`, `.asciidoc`) also match. The names `README`, `LICENSE`, `COPYING`, `NOTICE`, `CHANGELOG`, `CONTRIBUTING` and `AUTHORS` match with or without `.txt`.
+3. **Code.** Source extensions `.go`, `.rs`, `.py`, `.pyi`, `.rb`, `.php`, `.java`, `.kt`, `.kts`, `.scala`, `.groovy`, `.cs`, `.fs`, `.fsx`, `.vb`, `.swift`, `.m`, `.mm`, `.c`, `.h`, `.cc`, `.cpp`, `.cxx`, `.hpp`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts`, `.cts`, `.vue`, `.svelte`, `.astro`, `.css`, `.scss`, `.sass`, `.less`, `.html`, `.htm`, `.sql`, `.sh`, `.bash`, `.zsh`, `.fish`, `.ps1`, `.psm1`, `.lua`, `.r`, `.ex`, `.exs`, `.erl`, `.hs`, `.clj`, `.cljs` and `.dart`.
+4. **Other.** All remaining paths.
+
+If a factory push went unconfirmed, `resume` records the size once per run when it accepts the pushed commit as the current PR head. If the PR merges before that happens and no measurement exists, the size stays unknown.
+
+The factory leaves the size unknown for a head pushed outside the factory. Release archive runs omit change sizes. A missing commit, Git error, five-second deadline or Git output over 1 MiB leaves the size unknown and logs a warning. Delivery continues.
+
+Merge evidence includes `head_sha` when GitHub reports the merged PR branch head, including merges found after a restart. Older run summaries can omit either field.
+
 ### Daily records
 
 The writer replaces `daily.json` atomically at startup, once a minute and at shutdown. It writes the file before the corresponding `state.json` heartbeat. If a write fails, the heartbeat still goes ahead and the writer retries on the next signal.

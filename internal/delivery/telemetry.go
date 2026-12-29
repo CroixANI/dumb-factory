@@ -727,11 +727,19 @@ func (tr *runTrace) observeMerge(snap github.PRSnapshot) {
 	if tr.finished || tr.sum.PRURL != "" && !store.SamePR(tr.sum.PRURL, snap.URL) {
 		return
 	}
-	at := snap.MergedAt
-	if at.IsZero() {
-		at = tr.t.w.Now()
+	evidence := store.DeliveryEvidence{Kind: store.DeliveryMerged, At: snap.MergedAt.UTC(), PRURL: snap.URL, HeadSHA: snap.HeadSHA}
+	if tr.merge != nil && store.SamePR(tr.merge.PRURL, snap.URL) {
+		if evidence.HeadSHA == "" {
+			evidence.HeadSHA = tr.merge.HeadSHA
+		}
+		if evidence.At.IsZero() {
+			evidence.At = tr.merge.At
+		}
 	}
-	tr.merge = &store.DeliveryEvidence{Kind: store.DeliveryMerged, At: at.UTC(), PRURL: snap.URL}
+	if evidence.At.IsZero() {
+		evidence.At = tr.t.w.Now()
+	}
+	tr.merge = &evidence
 }
 
 func (tr *runTrace) observeCI(snap github.PRSnapshot, status github.CIStatus) {
