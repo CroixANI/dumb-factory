@@ -24,9 +24,13 @@ type Options struct {
 }
 
 type Reader struct {
+	poller
+	records map[string]*record
+}
+
+type poller struct {
 	dir     string
 	opts    Options
-	records map[string]*record
 	failing bool
 }
 
@@ -48,6 +52,10 @@ type fileStamp struct {
 }
 
 func NewReader(stateRoot string, opts Options) *Reader {
+	return &Reader{poller: newPoller(stateRoot, opts)}
+}
+
+func newPoller(stateRoot string, opts Options) poller {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
@@ -57,16 +65,22 @@ func NewReader(stateRoot string, opts Options) *Reader {
 	if opts.Interval <= 0 {
 		opts.Interval = PollInterval
 	}
-	return &Reader{dir: filepath.Join(stateRoot, store.AppDirName), opts: opts, records: map[string]*record{}}
+	return poller{dir: filepath.Join(stateRoot, store.AppDirName), opts: opts}
 }
 
 func (r *Reader) Run(ctx context.Context, publish func(*Snapshot)) {
-	ticker := time.NewTicker(r.opts.Interval)
-	defer ticker.Stop()
-	for ctx.Err() == nil {
+	r.run(ctx, func() {
 		snap, err := r.Scan()
 		r.report(err)
 		publish(snap)
+	})
+}
+
+func (r *poller) run(ctx context.Context, scan func()) {
+	ticker := time.NewTicker(r.opts.Interval)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		scan()
 		select {
 		case <-ctx.Done():
 		case <-ticker.C:
@@ -74,7 +88,7 @@ func (r *Reader) Run(ctx context.Context, publish func(*Snapshot)) {
 	}
 }
 
-func (r *Reader) report(err error) {
+func (r *poller) report(err error) {
 	switch {
 	case err != nil && !r.failing:
 		r.opts.Warn(fmt.Errorf("fleet state is incomplete: %w", err))
@@ -85,54 +99,52 @@ func (r *Reader) report(err error) {
 }
 
 func (r *Reader) Scan() (*Snapshot, error) {
-	records, err := r.readRecords()
+	records, err := readRecords(r.dir, r.records, readRecord, func(rec *record) {
+		rec.keepStateOnce()
+		rec.keepLimitsOnce()
+	})
 	r.records = records
 	return buildSnapshot(records, r.opts.Now()), err
 }
 
-func (r *Reader) readRecords() (map[string]*record, error) {
-	owners, err := directories(r.dir, repoid.ValidOwner)
+func readRecords[T any](dir string, previous map[string]*T, read func(string, string, *T) *T, retain func(*T)) (map[string]*T, error) {
+	records := map[string]*T{}
+	keep := func(prefix string) {
+		for repository, last := range previous {
+			if strings.HasPrefix(repository, prefix) {
+				rec := *last
+				retain(&rec)
+				records[repository] = &rec
+			}
+		}
+	}
+	owners, err := directories(dir, repoid.ValidOwner)
 	if errors.Is(err, fs.ErrNotExist) {
-		return map[string]*record{}, nil
+		return records, nil
 	}
 	if err != nil {
-		return r.keepRecords(""), fmt.Errorf("list state directory: %w", err)
+		keep("")
+		return records, fmt.Errorf("list state directory: %w", err)
 	}
-	records := map[string]*record{}
 	var failures []error
 	for _, owner := range owners {
-		names, err := directories(filepath.Join(r.dir, owner), repoid.ValidName)
+		names, err := directories(filepath.Join(dir, owner), repoid.ValidName)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		if err != nil {
 			failures = append(failures, fmt.Errorf("list repositories of %s: %w", owner, err))
-			for repository, rec := range r.keepRecords(owner + "/") {
-				records[repository] = rec
-			}
+			keep(owner + "/")
 			continue
 		}
 		for _, name := range names {
 			repository := owner + "/" + name
-			if rec := readRecord(filepath.Join(r.dir, owner, name), repository, r.records[repository]); rec != nil {
+			if rec := read(filepath.Join(dir, owner, name), repository, previous[repository]); rec != nil {
 				records[repository] = rec
 			}
 		}
 	}
 	return records, errors.Join(failures...)
-}
-
-func (r *Reader) keepRecords(prefix string) map[string]*record {
-	kept := map[string]*record{}
-	for repository, previous := range r.records {
-		if strings.HasPrefix(repository, prefix) {
-			rec := *previous
-			rec.keepStateOnce()
-			rec.keepLimitsOnce()
-			kept[repository] = &rec
-		}
-	}
-	return kept
 }
 
 func directories(dir string, valid func(string) bool) ([]string, error) {
@@ -155,7 +167,7 @@ func readRecord(dir, repository string, previous *record) *record {
 	}
 	rec := *previous
 	rec.reportPath = filepath.Join(dir, store.ReportFileName)
-	data, stamp, err := readChanged(filepath.Join(dir, store.StateFileName), previous.stateStamp)
+	data, stamp, err := readChanged(filepath.Join(dir, store.StateFileName), previous.stateStamp, store.MaxSharedFileSize)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return nil
@@ -192,14 +204,18 @@ func (r *record) decodeState(data []byte, stamp fileStamp, repository string) {
 	state, err := store.DecodeState(data)
 	r.state, r.stateStamp = state, stamp
 	r.readable, r.stateRetained = err == nil && state.Repository != "" && representableState(state), false
-	r.foreign = state.Repository != "" && !strings.EqualFold(strings.TrimSpace(state.Repository), repository)
+	r.foreign = foreignState(state, repository)
 	if r.foreign {
 		r.setLimits(nil, fileStamp{})
 	}
 }
 
+func foreignState(state store.FactoryState, repository string) bool {
+	return state.Repository != "" && !strings.EqualFold(strings.TrimSpace(state.Repository), repository)
+}
+
 func (r *record) readLimits(dir string) {
-	data, stamp, err := readChanged(filepath.Join(dir, store.LimitsFileName), r.limitsStamp)
+	data, stamp, err := readChanged(filepath.Join(dir, store.LimitsFileName), r.limitsStamp, store.MaxSharedFileSize)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		r.setLimits(nil, fileStamp{})
@@ -232,20 +248,27 @@ func representableReading(l store.ProviderLimits) bool {
 	})
 }
 
-func readChanged(path string, known fileStamp) ([]byte, fileStamp, error) {
+func stampFile(path string) (fileStamp, error) {
 	info, err := os.Lstat(path)
+	if err != nil {
+		return fileStamp{}, err
+	}
+	return fileStamp{size: info.Size(), modTime: info.ModTime()}, nil
+}
+
+func readChanged(path string, known fileStamp, limit int64) ([]byte, fileStamp, error) {
+	stamp, err := stampFile(path)
 	if err != nil {
 		return nil, fileStamp{}, err
 	}
-	stamp := fileStamp{size: info.Size(), modTime: info.ModTime()}
 	if stamp == known {
 		return nil, stamp, nil
 	}
-	data, err := store.ReadSharedFile(path)
-	if err != nil {
-		return nil, fileStamp{}, err
+	if stamp.size > limit {
+		return nil, stamp, store.ErrSharedFileTooLarge
 	}
-	return data, stamp, nil
+	data, err := store.ReadSharedFileUpTo(path, limit)
+	return data, stamp, err
 }
 
 func sortedKeys[V any](m map[string]V) []string {

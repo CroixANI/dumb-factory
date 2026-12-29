@@ -430,7 +430,7 @@ func TestDailyConcurrentReader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if file, err := decodeDaily(raw); err != nil || !file.WrittenAt.Equal(t0) {
+	if file, err := DecodeDaily(raw); err != nil || !file.WrittenAt.Equal(t0) {
 		t.Fatalf("open reader sees %s, %v, want the original daily file", raw, err)
 	}
 }

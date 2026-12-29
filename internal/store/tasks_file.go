@@ -16,7 +16,7 @@ const (
 	MaxTasksFileSize   = 16 << 20
 )
 
-var errNewerTasksFile = errors.New("unsupported task records schema version")
+var ErrNewerTasksFile = errors.New("unsupported task records schema version")
 
 type TasksFile struct {
 	SchemaVersion        int          `json:"schema_version"`
@@ -38,10 +38,10 @@ func ReadTasks(path string) (TasksFile, error) {
 	if err != nil {
 		return TasksFile{}, fmt.Errorf("read task records: %w", err)
 	}
-	return decodeTasks(data)
+	return DecodeTasks(data)
 }
 
-func decodeTasks(data []byte) (TasksFile, error) {
+func DecodeTasks(data []byte) (TasksFile, error) {
 	var header struct {
 		SchemaVersion int `json:"schema_version"`
 	}
@@ -49,7 +49,7 @@ func decodeTasks(data []byte) (TasksFile, error) {
 		return TasksFile{}, fmt.Errorf("decode task records: %w", err)
 	}
 	if header.SchemaVersion > TasksSchemaVersion {
-		return TasksFile{}, fmt.Errorf("%w %d", errNewerTasksFile, header.SchemaVersion)
+		return TasksFile{}, fmt.Errorf("%w %d", ErrNewerTasksFile, header.SchemaVersion)
 	}
 	var file TasksFile
 	if err := json.Unmarshal(data, &file); err != nil {
@@ -96,13 +96,13 @@ func (w *Writer) loadTasks() error {
 	data, err := ReadSharedFileUpTo(w.st.TasksPath(), MaxTasksFileSize)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-	case errors.Is(err, errSharedFileTooLarge):
+	case errors.Is(err, ErrSharedFileTooLarge):
 		w.warn(fmt.Errorf("telemetry tasks.json: %w", err))
 	case err != nil:
 		return err
 	default:
-		file, err := decodeTasks(data)
-		if errors.Is(err, errNewerTasksFile) {
+		file, err := DecodeTasks(data)
+		if errors.Is(err, ErrNewerTasksFile) {
 			return err
 		}
 		if err != nil {
