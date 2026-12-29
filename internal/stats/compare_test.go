@@ -61,6 +61,13 @@ func TestRecordingStarts(t *testing.T) {
 		want   recording
 	}{
 		{"all", func(*fleet.RepositoryStatistics) {}, recording{true, true, true, true}},
+		{"upgraded before previous period", func(r *fleet.RepositoryStatistics) {
+			start := utc(10, 0, 0)
+			r.Daily.SlotTimeStartedAt = &start
+			r.Tasks.CommandTimeStartedAt = start
+			r.Tasks.ChangeSizeStartedAt = start
+			r.Tasks.PhasesStartedAt = &start
+		}, recording{true, true, true, true}},
 		{"slots", func(r *fleet.RepositoryStatistics) { r.Daily.SlotTimeStartedAt = &late }, recording{false, true, true, true}},
 		{"commands", func(r *fleet.RepositoryStatistics) { r.Tasks.CommandTimeStartedAt = late }, recording{true, false, true, true}},
 		{"changes", func(r *fleet.RepositoryStatistics) { r.Tasks.ChangeSizeStartedAt = late }, recording{true, true, false, true}},
