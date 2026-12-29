@@ -195,6 +195,30 @@ func TestUnknownProvidersNeedCurrentEvidence(t *testing.T) {
 	}
 }
 
+func TestRecordProviderIgnoresLateProbeAfterRecovery(t *testing.T) {
+	for mode, continuous := range map[string]bool{"continuous": true, "once": false} {
+		t.Run(mode, func(t *testing.T) {
+			clock := &fakeClock{now: t0}
+			w, _ := newFakeWriter(t, newFakeBackend(), WriterOptions{Continuous: continuous, Now: clock.Now})
+			recovered := clock.Advance(2 * time.Second)
+			for _, event := range []ProviderEvent{
+				{Time: t0, Kind: runner.PauseEventPaused, Provider: "codex"},
+				{Time: recovered, Kind: runner.PauseEventRecovered, Provider: "codex"},
+				{Time: t0.Add(time.Second), Kind: runner.PauseEventProbe, Provider: "codex"},
+			} {
+				if !w.RecordProvider(event) {
+					t.Fatalf("provider event %q was refused", event.Kind)
+				}
+			}
+			closeWriter(t, w)
+			got := availabilityOf(t, w.Snapshot().Availability, "codex")
+			if got.Status != ProviderAvailable || got.ObservedAt == nil || !got.ObservedAt.Equal(recovered) {
+				t.Errorf("availability = %+v, want available at %v", got, recovered)
+			}
+		})
+	}
+}
+
 func TestAvailabilityFollowsLatestTransition(t *testing.T) {
 	at := func(m int) time.Time { return t0.Add(time.Duration(m) * time.Minute) }
 	active := []RunSummary{

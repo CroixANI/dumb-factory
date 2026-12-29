@@ -396,6 +396,10 @@ func TestDailySlotTimeMergesAfterTemporaryReadError(t *testing.T) {
 	w, clock, ticker := startSlotClock(t, s, start, 2, true)
 	slotHeartbeat(t, w, ticker, start)
 	beginTimedRun(t, w, 2, KindResume)
+	waitFor(t, w, "busy resume slot", func(*Snapshot) bool {
+		state, err := s.ReadState()
+		return err == nil && state.BusySlots == 1
+	})
 	slotHeartbeat(t, w, ticker, clock.Advance(5*time.Second))
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
