@@ -3,6 +3,7 @@ package stats
 import (
 	"math"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -38,11 +39,10 @@ func TestComparisonSignalThresholds(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			for i, value := range []float64{math.Nextafter(tc.boundary, 0), tc.boundary, math.Nextafter(tc.boundary, math.Inf(1))} {
 				for _, counts := range [][2]int{{9, 10}, {10, 9}, {10, 10}, {11, 11}} {
-					current := Figure{Coverage: Coverage{counts[0], 20}, Value: ptr(value)}
-					previous := Figure{Coverage: Coverage{counts[1], 20}, Value: ptr(tc.before)}
+					current := Figure{Coverage: Coverage{counts[0], 20}, Value: ptr(value), exact: decimal(value)}
+					previous := Figure{Coverage: Coverage{counts[1], 20}, Value: ptr(tc.before), exact: decimal(tc.before)}
 					current.compare(previous, tc.kind == FirstRoundApprovals)
 					var r Report
-					r.Previous.rounds = int64(counts[1])
 					r.comparison(tc.kind, Coding, current, previous)
 					want := tc.want[i] && counts[0] >= 10 && counts[1] >= 10
 					if (len(r.Signals) == 1) != want {
@@ -422,4 +422,133 @@ func TestSignalsAtFractionalBoundaries(t *testing.T) {
 		r.Tasks.Tasks = append(r.Tasks.Tasks, previous, current)
 	}
 	signalKinds(t, Calculate([]fleet.RepositoryStatistics{r}, Query{Now: now}), CostPerTask, ReviewRounds)
+}
+
+func TestCostSignalDecimalMedians(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		before, current [2]float64
+	}{
+		{"even sample", [2]float64{.10, .50}, [2]float64{.13, .65}},
+		{"fractional cent", [2]float64{.02, .02}, [2]float64{.026, .026}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := repo("o/r")
+			for i := 0; i < 10; i++ {
+				r.Tasks.Tasks = append(r.Tasks.Tasks, merged(now.AddDate(0, 0, -8), tc.before[i%2]), merged(now, tc.current[i%2]))
+			}
+			signalKinds(t, Calculate([]fleet.RepositoryStatistics{r}, Query{Now: now}), CostPerTask)
+			for i := 1; i < len(r.Tasks.Tasks); i += 2 {
+				cost := r.Tasks.Tasks[i].Usage.CostUSD.Total
+				*cost = math.Nextafter(*cost, 0)
+			}
+			signalKinds(t, Calculate([]fleet.RepositoryStatistics{r}, Query{Now: now}))
+		})
+	}
+}
+
+func TestPhaseSignalNanosecondMedians(t *testing.T) {
+	coding := func(end time.Time, d time.Duration) store.TaskRecord {
+		task := merged(end, 1)
+		task.StartedAt = end.Add(-d)
+		task.Phases = &store.TaskPhases{Coding: d}
+		return task
+	}
+	for _, tc := range []struct {
+		name            string
+		before, current time.Duration
+	}{
+		{"increase", 8143 * time.Millisecond, 308143 * time.Millisecond},
+		{"factor", 600004 * time.Millisecond, 900006 * time.Millisecond},
+		{"long phase", 120 * 24 * time.Hour, 180 * 24 * time.Hour},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := repo("o/r")
+			for i := 0; i < 10; i++ {
+				r.Tasks.Tasks = append(r.Tasks.Tasks, coding(now.AddDate(0, 0, -8), tc.before), coding(now, tc.current))
+			}
+			signalKinds(t, Calculate([]fleet.RepositoryStatistics{r}, Query{Now: now}), PhaseTime)
+			for i := 0; i < 5; i++ {
+				r.Tasks.Tasks[i*2] = coding(now.AddDate(0, 0, -8), tc.before+1)
+			}
+			signalKinds(t, Calculate([]fleet.RepositoryStatistics{r}, Query{Now: now}))
+		})
+	}
+}
+
+func TestLargeReviewRoundSignal(t *testing.T) {
+	if strconv.IntSize < 64 {
+		t.Skip("round count needs a 64-bit int")
+	}
+	r := repo("o/r")
+	rounds := int64(1<<53) + 3
+	for i := 0; i < 12; i++ {
+		previous := merged(now.AddDate(0, 0, -8), 1)
+		current := merged(now, 1)
+		previous.ReviewRounds = int(rounds / 12)
+		if int64(i) < rounds%12 {
+			previous.ReviewRounds++
+		}
+		current.ReviewRounds = previous.ReviewRounds
+		if i < 6 {
+			current.ReviewRounds++
+		}
+		r.Tasks.Tasks = append(r.Tasks.Tasks, previous, current)
+	}
+	signalKinds(t, Calculate([]fleet.RepositoryStatistics{r}, Query{Now: now}), ReviewRounds)
+	r.Tasks.Tasks[1].ReviewRounds--
+	signalKinds(t, Calculate([]fleet.RepositoryStatistics{r}, Query{Now: now}))
+}
+
+func TestLargeSlotSignalShares(t *testing.T) {
+	for _, tc := range []struct {
+		reason         string
+		kind           SignalKind
+		percent, total int64
+	}{
+		{"no_tasks", NoEligibleTasks, 30, 1<<55 + 22},
+		{"blocked_by_merge", BlockedByMerges, 20, 1<<53 + 3},
+	} {
+		t.Run(tc.reason, func(t *testing.T) {
+			const hours = 7 * 24
+			free := tc.total * tc.percent / 100
+			r := slotRepo("o/r", 7, 24, func(int) store.DailyHour {
+				return store.DailyHour{RunningNS: int64(time.Hour), WorkingNS: tc.total/hours - free/hours, FreeByReason: map[string]int64{tc.reason: free / hours}}
+			})
+			h := &r.Daily.Days[0].Hours[0]
+			h.FreeByReason[tc.reason] += free % hours
+			h.WorkingNS += tc.total%hours - free%hours
+			signalKinds(t, Calculate([]fleet.RepositoryStatistics{r}, Query{Now: now}), tc.kind)
+			h.FreeByReason[tc.reason]--
+			h.WorkingNS++
+			signalKinds(t, Calculate([]fleet.RepositoryStatistics{r}, Query{Now: now}))
+		})
+	}
+}
+
+func TestLargeTestTimeSignalShare(t *testing.T) {
+	r := repo("o/r")
+	for i := 0; i < 10; i++ {
+		task := merged(now, 1)
+		task.Commands = []store.TaskCommandStep{command("fix", 0, 0, false)}
+		r.Tasks.Tasks = append(r.Tasks.Tasks, task)
+	}
+	step := &r.Tasks.Tasks[0].Commands[0]
+	*step.DurationMS = 1<<53 + 3
+	step.CommandTime.TestsMS = *step.DurationMS * 40 / 100
+	signalKinds(t, Calculate([]fleet.RepositoryStatistics{r}, Query{Now: now}), TestTime)
+	step.CommandTime.TestsMS--
+	signalKinds(t, Calculate([]fleet.RepositoryStatistics{r}, Query{Now: now}))
+}
+
+func TestWeeklySignalAtProjectionBoundary(t *testing.T) {
+	r := repo("o/r")
+	r.Limits = []store.ProviderLimits{reading("g", 0, 55)}
+	w := &r.Limits[0].Windows[0]
+	elapsed := (7*24*time.Hour - time.Second/2) * 55 / 100
+	reset := now.Add(7*24*time.Hour - elapsed)
+	w.ResetsAt = &reset
+	signalKinds(t, Calculate([]fleet.RepositoryStatistics{r}, Query{Now: now}))
+	reset = reset.Add(time.Nanosecond)
+	signalKinds(t, Calculate([]fleet.RepositoryStatistics{r}, Query{Now: now}), WeeklyPace)
 }

@@ -82,5 +82,5 @@ func (c *commandTotals) add(commands []store.TaskCommandStep) {
 }
 
 func (c *commandTotals) share() Figure {
-	return ratio(float64(c.tests), float64(c.duration), c.steps)
+	return signalRatio(c.tests, c.duration, c.steps)
 }

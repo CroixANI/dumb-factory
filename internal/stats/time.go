@@ -1,6 +1,8 @@
 package stats
 
 import (
+	"math/big"
+	"slices"
 	"time"
 
 	"dumb-factory/internal/store"
@@ -28,7 +30,8 @@ type TimeStats struct {
 }
 
 type timeSample struct {
-	elapsed, adjusted, positive []float64
+	elapsed, adjusted []float64
+	positive          []time.Duration
 }
 
 func (s *timeSample) add(elapsed, adjusted time.Duration) {
@@ -41,8 +44,20 @@ func (s *timeSample) add(elapsed, adjusted time.Duration) {
 	}
 	s.adjusted = append(s.adjusted, adjusted.Seconds())
 	if elapsed > 0 {
-		s.positive = append(s.positive, adjusted.Seconds())
+		s.positive = append(s.positive, adjusted)
 	}
+}
+
+func (s *timeSample) positiveMedian(total int) Figure {
+	n := len(s.positive)
+	f := Figure{Coverage: Coverage{n, total}}
+	if n > 0 {
+		slices.Sort(s.positive)
+		a, b := s.positive[(n-1)/2], s.positive[n/2]
+		f.Value = ptr(a.Seconds() + (b.Seconds()-a.Seconds())/2)
+		f.exact = new(big.Rat).Add(big.NewRat(int64(a), int64(2*time.Second)), big.NewRat(int64(b), int64(2*time.Second)))
+	}
+	return f
 }
 
 func (q Query) quiet() bool {

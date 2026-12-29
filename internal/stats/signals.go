@@ -2,7 +2,9 @@ package stats
 
 import (
 	"cmp"
+	"math/big"
 	"slices"
+	"strconv"
 	"time"
 
 	"dumb-factory/internal/fleet"
@@ -11,7 +13,7 @@ import (
 
 const (
 	minSignalTasks   = 10
-	minCostPercent   = 130
+	minCostFactor    = 1.3
 	minPhaseFactor   = 1.5
 	minPhaseIncrease = 5 * time.Minute
 	approvalFloor    = 0.75
@@ -82,23 +84,29 @@ func (r *Report) findSignals(repos []fleet.RepositoryStatistics, now time.Time) 
 	}
 }
 
+func decimal(value float64) *big.Rat {
+	r, _ := new(big.Rat).SetString(strconv.FormatFloat(value, 'g', -1, 64))
+	return r
+}
+
 func (r *Report) comparison(kind SignalKind, phase Phase, current, previous Figure) {
 	if current.Change == nil || current.Counted < minSignalTasks || previous.Counted < minSignalTasks {
 		return
 	}
 	r.SignalsAvailable = true
-	value, before := *current.Value, *previous.Value
+	value, before := current.exact, previous.exact
+	var threshold big.Rat
 	var show bool
 	switch kind {
 	case CostPerTask:
-		show = value >= before*minCostPercent/100
+		show = value.Cmp(threshold.Mul(before, decimal(minCostFactor))) >= 0
 	case PhaseTime:
-		show = value >= minPhaseFactor*before && value >= before+minPhaseIncrease.Seconds()
+		show = value.Cmp(threshold.Mul(before, decimal(minPhaseFactor))) >= 0 &&
+			value.Cmp(threshold.Add(before, decimal(minPhaseIncrease.Seconds()))) >= 0
 	case FirstRoundApprovals:
-		show = value < approvalFloor && value < before
+		show = value.Cmp(decimal(approvalFloor)) < 0 && value.Cmp(before) < 0
 	case ReviewRounds:
-		n := float64(previous.Counted)
-		show = value >= (float64(r.Previous.rounds)+minRoundIncrease*n)/n
+		show = value.Cmp(threshold.Add(before, decimal(minRoundIncrease))) >= 0
 	}
 	if show {
 		r.Signals = append(r.Signals, Signal{Kind: kind, Phase: phase, Current: current, Previous: previous})
@@ -110,7 +118,7 @@ func (r *Report) taskShare(kind SignalKind, current Figure, threshold float64, s
 		return
 	}
 	r.SignalsAvailable = true
-	if *current.Value >= threshold {
+	if current.exact.Cmp(decimal(threshold)) >= 0 {
 		r.Signals = append(r.Signals, Signal{Kind: kind, Current: current, Threshold: threshold, Steps: steps})
 	}
 }
@@ -120,7 +128,7 @@ func (r *Report) slotSignal(kind SignalKind, name string, share Figure, slots Sl
 		return
 	}
 	r.SignalsAvailable = true
-	if *share.Value >= threshold {
+	if share.exact.Cmp(decimal(threshold)) >= 0 {
 		r.Signals = append(r.Signals, Signal{Kind: kind, Repository: name, Current: share, Threshold: threshold, Slots: slots})
 	}
 }

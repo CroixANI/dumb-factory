@@ -2,6 +2,7 @@ package stats
 
 import (
 	"math"
+	"math/big"
 	"slices"
 	"time"
 
@@ -42,7 +43,6 @@ type Period struct {
 	CostUSD, Tokens                  Distribution
 	Seconds                          map[Phase]TimeStats
 	ReviewRounds, FirstApproval      Figure
-	rounds                           int64
 	Conflicts, FailedCI, Escalations Figure
 	TestTime                         Figure
 	TestTasks                        Coverage
@@ -61,6 +61,7 @@ type Figure struct {
 	Coverage
 	Value  *float64
 	Change *Change
+	exact  *big.Rat
 }
 
 type Change struct {
@@ -144,6 +145,14 @@ func ratio(n, d float64, coverage Coverage) Figure {
 	f := Figure{Coverage: coverage}
 	if d > 0 && valid(n/d) {
 		f.Value = ptr(n / d)
+	}
+	return f
+}
+
+func signalRatio(n, d int64, coverage Coverage) Figure {
+	f := ratio(float64(n), float64(d), coverage)
+	if f.Value != nil {
+		f.exact = big.NewRat(n, d)
 	}
 	return f
 }
