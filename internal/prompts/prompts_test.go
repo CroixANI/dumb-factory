@@ -24,6 +24,19 @@ func TestACPChangedPathsFallback(t *testing.T) {
 	}
 }
 
+func TestFeatureArchiveAssignment(t *testing.T) {
+	a := FeatureArchive{Skill: "skill {{.Title}}", Number: 7, Branch: "spec/archive-feature-7", Date: "2026-01-02", Changes: []string{"one", "two"}}
+	got := a.Render()
+	for _, want := range []string{"skill {{.Title}}\n", "**Feature:** #7\n", "**Archive branch:** spec/archive-feature-7\n", "**Date:** 2026-01-02\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("prompt lacks %q:\n%s", want, got)
+		}
+	}
+	if !strings.HasSuffix(got, "- `openspec/changes/one/`\n- `openspec/changes/two/`\n") {
+		t.Fatal(got)
+	}
+}
+
 func TestArchiveOptionalDescription(t *testing.T) {
 	a := Archive{Skill: "skill", Number: 1, Title: "title", Branch: "branch", Date: "2026-01-02", Changes: []string{"one", "two"}}
 	got := a.Render()

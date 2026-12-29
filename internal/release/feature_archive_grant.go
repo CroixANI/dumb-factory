@@ -127,6 +127,7 @@ type featureArchiveAuthorityOps struct {
 	access       func(ctx context.Context) (github.FeatureArchiveAccess, error)
 	pullRequests func(ctx context.Context, feature int) ([]github.FeatureArchivePR, error)
 	branchHead   func(ctx context.Context, branch string) (string, error)
+	createPR     func(ctx context.Context, request github.CreatePRRequest) (string, error)
 }
 
 type FeatureArchiveAuthority struct {
@@ -154,6 +155,7 @@ func NewFeatureArchiveAuthority(opts FeatureArchiveOptions, records *FeatureArch
 			branchHead: func(ctx context.Context, branch string) (string, error) {
 				return client.BranchHead(ctx, owner, repo, branch)
 			},
+			createPR: client.CreatePR,
 		},
 	}
 }

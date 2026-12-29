@@ -40,6 +40,7 @@ const (
 	conflictPushFailed       escalationReason = "pushing the conflict resolution failed"
 	prWriteBlocked           escalationReason = "the published pull request is not eligible for automated writes"
 	conflictIneligible       escalationReason = "the work is no longer eligible after a provider quota pause"
+	featureArchiveNoRepair   escalationReason = "Feature archives are not repaired automatically"
 )
 
 type gateResult int

@@ -391,11 +391,15 @@ type archiveCoderResult struct {
 }
 
 func (l archiveCoderLoop) bindAttempt(assignment archiveAssignment, resumed bool) archiveAttempt {
+	return bindArchiveAttempt(l.evidence, assignment, resumed)
+}
+
+func bindArchiveAttempt(evidence archiveCommitEvidence, assignment archiveAssignment, resumed bool) archiveAttempt {
 	attempt := archiveAttempt{assignment: assignment, resumed: resumed}
-	if l.evidence == nil {
+	if evidence == nil {
 		return attempt
 	}
-	base, committed := l.evidence.BaseHead(), l.evidence.CommittedHead()
+	base, committed := evidence.BaseHead(), evidence.CommittedHead()
 	if git.IsFullCommitSHA(base) {
 		attempt.baseSHA = strings.ToLower(base)
 	}

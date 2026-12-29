@@ -76,6 +76,14 @@ type Archive struct {
 
 func (a Archive) Render() string { return render("archive", a) }
 
+type FeatureArchive struct {
+	Skill, Branch, Date string
+	Number              int
+	Changes             []string
+}
+
+func (a FeatureArchive) Render() string { return render("feature-archive", a) }
+
 type ACPReview struct {
 	Repo, Branch, Base, MergeBase, Head string
 	PR, Issue, Round, MaxRounds         int

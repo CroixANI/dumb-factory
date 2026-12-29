@@ -68,7 +68,7 @@ func stepKindForRole(role, blueprint string) stepKind {
 			k.stage = store.StageArchiving
 		}
 		return k
-	case roleArchive:
+	case roleArchive, roleFeatureArchive:
 		return stepArchive
 	case roleReview:
 		return stepReview

@@ -22,6 +22,7 @@ const (
 	roleFix            = "fix"
 	roleConflict       = "conflict"
 	roleArchive        = "archive"
+	roleFeatureArchive = "feature-archive"
 	roleReview         = "review"
 )
 
@@ -246,8 +247,16 @@ func (g *providerGate) waitAvailable(ctx context.Context, provider string) error
 
 type launchIssueKey struct{}
 type launchArchiveKey struct{}
+type launchFeatureArchiveKey struct{}
 
 func (g *providerGate) authorizeLaunch(ctx context.Context, role string) error {
+	authorizeFeature, _ := ctx.Value(launchFeatureArchiveKey{}).(func(context.Context) error)
+	if role == roleFeatureArchive || authorizeFeature != nil {
+		if role != roleFeatureArchive || authorizeFeature == nil {
+			return errFeatureArchiveLaunch
+		}
+		return authorizeFeature(ctx)
+	}
 	if role == roleArchive && g.authorize != nil {
 		ms, ok := ctx.Value(launchArchiveKey{}).(github.MilestoneInfo)
 		if !ok || g.authorizeArchive == nil {
