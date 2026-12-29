@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"slices"
 	"sort"
+	"strings"
 )
 
 type Mode string
@@ -110,19 +111,66 @@ func (s Snapshot) Files() []File {
 }
 
 func (s Snapshot) Directory(path string) (Directory, bool) {
-	i, found := slices.BinarySearchFunc(s.directories, path, func(d Directory, target string) int { return cmp.Compare(d.Path, target) })
-	if !found {
-		return Directory{Path: path}, false
-	}
-	return cloneDirectory(s.directories[i]), true
+	directory, found := s.lookupDirectory(path)
+	return cloneDirectory(directory), found
 }
 
 func (s Snapshot) File(path string) (File, bool) {
-	i, found := slices.BinarySearchFunc(s.files, path, func(f File, target string) int { return cmp.Compare(f.Path, target) })
+	file, found := s.lookupFile(path)
+	return cloneFile(file), found
+}
+
+func (s Snapshot) lookupDirectory(path string) (Directory, bool) {
+	i, found := slices.BinarySearchFunc(s.directories, path, compareDirectoryPath)
+	if !found {
+		return Directory{Path: path}, false
+	}
+	return s.directories[i], true
+}
+
+func (s Snapshot) lookupFile(path string) (File, bool) {
+	i, found := slices.BinarySearchFunc(s.files, path, compareFilePath)
 	if !found {
 		return File{Path: path}, false
 	}
-	return cloneFile(s.files[i]), true
+	return s.files[i], true
+}
+
+func (s Snapshot) presentRecordWithin(path string) (string, bool) {
+	if directory, found := s.lookupDirectory(path); found && directory.Presence == PresencePresent {
+		return path, true
+	}
+	if file, found := s.lookupFile(path); found && file.Presence == PresencePresent {
+		return path, true
+	}
+	prefix := path + "/"
+	start, _ := slices.BinarySearchFunc(s.directories, prefix, compareDirectoryPath)
+	for _, directory := range s.directories[start:] {
+		if !strings.HasPrefix(directory.Path, prefix) {
+			break
+		}
+		if directory.Presence == PresencePresent {
+			return directory.Path, true
+		}
+	}
+	start, _ = slices.BinarySearchFunc(s.files, prefix, compareFilePath)
+	for _, file := range s.files[start:] {
+		if !strings.HasPrefix(file.Path, prefix) {
+			break
+		}
+		if file.Presence == PresencePresent {
+			return file.Path, true
+		}
+	}
+	return "", false
+}
+
+func compareDirectoryPath(directory Directory, path string) int {
+	return cmp.Compare(directory.Path, path)
+}
+
+func compareFilePath(file File, path string) int {
+	return cmp.Compare(file.Path, path)
 }
 
 func cloneDirectory(directory Directory) Directory {

@@ -49,7 +49,7 @@ func PlanArchive(snapshot Snapshot) Result {
 	if len(blocking) > 0 {
 		return Rejected(blocking)
 	}
-	return Planned(NewPlan(snapshot.Revision(), snapshot.Date(), edits, notices))
+	return finishPlan(snapshot, edits, notices)
 }
 
 func collectCapabilityDeltas(moves []Edit) ([]capabilityDeltas, []Diagnostic) {

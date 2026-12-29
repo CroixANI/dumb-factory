@@ -34,11 +34,12 @@ func PlanArchiveMoves(snapshot Snapshot) Result {
 	if len(blocking) > 0 {
 		return Rejected(blocking)
 	}
-	return Planned(NewPlan(snapshot.Revision(), snapshot.Date(), moves.edits, moves.notices))
+	return finishPlan(snapshot, moves.edits, moves.notices)
 }
 
 func planArchiveMoves(snapshot Snapshot) (archiveMoves, []Diagnostic) {
 	blocking := checkSnapshotInputs(snapshot)
+	blocking = append(blocking, checkWorkLimits(snapshot)...)
 	blocking = append(blocking, checkDuplicateRecords(snapshot)...)
 	if len(blocking) > 0 {
 		return archiveMoves{}, blocking
