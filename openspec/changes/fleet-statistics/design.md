@@ -48,7 +48,7 @@ Both are versioned and replaced atomically. A failed write is repeated at the ne
 
 Alternatives:
 
-- **Journals of every change.** They need rules for open intervals, restarts, damaged lines and compaction. The two summaries carry the time detail needed for statistics.
+- **Journals of every change.** They need rules for open intervals, restarts, damaged lines and compaction. Periods consist of whole days, so daily sums are enough.
 - **Reading all run records in the hub.** The hub would repeat the recovery and grouping rules and could disagree with the dashboard of the factory. The change `cloud-publishing` rejected this for the same reason.
 
 ### Outdated files
