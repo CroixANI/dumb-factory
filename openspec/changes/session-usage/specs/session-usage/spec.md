@@ -1,0 +1,189 @@
+# Spec Delta
+
+## Purpose
+
+Defines how the use of AI in sessions outside factories is recorded and shown next to factory work.
+
+## ADDED Requirements
+
+### Requirement: Session skill
+The repository SHALL provide a skill `record-session` for Claude Code, Codex and Antigravity. The skill SHALL let the agent choose one category from `planning`, `orchestration`, `coding`, `review`, `operations` and `other`, use the operator's choice if there is one, and run the command. The skill SHALL NOT let the agent supply or estimate usage figures.
+
+#### Scenario: End of a planning session
+- **WHEN** the operator runs the skill in a session that prepared a release
+- **THEN** the session is recorded as `planning` with the usage from its log
+
+#### Scenario: Category from the operator
+- **WHEN** the operator runs the skill and names `review`
+- **THEN** the session is recorded as `review`
+
+#### Scenario: Other sessions of the repository
+- **WHEN** the skill runs and the repository has sessions without a record
+- **THEN** only the current session is recorded, and the others are neither counted nor offered
+
+### Requirement: Record command
+`dumb-factory session record --provider <name> --category <name>` SHALL record only the session that runs it. It SHALL take the session ID only from the variable that the named harness sets for its commands. Without this variable it SHALL store nothing and say that it must run inside a session. It SHALL exit with code `2` for a missing or unknown provider or an unknown category. It SHALL make no network or model call.
+
+#### Scenario: Two sessions at the same time
+- **WHEN** two sessions of one project are open and one of them runs the command
+- **THEN** only the session that runs the command is recorded
+
+#### Scenario: Harness started by another one
+- **WHEN** a Claude Code session starts Codex, both variables are set, and the skill in Codex passes `codex`
+- **THEN** only the Codex session is recorded
+
+#### Scenario: Normal terminal
+- **WHEN** the command runs outside a session
+- **THEN** it stores nothing and says that it must run inside a session
+
+#### Scenario: State directory is not writable
+- **WHEN** a sandbox denies the write
+- **THEN** the command fails and names the directory, and an earlier record stays unchanged
+
+### Requirement: Usage from the session files
+The command SHALL take tokens and cost only from the session files of the harness, up to the last complete total or call, and SHALL open them only for reading. It SHALL assign usage to UTC days and models. Input SHALL include cache reads and writes, and output SHALL include reasoning, each once. A cost that the harness does not report SHALL stay unknown. If the command can read no usage, it SHALL store nothing and name the harness.
+
+#### Scenario: Session over midnight
+- **WHEN** a session uses $3 up to a total before midnight UTC and $2 more up to a total after it
+- **THEN** the record holds $3 for the first day and $2 for the second
+
+#### Scenario: Two models in Codex
+- **WHEN** the calls of a Codex session use 100 tokens with one model and 30 with the next
+- **THEN** the record holds 100 tokens for the first model and 30 for the second, and the cost is unknown, not zero
+
+#### Scenario: Cached input
+- **WHEN** Claude Code reports 10 input, 200 cache read and 30 cache write tokens, and Codex reports 240 input tokens of which 200 are cached
+- **THEN** both records hold 240 input tokens
+
+#### Scenario: Usage after the last total
+- **WHEN** a Claude Code log has messages after its last total, and the session is recorded again after the next total
+- **THEN** the first record leaves these messages out, and the second one counts them once
+
+#### Scenario: Unknown format
+- **WHEN** a new harness version writes files without readable usage
+- **THEN** the command fails, names the harness and stores nothing
+
+### Requirement: Incomplete usage is marked
+The record SHALL be marked as partial if a total falls, if a Claude Code log has no total, if usage is left out because its values, day or origin are unclear, or if files with usage can be missing. After a fall the highest total SHALL stay. The record SHALL say `approximate days` if a part of the usage may belong to an earlier day.
+
+#### Scenario: Total that falls
+- **WHEN** the totals of a Claude Code session are 100, 80 and 110
+- **THEN** the record holds 110 and is partial
+
+#### Scenario: One total for two days
+- **WHEN** a Claude Code total covers messages before and after midnight UTC
+- **THEN** its usage counts on the second day and the record says `approximate days`
+
+#### Scenario: Call without a time
+- **WHEN** an Antigravity call has no time and the calls before and after it are on two days
+- **THEN** the record leaves it out and is partial
+
+#### Scenario: Context compaction in Codex
+- **WHEN** Codex uses 20 tokens to compact the context
+- **THEN** the record includes them
+
+#### Scenario: Subagent log that cannot be read
+- **WHEN** a session is recorded again after Codex compressed the log of its subagent
+- **THEN** the record keeps at least the usage of the earlier one and is partial
+
+#### Scenario: Harness without totals
+- **WHEN** all calls of an Antigravity session have verified values and times
+- **THEN** the record is not partial
+
+### Requirement: Consistent reading of a running Antigravity session
+The command SHALL use one committed state of the conversation file and its write-ahead log. If the files keep changing or the log is damaged, it SHALL fail after a few attempts and keep an earlier record. It SHALL NOT read columns with prompts, answers or tool results. An entry whose token counts cannot be verified SHALL NOT count as zero.
+
+#### Scenario: Usage in the write-ahead log
+- **WHEN** the latest usage is still in the write-ahead log
+- **THEN** the record includes it, its cost is unknown, and the files of the session stay unchanged
+
+#### Scenario: Log reused during reading
+- **WHEN** Antigravity moves the log into the main file and writes new frames of the same size while the command reads
+- **THEN** the command does not mix the two states: it reads again or fails
+
+#### Scenario: Damaged log
+- **WHEN** a commit is already in the main file and its frames in the log are damaged or missing
+- **THEN** the command fails and does not combine earlier frames with the newer file
+
+#### Scenario: Missing token fields
+- **WHEN** a new version stores the input or the output tokens of all calls in other fields
+- **THEN** the command fails and stores nothing, instead of recording zero tokens
+
+### Requirement: One record per session
+Recording a session again SHALL replace its record, but never its usage with a smaller one. A repetition without a category SHALL keep the stored one, and a first record without a category SHALL exit with code `2`. A second command for the same session SHALL fail while the first one works.
+
+#### Scenario: Recorded twice
+- **WHEN** a session is recorded, continues and is recorded again
+- **THEN** one record holds the usage of the whole session
+
+#### Scenario: Two commands for one session
+- **WHEN** a second command starts while the first one still reads
+- **THEN** the second one fails, and the record holds the result of the first
+
+### Requirement: No double counting
+Usage of subagents SHALL count only in the session at their root. Usage inherited from another session SHALL NOT count. The command SHALL refuse a session whose working folder is inside the runtime directory of a factory.
+
+#### Scenario: Command in a subagent
+- **WHEN** the command runs in a subagent and later in its root session
+- **THEN** there is one record, for the root session, and it holds the usage of both
+
+#### Scenario: Forked session
+- **WHEN** a fork inherits 500 tokens, uses 40 in its own calls, and is recorded with or without a record of the original
+- **THEN** its record holds 40 tokens
+
+#### Scenario: Subagent that repeats usage
+- **WHEN** a root session uses 100 tokens, and its subagent repeats this usage and then uses 40 in its own calls
+- **THEN** the record of the root session holds 140 tokens
+
+#### Scenario: Factory agent
+- **WHEN** the session belongs to a coder that a factory started
+- **THEN** the command refuses it, because the factory already counts it
+
+### Requirement: Private content stays out
+A record SHALL hold only the provider, session ID, category, repository name, models, times, usage and marks for incomplete usage. Records SHALL be stored apart from the data of repositories. It SHALL NOT hold prompts, answers, titles, file names or paths. The command SHALL write nothing else, and its output and errors SHALL NOT quote session files.
+
+#### Scenario: Private text in a session
+- **WHEN** a session file contains a secret in a prompt, a tool result and a file name
+- **THEN** neither the record nor the output contains it
+
+#### Scenario: Owner with the name of the folder
+- **WHEN** a factory works for `sessions/example` and the operator deletes all session records
+- **THEN** the data of this factory stays unchanged
+
+### Requirement: Sessions on the Statistics page
+The Statistics page SHALL show `Sessions outside factories` for the selected period and repository: the number of recorded sessions, tokens and reported cost by category and by provider and model. It SHALL appear without a listed or usable factory. These numbers SHALL NOT enter other figures, comparisons or signals. The hub SHALL only read the records.
+
+#### Scenario: Factory work and a session on one day
+- **WHEN** a factory uses $10 and a recorded session $4 on the same day
+- **THEN** `All agent work` shows $10 and `Sessions outside factories` shows $4
+
+#### Scenario: One repository
+- **WHEN** the operator selects one repository
+- **THEN** the section shows only sessions of this repository
+
+#### Scenario: No usable factory
+- **WHEN** sessions are recorded and no factory is listed, or all have outdated data
+- **THEN** the section shows the sessions, and the repositories and their count stay as without sessions
+
+### Requirement: Coverage of recorded sessions
+The section SHALL say that only recorded sessions count and that the turn that runs the skill can be missing. A sum with unknown costs SHALL show how many sessions it covers, and a sum with partial records SHALL read as a lower bound. A sum with `approximate days` SHALL read as approximate instead. An unreadable record SHALL be left out and counted in a note.
+
+#### Scenario: Known and unknown cost
+- **WHEN** a category has a Claude Code session with $4 and a Codex session
+- **THEN** its cost reads $4, known for 1 of 2 sessions
+
+#### Scenario: Session longer than the period
+- **WHEN** a session used two models on two days and only the second day is in the period
+- **THEN** it counts as one session of its category with the usage of the second day only
+
+#### Scenario: Approximate and partial records in one row
+- **WHEN** a row holds a record with `approximate days` and a partial one
+- **THEN** its sum reads as approximate, not as a lower bound, and the row says that usage can be missing
+
+#### Scenario: Nothing recorded
+- **WHEN** no session is recorded in the period
+- **THEN** the section says so and shows no zero cost
+
+#### Scenario: Damaged record
+- **WHEN** one of five records cannot be read
+- **THEN** the section shows the other four and says that one record was left out
