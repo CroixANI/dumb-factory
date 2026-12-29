@@ -250,7 +250,7 @@ func compareReplayEdit(planned, historical Edit) string {
 		return differenceBefore
 	case !sameContent(planned.After, historical.After, false):
 		return differenceContent
-	case !sameContent(planned.After, historical.After, true):
+	case !sameContent(planned.Before, historical.Before, true), !sameContent(planned.After, historical.After, true):
 		return differenceMode
 	}
 	return ""
@@ -454,6 +454,8 @@ func TestCompareReplayReportsEachDifference(t *testing.T) {
 		{Path: "openspec/d", After: text(ModeRegular, "d")},
 		{Path: "openspec/e", Before: text(ModeRegular, "planned")},
 		{Path: "openspec/f", After: text(ModeRegular, "f")},
+		{Path: "openspec/h", Before: text(ModeRegular, "h")},
+		{Path: "openspec/i", Before: text(ModeRegular, "i"), After: text(ModeRegular, "next")},
 	}, nil)
 	history := map[string]Edit{
 		"openspec/a": {Path: "openspec/a", Before: text(ModeRegular, "a")},
@@ -462,6 +464,8 @@ func TestCompareReplayReportsEachDifference(t *testing.T) {
 		"openspec/e": {Path: "openspec/e", Before: text(ModeRegular, "history")},
 		"openspec/f": {Path: "openspec/f", Before: text(ModeRegular, "f"), After: text(ModeRegular, "f")},
 		"openspec/g": {Path: "openspec/g", Before: text(ModeRegular, "g")},
+		"openspec/h": {Path: "openspec/h", Before: text(ModeExecutable, "h")},
+		"openspec/i": {Path: "openspec/i", Before: text(ModeExecutable, "i"), After: text(ModeRegular, "next")},
 	}
 	want := []replayFinding{
 		{Path: "openspec/b", Kind: differenceContent},
@@ -470,6 +474,8 @@ func TestCompareReplayReportsEachDifference(t *testing.T) {
 		{Path: "openspec/e", Kind: differenceBefore},
 		{Path: "openspec/f", Kind: differenceBefore},
 		{Path: "openspec/g", Kind: differenceMissing},
+		{Path: "openspec/h", Kind: differenceMode},
+		{Path: "openspec/i", Kind: differenceMode},
 	}
 	if got := compareReplay(plan, history); !reflect.DeepEqual(got, want) {
 		t.Fatalf("findings %+v, want %+v", got, want)
