@@ -6,6 +6,8 @@ import (
 	"time"
 )
 
+const repairStopped = "repair_stopped"
+
 type readyEvent struct {
 	PhaseEvent
 	run *RunSummary
@@ -32,9 +34,18 @@ func runReadyEvents(r *RunSummary) []PhaseEvent {
 
 func (p *phaseTimeline) readyEvents(runs []*RunSummary) []readyEvent {
 	var events []readyEvent
+	var previous *RunSummary
 	for i, r := range runs {
+		if r.PRURL != "" {
+			if previous != nil && !SamePR(previous.PRURL, r.PRURL) && runClosureTime(previous).IsZero() &&
+				!r.StartedAt.IsZero() && !r.StartedAt.After(p.delivery.End) {
+				events = append(events, readyEvent{PhaseEvent{Kind: MilestoneClosed, Time: r.StartedAt}, previous})
+			}
+			previous = r
+		}
 		retryEnd := effectiveRunTime(r)
-		for _, e := range runReadyEvents(r) {
+		phases := runReadyEvents(r)
+		for _, e := range phases {
 			if e.Time.IsZero() || e.Time.After(p.delivery.End) {
 				continue
 			}
@@ -46,12 +57,49 @@ func (p *phaseTimeline) readyEvents(runs []*RunSummary) []readyEvent {
 		if i > 0 && (r.Kind == KindResume || r.RetryCause != "") && !r.StartedAt.IsZero() {
 			p.retries = append(p.retries, p.clip(r.StartedAt, retryEnd))
 		}
-		if closed := runClosureTime(r); !closed.IsZero() && closed.Before(p.delivery.End) {
+		closed := runClosureTime(r)
+		if !closed.IsZero() && closed.Before(p.delivery.End) {
 			events = append(events, readyEvent{PhaseEvent{Kind: MilestoneClosed, Time: closed}, r})
+		}
+		if stop, ok := interruptedReady(r, phases, runs[i+1:]); ok && !stop.Time.IsZero() && stop.Time.Before(p.delivery.End) &&
+			(closed.IsZero() || stop.Time.Before(closed)) {
+			events = append(events, readyEvent{stop, r})
 		}
 	}
 	sort.SliceStable(events, func(i, j int) bool { return events[i].Time.Before(events[j].Time) })
 	return events
+}
+
+func interruptedReady(r *RunSummary, phases []PhaseEvent, later []*RunSummary) (PhaseEvent, bool) {
+	if len(phases) == 0 {
+		if r.Status != StatusInterrupted || r.FinishedAt != nil || r.PRURL == "" {
+			return PhaseEvent{}, false
+		}
+		if n := len(r.DeliveryMilestones); n > 0 {
+			last := r.DeliveryMilestones[n-1]
+			if last.Kind == MilestoneApproved {
+				return PhaseEvent{Kind: ReadyObserved, Time: last.Time, HeadSHA: last.HeadSHA}, true
+			}
+		}
+		return PhaseEvent{Kind: ReadyObserved, Time: r.StartedAt}, r.Stage == StagePublishingPR
+	}
+	last := phases[len(phases)-1]
+	if last.Kind != RepairCI && last.Kind != RepairConflict || r.deliveredMerge() {
+		return PhaseEvent{}, false
+	}
+	at := last.Time
+	switch {
+	case r.Status == StatusEscalated:
+		if len(later) == 0 || later[0].PRURL != "" && !SamePR(later[0].PRURL, r.PRURL) {
+			return PhaseEvent{}, false
+		}
+		at = later[0].StartedAt
+	case r.FinishedAt != nil && !r.FinishedAt.IsZero():
+		at = *r.FinishedAt
+	case r.Status != StatusInterrupted:
+		return PhaseEvent{}, false
+	}
+	return PhaseEvent{Kind: repairStopped, Time: at, HeadSHA: last.HeadSHA}, !at.Before(last.Time)
 }
 
 func runClosureTime(r *RunSummary) time.Time {
@@ -70,10 +118,10 @@ func (p *phaseTimeline) recordReady(c *CycleOutcome, runs []*RunSummary) {
 	var open readyEvent
 	var draft time.Time
 	var mergedDuringRepair bool
-	var lastBoundary PhaseEvent
+	var lastBoundary readyEvent
 	for _, e := range p.readyEvents(runs) {
 		switch e.Kind {
-		case ReadyObserved:
+		case ReadyObserved, repairStopped:
 			if open.run != nil && SamePR(open.run.PRURL, e.run.PRURL) {
 				continue
 			}
@@ -81,16 +129,18 @@ func (p *phaseTimeline) recordReady(c *CycleOutcome, runs []*RunSummary) {
 		default:
 			continue
 		}
-		lastBoundary = e.PhaseEvent
+		lastBoundary = e
 		mergedDuringRepair = open.run != nil && SamePR(open.run.PRURL, e.run.PRURL) && (e.Kind == RepairCI || e.Kind == RepairConflict) &&
-			e.run.deliveredMerge() && SamePR(e.run.PRURL, c.PRURL)
+			SamePR(e.run.PRURL, c.PRURL) && (e.run.deliveredMerge() || e.run.FinishedAt != nil && !e.run.FinishedAt.Before(p.delivery.End))
 		if open.run != nil {
 			p.finishReady(runs, open, e)
 			open = readyEvent{}
 		}
 		switch e.Kind {
-		case ReadyObserved:
-			p.AfterReadyUnknown = true
+		case ReadyObserved, repairStopped:
+			if e.Kind == ReadyObserved {
+				p.AfterReadyUnknown = true
+			}
 			if draft.IsZero() {
 				open = e
 			}
@@ -134,8 +184,11 @@ func (p *phaseTimeline) finishReady(runs []*RunSummary, start, end readyEvent) {
 	if final {
 		head = end.HeadSHA
 	}
-	if start.Kind == ReadyObserved {
-		p.unknownReady(runs, start.run.PRURL, head, start.PhaseEvent, end.Time)
+	if start.Kind == ReadyObserved || start.Kind == repairStopped {
+		if start.Kind == repairStopped && start.Time.Equal(end.Time) && end.Kind != RepairCI && end.Kind != RepairConflict {
+			return
+		}
+		p.unknownReady(runs, start.run.PRURL, head, start, end.Time)
 		return
 	}
 	wait := p.clip(start.Time, end.Time)
@@ -148,7 +201,7 @@ func (p *phaseTimeline) finishReady(runs []*RunSummary, start, end readyEvent) {
 		if repair && start.run == end.run && (last == CIFailed || end.Kind == RepairConflict && last == CIPending) {
 			return
 		}
-		p.unknownReady(runs, start.run.PRURL, head, start.PhaseEvent, end.Time)
+		p.unknownReady(runs, start.run.PRURL, head, start, end.Time)
 		return
 	}
 	merge := subtractIntervals(parts, []Interval{{Start: wait.Start, End: pass}})
@@ -159,9 +212,11 @@ func (p *phaseTimeline) finishReady(runs []*RunSummary, start, end readyEvent) {
 	p.human(WaitMerge, final, merge)
 }
 
-func (p *phaseTimeline) unknownReady(runs []*RunSummary, prURL, head string, start PhaseEvent, end time.Time) {
+func (p *phaseTimeline) unknownReady(runs []*RunSummary, prURL, head string, start readyEvent, end time.Time) {
 	var bound time.Time
 	if start.Kind == ReadyConfirmed {
+		bound = start.Time
+	} else if start.Kind == repairStopped && start.run.FinishedAt != nil && !start.run.FinishedAt.IsZero() {
 		bound = start.Time
 	}
 	for _, r := range runs {
@@ -176,6 +231,17 @@ func (p *phaseTimeline) unknownReady(runs []*RunSummary, prURL, head string, sta
 				bound = o.Time
 			}
 		}
+	}
+	if start.Kind == repairStopped {
+		if !bound.IsZero() && bound.Before(end) {
+			parts := subtractIntervals([]Interval{p.clip(bound, end)}, p.retries)
+			for _, part := range subtractIntervals(parts, p.busy) {
+				p.AfterReadyUnknown = true
+				p.unknown(WaitAfterReady, part.Start, part.End)
+			}
+			return
+		}
+		p.AfterReadyUnknown = true
 	}
 	p.unknown(WaitAfterReady, bound, end)
 }

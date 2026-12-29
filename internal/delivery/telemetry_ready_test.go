@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -178,7 +179,7 @@ func TestPhaseTelemetryRepair(t *testing.T) {
 			s := snap("CONFLICTING", "OPEN", old)
 			start := clock()
 			kind := store.RepairConflict
-			var want []store.PhaseEvent
+			want := []store.PhaseEvent{{Time: start, Kind: store.ReadyObserved, HeadSHA: old}}
 			if path == "idle" {
 				p, _ := fakePublished(e, false, nil, old)
 				p.tele = env.tele
@@ -207,11 +208,106 @@ func TestPhaseTelemetryRepair(t *testing.T) {
 					t.Fatalf("monitor = %v, head %q", got, m.state.currentHead())
 				}
 				tr.finishIssue(ResultMerged)
-				want = append(want, store.PhaseEvent{Time: start, Kind: store.ReadyObserved, HeadSHA: old})
 			}
 			want = append(want, store.PhaseEvent{Time: start, Kind: kind, HeadSHA: old},
 				store.PhaseEvent{Time: clock(), Kind: store.ReadyConfirmed, HeadSHA: head})
 			checkPhaseEvents(t, runForIssue(t, env.runs(), 7), want...)
+		})
+	}
+}
+
+func TestPhaseTelemetryIdleAfterInterruption(t *testing.T) {
+	for _, crash := range []bool{false, true} {
+		name := "stopped during CI repair"
+		if crash {
+			name = "crashed before recording Ready"
+		}
+		t.Run(name, func(t *testing.T) {
+			clock, advance := steppedClock()
+			env := startTeleEnv(t, 1, clock)
+			head := publishedSHA(0)
+			s := snap("MERGEABLE", "OPEN", head)
+			tr := env.tele.beginIssue(1, &github.Issue{Number: 7})
+			tr.published(s.URL, s.HeadRefName)
+			tr.milestone(store.MilestonePublished, s.URL, head)
+			if !crash {
+				tr.phaseMilestone(store.MilestoneReady, s.URL, head, store.ReadyConfirmed)
+				advance(10 * time.Minute)
+				tr.observeCI(s, github.CIStatus{Conclusion: github.CIFailed})
+				ctx, cancel := context.WithCancel(withTrace(context.Background(), tr))
+				defer cancel()
+				e := newRepairEnv(head)
+				e.onCoder = func(context.Context) {
+					advance(2 * time.Minute)
+					cancel()
+				}
+				r := ciTestRepairer(e)
+				r.newCICoder = r.newCoder
+				action, err := r.runCI(ctx, s, &github.CIFailure{RunID: 5, Attempt: 1}, filepath.Join(t.TempDir(), "state"), false, nil, nil, nil)
+				if err != nil || !action.stop || action.outcome != monitorCanceled {
+					t.Fatalf("CI repair = %+v, %v", action, err)
+				}
+				tr.finishStopped()
+			}
+			stopped := clock()
+			env.close(5 * time.Second)
+			advance(10 * time.Hour)
+			env = startTeleEnvAt(t, env.root, 1, clock)
+			first, err := env.store().ReadSummary(tr.sum.RunID)
+			if err != nil || first.Status != store.StatusInterrupted || first.CycleID == "" {
+				t.Fatalf("interrupted run = %+v, %v", first, err)
+			}
+			idle := clock()
+			s.Mergeable = "CONFLICTING"
+			p, _ := fakePublished(newRepairEnv(head, head), false, nil, head)
+			p.tele = env.tele
+			action, err := p.repair(context.Background(), s, &prRepairState{})
+			if err != nil || action.stop || action.head != publishedSHA(1) {
+				t.Fatalf("idle repair = %+v, %v", action, err)
+			}
+			advance(time.Hour)
+			merged := clock()
+			if !env.w.SettleCycle(first.CycleID, store.DeliveryEvidence{Kind: store.DeliveryMerged, PRURL: s.URL, At: merged, HeadSHA: action.head}) {
+				t.Fatal("merge dropped")
+			}
+			env.close(5 * time.Second)
+			file, err := store.ReadTasks(env.store().TasksPath())
+			if err != nil || len(file.Tasks) != 1 {
+				t.Fatalf("tasks = %+v, %v", file, err)
+			}
+			want := store.UnknownWait{Reason: store.WaitAfterReady, Start: &stopped, End: &idle}
+			after := 70 * time.Minute
+			if crash {
+				want = store.UnknownWait{Reason: store.WaitAfterReady}
+				after = time.Hour
+			}
+			got := file.Tasks[0].Phases
+			if !got.AfterReadyUnknown || got.AfterReady != after || len(got.HumanWaits) != 0 ||
+				!reflect.DeepEqual(got.UnknownWaits, []store.UnknownWait{want, {Reason: store.WaitAfterReady, Start: &idle, End: &merged}}) {
+				t.Fatalf("phases = %+v", got)
+			}
+		})
+	}
+}
+
+func TestPhaseTelemetryIdleSnapshot(t *testing.T) {
+	for _, state := range []string{"draft", "unknown", "closed", "merged"} {
+		t.Run(state, func(t *testing.T) {
+			clock, _ := steppedClock()
+			env := startTeleEnv(t, 1, clock)
+			s := snap("CONFLICTING", "OPEN", publishedSHA(0))
+			switch state {
+			case "draft":
+				s.IsDraft = true
+			case "unknown":
+				s.DraftKnown = false
+			case "closed":
+				s.State = "CLOSED"
+			case "merged":
+				s.Merged = true
+			}
+			env.tele.beginRepair(s).finishStopped()
+			checkPhaseEvents(t, runForIssue(t, env.runs(), 7))
 		})
 	}
 }

@@ -221,6 +221,9 @@ func (t *Telemetry) beginRepair(snap github.PRSnapshot) *runTrace {
 	tr := t.begin(blueprint, r)
 	if tr != nil {
 		tr.mu.Lock()
+		if snap.DraftKnown && !snap.IsDraft && strings.EqualFold(snap.State, "OPEN") && !snap.IsMerged() {
+			tr.phaseLocked(tr.sum.StartedAt, store.ReadyObserved, snap.HeadSHA)
+		}
 		tr.milestoneLocked(tr.sum.StartedAt, store.MilestoneRepairStarted, snap.URL, snap.HeadSHA)
 		tr.mu.Unlock()
 	}

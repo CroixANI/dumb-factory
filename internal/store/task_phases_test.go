@@ -231,6 +231,72 @@ func TestTaskPhasesRandomOverlap(t *testing.T) {
 	}
 }
 
+func TestTaskPhasesRandomReadyGaps(t *testing.T) {
+	rng := rand.New(rand.NewSource(583))
+	for n := 0; n < 200; n++ {
+		var runs []*RunSummary
+		var want TaskPhases
+		now := 0
+		advance := func() int {
+			now += 1 + rng.Intn(60)
+			return now
+		}
+		run := phaseRun(0, phaseEvent(0, ReadyConfirmed, "a"))
+		for count := 1 + rng.Intn(8); count > 0; count-- {
+			start := now
+			ci, repair := advance(), advance()
+			kind, result := RepairCI, CIFailed
+			if rng.Intn(2) == 0 {
+				kind, result = RepairConflict, CIPending
+			}
+			if rng.Intn(2) == 0 {
+				result = CIPassed
+				want.HumanWaits = append(want.HumanWaits, mergeWait(ci, repair, false))
+			}
+			want.AfterReady += time.Duration(repair-start) * time.Minute
+			run.CIObservations = []CIObservation{phaseCI(ci, "a", result)}
+			run.Phases.Events = append(run.Phases.Events, phaseEvent(repair, kind, "a"))
+			stop, restart := advance(), advance()
+			run.Status, run.FinishedAt = StatusInterrupted, ptr(phaseTime(stop))
+			runs = append(runs, run)
+			switch rng.Intn(6) {
+			case 0:
+				run.Phases.Events = append(run.Phases.Events, phaseEvent(repair, RepairDraft, "a"))
+				run = phaseRun(restart, phaseEvent(advance(), ReadyConfirmed, "a"))
+				run.Kind = KindResume
+			case 1:
+				run.Status = StatusEscalated
+				want.HumanWaits = append(want.HumanWaits, HumanWait{Reason: WaitEscalation, Start: phaseTime(stop), End: phaseTime(restart)})
+				run = phaseRun(restart, phaseEvent(advance(), ReadyConfirmed, "a"))
+				run.Kind = KindResume
+			case 2:
+				run.PRClosure = &DeliveryEvidence{Kind: DeliveryClosed, At: phaseTime(restart), PRURL: cyclePR1}
+				want.AfterReadyUnknown = true
+				want.UnknownWaits = append(want.UnknownWaits, unknownWait(WaitAfterReady, stop, restart))
+				ready := advance()
+				run = phaseRun(ready, phaseEvent(ready, ReadyConfirmed, "a"))
+			default:
+				for recovered := rng.Intn(4); recovered > 0; recovered-- {
+					runs = append(runs, phaseRun(restart, phaseEvent(restart, ReadyObserved, "a")))
+					restart = advance()
+				}
+				want.AfterReadyUnknown = true
+				want.UnknownWaits = append(want.UnknownWaits, unknownWait(WaitAfterReady, stop, restart))
+				run = phaseRun(restart, phaseEvent(restart, ReadyObserved, "a"), phaseEvent(restart, RepairConflict, "a"), phaseEvent(advance(), ReadyConfirmed, "a"))
+			}
+		}
+		start := now
+		pass, merge := advance(), advance()
+		run.FinishedAt = ptr(phaseTime(merge))
+		run.CIObservations = []CIObservation{phaseCI(pass, "a", CIPassed)}
+		want.HumanWaits = append(want.HumanWaits, mergeWait(pass, merge, true))
+		want.FinalWait = &ReadySplit{CI: time.Duration(pass-start) * time.Minute, Merge: time.Duration(merge-pass) * time.Minute}
+		want.AfterReady += time.Duration(merge-start) * time.Minute
+		want.Other = time.Duration(merge)*time.Minute - want.AfterReady
+		checkPhases(t, mergedPhases(merge, "a", append(runs, run)...), want)
+	}
+}
+
 func TestTaskPhasesStartup(t *testing.T) {
 	s, _ := openTest(t)
 	legacy := RunSummary{Kind: KindIssue, IssueNumber: 1, Status: StatusSucceeded, StartedAt: phaseTime(0), FinishedAt: ptr(phaseTime(30)),
@@ -423,4 +489,99 @@ func TestTaskPhasesEscalationClosure(t *testing.T) {
 	r.FinishedAt = nil
 	want.UnknownWaits[1] = UnknownWait{Reason: WaitEscalation}
 	checkPhases(t, taskPhases(&c, []*RunSummary{r}), want)
+}
+
+func TestTaskPhasesInterruptedRepair(t *testing.T) {
+	for _, kind := range []string{RepairCI, RepairConflict} {
+		t.Run(kind, func(t *testing.T) {
+			r := phaseRun(0, phaseEvent(0, ReadyConfirmed, "a"), phaseEvent(10, kind, "a"))
+			r.Status, r.FinishedAt = StatusInterrupted, ptr(phaseTime(12))
+			r.CIObservations = []CIObservation{phaseCI(10, "a", CIFailed)}
+			closed := CycleOutcome{StartedAt: phaseTime(0), EffectiveAt: phaseTime(612), PRURL: cyclePR1, Reason: DeliveryClosed}
+			want := TaskPhases{AfterReady: 10 * time.Minute, Other: 602 * time.Minute, AfterReadyUnknown: true,
+				UnknownWaits: []UnknownWait{unknownWait(WaitAfterReady, 12, 612)}}
+			checkPhases(t, taskPhases(&closed, []*RunSummary{r}), want)
+			checkPhases(t, mergedPhases(612, "a", r), want)
+
+			recovered := phaseRun(600, phaseEvent(600, ReadyObserved, "a"))
+			recovered.CIObservations = []CIObservation{phaseCI(605, "a", CIPassed)}
+			checkPhases(t, mergedPhases(612, "a", r, recovered), want)
+			recovered.Phases.Events = append(recovered.Phases.Events, phaseEvent(612, DraftObserved, "a"))
+			draft := want
+			draft.Other += time.Hour
+			draft.UnknownWaits = append(draft.UnknownWaits, unknownWait(WaitDraft, 612, 672))
+			checkPhases(t, mergedPhases(672, "a", r, recovered), draft)
+
+			replacement := phaseRun(612, phaseEvent(620, ReadyConfirmed, "b"))
+			replacement.PRURL = cyclePR2
+			replacement.CIObservations = []CIObservation{phaseCI(625, "b", CIPassed)}
+			merged := CycleOutcome{StartedAt: phaseTime(0), EffectiveAt: phaseTime(640), PRURL: cyclePR2, Reason: DeliveryMerged, mergedHead: "b"}
+			want.Other += 8 * time.Minute
+			want.AfterReady += 20 * time.Minute
+			want.FinalWait = &ReadySplit{CI: 5 * time.Minute, Merge: 15 * time.Minute}
+			want.HumanWaits = []HumanWait{mergeWait(625, 640, true)}
+			checkPhases(t, taskPhases(&merged, []*RunSummary{r, replacement}), want)
+			r.PRClosure = &DeliveryEvidence{Kind: DeliveryClosed, At: phaseTime(500), PRURL: cyclePR1}
+			want.UnknownWaits = []UnknownWait{unknownWait(WaitAfterReady, 12, 500)}
+			checkPhases(t, taskPhases(&merged, []*RunSummary{r, replacement}), want)
+
+			r.PRClosure, r.FinishedAt, r.UpdatedAt = nil, nil, phaseTime(600)
+			want.UnknownWaits = []UnknownWait{{Reason: WaitAfterReady}}
+			checkPhases(t, taskPhases(&merged, []*RunSummary{r, replacement}), want)
+			r.Phases.Events = append(r.Phases.Events, phaseEvent(11, RepairDraft, "a"))
+			want.AfterReadyUnknown, want.UnknownWaits = false, nil
+			checkPhases(t, taskPhases(&merged, []*RunSummary{r, replacement}), want)
+		})
+	}
+}
+
+func TestTaskPhasesInterruptedRepairResume(t *testing.T) {
+	r := phaseRun(0, phaseEvent(0, ReadyConfirmed, "a"), phaseEvent(10, RepairCI, "a"))
+	r.Status, r.FinishedAt = StatusInterrupted, ptr(phaseTime(12))
+	r.CIObservations = []CIObservation{phaseCI(10, "a", CIFailed)}
+	retry := phaseRun(20)
+	retry.Kind, retry.FinishedAt = KindResume, ptr(phaseTime(25))
+	resume := phaseRun(30, phaseEvent(40, ReadyConfirmed, "b"))
+	resume.Kind, resume.FinishedAt = KindResume, ptr(phaseTime(50))
+	resume.CIObservations = []CIObservation{phaseCI(42, "b", CIPassed)}
+	want := TaskPhases{AfterReady: 20 * time.Minute, Other: 30 * time.Minute, FinalWait: &ReadySplit{CI: 2 * time.Minute, Merge: 8 * time.Minute},
+		HumanWaits: []HumanWait{mergeWait(42, 50, true)}, AfterReadyUnknown: true,
+		UnknownWaits: []UnknownWait{unknownWait(WaitAfterReady, 12, 20), unknownWait(WaitAfterReady, 25, 30)}}
+	checkPhases(t, mergedPhases(50, "b", r, retry, resume), want)
+	want.AfterReadyUnknown, want.UnknownWaits = false, nil
+	r.Phases.Events = append(r.Phases.Events, phaseEvent(11, RepairDraft, "a"))
+	checkPhases(t, mergedPhases(50, "b", r, retry, resume), want)
+	r.Phases.Events = r.Phases.Events[:2]
+	resume.StartedAt = phaseTime(12)
+	checkPhases(t, mergedPhases(50, "b", r, resume), want)
+	checkPhases(t, mergedPhases(12, "a", r), TaskPhases{AfterReady: 10 * time.Minute, Other: 2 * time.Minute})
+}
+
+func TestTaskPhasesCrashBeforeReadyRecord(t *testing.T) {
+	r := phaseRun(0)
+	r.Status, r.Stage, r.UpdatedAt = StatusInterrupted, StagePublishingPR, phaseTime(90)
+	c := CycleOutcome{StartedAt: phaseTime(0), EffectiveAt: phaseTime(60), Reason: DeliveryClosed, PRURL: cyclePR1}
+	want := TaskPhases{Other: time.Hour, AfterReadyUnknown: true, UnknownWaits: []UnknownWait{{Reason: WaitAfterReady}}}
+	checkPhases(t, taskPhases(&c, []*RunSummary{r}), want)
+	r.Stage = StageReviewing
+	r.DeliveryMilestones = []DeliveryMilestone{{Kind: MilestoneApproved, Time: phaseTime(5), HeadSHA: "a"}}
+	checkPhases(t, taskPhases(&c, []*RunSummary{r}), want)
+	r.DeliveryMilestones = nil
+	checkPhases(t, taskPhases(&c, []*RunSummary{r}), TaskPhases{Other: time.Hour})
+}
+
+func TestTaskPhasesEscalatedRepairRetry(t *testing.T) {
+	r := phaseRun(0, phaseEvent(0, ReadyConfirmed, "a"), phaseEvent(10, RepairConflict, "a"))
+	r.Status, r.FinishedAt = StatusEscalated, ptr(phaseTime(12))
+	r.CIObservations = []CIObservation{phaseCI(5, "a", CIPending)}
+	retry := phaseRun(20)
+	retry.Kind, retry.FinishedAt = KindResume, ptr(phaseTime(25))
+	c := CycleOutcome{StartedAt: phaseTime(0), EffectiveAt: phaseTime(60), Reason: DeliveryClosed, PRURL: cyclePR1}
+	want := TaskPhases{AfterReady: 10 * time.Minute, Other: 50 * time.Minute, AfterReadyUnknown: true,
+		HumanWaits:   []HumanWait{{Reason: WaitEscalation, Start: phaseTime(12), End: phaseTime(20)}},
+		UnknownWaits: []UnknownWait{unknownWait(WaitAfterReady, 25, 60)}}
+	checkPhases(t, taskPhases(&c, []*RunSummary{r, retry}), want)
+	retry.Phases.Events = []PhaseEvent{phaseEvent(20, ReadyObserved, "a"), phaseEvent(20, RepairCI, "a"), phaseEvent(25, RepairDraft, "a")}
+	want.UnknownWaits = []UnknownWait{unknownWait(WaitAfterReady, 20, 20)}
+	checkPhases(t, taskPhases(&c, []*RunSummary{r, retry}), want)
 }
