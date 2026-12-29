@@ -172,6 +172,8 @@ type RunSummary struct {
 
 	Delivery  *DeliveryEvidence `json:"delivery,omitempty"`
 	PRClosure *DeliveryEvidence `json:"pr_closure,omitempty"`
+
+	ArchiveComparison *ArchiveComparison `json:"archive_comparison,omitempty"`
 }
 
 func nextRevision(stored, proposed uint64) uint64 {

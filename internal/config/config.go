@@ -259,6 +259,7 @@ type Config struct {
 	AutoCloseMilestone  bool   `json:"auto_close_milestone,omitempty"`
 	AutoArchiveOpenSpec bool   `json:"auto_archive_openspec,omitempty"`
 	ArchiveSkill        string `json:"archive_skill,omitempty"`
+	CompareArchivePlans bool   `json:"compare_archive_plans,omitempty"`
 
 	HumanReviewLogins []string `json:"human_review_logins,omitempty"`
 
