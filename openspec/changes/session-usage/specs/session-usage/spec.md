@@ -7,7 +7,7 @@ Defines how the use of AI in sessions outside factories is recorded and shown ne
 ## ADDED Requirements
 
 ### Requirement: Session skill
-The repository SHALL provide a skill `record-session` for Claude Code and Codex. The skill SHALL let the agent choose one category from `planning`, `orchestration`, `coding`, `review`, `operations` and `other`, use the operator's choice if there is one, and run the command. The skill SHALL NOT let the agent supply or estimate usage figures.
+The repository SHALL provide a skill `record-session` for Claude Code, Codex and Antigravity. The skill SHALL let the agent choose one category from `planning`, `orchestration`, `coding`, `review`, `operations` and `other`, use the operator's choice if there is one, and run the command. The skill SHALL NOT let the agent supply or estimate usage figures.
 
 #### Scenario: End of a planning session
 - **WHEN** the operator runs the skill in a session that prepared a release
@@ -17,8 +17,12 @@ The repository SHALL provide a skill `record-session` for Claude Code and Codex.
 - **WHEN** the operator runs the skill and names `review`
 - **THEN** the session is recorded as `review`
 
+#### Scenario: Other sessions of the repository
+- **WHEN** the skill runs and the repository has sessions without a record
+- **THEN** only the current session is recorded, and the others are neither read nor offered
+
 ### Requirement: Record command
-`dumb-factory session record --category <name>` SHALL record the session that runs it. `--provider` and `--session` SHALL select another one and SHALL be used together. If the session cannot be identified, the command SHALL store nothing and say which flags to pass. It SHALL exit with code `2` for an unknown category or provider. It SHALL make no network or model call.
+`dumb-factory session record --category <name>` SHALL record only the session that runs it. `--provider` and `--session` SHALL select another one and SHALL be used together. If the session cannot be identified, the command SHALL store nothing and say which flags to pass. It SHALL exit with code `2` for an unknown category or provider. It SHALL make no network or model call.
 
 #### Scenario: Two sessions at the same time
 - **WHEN** two sessions of one project are open and one of them runs the command
@@ -33,7 +37,7 @@ The repository SHALL provide a skill `record-session` for Claude Code and Codex.
 - **THEN** the command fails and names the directory, and an earlier record stays unchanged
 
 ### Requirement: Usage from the log
-The command SHALL take tokens and cost only from the session log of the harness. It SHALL assign usage to UTC days and models, count each answer once and include subagents that the log identifies. A cost that the harness does not report SHALL stay unknown. A record SHALL be marked as partial if the log lacks its totals. If the log contains no usage that the command can read, it SHALL store nothing and report the harness version.
+The command SHALL take tokens and cost only from the session files of the harness. It SHALL assign usage to UTC days and models, count each answer once and include subagents that the files identify. A cost that the harness does not report SHALL stay unknown. A record SHALL be marked as partial if totals or single entries are missing or fail their check. If the command can read no usage, it SHALL store nothing and name the harness. It SHALL open session files only for reading.
 
 #### Scenario: Session over midnight
 - **WHEN** a session uses $3 before midnight UTC and $2 after it
@@ -45,7 +49,11 @@ The command SHALL take tokens and cost only from the session log of the harness.
 
 #### Scenario: Unknown format
 - **WHEN** a new harness version writes a log without readable usage
-- **THEN** the command fails with the harness version and stores nothing
+- **THEN** the command fails, names the harness and stores nothing
+
+#### Scenario: Running Antigravity session
+- **WHEN** the operator runs the skill in an Antigravity session whose latest usage is still in the write-ahead log
+- **THEN** the record includes this usage, its cost is unknown, and the files of the session stay unchanged
 
 ### Requirement: No double counting
 Recording a session again SHALL replace its record. A repetition without a category SHALL keep the stored one, and a first record without a category SHALL exit with code `2`. The command SHALL refuse a session whose working folder is inside the runtime directory of a factory.
@@ -59,10 +67,10 @@ Recording a session again SHALL replace its record. A repetition without a categ
 - **THEN** the command refuses it, because the factory already counts it
 
 ### Requirement: Private content stays out
-A record SHALL hold only the provider, session ID, category, repository name, models, times and usage. It SHALL NOT hold prompts, answers, titles, file names or paths. The command SHALL write nothing else, and its output and errors SHALL NOT quote the log.
+A record SHALL hold only the provider, session ID, category, repository name, models, times and usage. It SHALL NOT hold prompts, answers, titles, file names or paths. The command SHALL write nothing else, and its output and errors SHALL NOT quote session files.
 
-#### Scenario: Private text in the log
-- **WHEN** the log contains a secret in a prompt, a tool result and a file name
+#### Scenario: Private text in a session
+- **WHEN** a session file contains a secret in a prompt, a tool result and a file name
 - **THEN** neither the record nor the output contains it
 
 ### Requirement: Sessions on the Statistics page

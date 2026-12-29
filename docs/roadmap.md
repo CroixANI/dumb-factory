@@ -16,7 +16,7 @@ Only released features are available today. Later targets can move as we validat
 | 0.0.10 | Released | Inspect live slots, task history, review rounds, release outcomes, usage and provider limits in light and dark themes. |
 | 0.0.11 | Released | Stop taking new work immediately and let agents in every slot finish and save their results. See every local factory on one page. |
 | 0.0.12 | Next | Run Codex sessions with structured progress and token accounting. |
-| 0.0.13 | Planned | See the tokens and reported cost of your own Claude Code and Codex sessions next to factory work. |
+| 0.0.13 | Planned | See the tokens and reported cost of your own Claude Code, Codex and Antigravity sessions next to factory work. |
 | 0.0.14 | Planned | Track Claude Code sessions and tool activity through hooks. |
 | 0.0.15 | Planned | Reuse workspaces and dependency caches safely across tasks. |
 | 0.0.16 | Planned | Use built-in skills and assign models and effort to individual tasks. |
@@ -97,7 +97,7 @@ Verify scoped MCP, turn cancellation, review isolation, tool events and cumulati
 
 ### 0.0.13 — Usage of sessions outside factories
 
-[Session usage](../openspec/changes/session-usage/proposal.md) adds a skill that you run in a Claude Code or Codex session, such as one that plans a release. It records the tokens and reported cost of the session. The statistics page of the hub shows them apart from factory work. Finish [fleet statistics](../openspec/changes/fleet-statistics/proposal.md) first.
+[Session usage](../openspec/changes/session-usage/proposal.md) adds a skill that you run in a Claude Code, Codex or Antigravity session, such as one that plans a release. It records the tokens and reported cost of the session. The statistics page of the hub shows them apart from factory work. Finish [fleet statistics](../openspec/changes/fleet-statistics/proposal.md) first.
 
 - [ ] Document the skill, its installation, the recorded data and its limits. Verify an example against the usage that the harness reports.
 
