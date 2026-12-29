@@ -1,0 +1,19 @@
+## RENAMED Requirements
+
+- FROM: `### Requirement: Record entries`
+- TO: `### Requirement: Record unique entries`
+- FROM: `### Requirement: Close periods`
+- TO: `### Requirement: Close accounting periods`
+
+## MODIFIED Requirements
+
+### Requirement: Record unique entries
+The ledger SHALL record each entry once and reject duplicates.
+
+#### Scenario: New entry
+- **WHEN** an entry arrives
+- **THEN** the ledger stores it
+
+#### Scenario: Duplicate entry
+- **WHEN** an entry with a known identifier arrives
+- **THEN** the ledger rejects it

@@ -1,0 +1,25 @@
+# ledger Specification
+
+## Purpose
+
+Record ledger entries for the synthetic replay.
+
+## Requirements
+
+### Requirement: Record unique entries
+The ledger SHALL record each entry once and reject duplicates.
+
+#### Scenario: New entry
+- **WHEN** an entry arrives
+- **THEN** the ledger stores it
+
+#### Scenario: Duplicate entry
+- **WHEN** an entry with a known identifier arrives
+- **THEN** the ledger rejects it
+
+### Requirement: Close accounting periods
+The ledger SHALL close a period at month end.
+
+#### Scenario: Month end
+- **WHEN** a month ends
+- **THEN** the ledger closes the period

@@ -16,4 +16,4 @@ Each task is one pull request. Add offline unit tests and run the checks in AGEN
 
 ## 3. Replay historical archives
 
-- [ ] 3.1 Blocked by 2.3. Add offline replay fixtures with parent and archive commit provenance. Cover move-only changes, a regular spec sync, shared capabilities, a changed checklist and rewritten requirements. Record exact matches and explain differences. Keep fixture bytes reproducible and apply no plans to the live checkout.
+- [x] 3.1 Blocked by 2.3. Add offline replay fixtures with parent and archive commit provenance. Cover move-only changes, a regular spec sync, shared capabilities, a changed checklist and rewritten requirements. Record exact matches and explain differences. Keep fixture bytes reproducible and apply no plans to the live checkout.

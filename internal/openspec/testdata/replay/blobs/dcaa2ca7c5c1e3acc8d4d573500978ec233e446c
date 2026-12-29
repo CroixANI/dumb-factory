@@ -1,0 +1,6 @@
+## REMOVED Requirements
+
+### Requirement: Export entries
+**Reason**: Exports move to a separate tool.
+
+**Migration**: Use the export tool.

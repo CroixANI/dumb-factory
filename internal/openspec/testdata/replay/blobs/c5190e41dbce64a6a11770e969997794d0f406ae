@@ -1,0 +1,133 @@
+# fleet-hub Specification
+
+## Purpose
+
+Defines the read-only hub that shows every factory of one user on one machine on a single page and opens each repository dashboard through one address.
+
+## Requirements
+
+### Requirement: Hub command
+`dumb-factory hub --ui <host:port>` SHALL serve the overview until it receives `SIGINT` or `SIGTERM`. It SHALL work outside a repository and without a configuration file, `git` or `gh`. It SHALL open no port without an explicit address.
+
+#### Scenario: Start without an address
+- **WHEN** the operator runs `dumb-factory hub` without `--ui` or with a malformed address
+- **THEN** the command opens no port and exits with code `2`
+
+#### Scenario: Address in use
+- **WHEN** another process already listens on the address
+- **THEN** the command reports the error and exits with code `1`
+
+### Requirement: Hub independence
+The hub SHALL only read factory data. It SHALL NOT take a repository lock, change a factory file or offer a control that affects a factory. Factories SHALL behave the same with and without a hub.
+
+#### Scenario: Hub stops
+- **WHEN** the hub crashes or stops while factories work
+- **THEN** the factories continue without a warning or delay
+
+#### Scenario: Write request
+- **WHEN** a client sends a request with a method other than `GET` or `HEAD`
+- **THEN** the hub rejects it and forwards nothing to a factory
+
+### Requirement: Repository discovery
+The hub SHALL list every repository whose state is stored in the user's state directory, wherever its clone is located, without a list of folders. New and removed repositories SHALL appear without a restart.
+
+#### Scenario: New factory
+- **WHEN** a factory starts for a repository that the hub has not seen
+- **THEN** the repository appears on an open page within 10 seconds
+
+#### Scenario: Unrelated directories
+- **WHEN** the state directory also contains logs, backups or a state file that names another repository
+- **THEN** the hub does not list them
+
+#### Scenario: Unreadable state
+- **WHEN** a state file is damaged or written by an unsupported newer version
+- **THEN** its repository stays listed with unknown values and the other repositories are unaffected
+
+### Requirement: Factory state
+The overview SHALL show each factory as `active`, `stopped` or `no signal`, each with a glyph and a word. A factory SHALL count as active only while its last heartbeat is at most 60 seconds old.
+
+#### Scenario: Orderly stop
+- **WHEN** a factory shuts down normally
+- **THEN** the overview shows `stopped` and the time of the stop
+
+#### Scenario: Crash
+- **WHEN** a factory is killed and sends no heartbeat for more than 60 seconds
+- **THEN** the overview shows `no signal`, the age of the last report and the slots as last known
+
+### Requirement: Slot overview
+Each row SHALL show configured slots as `working`, `waiting` or `free` with exact counts in text. A slot SHALL be waiting while its provider is paused or while it waits for a merge. A PR that released its slot SHALL be counted separately from slots.
+
+#### Scenario: Released PRs
+- **WHEN** a factory with four slots works on three of them and monitors two PRs that released their slots
+- **THEN** the row shows three working slots, one free slot and `+2 PR`
+
+#### Scenario: Many slots
+- **WHEN** a factory has more slots than fit in the row
+- **THEN** the row shows the number of hidden squares and the text still counts every slot
+
+### Requirement: Day summary
+Each row SHALL show the runs started and the cost measured on the current UTC day, and the page SHALL state that the day is UTC. The values SHALL match the Today summary of the repository dashboard for the same data. Cost SHALL show `unknown` when no step reports it and SHALL NOT read as zero.
+
+#### Scenario: Partial total
+- **WHEN** one of seven repositories reports no cost for its steps today
+- **THEN** its row shows `unknown` and the total states that six of seven repositories are measured
+
+#### Scenario: Factory stopped yesterday
+- **WHEN** a stopped factory last reported on an earlier UTC day
+- **THEN** its row shows no runs today
+
+#### Scenario: Older factory version
+- **WHEN** a state file has no day summary
+- **THEN** its row shows today's values as unknown
+
+### Requirement: Fleet summary and filters
+The overview SHALL show active and all factories, busy slots and capacity of active factories, repositories that need attention and today's cost. Filters SHALL offer all, active, needing attention and stopped repositories without changing the totals. A repository needs attention when it has no signal, a waiting slot, a waiting PR or a paused provider. The last pause of a stopped factory SHALL NOT count.
+
+#### Scenario: Provider pause
+- **WHEN** a provider of an active factory is paused
+- **THEN** its row names the provider and the next attempt, and the repository counts as needing attention
+
+#### Scenario: Narrow screen
+- **WHEN** the overview opens on a screen 360 CSS pixels wide
+- **THEN** every row stays readable and the page does not scroll sideways
+
+### Requirement: Provider limits block
+The overview SHALL show the provider limits once in a block above the repositories, not in each row. For each provider it SHALL use the newest reading of all listed repositories and show its time. A reading older than 30 minutes SHALL be marked as stale.
+
+#### Scenario: Two factories with the same provider
+- **WHEN** two factories have stored limits of the same provider
+- **THEN** the block shows that provider once with the newer reading
+
+#### Scenario: No readings
+- **WHEN** no repository has stored a provider limit
+- **THEN** the block says that there is no data and does not show zero usage
+
+### Requirement: Live overview
+An open overview SHALL update itself and keep the filter, focus and scroll position. When the hub is unreachable, it SHALL keep the last data, say that the connection is lost and show the last successful check.
+
+#### Scenario: Hub restart
+- **WHEN** the hub restarts while a page is open
+- **THEN** the page reports the lost connection and recovers without a reload
+
+### Requirement: Repository dashboard through the hub
+The hub SHALL open the dashboard of a listed repository under its own address: the live dashboard while an active factory serves one, otherwise the saved report. Both SHALL link back to the overview. A dashboard that is opened without the hub SHALL NOT show that link.
+
+#### Scenario: Live dashboard on loopback
+- **WHEN** an active factory listens on loopback and the hub is opened from another device
+- **THEN** the live dashboard opens through the hub and keeps updating
+
+#### Scenario: Stopped factory
+- **WHEN** the operator opens a repository whose factory is stopped or serves no live dashboard
+- **THEN** the hub shows the saved report
+
+#### Scenario: Return to the overview
+- **WHEN** the operator opens a repository dashboard through the hub from a bookmark
+- **THEN** the header links to the overview, also on a screen 360 CSS pixels wide
+
+#### Scenario: Port taken by another program
+- **WHEN** the recorded dashboard address answers for another repository or program
+- **THEN** the hub discards that answer and shows the saved report
+
+#### Scenario: Unknown repository
+- **WHEN** a request names a repository that is not listed or contains path traversal
+- **THEN** the hub answers `404` and reads no file for it

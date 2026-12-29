@@ -1,2 +1,3 @@
 internal/openspec/testdata/** text eol=lf
 internal/openspec/templates/** text eol=lf
+internal/openspec/testdata/replay/** -text

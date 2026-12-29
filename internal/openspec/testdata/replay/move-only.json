@@ -1,0 +1,466 @@
+{
+  "batch": "move-only",
+  "source": {"kind": "history", "pullRequest": 346, "parent": "c86829562a8dc7509fd34e246b9f5c9cc03042a0", "archive": "d6c5f832885ed2c57df1d26e475dc75b043fdbd9"},
+  "date": "2026-12-22",
+  "changes": [
+    "embed-agent-prompts",
+    "embed-agent-schemas",
+    "embed-graphql-queries",
+    "embed-pr-comments",
+    "extract-large-test-fixtures",
+    "extract-test-scripts",
+    "guard-source-assets",
+    "split-dashboard-assets"
+  ],
+  "trees": [
+    {
+      "path": "openspec",
+      "entries": [
+        {"name": "changes", "mode": "040000"},
+        {"name": "config.yaml", "mode": "100644"},
+        {"name": "specs", "mode": "040000"}
+      ]
+    },
+    {
+      "path": "openspec/changes",
+      "entries": [
+        {"name": "archive", "mode": "040000"},
+        {"name": "atomic-config-writes", "mode": "040000"},
+        {"name": "bound-poll-interval", "mode": "040000"},
+        {"name": "declarative-blueprints", "mode": "040000"},
+        {"name": "embed-agent-prompts", "mode": "040000"},
+        {"name": "embed-agent-schemas", "mode": "040000"},
+        {"name": "embed-graphql-queries", "mode": "040000"},
+        {"name": "embed-pr-comments", "mode": "040000"},
+        {"name": "enforce-stdlib-only", "mode": "040000"},
+        {"name": "extract-large-test-fixtures", "mode": "040000"},
+        {"name": "extract-test-scripts", "mode": "040000"},
+        {"name": "guard-package-boundaries", "mode": "040000"},
+        {"name": "guard-source-assets", "mode": "040000"},
+        {"name": "persistent-slot-worktrees", "mode": "040000"},
+        {"name": "reconnect-live-dashboard", "mode": "040000"},
+        {"name": "recover-release-publication", "mode": "040000"},
+        {"name": "release-slots-for-ready-prs", "mode": "040000"},
+        {"name": "repo-init-and-embedded-skills", "mode": "040000"},
+        {"name": "self-update-soaking", "mode": "040000"},
+        {"name": "share-dependency-checks", "mode": "040000"},
+        {"name": "share-release-targets", "mode": "040000"},
+        {"name": "share-repository-identity", "mode": "040000"},
+        {"name": "split-branch-worktree", "mode": "040000"},
+        {"name": "split-dashboard-assets", "mode": "040000"},
+        {"name": "split-resume-decisions", "mode": "040000"},
+        {"name": "split-review-records", "mode": "040000"},
+        {"name": "validate-archive-pr-repositories", "mode": "040000"},
+        {"name": "validate-first-run-input", "mode": "040000"},
+        {"name": "verify-minimum-go", "mode": "040000"}
+      ]
+    },
+    {
+      "path": "openspec/changes/archive",
+      "entries": [
+        {"name": ".gitkeep", "mode": "100644"},
+        {"name": "2026-12-16-milestone-lifecycle-automation", "mode": "040000"},
+        {"name": "2026-12-16-multi-harness-pr-review", "mode": "040000"},
+        {"name": "2026-12-16-parallel-worker-slots", "mode": "040000"},
+        {"name": "2026-12-18-harness-rate-limit-pause", "mode": "040000"},
+        {"name": "2026-12-18-progress-and-cost-dashboard", "mode": "040000"},
+        {"name": "2026-12-18-symmetric-coder-and-attribution", "mode": "040000"},
+        {"name": "2026-12-21-resume-pr-review", "mode": "040000"},
+        {"name": "2026-12-22-antigravity-acp", "mode": "040000"},
+        {"name": "2026-12-22-ephemeral-stdio-mcp", "mode": "040000"}
+      ]
+    },
+    {
+      "path": "openspec/changes/embed-agent-prompts",
+      "entries": [
+        {"name": ".openspec.yaml", "mode": "100644"},
+        {"name": "design.md", "mode": "100644"},
+        {"name": "proposal.md", "mode": "100644"},
+        {"name": "tasks.md", "mode": "100644"}
+      ]
+    },
+    {
+      "path": "openspec/changes/embed-agent-schemas",
+      "entries": [
+        {"name": ".openspec.yaml", "mode": "100644"},
+        {"name": "design.md", "mode": "100644"},
+        {"name": "proposal.md", "mode": "100644"},
+        {"name": "tasks.md", "mode": "100644"}
+      ]
+    },
+    {
+      "path": "openspec/changes/embed-graphql-queries",
+      "entries": [
+        {"name": ".openspec.yaml", "mode": "100644"},
+        {"name": "design.md", "mode": "100644"},
+        {"name": "proposal.md", "mode": "100644"},
+        {"name": "tasks.md", "mode": "100644"}
+      ]
+    },
+    {
+      "path": "openspec/changes/embed-pr-comments",
+      "entries": [
+        {"name": ".openspec.yaml", "mode": "100644"},
+        {"name": "design.md", "mode": "100644"},
+        {"name": "proposal.md", "mode": "100644"},
+        {"name": "tasks.md", "mode": "100644"}
+      ]
+    },
+    {
+      "path": "openspec/changes/extract-large-test-fixtures",
+      "entries": [
+        {"name": ".openspec.yaml", "mode": "100644"},
+        {"name": "design.md", "mode": "100644"},
+        {"name": "proposal.md", "mode": "100644"},
+        {"name": "tasks.md", "mode": "100644"}
+      ]
+    },
+    {
+      "path": "openspec/changes/extract-test-scripts",
+      "entries": [
+        {"name": ".openspec.yaml", "mode": "100644"},
+        {"name": "design.md", "mode": "100644"},
+        {"name": "proposal.md", "mode": "100644"},
+        {"name": "tasks.md", "mode": "100644"}
+      ]
+    },
+    {
+      "path": "openspec/changes/guard-source-assets",
+      "entries": [
+        {"name": ".openspec.yaml", "mode": "100644"},
+        {"name": "design.md", "mode": "100644"},
+        {"name": "proposal.md", "mode": "100644"},
+        {"name": "tasks.md", "mode": "100644"}
+      ]
+    },
+    {
+      "path": "openspec/changes/split-dashboard-assets",
+      "entries": [
+        {"name": ".openspec.yaml", "mode": "100644"},
+        {"name": "design.md", "mode": "100644"},
+        {"name": "proposal.md", "mode": "100644"},
+        {"name": "tasks.md", "mode": "100644"}
+      ]
+    },
+    {
+      "path": "openspec/specs",
+      "entries": [
+        {"name": ".gitkeep", "mode": "100644"},
+        {"name": "agent-harness-config", "mode": "040000"},
+        {"name": "antigravity-acp-review", "mode": "040000"},
+        {"name": "automated-pr-review", "mode": "040000"},
+        {"name": "feature-auto-close", "mode": "040000"},
+        {"name": "harness-rate-limit-pause", "mode": "040000"},
+        {"name": "issue-claim-tracking", "mode": "040000"},
+        {"name": "milestone-auto-release", "mode": "040000"},
+        {"name": "multi-harness-coder", "mode": "040000"},
+        {"name": "pr-attribution", "mode": "040000"},
+        {"name": "pr-review-resume", "mode": "040000"},
+        {"name": "progress-dashboard", "mode": "040000"},
+        {"name": "public-issue-approval", "mode": "040000"},
+        {"name": "run-telemetry-store", "mode": "040000"},
+        {"name": "runtime-workspace", "mode": "040000"},
+        {"name": "stdio-result-handoff", "mode": "040000"},
+        {"name": "worker-pool", "mode": "040000"}
+      ]
+    }
+  ],
+  "parentFiles": [
+    {"path": "openspec/changes/embed-agent-prompts/.openspec.yaml", "mode": "100644", "blob": "971c10762db83f980b6570456c51bb55526f161e"},
+    {"path": "openspec/changes/embed-agent-prompts/design.md", "mode": "100644", "blob": "c6e75b38ce9d4cd72e56a15ba180516d350913ea"},
+    {"path": "openspec/changes/embed-agent-prompts/proposal.md", "mode": "100644", "blob": "8288cb36c9fb55e2627d767330a6d4a883981f95"},
+    {"path": "openspec/changes/embed-agent-prompts/tasks.md", "mode": "100644", "blob": "887253a08a1bf8d535a45dcb79e90eda438bee5d"},
+    {"path": "openspec/changes/embed-agent-schemas/.openspec.yaml", "mode": "100644", "blob": "971c10762db83f980b6570456c51bb55526f161e"},
+    {"path": "openspec/changes/embed-agent-schemas/design.md", "mode": "100644", "blob": "a7d819b4ab39859ee177f266633f6b14839da51b"},
+    {"path": "openspec/changes/embed-agent-schemas/proposal.md", "mode": "100644", "blob": "26177ed17d5c6734f68c380b8468f2244b2ab100"},
+    {"path": "openspec/changes/embed-agent-schemas/tasks.md", "mode": "100644", "blob": "a535548d41cf87d495a0f7288d3240d3fb831adb"},
+    {"path": "openspec/changes/embed-graphql-queries/.openspec.yaml", "mode": "100644", "blob": "971c10762db83f980b6570456c51bb55526f161e"},
+    {"path": "openspec/changes/embed-graphql-queries/design.md", "mode": "100644", "blob": "a0c06baee3780ed7e436cec1c057c49180c1172a"},
+    {"path": "openspec/changes/embed-graphql-queries/proposal.md", "mode": "100644", "blob": "aa3ce2e05bd8b846eaa94e505d239740a20792d8"},
+    {"path": "openspec/changes/embed-graphql-queries/tasks.md", "mode": "100644", "blob": "e185418e73e686a8e0d96c81521ac4380d7fc5b3"},
+    {"path": "openspec/changes/embed-pr-comments/.openspec.yaml", "mode": "100644", "blob": "971c10762db83f980b6570456c51bb55526f161e"},
+    {"path": "openspec/changes/embed-pr-comments/design.md", "mode": "100644", "blob": "974473b7ebb5286e1e03ee84ab286fdd07ad58cb"},
+    {"path": "openspec/changes/embed-pr-comments/proposal.md", "mode": "100644", "blob": "54e35faab7a99b70e7a89cecb3927422d264fb57"},
+    {"path": "openspec/changes/embed-pr-comments/tasks.md", "mode": "100644", "blob": "b72851cd281d9b5408a917cb4182bec7828a798f"},
+    {"path": "openspec/changes/extract-large-test-fixtures/.openspec.yaml", "mode": "100644", "blob": "971c10762db83f980b6570456c51bb55526f161e"},
+    {"path": "openspec/changes/extract-large-test-fixtures/design.md", "mode": "100644", "blob": "cbf431fb13a26b46552412776469ad2c9450eecb"},
+    {"path": "openspec/changes/extract-large-test-fixtures/proposal.md", "mode": "100644", "blob": "431039a003e2dcafe2882afbd9a2dffc87ecf8ad"},
+    {"path": "openspec/changes/extract-large-test-fixtures/tasks.md", "mode": "100644", "blob": "858c6052189029dbb497b24db1e2a7f56f9105ea"},
+    {"path": "openspec/changes/extract-test-scripts/.openspec.yaml", "mode": "100644", "blob": "971c10762db83f980b6570456c51bb55526f161e"},
+    {"path": "openspec/changes/extract-test-scripts/design.md", "mode": "100644", "blob": "a1782afc35dee268cd6b8f24761adb778d6cd4f0"},
+    {"path": "openspec/changes/extract-test-scripts/proposal.md", "mode": "100644", "blob": "1fa773ed970ed2e89133bb25599a7bd34d37adaf"},
+    {"path": "openspec/changes/extract-test-scripts/tasks.md", "mode": "100644", "blob": "415e989d68e3c8b8dca7591659bad3516bd18290"},
+    {"path": "openspec/changes/guard-source-assets/.openspec.yaml", "mode": "100644", "blob": "971c10762db83f980b6570456c51bb55526f161e"},
+    {"path": "openspec/changes/guard-source-assets/design.md", "mode": "100644", "blob": "4c454016e27b9a0df4081c36b0506598e2ca846a"},
+    {"path": "openspec/changes/guard-source-assets/proposal.md", "mode": "100644", "blob": "921dbdb46d800c4e4edc599f680884055fe244ad"},
+    {"path": "openspec/changes/guard-source-assets/tasks.md", "mode": "100644", "blob": "5078c0e57c865faf9defcc67da25a47c1b324550"},
+    {"path": "openspec/changes/split-dashboard-assets/.openspec.yaml", "mode": "100644", "blob": "971c10762db83f980b6570456c51bb55526f161e"},
+    {"path": "openspec/changes/split-dashboard-assets/design.md", "mode": "100644", "blob": "3534e519e54a196977e7df8c43ecdd218d14fb06"},
+    {"path": "openspec/changes/split-dashboard-assets/proposal.md", "mode": "100644", "blob": "fe3decae7a50ca345de96b2588ea8d3faebffc49"},
+    {"path": "openspec/changes/split-dashboard-assets/tasks.md", "mode": "100644", "blob": "0fb6eab9a903c960ba493921a4cefc2345fce5de"}
+  ],
+  "archiveEdits": [
+    {
+      "path": "openspec/changes/archive/2026-12-22-embed-agent-prompts/.openspec.yaml",
+      "after": {"mode": "100644", "blob": "971c10762db83f980b6570456c51bb55526f161e"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-22-embed-agent-prompts/design.md",
+      "after": {"mode": "100644", "blob": "c6e75b38ce9d4cd72e56a15ba180516d350913ea"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-22-embed-agent-prompts/proposal.md",
+      "after": {"mode": "100644", "blob": "8288cb36c9fb55e2627d767330a6d4a883981f95"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-22-embed-agent-prompts/tasks.md",
+      "after": {"mode": "100644", "blob": "887253a08a1bf8d535a45dcb79e90eda438bee5d"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-22-embed-agent-schemas/.openspec.yaml",
+      "after": {"mode": "100644", "blob": "971c10762db83f980b6570456c51bb55526f161e"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-22-embed-agent-schemas/design.md",
+      "after": {"mode": "100644", "blob": "a7d819b4ab39859ee177f266633f6b14839da51b"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-22-embed-agent-schemas/proposal.md",
+      "after": {"mode": "100644", "blob": "26177ed17d5c6734f68c380b8468f2244b2ab100"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-22-embed-agent-schemas/tasks.md",
+      "after": {"mode": "100644", "blob": "a535548d41cf87d495a0f7288d3240d3fb831adb"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-22-embed-graphql-queries/.openspec.yaml",
+      "after": {"mode": "100644", "blob": "971c10762db83f980b6570456c51bb55526f161e"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-22-embed-graphql-queries/design.md",
+      "after": {"mode": "100644", "blob": "a0c06baee3780ed7e436cec1c057c49180c1172a"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-22-embed-graphql-queries/proposal.md",
+      "after": {"mode": "100644", "blob": "aa3ce2e05bd8b846eaa94e505d239740a20792d8"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-22-embed-graphql-queries/tasks.md",
+      "after": {"mode": "100644", "blob": "e185418e73e686a8e0d96c81521ac4380d7fc5b3"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-22-embed-pr-comments/.openspec.yaml",
+      "after": {"mode": "100644", "blob": "971c10762db83f980b6570456c51bb55526f161e"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-22-embed-pr-comments/design.md",
+      "after": {"mode": "100644", "blob": "974473b7ebb5286e1e03ee84ab286fdd07ad58cb"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-22-embed-pr-comments/proposal.md",
+      "after": {"mode": "100644", "blob": "54e35faab7a99b70e7a89cecb3927422d264fb57"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-22-embed-pr-comments/tasks.md",
+      "after": {"mode": "100644", "blob": "b72851cd281d9b5408a917cb4182bec7828a798f"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-22-extract-large-test-fixtures/.openspec.yaml",
+      "after": {"mode": "100644", "blob": "971c10762db83f980b6570456c51bb55526f161e"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-22-extract-large-test-fixtures/design.md",
+      "after": {"mode": "100644", "blob": "cbf431fb13a26b46552412776469ad2c9450eecb"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-22-extract-large-test-fixtures/proposal.md",
+      "after": {"mode": "100644", "blob": "431039a003e2dcafe2882afbd9a2dffc87ecf8ad"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-22-extract-large-test-fixtures/tasks.md",
+      "after": {"mode": "100644", "blob": "858c6052189029dbb497b24db1e2a7f56f9105ea"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-22-extract-test-scripts/.openspec.yaml",
+      "after": {"mode": "100644", "blob": "971c10762db83f980b6570456c51bb55526f161e"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-22-extract-test-scripts/design.md",
+      "after": {"mode": "100644", "blob": "a1782afc35dee268cd6b8f24761adb778d6cd4f0"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-22-extract-test-scripts/proposal.md",
+      "after": {"mode": "100644", "blob": "1fa773ed970ed2e89133bb25599a7bd34d37adaf"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-22-extract-test-scripts/tasks.md",
+      "after": {"mode": "100644", "blob": "415e989d68e3c8b8dca7591659bad3516bd18290"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-22-guard-source-assets/.openspec.yaml",
+      "after": {"mode": "100644", "blob": "971c10762db83f980b6570456c51bb55526f161e"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-22-guard-source-assets/design.md",
+      "after": {"mode": "100644", "blob": "4c454016e27b9a0df4081c36b0506598e2ca846a"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-22-guard-source-assets/proposal.md",
+      "after": {"mode": "100644", "blob": "921dbdb46d800c4e4edc599f680884055fe244ad"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-22-guard-source-assets/tasks.md",
+      "after": {"mode": "100644", "blob": "5078c0e57c865faf9defcc67da25a47c1b324550"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-22-split-dashboard-assets/.openspec.yaml",
+      "after": {"mode": "100644", "blob": "971c10762db83f980b6570456c51bb55526f161e"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-22-split-dashboard-assets/design.md",
+      "after": {"mode": "100644", "blob": "3534e519e54a196977e7df8c43ecdd218d14fb06"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-22-split-dashboard-assets/proposal.md",
+      "after": {"mode": "100644", "blob": "fe3decae7a50ca345de96b2588ea8d3faebffc49"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-22-split-dashboard-assets/tasks.md",
+      "after": {"mode": "100644", "blob": "0fb6eab9a903c960ba493921a4cefc2345fce5de"}
+    },
+    {
+      "path": "openspec/changes/embed-agent-prompts/.openspec.yaml",
+      "before": {"mode": "100644", "blob": "971c10762db83f980b6570456c51bb55526f161e"}
+    },
+    {
+      "path": "openspec/changes/embed-agent-prompts/design.md",
+      "before": {"mode": "100644", "blob": "c6e75b38ce9d4cd72e56a15ba180516d350913ea"}
+    },
+    {
+      "path": "openspec/changes/embed-agent-prompts/proposal.md",
+      "before": {"mode": "100644", "blob": "8288cb36c9fb55e2627d767330a6d4a883981f95"}
+    },
+    {
+      "path": "openspec/changes/embed-agent-prompts/tasks.md",
+      "before": {"mode": "100644", "blob": "887253a08a1bf8d535a45dcb79e90eda438bee5d"}
+    },
+    {
+      "path": "openspec/changes/embed-agent-schemas/.openspec.yaml",
+      "before": {"mode": "100644", "blob": "971c10762db83f980b6570456c51bb55526f161e"}
+    },
+    {
+      "path": "openspec/changes/embed-agent-schemas/design.md",
+      "before": {"mode": "100644", "blob": "a7d819b4ab39859ee177f266633f6b14839da51b"}
+    },
+    {
+      "path": "openspec/changes/embed-agent-schemas/proposal.md",
+      "before": {"mode": "100644", "blob": "26177ed17d5c6734f68c380b8468f2244b2ab100"}
+    },
+    {
+      "path": "openspec/changes/embed-agent-schemas/tasks.md",
+      "before": {"mode": "100644", "blob": "a535548d41cf87d495a0f7288d3240d3fb831adb"}
+    },
+    {
+      "path": "openspec/changes/embed-graphql-queries/.openspec.yaml",
+      "before": {"mode": "100644", "blob": "971c10762db83f980b6570456c51bb55526f161e"}
+    },
+    {
+      "path": "openspec/changes/embed-graphql-queries/design.md",
+      "before": {"mode": "100644", "blob": "a0c06baee3780ed7e436cec1c057c49180c1172a"}
+    },
+    {
+      "path": "openspec/changes/embed-graphql-queries/proposal.md",
+      "before": {"mode": "100644", "blob": "aa3ce2e05bd8b846eaa94e505d239740a20792d8"}
+    },
+    {
+      "path": "openspec/changes/embed-graphql-queries/tasks.md",
+      "before": {"mode": "100644", "blob": "e185418e73e686a8e0d96c81521ac4380d7fc5b3"}
+    },
+    {
+      "path": "openspec/changes/embed-pr-comments/.openspec.yaml",
+      "before": {"mode": "100644", "blob": "971c10762db83f980b6570456c51bb55526f161e"}
+    },
+    {
+      "path": "openspec/changes/embed-pr-comments/design.md",
+      "before": {"mode": "100644", "blob": "974473b7ebb5286e1e03ee84ab286fdd07ad58cb"}
+    },
+    {
+      "path": "openspec/changes/embed-pr-comments/proposal.md",
+      "before": {"mode": "100644", "blob": "54e35faab7a99b70e7a89cecb3927422d264fb57"}
+    },
+    {
+      "path": "openspec/changes/embed-pr-comments/tasks.md",
+      "before": {"mode": "100644", "blob": "b72851cd281d9b5408a917cb4182bec7828a798f"}
+    },
+    {
+      "path": "openspec/changes/extract-large-test-fixtures/.openspec.yaml",
+      "before": {"mode": "100644", "blob": "971c10762db83f980b6570456c51bb55526f161e"}
+    },
+    {
+      "path": "openspec/changes/extract-large-test-fixtures/design.md",
+      "before": {"mode": "100644", "blob": "cbf431fb13a26b46552412776469ad2c9450eecb"}
+    },
+    {
+      "path": "openspec/changes/extract-large-test-fixtures/proposal.md",
+      "before": {"mode": "100644", "blob": "431039a003e2dcafe2882afbd9a2dffc87ecf8ad"}
+    },
+    {
+      "path": "openspec/changes/extract-large-test-fixtures/tasks.md",
+      "before": {"mode": "100644", "blob": "858c6052189029dbb497b24db1e2a7f56f9105ea"}
+    },
+    {
+      "path": "openspec/changes/extract-test-scripts/.openspec.yaml",
+      "before": {"mode": "100644", "blob": "971c10762db83f980b6570456c51bb55526f161e"}
+    },
+    {
+      "path": "openspec/changes/extract-test-scripts/design.md",
+      "before": {"mode": "100644", "blob": "a1782afc35dee268cd6b8f24761adb778d6cd4f0"}
+    },
+    {
+      "path": "openspec/changes/extract-test-scripts/proposal.md",
+      "before": {"mode": "100644", "blob": "1fa773ed970ed2e89133bb25599a7bd34d37adaf"}
+    },
+    {
+      "path": "openspec/changes/extract-test-scripts/tasks.md",
+      "before": {"mode": "100644", "blob": "415e989d68e3c8b8dca7591659bad3516bd18290"}
+    },
+    {
+      "path": "openspec/changes/guard-source-assets/.openspec.yaml",
+      "before": {"mode": "100644", "blob": "971c10762db83f980b6570456c51bb55526f161e"}
+    },
+    {
+      "path": "openspec/changes/guard-source-assets/design.md",
+      "before": {"mode": "100644", "blob": "4c454016e27b9a0df4081c36b0506598e2ca846a"}
+    },
+    {
+      "path": "openspec/changes/guard-source-assets/proposal.md",
+      "before": {"mode": "100644", "blob": "921dbdb46d800c4e4edc599f680884055fe244ad"}
+    },
+    {
+      "path": "openspec/changes/guard-source-assets/tasks.md",
+      "before": {"mode": "100644", "blob": "5078c0e57c865faf9defcc67da25a47c1b324550"}
+    },
+    {
+      "path": "openspec/changes/split-dashboard-assets/.openspec.yaml",
+      "before": {"mode": "100644", "blob": "971c10762db83f980b6570456c51bb55526f161e"}
+    },
+    {
+      "path": "openspec/changes/split-dashboard-assets/design.md",
+      "before": {"mode": "100644", "blob": "3534e519e54a196977e7df8c43ecdd218d14fb06"}
+    },
+    {
+      "path": "openspec/changes/split-dashboard-assets/proposal.md",
+      "before": {"mode": "100644", "blob": "fe3decae7a50ca345de96b2588ea8d3faebffc49"}
+    },
+    {
+      "path": "openspec/changes/split-dashboard-assets/tasks.md",
+      "before": {"mode": "100644", "blob": "0fb6eab9a903c960ba493921a4cefc2345fce5de"}
+    }
+  ],
+  "externalEdits": [],
+  "expected": {
+    "result": "exact",
+    "outcome": "planned",
+    "reason": "Eight changes without delta files move byte for byte, and no main spec changes."
+  }
+}

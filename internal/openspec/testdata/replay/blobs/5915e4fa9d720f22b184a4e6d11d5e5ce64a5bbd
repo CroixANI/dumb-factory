@@ -1,0 +1,8 @@
+## MODIFIED Requirements
+
+### Requirement: Export entries
+The ledger SHALL export entries as CSV or JSON.
+
+#### Scenario: Export
+- **WHEN** the user exports the ledger as JSON
+- **THEN** the ledger writes a JSON file

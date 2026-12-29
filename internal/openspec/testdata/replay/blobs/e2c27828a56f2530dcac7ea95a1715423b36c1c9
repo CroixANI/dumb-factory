@@ -1,0 +1,8 @@
+## MODIFIED Requirements
+
+### Requirement: Export entries
+The ledger SHALL export entries as signed CSV.
+
+#### Scenario: Export
+- **WHEN** the user exports the ledger
+- **THEN** the ledger writes a signed CSV file
