@@ -21,8 +21,15 @@ func TestMain(m *testing.M) {
 }
 
 func archiveGitHub(c testcmd.Command) int {
-	if c.Mode == "publications" {
+	switch c.Mode {
+	case "publications":
 		return publicationGitHub(c)
+	case "archive-e2e-gh":
+		return archiveEndToEndGitHub(c)
+	case "archive-e2e-ssh":
+		return archiveEndToEndTransport(c)
+	case "archive-e2e-coder":
+		return archiveEndToEndCoder(c)
 	}
 	if c.Mode == "archive-response" {
 		fmt.Println(os.Getenv("ARCHIVE_PR_TEST_RESPONSE"))
