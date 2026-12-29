@@ -12,6 +12,7 @@ body:
     attributes:
       value: |
         Keep each **Task** small, unambiguous, and deliverable in a single pull request.
+        Plan one topic and at most about 400 changed lines of code and tests, not counting test data. Split a larger task into several issues.
         Use `Blocked by #NNN` lines in **Dependencies** when this task must wait for another issue.
   - type: input
     id: parent
