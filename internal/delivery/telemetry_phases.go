@@ -47,7 +47,7 @@ func (tr *runTrace) phaseLocked(now time.Time, kind, head string) bool {
 	if n := len(p.Events); n > 0 {
 		last = p.Events[n-1].Kind
 	}
-	repairing := last == store.RepairCI || last == store.RepairConflict
+	repairing := last == store.RepairCI || last == store.RepairConflict || last == store.RepairDraft
 	switch kind {
 	case store.RepairCI, store.RepairConflict:
 		if repairing {

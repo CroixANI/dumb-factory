@@ -10,6 +10,7 @@ const (
 	ReadyObserved  = "ready_observed"
 	DraftObserved  = "draft_observed"
 	RepairCI       = "ci_repair"
+	RepairDraft    = "repair_draft"
 )
 
 type RunPhases struct {

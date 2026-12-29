@@ -149,15 +149,6 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 		return res
 	}
 	prURL, branch, repairer := pub.prURL, pub.branch, pub.repairer
-	tr.published(prURL, branch)
-	tr.milestone(store.MilestonePublished, prURL, repairer.currentHead())
-	if !reviewEnabled(w.cfg) {
-		phase := store.ReadyConfirmed
-		if pub.supplied {
-			phase = store.ReadyObserved
-		}
-		tr.phaseMilestone(store.MilestoneReady, prURL, repairer.currentHead(), phase)
-	}
 	if shutdown.SchedulingStopped(ctx) {
 		return w.leaveForResume(logger, issue.Number, pub)
 	}
@@ -210,7 +201,6 @@ func issueMonitorResult(outcome monitorOutcome) Result {
 }
 
 type issuePublication struct {
-	supplied bool
 	prURL    string
 	branch   string
 	repairer *conflictRepairer
@@ -255,7 +245,7 @@ func (w *issueWorker) publishIssue(ctx context.Context, logger *slog.Logger, iss
 		checkout: checkout, supplied: supplied, draft: draft,
 		create: issuePROptions(issue, resp, coder),
 	}, repairer)
-	pub.watched, pub.prURL, pub.supplied = published.watched, published.url, published.supplied
+	pub.watched, pub.prURL = published.watched, published.url
 	switch {
 	case published.gateStopped():
 		return pub, w.issueGateResult(ctx, logger, published, repairer, prURL), true
@@ -271,6 +261,15 @@ func (w *issueWorker) publishIssue(ctx context.Context, logger *slog.Logger, iss
 		logger.Info("verified PR reported by coder", "pr_url", published.url, "branch", branch, "head", checkout.HeadSHA)
 	default:
 		logger.Info("PR published by host", "pr_url", published.url, "branch", branch)
+	}
+	tr.published(published.url, branch)
+	tr.milestone(store.MilestonePublished, published.url, repairer.currentHead())
+	if !draft {
+		phase := store.ReadyConfirmed
+		if published.supplied {
+			phase = store.ReadyObserved
+		}
+		tr.phaseMilestone(store.MilestoneReady, published.url, repairer.currentHead(), phase)
 	}
 	pub.prURL, pub.branch, pub.repairer = published.url, branch, repairer
 	return pub, 0, false

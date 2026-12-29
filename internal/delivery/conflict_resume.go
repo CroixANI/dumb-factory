@@ -32,6 +32,7 @@ func resolvePublishedConflict(ctx context.Context, logger *slog.Logger, r *confl
 			return conflictDraftFailed
 		}
 		r.draft = true
+		traceFrom(ctx).phase(store.RepairDraft, r.currentHead())
 		logger.Info("returned conflicting PR to Draft for repair", "pr_url", r.prURL)
 		return ""
 	}

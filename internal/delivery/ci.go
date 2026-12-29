@@ -250,6 +250,7 @@ func (r *conflictRepairer) runCI(ctx context.Context, s github.PRSnapshot, f *gi
 			return handoff(ciUnsafe)
 		}
 		r.draft = true
+		traceFrom(ctx).phase(store.RepairDraft, s.HeadSHA)
 	}
 	switch r.pushResolution(ctx, logger, s.HeadSHA, co.HeadSHA) {
 	case gateEnded:

@@ -322,3 +322,105 @@ func TestTaskPhasesInterruptedPauseDuringWait(t *testing.T) {
 	checkPhases(t, mergedPhases(50, "a", r), TaskPhases{AfterReady: 15 * time.Minute, LimitPause: 5 * time.Minute, LimitPauseUnknown: true, Other: 30 * time.Minute,
 		FinalWait: &ReadySplit{CI: 5 * time.Minute, Merge: 10 * time.Minute}, HumanWaits: []HumanWait{mergeWait(5, 10, true), mergeWait(15, 20, true)}})
 }
+
+func TestTaskPhasesObservedBounds(t *testing.T) {
+	r := phaseRun(10, phaseEvent(10, ReadyObserved, "a"))
+	foreign := phaseCI(50, "a", CIPending)
+	foreign.PRURL = cyclePR2
+	r.CIObservations = []CIObservation{phaseCI(8, "a", CIFailed), phaseCI(12, "a", CIPending), phaseCI(15, "a", CIPassed),
+		phaseCI(30, "b", CIFailed), foreign, phaseCI(70, "a", CIFailed)}
+	want := TaskPhases{AfterReadyUnknown: true, Other: time.Hour, UnknownWaits: []UnknownWait{unknownWait(WaitAfterReady, 12, 60)}}
+	checkPhases(t, mergedPhases(60, "A", r), want)
+	want.UnknownWaits[0] = unknownWait(WaitAfterReady, 30, 60)
+	checkPhases(t, mergedPhases(60, "b", r), want)
+	want.UnknownWaits[0] = UnknownWait{Reason: WaitAfterReady}
+	checkPhases(t, mergedPhases(60, "unseen", r), want)
+	r.CIObservations = r.CIObservations[:1]
+	checkPhases(t, mergedPhases(60, "a", r), want)
+	r.CIObservations = []CIObservation{phaseCI(12, "a", CIPending)}
+	next := phaseRun(20, phaseEvent(20, ReadyObserved, "a"))
+	next.CIObservations = []CIObservation{phaseCI(25, "a", CIFailed)}
+	want.UnknownWaits[0] = unknownWait(WaitAfterReady, 25, 60)
+	checkPhases(t, mergedPhases(60, "a", r, next), want)
+	next.Phases.Events = append(next.Phases.Events, phaseEvent(25, RepairCI, "a"), phaseEvent(40, ReadyConfirmed, "b"))
+	next.CIObservations = append(next.CIObservations, phaseCI(45, "b", CIPassed))
+	checkPhases(t, mergedPhases(60, "b", r, next), TaskPhases{AfterReadyUnknown: true, Other: 40 * time.Minute, AfterReady: 20 * time.Minute,
+		FinalWait: &ReadySplit{CI: 5 * time.Minute, Merge: 15 * time.Minute}, HumanWaits: []HumanWait{mergeWait(45, 60, true)},
+		UnknownWaits: []UnknownWait{unknownWait(WaitAfterReady, 25, 25)}})
+}
+
+func TestTaskPhasesObservedEnd(t *testing.T) {
+	r := phaseRun(10, phaseEvent(10, ReadyObserved, "a"), phaseEvent(30, DraftObserved, "a"))
+	r.CIObservations = []CIObservation{phaseCI(12, "a", CIPending), phaseCI(40, "a", CIFailed)}
+	checkPhases(t, mergedPhases(60, "a", r), TaskPhases{AfterReadyUnknown: true, Other: time.Hour,
+		UnknownWaits: []UnknownWait{unknownWait(WaitAfterReady, 12, 30), unknownWait(WaitDraft, 30, 60)}})
+	r.Phases.Events = r.Phases.Events[:1]
+	r.DeliveryMilestones = []DeliveryMilestone{{Kind: MilestoneClosed, Time: phaseTime(30)}}
+	c := CycleOutcome{StartedAt: phaseTime(0), EffectiveAt: phaseTime(60)}
+	checkPhases(t, taskPhases(&c, []*RunSummary{r}), TaskPhases{AfterReadyUnknown: true, Other: time.Hour,
+		UnknownWaits: []UnknownWait{unknownWait(WaitAfterReady, 12, 30)}})
+}
+
+func TestTaskPhasesObservedEscalation(t *testing.T) {
+	r := phaseRun(0, phaseEvent(10, ReadyObserved, "a"))
+	r.Status, r.FinishedAt = StatusEscalated, ptr(phaseTime(60))
+	r.CIObservations = []CIObservation{phaseCI(12, "a", CIPending)}
+	want := TaskPhases{AfterReadyUnknown: true, Other: 90 * time.Minute,
+		UnknownWaits: []UnknownWait{unknownWait(WaitAfterReady, 12, 90), unknownWait(WaitEscalation, 60, 90)}}
+	checkPhases(t, mergedPhases(90, "a", r), want)
+	r.Phases = nil
+	r.DeliveryMilestones = []DeliveryMilestone{
+		{Kind: MilestoneReady, Time: phaseTime(10), HeadSHA: "a"},
+		{Kind: MilestoneRepairStarted, Time: phaseTime(50), HeadSHA: "a"},
+	}
+	want.LimitPauseUnknown = true
+	want.UnknownWaits[0] = unknownWait(WaitAfterReady, 12, 50)
+	checkPhases(t, mergedPhases(90, "a", r), want)
+	r.CIObservations = nil
+	want.UnknownWaits[0] = UnknownWait{Reason: WaitAfterReady}
+	checkPhases(t, mergedPhases(90, "a", r), want)
+	r.DeliveryMilestones = append(r.DeliveryMilestones, DeliveryMilestone{Kind: MilestoneReady, Time: phaseTime(55), HeadSHA: "b"})
+	r.CIObservations = []CIObservation{phaseCI(56, "b", CIPending)}
+	want.UnknownWaits = []UnknownWait{{Reason: WaitAfterReady}, unknownWait(WaitAfterReady, 56, 90), unknownWait(WaitEscalation, 60, 90)}
+	checkPhases(t, mergedPhases(90, "b", r), want)
+}
+
+func TestTaskPhasesMergeDuringRepair(t *testing.T) {
+	r := phaseRun(0, phaseEvent(0, ReadyConfirmed, "a"), phaseEvent(10, RepairCI, "a"))
+	r.CIObservations = []CIObservation{phaseCI(10, "a", CIFailed)}
+	r.Steps = []Step{phaseStep(fixStageID, 10, 25)}
+	r.Status, r.Stage, r.Summary = StatusSucceeded, StageCompleted, SummaryMerged
+	want := TaskPhases{AfterReady: 10 * time.Minute, Fix: 10 * time.Minute}
+	checkPhases(t, mergedPhases(20, "a", r), want)
+	r.Phases.Events[0].Kind = ReadyObserved
+	checkPhases(t, mergedPhases(20, "a", r), TaskPhases{AfterReadyUnknown: true, Other: 10 * time.Minute, Fix: 10 * time.Minute,
+		UnknownWaits: []UnknownWait{unknownWait(WaitAfterReady, 10, 10)}})
+	r.Phases.Events[0].Kind = ReadyConfirmed
+	r.Status, r.Stage, r.Summary = StatusInterrupted, StageFixing, ""
+	want.AfterReadyUnknown = true
+	want.UnknownWaits = []UnknownWait{{Reason: WaitAfterReady}}
+	checkPhases(t, mergedPhases(20, "a", r), want)
+}
+
+func TestTaskPhasesMissingReadyEvent(t *testing.T) {
+	r := phaseRun(0)
+	r.CIObservations = []CIObservation{phaseCI(12, "a", CIPending)}
+	want := TaskPhases{AfterReadyUnknown: true, Other: time.Hour, UnknownWaits: []UnknownWait{unknownWait(WaitAfterReady, 12, 60)}}
+	checkPhases(t, mergedPhases(60, "a", r), want)
+	r.Phases = nil
+	want.LimitPauseUnknown = true
+	checkPhases(t, mergedPhases(60, "a", r), want)
+}
+
+func TestTaskPhasesEscalationClosure(t *testing.T) {
+	r := phaseRun(0, phaseEvent(10, ReadyObserved, "a"))
+	r.Status, r.FinishedAt = StatusEscalated, ptr(phaseTime(30))
+	r.CIObservations = []CIObservation{phaseCI(10, "a", CIPending)}
+	r.DeliveryMilestones = []DeliveryMilestone{{Kind: MilestoneClosed, Time: phaseTime(50)}}
+	c := CycleOutcome{StartedAt: phaseTime(0), EffectiveAt: phaseTime(60)}
+	want := TaskPhases{AfterReadyUnknown: true, Other: time.Hour, UnknownWaits: []UnknownWait{unknownWait(WaitAfterReady, 10, 50), unknownWait(WaitEscalation, 30, 50)}}
+	checkPhases(t, taskPhases(&c, []*RunSummary{r}), want)
+	r.FinishedAt = nil
+	want.UnknownWaits[1] = UnknownWait{Reason: WaitEscalation}
+	checkPhases(t, taskPhases(&c, []*RunSummary{r}), want)
+}
