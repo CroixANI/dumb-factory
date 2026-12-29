@@ -5,7 +5,7 @@ Each task is one pull request. Add offline tests and run all checks in AGENTS.md
 ## 1. Read and compare Git objects
 
 - [x] 1.1 Add a bounded local Git object reader and expose the planner's shared work limits. Collect a snapshot from a pinned commit with complete inventories. Test absent versus unreadable data, case aliases, symlinks, Git modes, unusual names, moved refs, output bounds, cancellation and old Git without lazy-fetch flags.
-- [ ] 1.2 Blocked by 1.1. Reuse the object reader to compare a plan with the complete raw diff from the verified base to its direct archive commit. Test exact agreement, no-work, missing and additional paths, content and mode differences, edits outside OpenSpec, wrong raw parent and bounded reads.
+- [x] 1.2 Blocked by 1.1. Reuse the object reader to compare a plan with the complete raw diff from the verified base to its direct archive commit. Test exact agreement, no-work, missing and additional paths, content and mode differences, edits outside OpenSpec, wrong raw parent and bounded reads.
 
 ## 2. Integrate with archive delivery
 
