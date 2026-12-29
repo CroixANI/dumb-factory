@@ -263,7 +263,7 @@ func (a *archiveRunner) publishArchive(ctx context.Context, logger *slog.Logger,
 	if err != nil {
 		return github.ArchivePR{}, "", fmt.Errorf("refusing archive publication: %w", err)
 	}
-	a.observeArchivePlan(ctx, logger, ms.Number, attempt, checkout.HeadSHA)
+	a.observeArchivePlan(ctx, logger, comparisonTarget{milestone: ms.Number}, attempt, checkout.HeadSHA)
 	repairer := newHostRepairer(a.wm, a.cfg.Repo, dir, checkout.Branch, "OpenSpec archive for "+ms.Title, prompt, logger,
 		func(attempt int) runner.Coder {
 			return a.gate.gateCoder(a.newCoder(fmt.Sprintf("%s-conflict-%d", name, attempt), logger), roleConflict)

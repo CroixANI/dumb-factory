@@ -11,5 +11,5 @@ Each task is one pull request. Add offline tests and run all checks in AGENTS.md
 ## 2. Integrate and verify the command
 
 - [x] 2.1 Blocked by 1.3. Add the foreground archive command, repository lock admission and result reporting. Test invalid arguments, an active factory, successful PR publication, reuse and no-work exit behavior.
-- [ ] 2.2 Blocked by 1.3. Record Feature archive identity in run telemetry and reuse archive comparison. Reconcile verified merges read-only after command exit. Test separate Feature and milestone cycle identities, enabled and disabled comparison, verified pre-publication head and restart.
+- [x] 2.2 Blocked by 1.3. Record Feature archive identity in run telemetry and reuse archive comparison. Reconcile verified merges read-only after command exit. Test separate Feature and milestone cycle identities, enabled and disabled comparison, verified pre-publication head and restart.
 - [ ] 2.3 Blocked by 2.1 and 2.2. Document the command and add an offline end-to-end run that publishes one archive PR and reuses it on a second invocation. Verify that automatic milestone and Feature closure behavior remains unchanged.

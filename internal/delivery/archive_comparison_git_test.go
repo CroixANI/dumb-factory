@@ -85,7 +85,7 @@ func TestArchiveComparisonAgainstGitCommits(t *testing.T) {
 			env := startTeleEnv(t, 1, nil)
 			tr := env.tele.BeginArchive(completeMilestone(), []string{"demo"})
 			a := &archiveRunner{cfg: &config.Config{Repo: "o/r", AutoArchiveOpenSpec: true, CompareArchivePlans: true}, repoRoot: dir}
-			a.observeArchivePlan(tr.Context(context.Background()), discardLogger(), 2, attempt, commit)
+			a.observeArchivePlan(tr.Context(context.Background()), discardLogger(), comparisonTarget{milestone: 2}, attempt, commit)
 			tr.Finish(PRMerged, nil)
 
 			runs := env.runs()

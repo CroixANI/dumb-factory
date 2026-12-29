@@ -18,14 +18,16 @@ const (
 )
 
 const (
-	cycleIDPrefix       = "cycle-"
-	archiveBranchPrefix = "spec/archive-milestone-"
+	cycleIDPrefix              = "cycle-"
+	archiveBranchPrefix        = "spec/archive-milestone-"
+	featureArchiveBranchPrefix = "spec/archive-feature-"
 )
 
 type cycleTarget struct {
-	repo   string
-	kind   string
-	number int
+	repo    string
+	kind    string
+	feature bool
+	number  int
 }
 
 type cycleEvidence struct {
@@ -173,11 +175,11 @@ func (idx *cycleIndex) match(ev cycleEvidence) (*cycleInfo, bool) {
 			return nil, true
 		}
 	}
-	if ev.target.kind != KindArchive || ev.title == "" || ev.changes == "" {
+	if ev.target.kind != KindArchive || ev.target.feature || ev.title == "" || ev.changes == "" {
 		return nil, false
 	}
 	candidates := idx.candidates(func(c *cycleInfo) bool {
-		return c.target.repo == ev.target.repo && c.target.kind == KindArchive && c.target.number == 0 &&
+		return c.target.repo == ev.target.repo && c.target.kind == KindArchive && !c.target.feature && c.target.number == 0 &&
 			c.title == ev.title && c.changes == ev.changes && c.acceptsPR(ev)
 	})
 	switch len(candidates) {
@@ -237,7 +239,7 @@ func (idx *cycleIndex) observe(c *cycleInfo, r *RunSummary, ev cycleEvidence) {
 		c.target.kind = ev.target.kind
 	}
 	if c.target.number == 0 && ev.target.number > 0 && c.target.kind == ev.target.kind {
-		c.target.number = ev.target.number
+		c.target.number, c.target.feature = ev.target.number, ev.target.feature
 	}
 	if ev.pr != "" {
 		c.prs[ev.pr] = true
@@ -283,7 +285,10 @@ func (c *cycleInfo) compatible(ev cycleEvidence) bool {
 	if c.target.kind != "" && ev.target.kind != "" && c.target.kind != ev.target.kind {
 		return false
 	}
-	return c.target.number == 0 || ev.target.number == 0 || c.target.number == ev.target.number
+	if c.target.number == 0 || ev.target.number == 0 {
+		return true
+	}
+	return c.target.number == ev.target.number && c.target.feature == ev.target.feature
 }
 
 func (c *cycleInfo) acceptsPR(ev cycleEvidence) bool {
@@ -310,13 +315,12 @@ func (idx *cycleIndex) evidence(r *RunSummary) cycleEvidence {
 		ev.target.repo = idx.repo
 	}
 	switch {
-	case r.Kind == KindArchive || r.BlueprintID == BlueprintArchive:
+	case r.archiveTarget():
 		ev.target.kind = KindArchive
-		ev.target.number, ev.explicit = r.MilestoneNumber, r.MilestoneNumber > 0
-		if ev.target.number <= 0 {
-			ev.target.number = parseArchiveBranch(r.Branch)
+		ev.target.number, ev.target.feature, ev.explicit = archiveIdentity(r)
+		if !ev.target.feature {
+			ev.title = strings.TrimSpace(r.Milestone)
 		}
-		ev.title = strings.TrimSpace(r.Milestone)
 		ev.changes = strings.Join(runArchiveChanges(r), ",")
 	case r.Kind == KindIssue || r.Kind == KindResume || r.BlueprintID == BlueprintIssue:
 		ev.target.kind = KindIssue
@@ -366,8 +370,24 @@ func normalizedRepo(repo string) string {
 	return strings.ToLower(strings.TrimSpace(repo))
 }
 
-func parseArchiveBranch(branch string) int {
-	suffix, ok := strings.CutPrefix(strings.TrimSpace(branch), archiveBranchPrefix)
+func archiveIdentity(r *RunSummary) (number int, feature, explicit bool) {
+	switch {
+	case r.FeatureNumber > 0:
+		return r.FeatureNumber, true, true
+	case r.MilestoneNumber > 0:
+		return r.MilestoneNumber, false, true
+	}
+	if n := parseBranchNumber(r.Branch, archiveBranchPrefix); n > 0 {
+		return n, false, false
+	}
+	if n := parseBranchNumber(r.Branch, featureArchiveBranchPrefix); n > 0 {
+		return n, true, false
+	}
+	return 0, false, false
+}
+
+func parseBranchNumber(branch, prefix string) int {
+	suffix, ok := strings.CutPrefix(strings.TrimSpace(branch), prefix)
 	if !ok {
 		return 0
 	}

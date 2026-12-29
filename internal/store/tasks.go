@@ -55,6 +55,7 @@ type CycleOutcome struct {
 	Kind            string       `json:"kind,omitempty"`
 	IssueNumber     int          `json:"issue_number,omitempty"`
 	MilestoneNumber int          `json:"milestone_number,omitempty"`
+	FeatureNumber   int          `json:"feature_number,omitempty"`
 	Milestone       string       `json:"milestone,omitempty"`
 	PRURL           string       `json:"pr_url,omitempty"`
 	Status          TaskStatus   `json:"status"`
@@ -410,6 +411,9 @@ func (c *CycleOutcome) describe(r *RunSummary) {
 	}
 	if r.MilestoneNumber > 0 {
 		c.MilestoneNumber = r.MilestoneNumber
+	}
+	if r.FeatureNumber > 0 {
+		c.FeatureNumber = r.FeatureNumber
 	}
 	if r.Milestone != "" {
 		c.Milestone = r.Milestone

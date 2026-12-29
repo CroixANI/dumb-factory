@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"dumb-factory/internal/delivery"
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 )
@@ -80,6 +81,7 @@ type FeatureArchiveOptions struct {
 	RepoRoot    string
 	Worktrees   *git.WorktreeManager
 	Logger      *slog.Logger
+	Telemetry   *delivery.Telemetry
 }
 
 func NewFeatureArchiveResolver(opts FeatureArchiveOptions) *FeatureArchiveResolver {

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"dumb-factory/internal/delivery"
 	"dumb-factory/internal/github"
 )
 
@@ -133,6 +134,7 @@ type featureArchiveAuthorityOps struct {
 type FeatureArchiveAuthority struct {
 	resolver *FeatureArchiveResolver
 	records  *FeatureArchiveRecords
+	tele     *delivery.Telemetry
 	ops      featureArchiveAuthorityOps
 }
 
@@ -145,6 +147,7 @@ func NewFeatureArchiveAuthority(opts FeatureArchiveOptions, records *FeatureArch
 	return &FeatureArchiveAuthority{
 		resolver: NewFeatureArchiveResolver(opts),
 		records:  records,
+		tele:     opts.Telemetry,
 		ops: featureArchiveAuthorityOps{
 			access: func(ctx context.Context) (github.FeatureArchiveAccess, error) {
 				return client.FeatureArchiveAccess(ctx, owner, repo)

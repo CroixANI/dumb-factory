@@ -22,6 +22,7 @@ type FeatureArchiveRunner func(ctx context.Context, assignment delivery.FeatureA
 type FeatureArchiveResult struct {
 	Kind    FeatureArchiveDecisionKind
 	PRURL   string
+	Head    string
 	Reason  string
 	Changes []string
 }
@@ -36,10 +37,21 @@ func (a *FeatureArchiveAuthority) Deliver(ctx context.Context, number int, expli
 	switch decision.Kind {
 	case FeatureArchiveNoWork:
 		return result, nil
-	case FeatureArchiveReuse:
-		return result, a.bindReusedPR(ctx, number, decision.PRURL)
 	case FeatureArchiveHandoff:
 		return result, fmt.Errorf("%w: %s", ErrFeatureArchiveHandoff, decision.Reason)
+	}
+	tr := a.tele.BeginFeatureArchive(number, result.Changes)
+	result, err = a.deliver(tr.Context(ctx), plan, result, run)
+	tr.FinishFeature(delivery.FeatureArchivePublication{URL: result.PRURL, Head: result.Head}, err)
+	return result, err
+}
+
+func (a *FeatureArchiveAuthority) deliver(ctx context.Context, plan FeatureArchivePlan, result FeatureArchiveResult, run FeatureArchiveRunner) (FeatureArchiveResult, error) {
+	decision := plan.Decision
+	if decision.Kind == FeatureArchiveReuse {
+		head, err := a.bindReusedPR(ctx, plan.Request.Feature.Number, decision.PRURL)
+		result.Head = head
+		return result, err
 	}
 	if plan.Grant == nil {
 		return result, fmt.Errorf("%w: %s", ErrFeatureArchiveNoGrant, decision.Kind)
@@ -91,7 +103,7 @@ func (a *FeatureArchiveAuthority) launch(ctx context.Context, grant FeatureArchi
 	if err != nil {
 		return result, err
 	}
-	result.Kind, result.PRURL, result.Reason = FeatureArchivePublish, record.PRURL, ""
+	result.Kind, result.PRURL, result.Head, result.Reason = FeatureArchivePublish, record.PRURL, record.ExpectedHead, ""
 	return result, nil
 }
 
@@ -123,23 +135,26 @@ func (a *FeatureArchiveAuthority) publishRecorded(ctx context.Context, grant Fea
 		}
 		return result, err
 	}
-	result.Kind, result.PRURL, result.Reason = FeatureArchivePublish, confirmed.PRURL, "the recorded head was pushed without a PR"
+	result.Kind, result.PRURL, result.Head, result.Reason = FeatureArchivePublish, confirmed.PRURL, confirmed.ExpectedHead, "the recorded head was pushed without a PR"
 	return result, nil
 }
 
-func (a *FeatureArchiveAuthority) bindReusedPR(ctx context.Context, number int, url string) error {
+func (a *FeatureArchiveAuthority) bindReusedPR(ctx context.Context, number int, url string) (string, error) {
 	record, err := a.records.Load(number)
-	if err != nil || record == nil || record.PRNumber != 0 {
-		return err
+	if err != nil || record == nil {
+		return "", err
+	}
+	if record.PRNumber != 0 {
+		return record.ExpectedHead, nil
 	}
 	confirmed, err := a.confirmPublished(ctx, *record, 0)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if confirmed.PRURL != url {
-		return fmt.Errorf("%w: reused %s but confirmed %s", ErrFeatureArchiveUnconfirmed, url, confirmed.PRURL)
+		return "", fmt.Errorf("%w: reused %s but confirmed %s", ErrFeatureArchiveUnconfirmed, url, confirmed.PRURL)
 	}
-	return nil
+	return confirmed.ExpectedHead, nil
 }
 
 func (a *FeatureArchiveAuthority) confirmPublished(ctx context.Context, record FeatureArchiveRecord, number int) (FeatureArchiveRecord, error) {

@@ -913,6 +913,9 @@ func (w *Writer) identify(prev, next *RunSummary, ev *Event) {
 	if next.MilestoneNumber <= 0 {
 		next.MilestoneNumber = prev.MilestoneNumber
 	}
+	if next.FeatureNumber <= 0 {
+		next.FeatureNumber = prev.FeatureNumber
+	}
 	if changes := canonicalChanges(next.ArchiveChanges); len(changes) > 0 {
 		next.ArchiveChanges = changes
 	} else {
