@@ -53,6 +53,18 @@ func assertOnceTelemetry(t *testing.T, dir string, want []onceRun, paused, live 
 	if !live && state.DashboardAddr != "" {
 		t.Errorf("state advertises dashboard %q without --ui", state.DashboardAddr)
 	}
+	daily, err := store.ReadDaily(st.DailyPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if daily.SlotTimeStartedAt != nil {
+		t.Errorf("--once started recording slot time at %v", daily.SlotTimeStartedAt)
+	}
+	for _, day := range daily.Days {
+		if len(day.Hours) != 0 {
+			t.Errorf("--once added time on %s: %+v", day.Day, day.Hours)
+		}
+	}
 
 	ids, err := st.RunIDs()
 	if err != nil {

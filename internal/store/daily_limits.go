@@ -83,6 +83,9 @@ func (h *dailyHistory) recordWindow(entry ProviderLimits, window LimitWindow, co
 
 	day := entry.ObservedAt.UTC().Format(DayLayout)
 	sameDay := day == completedAt.UTC().Format(DayLayout)
+	if clockCorrected {
+		h.clearFutureLimitUse(key, completedAt.UTC().Format(DayLayout))
+	}
 	newWindow := prev.ResetsAt != nil && window.ResetsAt != nil && window.ResetsAt.Sub(*prev.ResetsAt) > time.Hour
 	next := prev
 	next.LimitKey, next.ObservedAt = key, entry.ObservedAt
@@ -126,4 +129,17 @@ func (h *dailyHistory) recordWindow(entry ProviderLimits, window LimitWindow, co
 		increase += *usage.Points
 	}
 	usage.Points = &increase
+}
+
+func (h *dailyHistory) clearFutureLimitUse(key LimitKey, correctedDay string) {
+	for day, record := range h.days {
+		if day > correctedDay {
+			record.LimitUse = slices.DeleteFunc(record.LimitUse, func(usage DailyLimitUse) bool {
+				return usage.LimitKey == key
+			})
+			if len(record.LimitUse) == 0 && !record.Incomplete {
+				delete(h.days, day)
+			}
+		}
+	}
 }

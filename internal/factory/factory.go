@@ -153,6 +153,7 @@ type Pool struct {
 	Now              func() time.Time
 	Gate             Gate
 	Resume           *ResumeOptions
+	OnSlotQuarantine func()
 }
 
 func (p *Pool) openIssuePRLimit() int {
@@ -201,6 +202,9 @@ func (p *Pool) Run(ctx context.Context) Result {
 		ctx, cancel = context.WithCancelCause(ctx)
 		defer cancel(nil)
 		claims.stopDispatch = func(err error) {
+			if p.OnSlotQuarantine != nil {
+				p.OnSlotQuarantine()
+			}
 			cancel(fmt.Errorf("%w: %w", errSlotQuarantined, err))
 			logger.Error("Ready handoff cleanup failed; stopping dispatch", "err", err)
 		}

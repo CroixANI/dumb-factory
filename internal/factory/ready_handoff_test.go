@@ -100,6 +100,7 @@ func TestReadyCleanupQuarantinesSlotAndDrainsPool(t *testing.T) {
 	defer cancel()
 	sibling := make(chan struct{})
 	drained := make(chan struct{})
+	quarantined := make(chan struct{})
 	p := newTestPool(&fakeGitHub{issues: []int{1, 2, 3}}, 2, false, func(ctx context.Context, _ int, issue github.Issue, _ func(string)) WorkResult {
 		switch issue.Number {
 		case 1:
@@ -113,6 +114,11 @@ func TestReadyCleanupQuarantinesSlotAndDrainsPool(t *testing.T) {
 		case 2:
 			close(sibling)
 			<-ctx.Done()
+			select {
+			case <-quarantined:
+			default:
+				t.Error("pool canceled sibling work before reporting quarantine")
+			}
 			close(drained)
 		default:
 			t.Error("dispatched after cleanup failure")
@@ -120,6 +126,7 @@ func TestReadyCleanupQuarantinesSlotAndDrainsPool(t *testing.T) {
 		return WorkCanceled
 	})
 	p.MaxOpenIssuePRs = 2
+	p.OnSlotQuarantine = func() { close(quarantined) }
 	log, _ := capturePool(p)
 	res := p.Run(ctx)
 	if ctx.Err() != nil || !res.Failed || !strings.Contains(logText(log), "checkout removal failed") {

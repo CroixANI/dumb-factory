@@ -156,10 +156,18 @@ func waitStateWith(t *testing.T, be *fakeBackend, cond func(FactoryState) bool) 
 func TestUnknownProvidersNeedCurrentEvidence(t *testing.T) {
 	since := t0.Add(time.Hour)
 	before, after := t0, since.Add(time.Minute)
-	events := []ProviderEvent{
-		{Time: before, Kind: runner.PauseEventPaused, Provider: "claude", Reason: runner.QuotaReasonUsageLimit},
-		{Time: after, Kind: "something_new", Provider: "codex"},
+	w, _ := newFakeWriter(t, newFakeBackend(), WriterOptions{
+		Now:       func() time.Time { return since },
+		Providers: []string{"claude", " codex ", "antigravity", ""},
+		ProviderHistory: []ProviderEvent{
+			{Time: before, Kind: runner.PauseEventPaused, Provider: "claude", Reason: runner.QuotaReasonUsageLimit},
+			{Time: after, Kind: runner.PauseEventPaused, Provider: "antigravity"},
+		},
+	})
+	if !w.RecordProvider(ProviderEvent{Time: since, Kind: "something_new", Provider: "codex"}) {
+		t.Fatal("provider event was refused")
 	}
+	closeWriter(t, w)
 	confirmed := map[string]time.Time{}
 	r := RunSummary{Steps: []Step{
 		{Provider: "antigravity", FinishedAt: &after, Status: StepStatusError},
@@ -173,7 +181,7 @@ func TestUnknownProvidersNeedCurrentEvidence(t *testing.T) {
 	if len(confirmed) != 0 {
 		t.Fatalf("confirmed = %v, want no evidence from failures, open steps, host steps or a previous process", confirmed)
 	}
-	got := buildAvailability([]string{"claude", " codex ", "antigravity", ""}, events, confirmed, since, nil)
+	got := w.Snapshot().Availability
 	if len(got) != 3 {
 		t.Fatalf("availability = %+v, want the three configured providers", got)
 	}
@@ -182,13 +190,36 @@ func TestUnknownProvidersNeedCurrentEvidence(t *testing.T) {
 			t.Errorf("%s = %+v, want unknown without a stale pause", a.Provider, a)
 		}
 	}
-	if got := buildAvailability(nil, nil, nil, since, nil); got == nil || len(got) != 0 {
+	if got := buildAvailability(nil, nil, nil, nil); got == nil || len(got) != 0 {
 		t.Errorf("no providers = %#v, want an empty list", got)
 	}
 }
 
+func TestRecordProviderIgnoresLateProbeAfterRecovery(t *testing.T) {
+	for mode, continuous := range map[string]bool{"continuous": true, "once": false} {
+		t.Run(mode, func(t *testing.T) {
+			clock := &fakeClock{now: t0}
+			w, _ := newFakeWriter(t, newFakeBackend(), WriterOptions{Continuous: continuous, Now: clock.Now})
+			recovered := clock.Advance(2 * time.Second)
+			for _, event := range []ProviderEvent{
+				{Time: t0, Kind: runner.PauseEventPaused, Provider: "codex"},
+				{Time: recovered, Kind: runner.PauseEventRecovered, Provider: "codex"},
+				{Time: t0.Add(time.Second), Kind: runner.PauseEventProbe, Provider: "codex"},
+			} {
+				if !w.RecordProvider(event) {
+					t.Fatalf("provider event %q was refused", event.Kind)
+				}
+			}
+			closeWriter(t, w)
+			got := availabilityOf(t, w.Snapshot().Availability, "codex")
+			if got.Status != ProviderAvailable || got.ObservedAt == nil || !got.ObservedAt.Equal(recovered) {
+				t.Errorf("availability = %+v, want available at %v", got, recovered)
+			}
+		})
+	}
+}
+
 func TestAvailabilityFollowsLatestTransition(t *testing.T) {
-	since := t0
 	at := func(m int) time.Time { return t0.Add(time.Duration(m) * time.Minute) }
 	active := []RunSummary{
 		{RunID: "r-1", CycleID: "c-1", Status: StatusRunning, Slot: 1},
@@ -199,10 +230,15 @@ func TestAvailabilityFollowsLatestTransition(t *testing.T) {
 		{Time: at(2), Kind: runner.PauseEventProbe, Provider: "claude", Reason: "rate_limit", Slots: []int{1, 4}},
 		{Time: at(1), Kind: runner.PauseEventPaused, Provider: "codex", Reason: "authentication", Runs: []string{"r-2", "gone"}},
 		{Time: at(3), Kind: runner.PauseEventRecovered, Provider: "codex"},
+		{Time: at(2), Kind: runner.PauseEventProbe, Provider: "codex"},
 		{Time: at(1), Kind: runner.PauseEventPaused, Provider: "agy", Runs: []string{"r-2"}, Slots: []int{1}},
 	}
 	confirmed := map[string]time.Time{"claude": at(5), "codex": at(4)}
-	got := buildAvailability([]string{"claude", "codex"}, events, confirmed, since, active)
+	latest := providerTransitions{}
+	for _, e := range events {
+		latest.record(e, at(5))
+	}
+	got := buildAvailability([]string{"claude", "codex"}, latest, confirmed, active)
 
 	claude := availabilityOf(t, got, "claude")
 	if claude.Status != ProviderProbing || claude.ReasonCode != PauseReasonRateLimit || !reflect.DeepEqual(claude.Slots, []int{1}) || !reflect.DeepEqual(claude.Cycles, []string{"c-1"}) {

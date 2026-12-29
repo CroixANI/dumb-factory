@@ -56,6 +56,7 @@ type WriterOptions struct {
 	Folder               string
 	PID                  int
 	Slots                int
+	Continuous           bool
 	DashboardAddr        string
 	HeartbeatInterval    time.Duration
 	NewTicker            func(time.Duration) Ticker
@@ -103,8 +104,11 @@ type update struct {
 	reviews  *ReviewObservation
 	delivery *deliveryUpdate
 	settle   *settleUpdate
-	drain    *time.Time
 	terminal bool
+
+	at        time.Time
+	drain     bool
+	stopSlots bool
 }
 
 type deliveryUpdate struct {
@@ -138,13 +142,16 @@ type Writer struct {
 	wake chan struct{}
 	done chan struct{}
 
-	qmu      sync.Mutex
-	ordinary int
-	terminal int
-	reserve  int
+	qmu            sync.Mutex
+	ordinary       int
+	terminal       int
+	reserve        int
+	drainQueued    bool
+	slotStopQueued bool
 
-	mu     sync.RWMutex
-	closed bool
+	mu       sync.RWMutex
+	closed   bool
+	closedAt time.Time
 
 	ticker   Ticker
 	stopOnce sync.Once
@@ -169,6 +176,10 @@ type Writer struct {
 	process         ProcessStatus
 	drain           *drainState
 
+	slotAt              time.Time
+	slotCounts          slotCounts
+	slotDispatchStopped bool
+
 	runs            map[string]*runState
 	cycles          *cycleIndex
 	agg             Aggregates
@@ -189,6 +200,7 @@ type Writer struct {
 	stateDirty      bool
 	stateFailing    int64
 	providers       []ProviderEvent
+	transitions     providerTransitions
 	confirmed       map[string]time.Time
 	changed         bool
 	changedAt       time.Time
@@ -260,23 +272,28 @@ func newWriter(st *Store, be backend, ids []string, runs []RunSummary, opts Writ
 		opts.ProviderHistoryLimit = DefaultProviderHistoryLimit
 	}
 	w := &Writer{
-		st:        st,
-		be:        be,
-		opts:      opts,
-		ch:        make(chan update, 2*opts.QueueSize),
-		reserve:   opts.QueueSize,
-		wake:      make(chan struct{}, 1),
-		done:      make(chan struct{}),
-		reserved:  make(map[string]struct{}, len(ids)+len(runs)),
-		progress:  map[string]progressUpdate{},
-		runs:      make(map[string]*runState, len(runs)),
-		cycles:    newCycleIndex(opts.Repository, runs),
-		runDirty:  true,
-		confirmed: map[string]time.Time{},
-		changed:   true,
-		process:   ProcessRunning,
+		st:          st,
+		be:          be,
+		opts:        opts,
+		ch:          make(chan update, 2*opts.QueueSize+2),
+		reserve:     opts.QueueSize,
+		wake:        make(chan struct{}, 1),
+		done:        make(chan struct{}),
+		reserved:    make(map[string]struct{}, len(ids)+len(runs)),
+		progress:    map[string]progressUpdate{},
+		runs:        make(map[string]*runState, len(runs)),
+		cycles:      newCycleIndex(opts.Repository, runs),
+		runDirty:    true,
+		transitions: providerTransitions{},
+		confirmed:   map[string]time.Time{},
+		changed:     true,
+		process:     ProcessRunning,
 	}
-	w.startedAt = opts.Now().UTC()
+	started := opts.Now()
+	w.startedAt = started.UTC()
+	if opts.Continuous {
+		w.slotAt = started
+	}
 	for _, e := range tailProviderEvents(opts.ProviderHistory, opts.ProviderHistoryLimit) {
 		w.providers = append(w.providers, cloneProviderEvent(e))
 	}
@@ -496,8 +513,13 @@ func (w *Writer) RecordLimits(provider string, observedAt time.Time, entries []P
 func (w *Writer) Refresh() { w.signal() }
 
 func (w *Writer) Drain() bool {
-	at := w.opts.Now().UTC()
-	return w.sendUpdate(update{drain: &at, terminal: true})
+	return w.sendUpdate(update{drain: true})
+}
+
+func (w *Writer) StopSlotDispatch() {
+	if w.opts.Continuous {
+		w.sendUpdate(update{stopSlots: true})
+	}
 }
 
 func (w *Writer) ReviewObservation() (ReviewObservation, bool) {
@@ -545,6 +567,18 @@ func (w *Writer) sendUpdate(u update) bool {
 func (w *Writer) admit(u update) bool {
 	w.qmu.Lock()
 	defer w.qmu.Unlock()
+	if u.drain || u.stopSlots {
+		queued := &w.drainQueued
+		if u.stopSlots {
+			queued = &w.slotStopQueued
+		}
+		if !*queued {
+			*queued = true
+			u.at = w.opts.Now()
+			w.ch <- u
+		}
+		return true
+	}
 	n, limit := &w.ordinary, w.opts.QueueSize
 	if u.terminal {
 		n, limit = &w.terminal, w.reserve
@@ -553,11 +587,17 @@ func (w *Writer) admit(u update) bool {
 		return false
 	}
 	*n++
+	if w.opts.Continuous || u.prov != nil {
+		u.at = w.opts.Now()
+	}
 	w.ch <- u
 	return true
 }
 
 func (w *Writer) dequeued(u update) {
+	if u.drain || u.stopSlots {
+		return
+	}
 	w.qmu.Lock()
 	if u.terminal {
 		w.terminal--
@@ -617,6 +657,9 @@ func (w *Writer) Close(ctx context.Context) error {
 	w.mu.Lock()
 	if !w.closed {
 		w.closed = true
+		if w.opts.Continuous {
+			w.closedAt = w.opts.Now()
+		}
 		w.stopTicker()
 		close(w.ch)
 	}
@@ -635,6 +678,9 @@ func (w *Writer) loop() {
 	defer close(w.done)
 	defer w.stopTicker()
 	w.initDaily()
+	if w.opts.Continuous {
+		w.updateSlotCounts(true)
+	}
 	w.notify()
 	w.writeState(w.opts.Now(), true)
 	for {
@@ -667,6 +713,7 @@ func (w *Writer) loop() {
 		w.applyLimits(limits)
 		w.reportDrops()
 		if !open {
+			w.advanceSlotTime(w.closedAt)
 			w.process, w.changed = ProcessStopped, true
 		}
 		w.publish()
@@ -713,6 +760,16 @@ func (w *Writer) notify() {
 }
 
 func (w *Writer) writeState(now time.Time, forceDaily bool) {
+	if w.opts.Continuous && w.process.Live() {
+		w.mu.RLock()
+		w.qmu.Lock()
+		caughtUp := !w.closed && len(w.ch) == 0
+		w.qmu.Unlock()
+		w.mu.RUnlock()
+		if caughtUp {
+			w.advanceSlotTime(now)
+		}
+	}
 	w.writeDaily(now, forceDaily)
 	snap := w.snap.Load()
 	since := make(map[string]time.Time, len(snap.Active))
@@ -753,12 +810,19 @@ func (w *Writer) writeState(now time.Time, forceDaily bool) {
 }
 
 func (w *Writer) apply(u update) {
-	if u.drain != nil {
-		w.applyDrain(*u.drain)
+	w.advanceSlotTime(u.at)
+	if u.drain || u.stopSlots {
+		if w.opts.Continuous {
+			w.slotCounts.free = 0
+			w.slotDispatchStopped = true
+		}
+		if u.drain {
+			w.applyDrain(u.at.UTC())
+		}
 		return
 	}
 	if u.prov != nil {
-		w.applyProvider(*u.prov)
+		w.applyProvider(*u.prov, u.at)
 		return
 	}
 	if u.delivery != nil {
@@ -798,6 +862,7 @@ func (w *Writer) apply(u update) {
 		return
 	}
 	assignmentChanged := u.sum.CurrentSlot() != rs.sum.CurrentSlot()
+	slotsChanged := w.opts.Continuous && (assignmentChanged || u.sum.Status != rs.sum.Status || u.sum.Stage != rs.sum.Stage)
 	if !assignmentChanged && u.sum.ProgressNote == "" && u.sum.CurrentTurn == 0 &&
 		u.sum.Status == StatusRunning && u.sum.Stage == rs.sum.Stage {
 		u.sum.ProgressNote = rs.sum.ProgressNote
@@ -809,6 +874,9 @@ func (w *Writer) apply(u update) {
 	w.identify(&rs.sum, &u.sum, u.ev)
 	u.sum.Revision = nextRevision(rs.sum.Revision, u.sum.Revision)
 	rs.sum = u.sum
+	if slotsChanged {
+		w.updateSlotCounts(!w.slotDispatchStopped)
+	}
 	recordConfirmations(w.confirmed, &rs.sum, w.startedAt)
 	w.runDirty = true
 	w.stateDirty = true
@@ -924,12 +992,16 @@ func (w *Writer) cycleRuns(id string) []*RunSummary {
 	return out
 }
 
-func (w *Writer) applyProvider(e ProviderEvent) {
+func (w *Writer) applyProvider(e ProviderEvent, receivedAt time.Time) {
 	w.changed = true
 	w.stateDirty = true
+	w.transitions.record(e, receivedAt)
 	w.providers = append(w.providers, e)
 	if n := len(w.providers) - w.opts.ProviderHistoryLimit; n > 0 {
 		w.providers = append([]ProviderEvent(nil), w.providers[n:]...)
+	}
+	if w.opts.Continuous {
+		w.updateSlotCounts(!w.slotDispatchStopped)
 	}
 	if err := w.be.AppendProviderEvent(e); err != nil {
 		w.storageFailed(err)
@@ -1156,7 +1228,7 @@ func (w *Writer) publish() {
 	for i, rs := range w.recent {
 		snap.Recent[i] = cloneSummary(rs.sum)
 	}
-	snap.Availability = buildAvailability(w.opts.Providers, w.providers, w.confirmed, w.startedAt, snap.Active)
+	snap.Availability = buildAvailability(w.opts.Providers, w.transitions, w.confirmed, snap.Active)
 	unresolved := slices.Clone(w.unresolved)
 	w.unresolvedSnap.Store(&unresolved)
 	targets := slices.Clone(w.targets)
@@ -1182,14 +1254,7 @@ func (w *Writer) rebuildRuns(now time.Time) {
 	w.targets = reviewTargets(w.runs, normalizedRepo(w.opts.Repository))
 	w.tasks = SummarizeTasks(outcomes, w.opts.RecentLimit)
 	sort.Slice(w.active, func(i, j int) bool {
-		a, b := &w.active[i].sum, &w.active[j].sum
-		if a.CurrentSlot() != b.CurrentSlot() {
-			return a.CurrentSlot() < b.CurrentSlot()
-		}
-		if !a.StartedAt.Equal(b.StartedAt) {
-			return a.StartedAt.Before(b.StartedAt)
-		}
-		return a.RunID < b.RunID
+		return activeRunLess(&w.active[i].sum, &w.active[j].sum)
 	})
 	sort.Slice(recent, func(i, j int) bool {
 		a, b := &recent[i].sum, &recent[j].sum
@@ -1203,6 +1268,16 @@ func (w *Writer) rebuildRuns(now time.Time) {
 	}
 	w.recent = append(w.recent[:0], recent...)
 	w.runDirty = false
+}
+
+func activeRunLess(a, b *RunSummary) bool {
+	if a.CurrentSlot() != b.CurrentSlot() {
+		return a.CurrentSlot() < b.CurrentSlot()
+	}
+	if !a.StartedAt.Equal(b.StartedAt) {
+		return a.StartedAt.Before(b.StartedAt)
+	}
+	return a.RunID < b.RunID
 }
 
 func cloneSummary(r RunSummary) RunSummary {

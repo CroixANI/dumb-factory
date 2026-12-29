@@ -29,6 +29,7 @@ type Controller struct {
 	cancelExecution  context.CancelCauseFunc
 	scheduling       context.Context
 	cancelScheduling context.CancelCauseFunc
+	onStop           map[*func()]struct{}
 }
 
 func New(parent context.Context) *Controller {
@@ -46,9 +47,33 @@ func (c *Controller) Stop() bool {
 	c.mu.Lock()
 	first := !c.stopping
 	c.stopping = true
+	listeners := c.onStop
+	c.onStop = nil
 	c.mu.Unlock()
+	for listener := range listeners {
+		(*listener)()
+	}
 	c.cancelScheduling(ErrStopped)
 	return first
+}
+
+func (c *Controller) OnStop(f func()) func() {
+	c.mu.Lock()
+	if c.closed() {
+		c.mu.Unlock()
+		f()
+		return func() {}
+	}
+	if c.onStop == nil {
+		c.onStop = make(map[*func()]struct{})
+	}
+	c.onStop[&f] = struct{}{}
+	c.mu.Unlock()
+	return func() {
+		c.mu.Lock()
+		delete(c.onStop, &f)
+		c.mu.Unlock()
+	}
 }
 
 func (c *Controller) Force() {

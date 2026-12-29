@@ -56,6 +56,40 @@ func TestAdmissionBeforeStep(t *testing.T) {
 	}
 }
 
+func TestOnStopRunsBeforeSchedulingEnds(t *testing.T) {
+	c := New(context.Background())
+	calls := 0
+	c.OnStop(func() {
+		calls++
+		if c.Scheduling().Err() != nil {
+			t.Error("scheduling ended before the listener ran")
+		}
+	})
+	c.Stop()
+	c.Force()
+	if calls != 1 {
+		t.Errorf("listener ran %d times, want once", calls)
+	}
+}
+
+func TestOnStopRunsLateListenerImmediately(t *testing.T) {
+	c := New(context.Background())
+	c.Stop()
+	called := false
+	unregister := c.OnStop(func() { called = true })
+	if !called {
+		t.Error("late listener did not run during registration")
+	}
+	unregister()
+}
+
+func TestOnStopSkipsUnregisteredListener(t *testing.T) {
+	c := New(context.Background())
+	unregister := c.OnStop(func() { t.Error("unregistered listener ran") })
+	unregister()
+	c.Stop()
+}
+
 func TestAdmissionAfterStep(t *testing.T) {
 	c := New(context.Background())
 	stepped := make(chan struct{})

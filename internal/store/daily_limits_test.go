@@ -321,9 +321,52 @@ func TestDailyLimitClockCorrectionAcrossDays(t *testing.T) {
 
 	want := []DailyRecord{
 		{Day: t0.Format(DayLayout), LimitUse: []DailyLimitUse{{key, 1, nil}}},
-		{Day: tomorrow.Format(DayLayout), LimitUse: []DailyLimitUse{{key, 3, ptr(2.0)}}},
+		{Day: tomorrow.Format(DayLayout), LimitUse: []DailyLimitUse{{key, 2, ptr(2.0)}}},
 	}
 	if got := h.build(tomorrow, nil).Days; !reflect.DeepEqual(got, want) {
 		t.Fatalf("daily limit use = %v, want %v", describeDailyLimits(got), describeDailyLimits(want))
+	}
+}
+
+func TestDailyLimitCorrectionDoesNotCountFirstReadingAfterRestart(t *testing.T) {
+	s, _ := openTest(t)
+	tomorrow := utcMidnight(t0).AddDate(0, 0, 1)
+	key := LimitKey{Provider: "claude", Window: LimitWindowWeekly}
+	reset := tomorrow.AddDate(0, 0, 6)
+	record := func(w *Writer, now time.Time, used float64) {
+		t.Helper()
+		if !w.RecordLimits(key.Provider, now, []ProviderLimits{usedLimits("", LimitWindow{
+			Kind: key.Window, UsedPercent: &used, ResetsAt: &reset,
+		})}) {
+			t.Fatal("limit reading was refused")
+		}
+		waitFor(t, w, "latest limit reading", func(s *Snapshot) bool {
+			return len(s.ProviderLimits) == 1 && s.ProviderLimits[0].ObservedAt.Equal(now)
+		})
+	}
+
+	fast := tomorrow.Add(30 * time.Minute)
+	w := openDailyWriter(t, s, func() time.Time { return fast }, nil)
+	record(w, fast, 40)
+	closeWriter(t, w)
+
+	corrected := fast.Add(-2 * time.Hour)
+	clock := &fakeClock{now: corrected}
+	w = openDailyWriter(t, s, clock.Now, nil)
+	record(w, corrected, 41)
+	record(w, clock.Advance(time.Minute), 42)
+	closeWriter(t, w)
+	want := []DailyRecord{{Day: corrected.Format(DayLayout), LimitUse: []DailyLimitUse{{key, 2, ptr(1.0)}}}}
+	if got := mustReadDaily(t, s).Days; !reflect.DeepEqual(got, want) {
+		t.Fatalf("after correction, use = %v, want %v", describeDailyLimits(got), describeDailyLimits(want))
+	}
+
+	at := tomorrow.Add(9 * time.Hour)
+	w = openDailyWriter(t, s, func() time.Time { return at }, nil)
+	record(w, at, 70)
+	closeWriter(t, w)
+	want = append(want, DailyRecord{Day: tomorrow.Format(DayLayout), LimitUse: []DailyLimitUse{{key, 1, nil}}})
+	if got := mustReadDaily(t, s).Days; !reflect.DeepEqual(got, want) {
+		t.Fatalf("on the next day, use = %v, want %v", describeDailyLimits(got), describeDailyLimits(want))
 	}
 }

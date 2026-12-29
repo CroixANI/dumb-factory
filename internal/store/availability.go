@@ -72,7 +72,16 @@ func recordConfirmations(confirmed map[string]time.Time, r *RunSummary, since ti
 	}
 }
 
-func buildAvailability(configured []string, events []ProviderEvent, confirmed map[string]time.Time, since time.Time, active []RunSummary) []ProviderAvailability {
+type providerTransitions map[string]ProviderEvent
+
+func (latest providerTransitions) record(e ProviderEvent, receivedAt time.Time) {
+	prev, ok := latest[e.Provider]
+	if !ok || prev.Time.After(receivedAt) || !e.Time.Before(prev.Time) {
+		latest[e.Provider] = e
+	}
+}
+
+func buildAvailability(configured []string, latest providerTransitions, confirmed map[string]time.Time, active []RunSummary) []ProviderAvailability {
 	byProvider := map[string]*ProviderAvailability{}
 	entry := func(p string) *ProviderAvailability {
 		a := byProvider[p]
@@ -85,15 +94,6 @@ func buildAvailability(configured []string, events []ProviderEvent, confirmed ma
 	for _, p := range configured {
 		if p = strings.TrimSpace(p); p != "" {
 			entry(p)
-		}
-	}
-	latest := map[string]ProviderEvent{}
-	for _, e := range events {
-		if e.Time.Before(since) {
-			continue
-		}
-		if prev, ok := latest[e.Provider]; !ok || !e.Time.Before(prev.Time) {
-			latest[e.Provider] = e
 		}
 	}
 	for p, e := range latest {
