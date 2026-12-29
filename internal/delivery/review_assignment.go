@@ -73,7 +73,7 @@ func (p preparedReview) run(ctx context.Context, a reviewAssignment, snapshot sn
 	if p.inventory == nil {
 		if p.head != "" {
 			if err := verifyPinnedReviewCheckout(ctx, a.workDir, a.branch, p.head); err != nil {
-				return nil, err
+				return nil, &runner.NotStartedError{Err: errors.Join(err, ctx.Err())}
 			}
 		}
 		return headless(a.round).Review(ctx, p.prompt, a.workDir)

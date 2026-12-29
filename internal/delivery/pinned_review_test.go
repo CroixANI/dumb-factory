@@ -2,12 +2,17 @@ package delivery
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/testcmd"
 )
 
 func prepareSimulatedReview(ctx context.Context, a reviewAssignment, provider, transport string) (preparedReview, error) {
@@ -23,11 +28,22 @@ func pinnedReviewFixture(t *testing.T) reviewAssignment {
 	dir := t.TempDir()
 	reviewFixture(t, dir)
 	a := acpFixture(t, dir)
+	a.branch = "feat/issue-7-x"
+	reviewGit(t, dir, "branch", "-m", a.branch)
 	a.repoRoot = t.TempDir()
 	a.skill = "custom-review.md"
 	a.issue.Body = "Review behavior against openspec/changes/example/design.md."
 	writeFixture(t, a.repoRoot, a.skill, "CUSTOM REVIEW SKILL\nInspect related code.")
 	return a
+}
+
+func pinnedReviewLoop(t *testing.T, a reviewAssignment, provider string, reviewer *fakeReviewer, gh *fakeGH) *reviewLoop {
+	t.Helper()
+	l := newTestLoop(t, 2, reviewer, successCoder(), gh)
+	l.prepareReview = nil
+	l.workDir, l.branch = a.workDir, a.branch
+	l.reviewerCfg.Provider = provider
+	return l
 }
 
 func TestHeadlessReviewUsesPinnedInventory(t *testing.T) {
@@ -131,20 +147,90 @@ func TestHeadlessReviewRejectsMismatchedCheckout(t *testing.T) {
 			if _, err := p.run(ctx, a, nil, nil, func(int) runner.Reviewer {
 				t.Fatal("reviewer started despite a mismatched checkout")
 				return nil
-			}); err == nil || !strings.Contains(err.Error(), "assigned head") {
+			}); !runner.IsNotStarted(err) || !strings.Contains(err.Error(), "assigned head") {
 				t.Fatalf("dispatch accepted the moved head: %v", err)
 			}
 			gh := &fakeGH{initialHead: a.head}
-			reviewer := &fakeReviewer{}
-			l := newTestLoop(t, 2, reviewer, successCoder(), gh)
-			l.prepareReview = nil
-			l.workDir, l.branch = a.workDir, a.branch
-			l.reviewerCfg.Provider = provider
-			if got := l.run(ctx); got != reviewEscalated || reviewer.calls != 0 || gh.readies != 0 {
-				t.Fatalf("outcome = %v, reviewer calls = %d, Ready calls = %d", got, reviewer.calls, gh.readies)
+			reviewer := &fakeReviewer{results: []*runner.ReviewResult{approve()}}
+			l := pinnedReviewLoop(t, a, provider, reviewer, gh)
+			if got := l.run(ctx); got != reviewEscalated || l.escalation != promptFailed || reviewer.calls != 0 || gh.readies != 0 {
+				t.Fatalf("outcome = %v, escalation = %q, reviewer calls = %d, Ready calls = %d", got, l.escalation, reviewer.calls, gh.readies)
 			}
 		})
 	}
+}
+
+func TestHeadlessReviewLoopDispatchesPinnedInventory(t *testing.T) {
+	for _, provider := range []string{runner.ProviderClaude, runner.ProviderCodex} {
+		t.Run(provider, func(t *testing.T) {
+			a := pinnedReviewFixture(t)
+			gh := &fakeGH{initialHead: a.head}
+			reviewer := &fakeReviewer{results: []*runner.ReviewResult{approve()}}
+			l := pinnedReviewLoop(t, a, provider, reviewer, gh)
+			if got := l.run(context.Background()); got != reviewApproved || reviewer.calls != 1 || gh.readies != 1 {
+				t.Fatalf("outcome = %v, reviewer calls = %d, Ready calls = %d", got, reviewer.calls, gh.readies)
+			}
+			base := gitFixture(t, a.workDir, "rev-parse", reviewBaseRef)
+			for _, want := range []string{"Host-verified review inventory", "M \"sample.txt\"", base + " " + a.head + " --"} {
+				if !strings.Contains(reviewer.prompts[0], want) {
+					t.Errorf("review prompt is missing %q", want)
+				}
+			}
+		})
+	}
+}
+
+func TestHeadlessReviewLoopCanceledDuringDispatchCheck(t *testing.T) {
+	a := pinnedReviewFixture(t)
+	gh := &fakeGH{initialHead: a.head}
+	reviewer := &fakeReviewer{results: []*runner.ReviewResult{approve()}}
+	l := pinnedReviewLoop(t, a, runner.ProviderClaude, reviewer, gh)
+	var outcome reviewOutcome
+	cancelDuringPinnedReviewDispatch(t, func(ctx context.Context) { outcome = l.run(ctx) })
+	if outcome != reviewCanceled || l.escalation != "" || reviewer.calls != 0 || gh.readies != 0 || len(gh.comments) != 0 || len(gh.labels) != 0 {
+		t.Fatalf("outcome = %v, escalation = %q, reviewer calls = %d, Ready calls = %d, comments = %v, labels = %v",
+			outcome, l.escalation, reviewer.calls, gh.readies, gh.comments, gh.labels)
+	}
+}
+
+func TestHeadlessReviewResumeCanceledDuringDispatchCheck(t *testing.T) {
+	f := newResumeStepFixture(t)
+	f.in.Decision = f.reviewDecision(f.head)
+	f.reviewer.results = []*runner.ReviewResult{approve()}
+	var res ResumeStepResult
+	cancelDuringPinnedReviewDispatch(t, func(ctx context.Context) { res = f.run(ctx) })
+	wantOutcome(t, res, ResumeStepCanceled, ResumeStepStopRequested)
+	if !errors.Is(res.Err, context.Canceled) || !runner.IsNotStarted(res.Err) || res.writersMayRun || res.Retained != nil || f.reviewer.calls != 0 || len(f.cp.done) != 0 {
+		t.Fatalf("canceled dispatch returned %+v with error %v and %d reviewer calls", res, res.Err, f.reviewer.calls)
+	}
+	f.assertGone(f.wtPath())
+	wantOutcome(t, f.run(context.Background()), ResumeStepDone, "")
+	if f.reviewer.calls != 1 {
+		t.Fatalf("reviewer calls after retry = %d, want 1", f.reviewer.calls)
+	}
+	f.assertGone(f.wtPath())
+}
+
+func cancelDuringPinnedReviewDispatch(t *testing.T, run func(context.Context)) {
+	t.Helper()
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	testcmd.Install(t, filepath.Join(bin, "git"), "hold-pinned-review-dispatch", gitPath)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		run(ctx)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	testcmd.AwaitFile(t, filepath.Join(bin, "holding"))
 }
 
 func TestHeadlessReviewRejectsUnresolvedInventory(t *testing.T) {

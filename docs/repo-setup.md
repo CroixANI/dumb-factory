@@ -69,7 +69,7 @@ The skill should cover:
 
 ### What `review-pr/SKILL.md` should cover
 
-`review-pr/SKILL.md` is the third explicitly invoked skill. When a headless `reviewer` is configured in `config.json`, `dumb-factory` opens the PR as a Draft and runs a headless reviewer in the same worktree. The prompt includes the skill (from `reviewer.skill`, default `.agents/skills/review-pr/SKILL.md`), the issue, the PR URL and the round number (`R/N`). The factory reads the skill from the configured path without a `.claude/skills/` symlink. Its frontmatter must follow the [Agent Skills Specification](https://agentskills.io/specification).
+`review-pr/SKILL.md` is the third explicitly invoked skill. When a headless `reviewer` is configured in `config.json`, `dumb-factory` opens the PR as a Draft and runs a headless reviewer in the same worktree. The prompt includes the skill (from `reviewer.skill`, default `.agents/skills/review-pr/SKILL.md`), the issue, the PR URL and the round number (`R/N`). Claude and Codex also receive a [host-verified review inventory](architecture.md#reviewer-interface--harness-adapters). The factory reads the skill from the configured path without a `.claude/skills/` symlink. Its frontmatter must follow the [Agent Skills Specification](https://agentskills.io/specification).
 
 An ACP reviewer uses built-in review instructions and inspects the pinned checkout independently of the coder session. [ACP review setup](tool-setup.md#opt-in-antigravity-acp-review)
 
@@ -78,7 +78,7 @@ For headless review, Claude receives an `--allowedTools` list for read-only insp
 The skill should cover:
 
 - A strictly **read-only** boundary: never edit files, change git state (commit, checkout, stash, push, fetch), or run `gh`. Only reading files and `git diff`/`git log`/`git status`/`git show` are allowed; the host posts the comment, re-runs the coder for fixes, pushes, and promotes the PR.
-- What to inspect: `git diff origin/main...HEAD`, `AGENTS.md`, `openspec/config.yaml`, the OpenSpec proposal/design/specs/tasks referenced by the issue, tests, concurrency and race safety, error wrapping with `%w`, edge cases, and security.
+- Read the full diff using the commands from the [pinned inventory](architecture.md#reviewer-interface--harness-adapters) when supplied. If the host supplies neither an inventory nor the diff, use `git diff origin/main...HEAD`. Inspect `AGENTS.md`, `openspec/config.yaml`, the OpenSpec proposal, design, specs and tasks referenced by the issue, tests, concurrency and race safety, error wrapping with `%w`, edge cases, and security.
 - Verdict calibration to avoid wasted fix rounds: `request_changes` only for genuine bugs, spec or `AGENTS.md` violations, security/race hazards, or missing tests; `approve` (with optional `suggestion` comments) for minor nits.
 - The exact JSON output contract parsed by `dumb-factory`:
 
