@@ -61,27 +61,13 @@ func DecideFeatureArchive(e FeatureArchiveEvidence) FeatureArchiveDecision {
 		return featureArchiveHandoff(open[0].URL, "several archive PRs are open")
 	}
 	if len(open) == 1 {
-		return decideOpenFeatureArchive(request, record, open[0])
+		return decideOpenFeatureArchive(request, record, open[0], e.BranchHead)
 	}
-	if latest != nil && latest.State == github.PRStateMerged && record != nil && latest.HeadSHA == record.ExpectedHead {
-		switch {
-		case record.PRNumber != 0 && record.PRNumber != latest.Number:
-			return featureArchiveHandoff(latest.URL, "the merged archive PR differs from the recorded PR")
-		case !selectedChangesAbsent(record.Changes, request.Absent):
-			return featureArchiveHandoff(latest.URL, "the merged archive PR left selected changes active")
-		case !request.NoWork():
-			return featureArchiveHandoff(latest.URL, "the Feature references active changes after the archive PR merged")
-		}
-		return FeatureArchiveDecision{Kind: FeatureArchiveNoWork, PRURL: latest.URL, Reason: "the verified archive PR merged"}
-	}
-	if latest != nil && latest.State != github.PRStateMerged {
-		return featureArchiveHandoff(latest.URL, "the prior archive PR closed without merging")
+	if latest != nil {
+		return decideClosedFeatureArchive(request, record, *latest)
 	}
 	if request.NoWork() {
 		return FeatureArchiveDecision{Kind: FeatureArchiveNoWork, Reason: "all referenced changes are absent from main"}
-	}
-	if latest != nil {
-		return featureArchiveHandoff(latest.URL, "a merged archive PR has no matching local record")
 	}
 	switch {
 	case e.BranchHead == "":
@@ -92,7 +78,7 @@ func DecideFeatureArchive(e FeatureArchiveEvidence) FeatureArchiveDecision {
 	return featureArchiveHandoff("", "branch "+branch+" is occupied with unknown provenance")
 }
 
-func decideOpenFeatureArchive(request FeatureArchiveRequest, record *FeatureArchiveRecord, pr github.FeatureArchivePR) FeatureArchiveDecision {
+func decideOpenFeatureArchive(request FeatureArchiveRequest, record *FeatureArchiveRecord, pr github.FeatureArchivePR, branchHead string) FeatureArchiveDecision {
 	switch {
 	case record == nil:
 		return featureArchiveHandoff(pr.URL, "no local record confirms the archive PR provenance")
@@ -100,10 +86,30 @@ func decideOpenFeatureArchive(request FeatureArchiveRequest, record *FeatureArch
 		return featureArchiveHandoff(pr.URL, "the Feature archive request changed since publication")
 	case record.ExpectedHead != pr.HeadSHA:
 		return featureArchiveHandoff(pr.URL, "the archive PR head changed")
+	case branchHead != "" && branchHead != pr.HeadSHA:
+		return featureArchiveHandoff(pr.URL, "the archive branch head differs from the PR head")
 	case record.PRNumber != 0 && record.PRNumber != pr.Number:
 		return featureArchiveHandoff(pr.URL, "the archive PR differs from the recorded PR")
 	}
 	return FeatureArchiveDecision{Kind: FeatureArchiveReuse, PRURL: pr.URL}
+}
+
+func decideClosedFeatureArchive(request FeatureArchiveRequest, record *FeatureArchiveRecord, pr github.FeatureArchivePR) FeatureArchiveDecision {
+	switch {
+	case pr.State != github.PRStateMerged:
+		return featureArchiveHandoff(pr.URL, "the prior archive PR closed without merging")
+	case record == nil:
+		return featureArchiveHandoff(pr.URL, "a merged archive PR has no matching local record")
+	case record.ExpectedHead != pr.HeadSHA:
+		return featureArchiveHandoff(pr.URL, "the merged archive PR head differs from the recorded head")
+	case record.PRNumber != 0 && record.PRNumber != pr.Number:
+		return featureArchiveHandoff(pr.URL, "the merged archive PR differs from the recorded PR")
+	case !selectedChangesAbsent(record.Changes, request.Absent):
+		return featureArchiveHandoff(pr.URL, "the merged archive PR left selected changes active")
+	case !request.NoWork():
+		return featureArchiveHandoff(pr.URL, "the Feature references active changes after the archive PR merged")
+	}
+	return FeatureArchiveDecision{Kind: FeatureArchiveNoWork, PRURL: pr.URL, Reason: "the verified archive PR merged"}
 }
 
 func selectedChangesAbsent(selected, absent []string) bool {
