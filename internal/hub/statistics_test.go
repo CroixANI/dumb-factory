@@ -621,7 +621,12 @@ func TestAgentWorkAndLimits(t *testing.T) {
 func TestTestTimeAndChangeMix(t *testing.T) {
 	page := statisticsPageOf(t, newStatisticsServer(t, Schedule{}, fullStatistics()...), "")
 	requireAll(t, "tests", tableRow(t, page, "tests", "tests"), "23% in 5 of 27 tasks known for 5 of 26 coding and fix steps no comparison")
-	for key, want := range map[string]string{"code": "30%", "tests": "10%", "documentation": "50%", "other": "10%"} {
+	mix := block(t, page, `data-fold="changes"`, "</details>")
+	requireAll(t, "bar", mix, `class="part-test-data" x="40%" width="20%"`, `class="part-test-data" width="12"`)
+	if strings.Index(mix, `data-row="test-data"`) < strings.Index(mix, `data-row="tests"`) || strings.Index(mix, `data-row="test-data"`) > strings.Index(mix, `data-row="documentation"`) {
+		t.Fatal("unexpected test data row order")
+	}
+	for key, want := range map[string]string{"code": "30%", "tests": "10%", "test-data": "20%", "documentation": "30%", "other": "10%"} {
 		requireAll(t, key, tableRow(t, page, "changes", key), want+" known for 7 of 27 tasks no comparison")
 	}
 }
@@ -911,4 +916,14 @@ func TestStatisticsLayoutRules(t *testing.T) {
 		}
 	}
 	requireAll(t, "test time", tableRow(t, page, "tests", "tests"), "Share of coding and fix time")
+}
+
+func TestChangeMixWithoutMeasurements(t *testing.T) {
+	legacy := delivered(1, now, time.Hour, 1)
+	legacy.ChangeSize = &store.ChangeSize{Tests: store.LineCounts{Added: 10}}
+	for want, r := range map[string]fleet.RepositoryStatistics{"no data 0 tasks": recorded("o/r"), "unknown known for 0 of 1 task": recorded("o/r", legacy)} {
+		page := statisticsPageOf(t, newStatisticsServer(t, Schedule{}, r), "")
+		requireAll(t, "test data", tableRow(t, page, "changes", "test-data"), "Test data", want)
+		requireNone(t, "empty bar", block(t, page, `data-fold="changes"`, "</details>"), `class="share-bar"`)
+	}
 }

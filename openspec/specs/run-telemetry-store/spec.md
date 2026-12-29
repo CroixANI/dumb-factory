@@ -501,7 +501,31 @@ For providers that report the start and end of a command, a step SHALL store the
 - **THEN** the command time is unknown and not zero
 
 ### Requirement: Change size
-After publication and after each push the factory SHALL record the added and deleted lines between the merge base and the published head, grouped into code, tests, documentation and other files, together with both commits. A renamed file SHALL count only its changed lines, under its new path. The size of a task SHALL be the record of the merged head and otherwise unknown. A failed count SHALL NOT affect delivery.
+After publication and after each push the factory SHALL record the added and deleted lines between the merge base and the published head, grouped into code, tests, test data, documentation and other files, together with both commits. A renamed file SHALL count only its changed lines, under its new path. The size of a task SHALL be the record of the merged head and otherwise unknown. A failed count SHALL NOT affect delivery.
+
+#### Scenario: Fixtures override test names
+- **WHEN** a change edits `tests/testdata/example_test.go` and `docs/__fixtures__/README.md`
+- **THEN** both files count as test data
+
+#### Scenario: Fixture and snapshot directories at any depth
+- **WHEN** a change edits `tests/Fixtures/trace.ts`, `docs/fixtures/readme.md`, `src/__SNAPSHOTS__/App.test.tsx.snap` and `fixtures/multi/Lib.Tests/Lib.Tests.csproj`
+- **THEN** all four files count as test data
+
+#### Scenario: Directory names match in full
+- **WHEN** a change edits `myfixtures/trace.ts` and `src/__snapshots__old/App.snap`
+- **THEN** the first file counts as code and the second as other
+
+#### Scenario: .NET projects in test directories
+- **WHEN** a change edits `tests/App.csproj`, `Lib.Tests/Lib.fsproj`, `spec/App.vbproj` and `src/App.Tests.csproj`
+- **THEN** the first three files count as tests and the last counts as other
+
+#### Scenario: Test directory
+- **WHEN** a change edits `tests/helper.go`, `tests/output.golden` and `tests/readme.md`
+- **THEN** the source counts as tests and the other two files count as test data
+
+#### Scenario: No test data changed
+- **WHEN** a measurement finds no changes to test data
+- **THEN** the size includes `test_data` with zero additions and deletions
 
 #### Scenario: Fix after review
 - **WHEN** a fix is pushed after the first review and its head is merged

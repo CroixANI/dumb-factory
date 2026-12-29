@@ -14,7 +14,7 @@ func comparisonRepo() fleet.RepositoryStatistics {
 		a := waiting(utc(day, 2, 0), utc(day, 3, 0))
 		a.Usage.CostUSD = metric(float64(day-20), 2)
 		a.ReviewRounds, a.FirstVerdict = 1, store.ReviewVerdictApprove
-		a.ChangeSize = &store.ChangeSize{Code: store.LineCounts{Added: 1}}
+		a.ChangeSize = &store.ChangeSize{TestData: &store.LineCounts{}, Code: store.LineCounts{Added: 1}}
 		a.Commands = []store.TaskCommandStep{command("implementation", 60, 10, false)}
 		r.Tasks.Tasks = append(r.Tasks.Tasks, a)
 		r.Daily.Days = append(r.Daily.Days, store.DailyRecord{Day: a.EndedAt.Format(store.DayLayout),
@@ -49,7 +49,7 @@ func TestRecordingStarts(t *testing.T) {
 	late := now.AddDate(0, 0, -5)
 	idle := func(r *fleet.RepositoryStatistics) {
 		start := utc(20, 2, 0)
-		r.Tasks = store.TasksFile{CommandTimeStartedAt: start, ChangeSizeStartedAt: start, PhasesStartedAt: &start}
+		r.Tasks = store.TasksFile{CommandTimeStartedAt: start, ChangeSizeStartedAt: start, TestDataStartedAt: &start, PhasesStartedAt: &start}
 		r.Daily.SlotTimeStartedAt = &start
 		r.Daily.Days = []store.DailyRecord{{Day: "2026-12-20", Hours: []store.DailyHour{
 			{Hour: 2, RunningNS: 100, FreeByReason: map[string]int64{"no_tasks": 100}},
@@ -65,12 +65,13 @@ func TestRecordingStarts(t *testing.T) {
 			start := utc(10, 0, 0)
 			r.Daily.SlotTimeStartedAt = &start
 			r.Tasks.CommandTimeStartedAt = start
-			r.Tasks.ChangeSizeStartedAt = start
+			r.Tasks.TestDataStartedAt = &start
 			r.Tasks.PhasesStartedAt = &start
 		}, recording{true, true, true, true}},
 		{"slots", func(r *fleet.RepositoryStatistics) { r.Daily.SlotTimeStartedAt = &late }, recording{false, true, true, true}},
 		{"commands", func(r *fleet.RepositoryStatistics) { r.Tasks.CommandTimeStartedAt = late }, recording{true, false, true, true}},
-		{"changes", func(r *fleet.RepositoryStatistics) { r.Tasks.ChangeSizeStartedAt = late }, recording{true, true, false, true}},
+		{"legacy sizes", func(r *fleet.RepositoryStatistics) { r.Tasks.TestDataStartedAt = nil }, recording{true, true, false, true}},
+		{"changes", func(r *fleet.RepositoryStatistics) { r.Tasks.TestDataStartedAt = &late }, recording{true, true, false, true}},
 		{"phases", func(r *fleet.RepositoryStatistics) { r.Tasks.PhasesStartedAt = &late }, recording{true, true, true, false}},
 		{"previous incomplete", func(r *fleet.RepositoryStatistics) { r.Daily.Days[0].Incomplete = true }, recording{}},
 		{"current incomplete", func(r *fleet.RepositoryStatistics) { r.Daily.Days[1].Incomplete = true }, recording{}},
@@ -96,7 +97,7 @@ func TestRecordingStarts(t *testing.T) {
 		{"missing", func(r *fleet.RepositoryStatistics) {
 			r.Daily.SlotTimeStartedAt = nil
 			r.Tasks.PhasesStartedAt = nil
-			r.Tasks.ChangeSizeStartedAt = time.Time{}
+			r.Tasks.TestDataStartedAt = nil
 			r.Tasks.CommandTimeStartedAt = time.Time{}
 		}, recording{}},
 		{"first run", func(r *fleet.RepositoryStatistics) {
@@ -104,7 +105,7 @@ func TestRecordingStarts(t *testing.T) {
 			r.Tasks.FirstRunAt = &start
 			r.Daily.SlotTimeStartedAt = &start
 			r.Tasks.PhasesStartedAt = &start
-			r.Tasks.ChangeSizeStartedAt = start
+			r.Tasks.TestDataStartedAt = &start
 			r.Tasks.CommandTimeStartedAt = start
 		}, recording{true, true, true, true}},
 	} {
@@ -121,6 +122,9 @@ func TestRecordingStarts(t *testing.T) {
 				t.Fatal("another repository affected the row")
 			}
 			got := recording{p.Slots.Working.Change != nil, p.TestTime.Change != nil, p.Changes.Code.Change != nil, p.Seconds[Delivery].Adjusted.Median.Change != nil}
+			if (p.Changes.TestData.Change != nil) != tc.want.changes {
+				t.Fatal("wrong test data comparison")
+			}
 			if got != tc.want {
 				t.Fatalf("comparisons = %+v, want %+v", got, tc.want)
 			}
@@ -143,7 +147,7 @@ func TestInactiveRepositoryDoesNotBlockComparison(t *testing.T) {
 	r.Tasks.FirstRunAt = &now
 	r.Daily.SlotTimeStartedAt = nil
 	r.Tasks.PhasesStartedAt = nil
-	r.Tasks.ChangeSizeStartedAt = now
+	r.Tasks.TestDataStartedAt = &now
 	r.Tasks.CommandTimeStartedAt = now
 	p := Calculate([]fleet.RepositoryStatistics{comparisonRepo(), r}, Query{Now: now}).Current
 	if p.Slots.Working.Change == nil || p.TestTime.Change == nil || p.Changes.Code.Change == nil || p.Seconds[CI].Elapsed.Median.Change == nil {

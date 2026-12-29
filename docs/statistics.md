@@ -33,7 +33,7 @@ The page shows how many selected repositories contribute. The repository row giv
 | p90 | Sort the known values from smallest to largest. Take the value at position 90% of the sample size, rounded up, counting from one. |
 | Change | Compare with the immediately preceding period of equal length. Shares change in percentage points. Medians and averages change in percent. A previous zero appears without a percentage. Totals have no comparison. |
 
-A comparison needs both values. Some comparisons require a full recording history. These cover slot time, command time, change size, adjusted delivery time and all phase rows except elapsed delivery, coding, review, fix and conflict repair. Each contributing repository that worked in the previous period must have recorded that metric since the later of its first run and the start of that period. An incomplete day in either period also suppresses those comparisons.
+A comparison needs both values. Some comparisons require a full recording history. These cover slot time, command time, change size, adjusted delivery time and all phase rows except elapsed delivery, coding, review, fix and conflict repair. Each contributing repository that worked in the previous period must have recorded that metric since the later of its first run and the start of that period. For changed lines, recording starts at [`test_data_started_at`](operations.md#change-sizes). An incomplete day in either period also suppresses those comparisons.
 
 ## Delivered and finished tasks
 
@@ -111,7 +111,7 @@ Every row uses all recorded slot time as its denominator, including the free-tim
 | All agent work | Steps that finished in the period by provider, model and role. Each row totals reported input tokens, output tokens and cost separately. This includes release archives and unfinished or failed tasks. It can differ from the totals by merge date. |
 | Use of weekly limits | For each provider and group, take the largest observed increase across repositories each UTC day. Add those daily values in percentage points. Coverage counts days with a known increase. |
 | Test time | Sum of test command time divided by total step duration for coding and fix steps of delivered tasks with complete command timing. Partial and missing steps enter neither sum. Coverage shows steps and distinct tasks. |
-| Changed lines | Share of all added and deleted lines in code, tests, documentation and other files across deliveries with a [known size for the merged head](operations.md#change-sizes). Lines measure neither effort nor time. |
+| Changed lines | Share of all added and deleted lines in code, tests, test data, documentation and other files across deliveries with a [known size for the merged head](operations.md#change-sizes). A size without `test_data` is unknown. The task counts toward coverage only in the denominator. Lines measure neither effort nor time. |
 
 Weekly use assumes **one account per provider**. Readings identify the provider and group but carry no account identity the hub can compare. Different accounts can hide usage. Select one repository to isolate its readings. The result is a lower bound because the factory can miss increases between readings. A day needs at least two readings with a used share. Usage outside the factories also counts, so the hub cannot allocate it to tasks.
 

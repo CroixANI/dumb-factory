@@ -183,11 +183,23 @@ The page SHALL show the average number of logical review rounds per delivered ta
 - **THEN** the task counts with one round and is left out of the share
 
 ### Requirement: Change mix
-The page SHALL show the shares of code, tests, documentation and other files in all added and deleted lines of the delivered tasks with a known size. It SHALL say that lines measure neither effort nor time.
+The page SHALL show the shares of code, tests, test data, documentation and other files in all added and deleted lines of the delivered tasks with a known size. A size without `test_data` SHALL be unknown. It SHALL say that lines measure neither effort nor time.
 
 #### Scenario: More documentation than code
-- **WHEN** the tasks of a period changed 300 lines of code, 100 of tests, 500 of documentation and 100 of other files
-- **THEN** the page shows 30% code, 10% tests, 50% documentation and 10% other
+- **WHEN** the tasks of a period changed 300 lines of code, 100 of tests, 100 of test data, 400 of documentation and 100 of other files
+- **THEN** the page shows 30% code, 10% tests, 10% test data, 40% documentation and 10% other
+
+#### Scenario: Mixed recording formats
+- **WHEN** one delivery has a measured zero for test data and another has a size without `test_data`
+- **THEN** only the first contributes lines and the page shows `known for 1 of 2 tasks`
+
+#### Scenario: Upgrade during the previous period
+- **WHEN** a counted repository worked before it started recording test data in the previous period
+- **THEN** the page omits all five comparisons even if earlier sizes exist
+
+#### Scenario: Return after a downgrade
+- **WHEN** an older factory rewrites `tasks.json` without `test_data_started_at` and the factory upgrades again
+- **THEN** comparisons use the new start even if runs from before the downgrade include test data
 
 ### Requirement: Share of test time
 The page SHALL show the summed test time divided by the summed duration of the coding and fix steps with complete command time of the delivered tasks. Steps with partial or unknown command time SHALL enter neither sum. The page SHALL show how many of the coding and fix steps and of the delivered tasks the share covers.

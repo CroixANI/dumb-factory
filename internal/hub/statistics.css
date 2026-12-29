@@ -49,6 +49,7 @@
 .part-working,.part-tests{fill:var(--ok)}
 .part-waiting,.part-documentation{fill:var(--warn)}
 .part-paused{fill:var(--bad)}
+.part-test-data{fill:var(--test-data)}
 .part-code{fill:var(--info)}
 .part-free,.part-other{fill:var(--line-strong)}
 .reasons{font-size:12px;color:var(--muted)}

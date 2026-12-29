@@ -23,6 +23,7 @@ type TasksFile struct {
 	FirstRunAt           *time.Time   `json:"first_run_at,omitempty"`
 	CommandTimeStartedAt time.Time    `json:"command_time_started_at"`
 	ChangeSizeStartedAt  time.Time    `json:"change_size_started_at"`
+	TestDataStartedAt    *time.Time   `json:"test_data_started_at,omitempty"`
 	PhasesStartedAt      *time.Time   `json:"phases_started_at,omitempty"`
 	Tasks                []TaskRecord `json:"tasks"`
 }
@@ -70,18 +71,19 @@ func DecodeTasks(data []byte) (TasksFile, error) {
 }
 
 type taskHistory struct {
-	history      []CycleOutcome
-	firstRun     *time.Time
-	commandStart time.Time
-	sizeStart    time.Time
-	phaseStart   time.Time
-	day          time.Time
-	dirty        bool
-	loaded       bool
-	failed       bool
-	previous     []byte
-	pending      []byte
-	encodeErr    error
+	history       []CycleOutcome
+	firstRun      *time.Time
+	commandStart  time.Time
+	sizeStart     time.Time
+	testDataStart time.Time
+	phaseStart    time.Time
+	day           time.Time
+	dirty         bool
+	loaded        bool
+	failed        bool
+	previous      []byte
+	pending       []byte
+	encodeErr     error
 }
 
 func (h *taskHistory) observeStart(at time.Time) {
@@ -109,6 +111,9 @@ func (w *Writer) loadTasks() error {
 			w.warn(fmt.Errorf("telemetry tasks.json: %w", err))
 		} else {
 			h.commandStart, h.sizeStart = file.CommandTimeStartedAt, file.ChangeSizeStartedAt
+			if file.TestDataStartedAt != nil {
+				h.testDataStart = file.TestDataStartedAt.UTC()
+			}
 			if file.PhasesStartedAt != nil {
 				h.phaseStart = file.PhasesStartedAt.UTC()
 			}
@@ -116,6 +121,9 @@ func (w *Writer) loadTasks() error {
 	}
 	if h.commandStart.IsZero() {
 		h.commandStart = w.startedAt
+	}
+	if h.testDataStart.IsZero() {
+		h.testDataStart = w.startedAt
 	}
 	if h.phaseStart.IsZero() {
 		h.phaseStart = w.startedAt
@@ -150,8 +158,8 @@ func (w *Writer) buildTasks(day time.Time) TasksFile {
 	file := TasksFile{
 		SchemaVersion: TasksSchemaVersion, FirstRunAt: h.firstRun,
 		CommandTimeStartedAt: h.commandStart, ChangeSizeStartedAt: h.sizeStart,
-		PhasesStartedAt: &h.phaseStart,
-		Tasks:           make([]TaskRecord, 0, min(len(h.history), 1024)),
+		TestDataStartedAt: &h.testDataStart, PhasesStartedAt: &h.phaseStart,
+		Tasks: make([]TaskRecord, 0, min(len(h.history), 1024)),
 	}
 	start := day.AddDate(0, 0, 1-dailyDays)
 	end := day.AddDate(0, 0, 1)
