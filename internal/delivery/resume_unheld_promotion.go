@@ -47,6 +47,9 @@ func (a *ResumeEvidenceAuthorizer) PromoteUnheld(ctx context.Context) error {
 			writeCtx, cancel := context.WithTimeout(ctx, hostcmd.DefaultTimeout)
 			defer cancel()
 			writeErr = gh.ReadyPR(writeCtx, a.target.Repo, current.ev.URL)
+			if writeErr == nil {
+				traceFrom(ctx).phase(store.ReadyConfirmed, a.target.Head)
+			}
 		})
 		if err != nil {
 			return err

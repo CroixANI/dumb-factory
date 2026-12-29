@@ -152,7 +152,11 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 	tr.published(prURL, branch)
 	tr.milestone(store.MilestonePublished, prURL, repairer.currentHead())
 	if !reviewEnabled(w.cfg) {
-		tr.milestone(store.MilestoneReady, prURL, repairer.currentHead())
+		phase := store.ReadyConfirmed
+		if pub.supplied {
+			phase = store.ReadyObserved
+		}
+		tr.phaseMilestone(store.MilestoneReady, prURL, repairer.currentHead(), phase)
 	}
 	if shutdown.SchedulingStopped(ctx) {
 		return w.leaveForResume(logger, issue.Number, pub)
@@ -206,6 +210,7 @@ func issueMonitorResult(outcome monitorOutcome) Result {
 }
 
 type issuePublication struct {
+	supplied bool
 	prURL    string
 	branch   string
 	repairer *conflictRepairer
@@ -250,7 +255,7 @@ func (w *issueWorker) publishIssue(ctx context.Context, logger *slog.Logger, iss
 		checkout: checkout, supplied: supplied, draft: draft,
 		create: issuePROptions(issue, resp, coder),
 	}, repairer)
-	pub.watched, pub.prURL = published.watched, published.url
+	pub.watched, pub.prURL, pub.supplied = published.watched, published.url, published.supplied
 	switch {
 	case published.gateStopped():
 		return pub, w.issueGateResult(ctx, logger, published, repairer, prURL), true

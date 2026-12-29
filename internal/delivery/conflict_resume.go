@@ -21,6 +21,7 @@ func resolvePublishedConflict(ctx context.Context, logger *slog.Logger, r *confl
 	review bool, draft func(ctx context.Context, repo, prURL string) error, newLoop func() *reviewLoop,
 ) conflictAction {
 	before := func(ctx context.Context) escalationReason {
+		traceFrom(ctx).phase(store.RepairConflict, r.currentHead())
 		if !review || r.draft {
 			return ""
 		}
@@ -147,7 +148,12 @@ func (p *publishedRepair) repair(ctx context.Context, snap github.PRSnapshot, st
 	logger = logger.With("pr_url", snap.URL, "branch", snap.HeadRefName)
 	if traceFrom(ctx) == nil {
 		tr := p.tele.beginRepair(snap)
-		defer func() { tr.finishRepair(ctx.Err() != nil, action, err) }()
+		defer func() {
+			if err == nil && !action.stop && ctx.Err() == nil {
+				tr.waitAfterRepair(state.currentHead())
+			}
+			tr.finishRepair(ctx.Err() != nil, action, err)
+		}()
 		ctx = withTrace(ctx, tr)
 	}
 	if ctx.Err() != nil {

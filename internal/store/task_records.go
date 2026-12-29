@@ -18,6 +18,7 @@ type TaskRecord struct {
 	Inferred       bool              `json:"inferred,omitempty"`
 	StartedAt      time.Time         `json:"started_at"`
 	EndedAt        time.Time         `json:"ended_at"`
+	Phases         *TaskPhases       `json:"phases,omitempty"`
 	Usage          Usage             `json:"usage"`
 	ReviewRounds   int               `json:"review_rounds"`
 	FirstVerdict   string            `json:"first_verdict,omitempty"`
@@ -43,10 +44,12 @@ func taskRecord(c *CycleOutcome, runs map[string]*runState, listed bool) TaskRec
 		Usage: c.Usage, ReviewRounds: groups.Total, FirstVerdict: groups.FirstVerdict,
 		Escalations: c.Runs.Escalated, Listed: listed,
 	}
+	ordered := make([]*RunSummary, 0, len(c.RunIDs))
 	ready := map[string]time.Time{}
 	seen := map[string]bool{}
 	for _, id := range c.RunIDs {
 		r := &runs[id].sum
+		ordered = append(ordered, r)
 		for _, t := range r.StageTransitions {
 			if t.StageID == StageIDConflictRepair || t.Stage == StageFixing && t.Reason == RetryCauseConflict {
 				record.ConflictRepair = true
@@ -63,6 +66,7 @@ func taskRecord(c *CycleOutcome, runs map[string]*runState, listed bool) TaskRec
 			}
 		}
 	}
+	record.Phases = taskPhases(c, ordered)
 	return record
 }
 
@@ -72,6 +76,14 @@ func (record *TaskRecord) addCI(r *RunSummary, ready map[string]time.Time) {
 			pr := canonicalPRURL(firstNonEmpty(m.PRURL, r.PRURL))
 			if ready[pr].IsZero() || m.Time.Before(ready[pr]) {
 				ready[pr] = m.Time
+			}
+		}
+	}
+	if r.Phases != nil {
+		pr := canonicalPRURL(r.PRURL)
+		for _, e := range r.Phases.Events {
+			if e.Kind == ReadyConfirmed && (ready[pr].IsZero() || e.Time.Before(ready[pr])) {
+				ready[pr] = e.Time
 			}
 		}
 	}

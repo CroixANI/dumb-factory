@@ -200,6 +200,7 @@ func (r *conflictRepairer) runCI(ctx context.Context, s github.PRSnapshot, f *gi
 	if err = b.save(path); err != nil {
 		return conflictAction{}, err
 	}
+	traceFrom(ctx).phase(store.RepairCI, s.HeadSHA)
 	logger.Info("CI recovery started", "attempt", b.Attempts, "infrastructure", f.Infrastructure)
 	if f.Infrastructure {
 		if err = client.RetryCI(ctx, r.repo, f.RunID); err != nil {

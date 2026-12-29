@@ -94,6 +94,9 @@ func (a *ResumeEvidenceAuthorizer) promoteHeld(ctx context.Context, legacy bool)
 				writeErr = gh.RemovePRLabelOnce(writeCtx, a.target.Repo, rec.PR, current.label)
 			} else {
 				writeErr = gh.ReadyPR(writeCtx, a.target.Repo, current.url)
+				if writeErr == nil {
+					traceFrom(ctx).phase(store.ReadyConfirmed, a.target.Head)
+				}
 			}
 		})
 		if err != nil {

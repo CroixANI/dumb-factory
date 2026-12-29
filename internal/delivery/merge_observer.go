@@ -8,6 +8,7 @@ import (
 
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/readypr"
+	"dumb-factory/internal/store"
 )
 
 type observationKind int
@@ -123,8 +124,10 @@ func reportWatchSnapshot(ctx context.Context, snap github.PRSnapshot) {
 	case !snap.DraftKnown:
 		readypr.ReportWatch(ctx, readypr.WatchUnknown)
 	case snap.IsDraft:
+		traceFrom(ctx).phase(store.DraftObserved, snap.HeadSHA)
 		readypr.ReportWatch(ctx, readypr.WatchDraft)
 	default:
+		traceFrom(ctx).phase(store.ReadyObserved, snap.HeadSHA)
 		readypr.ReportWatch(ctx, readypr.WatchReady)
 	}
 }

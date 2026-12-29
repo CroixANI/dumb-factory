@@ -181,6 +181,7 @@ func (s *Store) WriteSummary(r RunSummary) error {
 }
 
 func (*Store) normalized(r RunSummary) RunSummary {
+	r.Phases = cloneRunPhases(r.Phases)
 	r.StartedAt = r.StartedAt.UTC()
 	r.UpdatedAt = r.UpdatedAt.UTC()
 	r.FinishedAt = utcPtr(r.FinishedAt)

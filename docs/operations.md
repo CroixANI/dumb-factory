@@ -168,6 +168,12 @@ Merge evidence includes `head_sha` when GitHub reports the merged PR branch head
 
 Each record includes the issue title, PR link when available, start and end times, outcome, usage, review round count and first-round verdict when recorded. It also reports conflict repairs, CI results after Ready, escalations, command time by step and [change size](#change-sizes) for the merged head. Missing measurements stay unknown. The file omits log paths, agent output and comment bodies.
 
+The file records the start of phase tracking in `phases_started_at`. Each task's `phases` divides elapsed time into coding, review, fix (including CI repair), conflict repair, limit pause, after Ready and other. Durations use nanoseconds. Agent work takes priority over pauses, and pauses take priority over Ready waits.
+
+A run records provider waits in `phases.limit_pauses` with UTC endpoints. A stop ends the pause. A missing end or an older run sets `limit_pause_unknown` on the task. Unmeasured time stays in other. A restart continues a confirmed Ready wait. Finding a PR already Ready cannot confirm a start. The task sets `after_ready_unknown` when a start is missing. Both flags leave the measured portions in their phases. The optional `final_wait` splits the last wait into CI and merge time only when the same run confirms the start and records a CI pass for the merged head.
+
+`human_waits` lists UTC intervals for merge and escalation. The `final` flag identifies intervals in the last merge wait. `unknown_waits` lists uncertain waits with their outer UTC bounds when both are known. With phase data and neither list, human wait is zero. Older task files can omit phase data entirely.
+
 The writer rebuilds the versioned file from run records at startup and replaces it atomically when its contents change. It replaces a damaged file and leaves a newer schema untouched. A newer schema or an output larger than 16 MiB counts as a failed write.
 
 ### Daily records
