@@ -13,7 +13,7 @@
 {{template "theme.js"}}})();
 </script>
 </head>
-<body class="fp" data-instance-id="{{.InstanceID}}" data-version="{{.Version}}" data-refresh="{{.RefreshMS}}" data-assets="{{.Assets}}">
+<body class="fp" data-status="api/overview" data-page="./" data-instance-id="{{.InstanceID}}" data-version="{{.Version}}" data-refresh="{{.RefreshMS}}" data-assets="{{.Assets}}">
 {{define "limit-reading"}}<li class="limit{{if .Alert}} limit-alert{{end}}" data-provider="{{.Provider}}"{{if .Group}} data-group="{{.Group}}"{{end}}>
 <div class="limit-head">{{template "limit-name" .}}<span class="mono limit-used">{{if .NoData}}{{template "no-data-yet"}}{{else}}{{range $index, $window := .Windows}}{{if $index}} · {{end}}{{if .NoData}}{{.Label}} {{template "no-data-yet"}}{{else}}{{template "limit-window" .}}{{end}}{{end}}{{end}}</span></div>
 {{if .Bar.Text}}{{template "limit-bar" .Bar}}
@@ -71,6 +71,7 @@
 <main id="view" class="blocks">
 {{template "limits" .Limits}}
 {{template "totals" .Totals}}
+<p class="view-link"><a id="statistics-link" href="statistics">Statistics<span aria-hidden="true"> →</span></a></p>
 {{template "tools" .Filters}}
 {{template "repositories" .}}
 </main>

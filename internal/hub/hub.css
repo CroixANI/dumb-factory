@@ -10,6 +10,7 @@
 .partial{color:var(--warn-text)}
 .stat-value.partial{color:inherit}
 .stat-value.attention{color:var(--warn-text)}
+.view-link{margin:0}
 .tools{display:flex;flex-wrap:wrap;gap:var(--s-3) var(--s-4);align-items:center;justify-content:space-between}
 .legend>span{align-items:center}
 .square{flex:none;width:14px;height:14px;border:1.5px solid var(--muted)}

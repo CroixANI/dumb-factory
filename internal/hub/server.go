@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html/template"
 	"net"
 	"net/http"
 	"strings"
@@ -22,6 +23,7 @@ const (
 	RefreshInterval = 5 * time.Second
 	jsonContent     = "application/json; charset=utf-8"
 	htmlContent     = "text/html; charset=utf-8"
+	noScanYet       = "the first scan has not finished"
 )
 
 type timeouts struct {
@@ -43,6 +45,8 @@ type Server struct {
 	mu      sync.Mutex
 	version uint64
 	state   atomic.Pointer[overviewState]
+
+	statistics statisticsPages
 }
 
 type overviewState struct {
@@ -51,8 +55,10 @@ type overviewState struct {
 	repositories map[string]fleet.Repository
 }
 
-func NewServer(home string, warn func(error)) *Server {
-	return &Server{home: home, warn: warn, instanceID: panel.NewInstanceID(), timeouts: defaultTimeouts, factories: newFactoryClient()}
+func NewServer(home string, schedule Schedule, warn func(error)) *Server {
+	s := &Server{home: home, warn: warn, instanceID: panel.NewInstanceID(), timeouts: defaultTimeouts, factories: newFactoryClient()}
+	s.statistics = statisticsPages{schedule: schedule, now: time.Now, render: s.renderStatistics}
+	return s
 }
 
 func (s *Server) Publish(snap *fleet.Snapshot) {
@@ -94,15 +100,23 @@ func (s *Server) render(snap *fleet.Snapshot) error {
 
 func renderPage(p page, version uint64) ([]byte, error) {
 	p.Version = version
+	return execute(pageTemplate, p)
+}
+
+func execute(t *template.Template, data any) ([]byte, error) {
 	var html bytes.Buffer
-	if err := pageTemplate.Execute(&html, p); err != nil {
-		return nil, fmt.Errorf("render overview: %w", err)
+	if err := t.Execute(&html, data); err != nil {
+		return nil, fmt.Errorf("render %s: %w", t.Name(), err)
 	}
 	return html.Bytes(), nil
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !panel.AllowRead(w, r) {
+		return
+	}
+	if r.URL.Path == StatisticsPath || r.URL.Path == statisticsStatusPath {
+		s.serveStatistics(w, r)
 		return
 	}
 	inRepository := strings.HasPrefix(r.URL.EscapedPath(), repositoryPrefix)
@@ -112,7 +126,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	state := s.state.Load()
 	if state == nil {
-		http.Error(w, "the first scan has not finished", http.StatusServiceUnavailable)
+		http.Error(w, noScanYet, http.StatusServiceUnavailable)
 		return
 	}
 	switch {

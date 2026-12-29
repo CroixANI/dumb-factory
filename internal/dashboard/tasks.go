@@ -226,7 +226,7 @@ func newTask(c store.CycleOutcome) taskView {
 		CycleID:      c.CycleID,
 		TaskLink:     "task:" + c.CycleID,
 		Target:       cycleTarget(c),
-		Title:        listTitle(c.Title),
+		Title:        panel.TaskTitle(c.Title),
 		Stage:        taskStage(c),
 		Providers:    taskProviders(c),
 		Status:       string(c.Status),
@@ -258,17 +258,6 @@ func newTask(c store.CycleOutcome) taskView {
 		v.Attempts = append(v.Attempts, newRunAttempt(c.CycleID, i+1, a))
 	}
 	return v
-}
-
-var issueTitlePrefixes = []string{"[Task]: ", "[Feature]: ", "[Bug]: "}
-
-func listTitle(title string) string {
-	for _, prefix := range issueTitlePrefixes {
-		if rest, found := strings.CutPrefix(title, prefix); found && strings.TrimSpace(rest) != "" {
-			return strings.TrimSpace(rest)
-		}
-	}
-	return title
 }
 
 func cycleTarget(c store.CycleOutcome) string {

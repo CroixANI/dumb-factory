@@ -21,7 +21,7 @@ import (
 
 func newTestServer(t *testing.T, snap *fleet.Snapshot) *Server {
 	t.Helper()
-	s := NewServer(testHome, func(err error) { t.Errorf("warn: %v", err) })
+	s := NewServer(testHome, Schedule{}, func(err error) { t.Errorf("warn: %v", err) })
 	if snap != nil {
 		s.Publish(snap)
 	}
@@ -179,13 +179,13 @@ func TestPageScriptKeepsViewStateAndRecovers(t *testing.T) {
 	script := string(data)
 	swap := block(t, script, "function swap(html){", "\n  }\n")
 	reloadPath := `var next=new DOMParser().parseFromString(html,"text/html"),view=next.getElementById("view"),data=next.body.dataset; ` +
-		`if(!view||!data.instanceId||!data.version||!data.assets){throw new Error("Invalid overview");} ` +
+		`if(!view||!data.instanceId||!data.version||!data.assets){throw new Error("Invalid page");} ` +
 		`if(data.assets!==live.assets){ reloading=true; window.location.reload(); return; }`
 	if got := strings.Join(strings.Fields(block(t, script, "function swap(html){", "applyFilter(view);")), " "); got != reloadPath {
 		t.Errorf("swap must only validate and reload before it changes the page:\n got %s\nwant %s", got, reloadPath)
 	}
 	last := -1
-	for _, step := range []string{`!data.version||!data.assets){throw new Error("Invalid overview");}`, "if(data.assets!==live.assets){", "reloading=true;", "window.location.reload();", "return;", "applyFilter(view);", "localize(view);", "current.replaceWith(view);", "target.focus({preventScroll:true});", "window.scrollTo(left,top);", "Object.assign(live,data);"} {
+	for _, step := range []string{`!data.version||!data.assets){throw new Error("Invalid page");}`, "if(data.assets!==live.assets){", "reloading=true;", "window.location.reload();", "return;", "applyFilter(view);", "localize(view);", "current.replaceWith(view);", "target.focus({preventScroll:true});", "window.scrollTo(left,top);", "Object.assign(live,data);"} {
 		i := strings.Index(swap, step)
 		if i <= last {
 			t.Errorf("swap step %q is missing or out of order", step)
@@ -193,10 +193,12 @@ func TestPageScriptKeepsViewStateAndRecovers(t *testing.T) {
 		last = i
 	}
 	poll := block(t, script, "async function poll(){", "\n  }\n")
-	requireAll(t, "poll", poll, `fetch("`+strings.TrimPrefix(OverviewPath, "/")+`",options)`, `fetch("./",options)`, "overview.instance_id!==live.instanceId", "connection(true);", "schedule();")
+	requireAll(t, "poll", poll, "fetch(live.status+window.location.search,options)", "fetch(live.page+window.location.search,options)", "status.instance_id!==live.instanceId", "connection(true);", "schedule();")
 	if strings.Count(script, "location.reload") != 1 {
 		t.Error("the page must reload only when its assets change")
 	}
+	overview := request(newTestServer(t, snapshot()), http.MethodGet, "/").Body.String()
+	requireAll(t, "overview", overview, `data-status="`+strings.TrimPrefix(OverviewPath, "/")+`" data-page="./"`)
 	requireAll(t, "script", script, "var every=reloading?60000:parseInt(live.refresh,10);")
 }
 

@@ -84,7 +84,7 @@ func run() int {
 		_, _ = fmt.Fprintf(flag.CommandLine.Output(), "Usage of %s:\n", os.Args[0])
 		flag.PrintDefaults()
 		_, _ = fmt.Fprintln(flag.CommandLine.Output(), "  resume --pr <number> [--config <path>] [--debug]")
-		_, _ = fmt.Fprintln(flag.CommandLine.Output(), "  hub --ui <host:port>")
+		_, _ = fmt.Fprintln(flag.CommandLine.Output(), "  "+hubUsage)
 	}
 	flag.Parse()
 	if args := flag.Args(); len(args) > 0 {

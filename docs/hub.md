@@ -9,11 +9,29 @@
 - **Needs attention.** A repository needs attention when it has no signal, a waiting slot, a waiting PR or a paused provider.
 - **Phones.** On screens up to 700 CSS pixels wide, rows leave out the runs and the cost. The `Cost today (UTC)` total stays.
 - **Filters** (All, Active, Needs attention, Stopped) select rows and never change the totals. The address keeps the filter, for example `#filter=attention`.
+- **Statistics.** A link below the totals opens the [statistics page](#statistics).
 - **Updates.** The page polls `GET /api/overview` every 5 seconds. That JSON belongs to the page and can change in any release. When the hub is unreachable, the page keeps the last data and shows `Connection lost`.
 
 A factory is not listed when telemetry is disabled, when it runs as another user or in a container, or when it uses another state directory, for example with a different `XDG_STATE_HOME`.
 
-The hub has **no authentication** and shows every repository to anyone who can reach its port. It has no default address. Use a loopback address, or an address that only your private network can reach. A missing or malformed address opens no port and exits with code `2`. An address in use exits with code `1`. `SIGINT` and `SIGTERM` stop the hub with code `0`.
+The hub has **no authentication** and shows every repository to anyone who can reach its port. It has no default address. Use a loopback address, or an address that only your private network can reach. A missing or malformed address or an invalid flag value opens no port and exits with code `2`. An address in use exits with code `1`. `SIGINT` and `SIGTERM` stop the hub with code `0`.
+
+## Statistics
+
+`/statistics` shows cost, time, slot use, agent work and the most expensive and slowest tasks for the last 7 or 30 UTC days, next to the period before. The address keeps the selection, for example `/statistics?days=30&repository=owner/repo`. An unknown period shows 7 days. An unknown repository or a malformed address shows no figures. Each case shows a notice. The page is read-only and updates like the overview. On screens up to 700 pixels wide, the sections after the repositories start collapsed. The hub reads its data separately, so the overview does not wait for it. A repository whose data is missing, outdated or not readable counts in no figure, and its row gives the reason.
+
+Two flags after `hub` set the schedule of this page. They change no factory and apply to all recorded data.
+
+| Flag | Default | Value |
+|---|---|---|
+| `--time-zone <IANA name>` | The time zone of the server | For example `Europe/Warsaw`. The binary contains the time zone database. An empty value and `Local` are invalid. |
+| `--quiet-hours <HH:MM-HH:MM>` | Off | Two different 24-hour clock times. The range repeats daily, includes its start and excludes its end. An end before the start is on the next day. |
+
+With quiet hours, the page also shows adjusted times for delivery, After Ready, merge and human wait. Adjusted time is elapsed time without human wait during quiet hours. CI and agent work during quiet hours still count. The delivery time figure at the top and each repository row show it only if it is known for at least half of their tasks. The phase table always shows it with its coverage. For slot time that waits for merges, the page also shows the part outside quiet hours. An invalid value exits with code `2` and names the flag and the value. For example, on a mini PC whose owner sleeps at night:
+
+```sh
+dumb-factory hub --ui 192.168.1.10:8090 --time-zone Europe/Warsaw --quiet-hours 00:00-10:00
+```
 
 ## Repository dashboards through the hub
 
