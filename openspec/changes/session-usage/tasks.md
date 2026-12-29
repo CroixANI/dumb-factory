@@ -2,7 +2,7 @@
 
 Each task is one pull request with its tests and documentation. Before each pull request run the AGENTS.md checks: `gofmt -l .`, `golangci-lint run ./...` with 2.16.0, `go vet ./...`, `go test -run '^TestSource(Comments|Assets)' .`, `go test -race ./...` and `CGO_ENABLED=0 go build ./...`.
 
-The change needs tasks 2.2 and 3.1 of `fleet-statistics`.
+The change builds on the Statistics page of [`fleet-statistics`](../../specs/fleet-statistics/spec.md), which has shipped in `main`.
 
 ## 1. Recording
 
