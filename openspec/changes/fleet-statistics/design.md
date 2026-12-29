@@ -15,6 +15,7 @@ The writer of each factory stores `run.json` and `events.jsonl` per run and hold
 - Estimated prices for providers that report no cost. The roadmap tracks cost calculation under 0.0.16.
 - Notifications, configurable thresholds, export and publishing to a site.
 - Time or tokens per kind of file. Providers report both per execution, not per edit.
+- Separate schedules for weekends, holidays or vacations.
 
 ## Decisions
 
@@ -27,6 +28,14 @@ A task belongs to the UTC day of its merge. A task that ended without a merge co
 ### Two totals
 
 Figures per task describe the tasks delivered in the period. Totals by provider, model and role describe all agent work done in the period: they use the day a step finished and include release archives, unfinished tasks and failed tasks. The two do not add up to each other, so the page labels them `Delivered tasks` and `All agent work`.
+
+### Quiet hours
+
+The hub accepts `--time-zone <IANA name>` and `--quiet-hours <HH:MM-HH:MM>` after `hub`, like `--ui`. By default it uses the server's local time zone and applies no quiet hours. An empty zone name and `Local` are invalid.
+
+The same local clock interval applies each day. It includes its start and excludes its end. An end earlier than the start wraps past midnight. Classify each UTC instant by its local clock time. A skipped clock hour adds no elapsed time, and both occurrences of a repeated hour count if they fall in the interval.
+
+The hub applies the setting at read time. Factories record times in UTC. Days, periods and task membership stay in UTC, including when a wait spans more than one day or period.
 
 ### Two files, written by the factory
 
@@ -116,9 +125,28 @@ A recovered run writes a Ready milestone at its own start. This is an observatio
 
 The watcher reads the Draft state in every snapshot anyway. When it sees a Draft, the run records the end of the wait. The time in Draft and the time until a new confirmed start belong to Other, except agent work and limit pauses. If the factory makes the pull request Ready again, this is an ordinary confirmed start. If a person does it, the factory has no confirmed start. The task's time after Ready and its split are then unknown, and an earlier passed CI is not used.
 
-The last wait after Ready, the one that ends with the merge, is split into CI and merge at the first passed CI of the merged head. This needs the head in the merge evidence, which the snapshot of the pull request already contains. The split is known only when one run recorded both the confirmed start of this wait and that result. Otherwise it is unknown, also when the whole wait is known.
+Only the wait that ends in a merge supplies the CI and merge figures. It uses the merged head from the merge evidence. The split is unknown unless one run recorded both the confirmed start and the CI pass.
 
 A run stores each limit pause with its start and end, also when a stop ends it. If the end is missing after a crash, or an older version wrote a run, the pause of the task is unknown and its time stays in Other.
+
+### Human waits within phases
+
+Human waits stay in their phases. Agent work, CI, recorded provider pauses and factory retries take precedence. The factory stores each known wait's reason and UTC endpoints in `tasks.json`. For an unknown wait it stores the outer UTC bounds if known.
+
+- **Merge.** Each confirmed [wait after Ready](specs/run-telemetry-store/spec.md#requirement-human-wait-after-ready) starts with the same run's last CI result for its head. A pass at the start makes the whole wait a merge wait with zero CI time. Otherwise the first pass during the wait in that run starts the merge wait. Without a recorded owner, merge wait counts as human wait.
+- **No pass.** Only a repair in the same run can confirm zero human wait. The last CI result for that head must be `failed` or, for a conflict repair, `pending`. Otherwise human wait is unknown from the last non-passing observation in the wait (or the confirmed start) to the end of the wait. The same bounds apply if a restart separates the start from the first recorded pass.
+- **Draft.** Apply the Ready rules until the watcher sees a Draft outside repair. Human wait is then unknown until the next confirmed Ready start, or until merge or closure if none follows. A return to Draft during a repair is factory work.
+- **Escalation.** Count time in Other from the end of the escalated run to the next run of the same task. Without a next run, human wait is unknown, bounded by the run end and the merge or closure when known.
+
+The factory records when a conflict repair starts. It has no timestamp for the conflict itself. After CI passes, human wait therefore includes time a conflicting PR spends waiting for the provider to resume or a slot to become free.
+
+The factory records no CI result for a cancelled workflow or `action_required`. If `pending` remains the last result and a conflict repair ends the wait in the same run, the factory counts zero human wait even though the actual wait is unknown.
+
+### Time outside quiet hours
+
+Subtract only human wait during quiet hours from delivery time. For After Ready, subtract only the overlap within that phase. A wait entirely within quiet hours has zero time outside them. If an unknown wait has missing bounds or could overlap quiet hours, the affected adjusted values are unknown. With quiet hours off, use elapsed times.
+
+For slots waiting for merge and free slots with `blocked_by_merge`, show elapsed slot hours and slot hours outside quiet hours. For a UTC hour partly in quiet hours, multiply its recorded time by the fraction outside quiet hours and label the result as an estimate. Daily totals alone leave the adjusted value unknown.
 
 ### Command time
 
@@ -166,6 +194,8 @@ A period is the last 7 or 30 UTC days, including the unfinished current day. Onl
 
 Each figure has its own start of recording. The files store it, and the day of the repository's first run. Cost, tokens, delivery time and review figures come from existing run records. Slot use, command time, change size, limit pauses and the CI split start with the version that records them. A figure is compared only if every counted repository that worked in the earlier period recorded it from the start of that period or from its own first run. For figures that need the new version, neither period may contain an incomplete day.
 
+Both periods use the hub's current quiet hours and time zone. Adjusted figures require coverage of the measurements used for the adjustment.
+
 ### Signals
 
 A signal is a fact with its numbers, not a diagnosis. Signals use the selected period and repositories. The number in the overview uses 7 days and all repositories.
@@ -173,18 +203,20 @@ A signal is a fact with its numbers, not a diagnosis. Signals use the selected p
 | Signal | Sample | Condition |
 | --- | --- | --- |
 | Cost per task | Delivered tasks with a known cost | Median at least 1.3 times the earlier one |
-| Phase time, for each phase except Other, and for CI and merge | Delivered tasks with a known time above zero in it | Median at least 1.5 times the earlier one and at least 5 minutes higher |
+| Phase time, for each phase except Other, and for CI and merge | Delivered tasks with a known elapsed time above zero in it. With quiet hours set, merge and After Ready require a known adjusted time and include measured adjusted zero. | Median at least 1.5 times the earlier one and at least 5 minutes higher |
 | First-round approvals | Delivered tasks with a known first verdict | Share below 75% and lower than before |
 | Review rounds | Delivered tasks with a review | Average at least 0.5 higher than before |
 | Weekly limit | Newest reading of a provider group, at most 30 minutes old | The existing pace projection reaches the limit before the reset |
-| No eligible tasks | Slot time of one repository | At least 30% has the reason `no_tasks` |
-| Blocked by merges | Slot time of one repository | At least 20% has the reason `blocked_by_merge` |
+| No eligible tasks | Slot time of one repository over all hours | At least 30% has the reason `no_tasks` |
+| Blocked by merges | Slot time of one repository outside quiet hours | At least 20% has the reason `blocked_by_merge` |
 | Conflicts | Delivered tasks | At least 10% had a conflict repair |
 | Failed CI after Ready | Delivered tasks with a passed or failed CI result | At least 10% had a failed one |
 | Escalations | All finished tasks | At least 10% had an escalated run |
 | Test time | Complete coding and fix steps of delivered tasks | The share of test time is at least 40% |
 
-The first four compare two periods and need at least 10 tasks of their sample in each. Conflicts, failed CI and escalations need at least 10 tasks. Slot signals need 24 hours of running time of that repository. Test time needs complete steps in at least 10 different tasks. These steps must be at least half of all coding and fix steps of the delivered tasks.
+The first four compare two periods and need at least 10 tasks of their sample in each. Conflicts, failed CI and escalations need at least 10 tasks. Test time needs complete steps in at least 10 different tasks. These steps must be at least half of all coding and fix steps of the delivered tasks.
+
+`Blocked by merges` needs 24 hours of factory running time outside quiet hours. Apply the same fraction of each UTC hour to running time, blocked slot time and total slot time. A zero denominator yields no share or signal. `No eligible tasks` uses all hours for its 24-hour minimum and its share. Ordinary slot-use shares still describe all hours.
 
 The thresholds are constants. They are starting values, and the maintainer reviews them after the first weeks. Signals do not change `Needs attention` in the overview, because that list is for things that stop work now.
 
@@ -201,6 +233,10 @@ The thresholds are constants. They are starting values, and the maintainer revie
 7. The five most expensive and the five slowest delivered tasks, with links.
 
 The last list leads from a number to its cause. Each row links to the pull request. If the record says that the dashboard lists the task, a second link points to its task page in the dashboard that the hub serves. This link is best effort: it may not open if the saved dashboard is missing or older than `tasks.json`. Only the pull request link is guaranteed.
+
+The page shows the configured zone name or `server time` with the current UTC offset. It shows the quiet hours or says they are off. With quiet hours set, it pairs elapsed and adjusted delivery times and human waits.
+
+Show a fixed list of [possible reasons for missing adjusted values](specs/fleet-statistics/spec.md#requirement-quiet-hours-on-the-page) next to coverage. The hub cannot identify the reason for each task.
 
 ### Local only
 

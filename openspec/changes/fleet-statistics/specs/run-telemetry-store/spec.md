@@ -193,3 +193,71 @@ A record SHALL hold identity, outcome, times, phases, usage, review rounds as co
 #### Scenario: Task beyond the dashboard's history
 - **WHEN** newer tasks have pushed a task out of the dashboard's history
 - **THEN** its record stays and says that the dashboard no longer lists it
+
+### Requirement: Human-wait intervals
+The factory SHALL store each known human wait's UTC start, end and reason in `tasks.json`. Agent work, CI, recorded provider pauses and factory retries SHALL take precedence. Known intervals SHALL NOT overlap. The record SHALL distinguish zero human wait from an unknown wait and store the outer UTC bounds of each unknown wait when both are known.
+
+#### Scenario: Known wait with an overlapping pause
+- **WHEN** a human-wait interval contains a recorded provider pause
+- **THEN** the record holds the UTC endpoints and reason of each remaining part of the wait and omits the pause from those intervals
+
+### Requirement: Human wait after Ready
+Each confirmed wait after Ready SHALL use its own head. The wait that ends in a merge SHALL use the merged head. At the start, the factory SHALL use the same run's last CI result for that head, if any. If it is `passed`, the whole wait SHALL count as merge wait with zero CI time. Otherwise merge wait SHALL run from the first pass that run records during the wait to its end. A merge wait without a recorded owner SHALL count as human wait.
+
+#### Scenario: Conflict after CI passes
+- **WHEN** a PR becomes Ready at 20:00 UTC, CI passes at 20:05 and a conflict repair runs from 08:00 to 08:40 the next day
+- **AND** the PR is Ready again at 08:40, the new head passes CI at 08:45 and the PR merges at 09:00 with no owner recorded
+- **THEN** the record counts 20:05–08:00 and 08:45–09:00 as human waits without a recorded owner
+
+#### Scenario: Ready again on the same head
+- **WHEN** one run records a CI pass, starts a conflict repair and resumes waiting on the same head at 08:40 UTC
+- **AND** the PR merges at 09:00 UTC without another CI observation
+- **THEN** the new wait has zero CI time and 20 minutes of human wait
+
+### Requirement: Human wait without a confirmed CI pass
+Without a pass, human wait SHALL be zero only if the run that confirmed the start records the repair that ends the wait and its last CI result for that head is `failed` or, for a conflict repair, `pending`. Otherwise, including an unconfirmed start or a restart before the first pass, human wait SHALL be unknown. Its bounds SHALL run from the last `pending` or `failed` observation for that head during the wait (or the confirmed start if none) to the end of the wait.
+
+#### Scenario: Failed CI before a fix
+- **WHEN** one run records Ready, a CI failure as the only result for that head and the start of a fix ten minutes after Ready
+- **THEN** the record counts ten minutes after Ready and zero human wait for that interval
+
+#### Scenario: Conflict while CI is pending
+- **WHEN** one run records Ready, `pending` for that head and the start of a conflict repair with no other CI result
+- **THEN** the record counts zero human wait before the repair
+
+#### Scenario: Restart before CI passes
+- **WHEN** a run records Ready and the first CI observation for that head is a pass after a restart
+- **THEN** the record keeps the elapsed After Ready time and marks human wait unknown within the UTC bounds of that wait
+
+#### Scenario: Merge during downtime after pending CI
+- **WHEN** a run records Ready at 20:00 UTC and `pending` at 20:02, then the factory stops at 20:03
+- **AND** CI passes at 20:05 and the same head merges at 09:00 UTC the next day before the factory restarts
+- **AND** reconciliation finds the merge
+- **THEN** the record counts 13 hours after Ready and marks human wait unknown from 20:02 to 09:00 UTC
+
+#### Scenario: No CI observation
+- **WHEN** the factory records Ready but has no CI observation for the merged head
+- **THEN** the record marks human wait unknown between Ready and merge
+
+### Requirement: Draft observed after Ready
+When the watcher sees a Draft outside a factory repair, the factory SHALL apply the Ready rules up to that observation. It SHALL mark human wait unknown from the observation to the next confirmed Ready start, or to merge or closure if there is no such start. It SHALL store those UTC bounds. A return to Draft during a factory repair SHALL count as factory work.
+
+#### Scenario: Draft outside a repair
+- **WHEN** one run records Ready at 20:00 UTC, a CI pass at 20:05 and a Draft without a hold outside repair at 21:00
+- **AND** a person makes the same head Ready and merges it at 09:00 UTC the next day
+- **THEN** the record counts 55 minutes of human wait from 20:05 to 21:00 and marks human wait unknown from 21:00 to 09:00 UTC
+
+#### Scenario: Repair in Draft
+- **WHEN** the factory returns a pull request to Draft to repair it
+- **THEN** the repair adds no human wait
+
+### Requirement: Human wait after escalation
+Time in Other from the end of a run escalated to a person to the start of the next run of the same task SHALL count as human wait. Without a next run, the wait SHALL be unknown. Its outer bounds SHALL be the run end and the merge or closure time when known.
+
+#### Scenario: Escalation followed by a resume
+- **WHEN** a run ends in escalation to a person and a later run resumes the task
+- **THEN** the part of that gap in Other is a human wait and the later run's retry and repair time adds no human wait
+
+#### Scenario: Escalation without a next run
+- **WHEN** an escalated run ends at 21:00 UTC and reconciliation finds a merge at 08:00 UTC the next day with no intervening run
+- **THEN** the record marks the escalation wait unknown with outer bounds of 21:00 and 08:00 UTC
