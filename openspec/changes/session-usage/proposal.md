@@ -27,4 +27,4 @@ None. `fleet-statistics` keeps its figures and their meaning.
 
 A new package reads session files, including a small read-only reader for the SQLite files of Antigravity. The binary gets one command, and the user's state directory gets one small file per recorded session. The hub reads these files and still writes nothing. Factories, scheduling, delivery and prompts stay unchanged. The command makes no network or model call.
 
-The change needs the Statistics page of [`fleet-statistics`](../fleet-statistics/proposal.md). It is planned for `release/0.0.13`.
+The change builds on the existing Statistics page of [`fleet-statistics`](../../specs/fleet-statistics/spec.md). It is planned for `release/0.0.13`.

@@ -97,7 +97,7 @@ Verify scoped MCP, turn cancellation, review isolation, tool events and cumulati
 
 ### 0.0.13 — Usage of sessions outside factories
 
-[Session usage](../openspec/changes/session-usage/proposal.md) adds a skill that you run in a Claude Code, Codex or Antigravity session, such as one that plans a release. It records the tokens and reported cost of the session. The statistics page of the hub shows them apart from factory work. Finish [fleet statistics](../openspec/changes/fleet-statistics/proposal.md) first.
+[Session usage](../openspec/changes/session-usage/proposal.md) adds a skill that you run in a Claude Code, Codex or Antigravity session, such as one that plans a release. It records the tokens and reported cost of the session. The existing [statistics page](statistics.md) of the hub shows them apart from factory work.
 
 - [ ] Document the skill, its installation, the recorded data and its limits. Verify an example against the usage that the harness reports.
 

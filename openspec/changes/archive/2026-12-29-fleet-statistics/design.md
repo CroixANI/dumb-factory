@@ -11,7 +11,7 @@ The writer of each factory stores `run.json` and `events.jsonl` per run and hold
 **Non-Goals:**
 
 - Questions and answers through the hub. That needs a hub that writes and knows who answers, so it is a separate change.
-- Use of providers outside factories, such as interactive sessions. The change [`session-usage`](../session-usage/proposal.md) adds it.
+- Use of providers outside factories, such as interactive sessions. The change [`session-usage`](../../session-usage/proposal.md) adds it.
 - Estimated prices for providers that report no cost. The roadmap tracks cost calculation under 0.0.17.
 - Notifications, configurable thresholds, export and publishing to a site.
 - Time or tokens per kind of file. Providers report both per execution, not per edit.
