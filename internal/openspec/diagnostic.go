@@ -56,6 +56,10 @@ const (
 	CodeEmptyTree            Code = "empty-tree"
 	CodeAbsentChange         Code = "absent-change"
 	CodeUncheckedTask        Code = "unchecked-task"
+	CodeMissingDelta         Code = "missing-delta"
+	CodeOverlappingChanges   Code = "overlapping-changes"
+	CodeCompetingCreation    Code = "competing-creation"
+	CodeIdenticalSpec        Code = "identical-spec"
 )
 
 type Diagnostic struct {
