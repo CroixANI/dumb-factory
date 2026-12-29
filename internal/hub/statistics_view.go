@@ -19,6 +19,8 @@ const (
 	maxTitleLength = 160
 	adjustedLabel  = "adjusted"
 	outsideLabel   = "outside quiet hours"
+
+	minAdjustedShare = 0.5
 )
 
 type statisticsPage struct {
@@ -69,6 +71,20 @@ type tableView struct {
 	Name string
 	Head []string
 	Rows []rowCells
+}
+
+func (t tableView) Adjusted() bool {
+	return slices.ContainsFunc(t.Rows, func(row rowCells) bool {
+		return slices.ContainsFunc(row.Cells, func(cell cellView) bool { return hasAdjusted(cell.Figures) })
+	})
+}
+
+func (p statisticsPage) TilesAdjusted() bool {
+	return slices.ContainsFunc(p.Tiles, func(tile tileView) bool { return hasAdjusted(tile.Figures) })
+}
+
+func hasAdjusted(figures []figureView) bool {
+	return slices.ContainsFunc(figures, func(figure figureView) bool { return figure.Label == adjustedLabel })
 }
 
 type rowCells struct {
@@ -162,9 +178,13 @@ type statisticsBuilder struct {
 	at    time.Time
 }
 
+func coversEnoughAdjusted(c stats.Coverage) bool {
+	return c.Total > 0 && float64(c.Counted) >= minAdjustedShare*float64(c.Total)
+}
+
 func (b statisticsBuilder) times(current, previous stats.TimeStats) []figureView {
 	figures := []figureView{unit(secondsText).distribution(current.Elapsed, previous.Elapsed, tasksSample)}
-	if b.quiet {
+	if b.quiet && coversEnoughAdjusted(current.Adjusted.Median.Coverage) {
 		adjusted := unit(secondsText).distribution(current.Adjusted, previous.Adjusted, tasksSample)
 		adjusted.Label = adjustedLabel
 		figures = append(figures, adjusted)
@@ -231,18 +251,17 @@ func (b statisticsBuilder) phases(current, previous stats.Period) tableView {
 		}
 	}
 	for _, row := range phaseRows {
-		figures := b.times(current.Seconds[row.phase], previous.Seconds[row.phase])
-		cells := [][]figureView{figures[:1]}
+		now, before := current.Seconds[row.phase], previous.Seconds[row.phase]
+		cells := [][]figureView{{unit(secondsText).distribution(now.Elapsed, before.Elapsed, tasksSample)}}
 		if b.quiet {
-			adjusted := figures[1]
-			adjusted.Label = ""
-			if !row.human {
-				adjusted = absentFigure()
+			adjusted := absentFigure()
+			if row.human {
+				adjusted = unit(secondsText).distribution(now.Adjusted, before.Adjusted, tasksSample)
 			}
 			cells = append(cells, []figureView{adjusted})
 		}
 		cellsRow := rowCells{Key: string(row.phase), Name: row.name, Nested: row.nested}
-		if median := current.Seconds[row.phase].Elapsed.Median.Value; median != nil && *median > 0 {
+		if median := now.Elapsed.Median.Value; median != nil && *median > 0 {
 			cellsRow.Bar = svgPercent(*median / longest)
 		}
 		t.add(cellsRow, cells...)

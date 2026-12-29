@@ -42,8 +42,8 @@
 <p>Human wait{{if .QuietHours}} and adjusted times{{end}} can be unknown for some tasks. Possible reasons:</p>
 <ul><li>no CI result recorded</li><li>merge without a recorded pass</li><li>restart before the first pass</li><li>Draft outside repair</li><li>escalation without a later run</li><li>run of an older version</li></ul>
 </div>{{end}}
-{{define "statistics-adjusted-note"}}{{if .QuietHours}}<p class="note">Adjusted time is elapsed time without human wait during quiet hours. CI and agent work during quiet hours still count.</p>
-{{end}}{{end}}
+{{define "statistics-adjusted-note"}}<p class="note">Adjusted time is elapsed time without human wait during quiet hours. CI and agent work during quiet hours still count.</p>
+{{end}}
 {{define "statistics-cost-note"}}Cost is the amount that the provider reported. It can differ from the bill of a subscription.{{end}}
 {{define "statistics-figures"}}<section id="delivered" aria-labelledby="delivered-title">
 <h2 id="delivered-title">Delivered tasks</h2>
@@ -51,14 +51,14 @@
 {{range .Tiles}}{{template "statistics-tile" .}}
 {{end}}</div>
 <p class="note">A task counts in the period of its merge, with all its runs. Cost and time are medians, p90 is the 90th percentile. {{template "statistics-cost-note"}}</p>
-{{template "statistics-adjusted-note" .}}<h3 id="outcomes-title">Finished tasks</h3>
+{{if .TilesAdjusted}}{{template "statistics-adjusted-note"}}{{end}}<h3 id="outcomes-title">Finished tasks</h3>
 {{template "statistics-table" .Outcomes}}
 </section>
 <section id="time" aria-labelledby="phases-title">
 <h2 id="phases-title">Time by phase</h2>
 {{template "statistics-table" .Phases}}
 <p class="note">Phases do not overlap. Their medians do not add up to the median delivery time.</p>
-{{template "statistics-adjusted-note" .}}{{template "statistics-reasons" .}}
+{{if .QuietHours}}{{template "statistics-adjusted-note"}}{{end}}{{template "statistics-reasons" .}}
 </section>
 <section id="slots" aria-labelledby="slots-title">
 <h2 id="slots-title">Use of slot time</h2>
@@ -68,29 +68,49 @@
 {{define "statistics-repositories"}}<section id="repositories" aria-labelledby="repositories-title">
 <h2 id="repositories-title">Repositories</h2>
 {{template "statistics-table" .Compared}}
-</section>{{end}}
+{{if .Compared.Adjusted}}{{template "statistics-adjusted-note"}}{{end}}</section>{{end}}
 {{define "statistics-work"}}<section id="agents" aria-labelledby="work-title">
-<h2 id="work-title">All agent work</h2>
+<details class="fold" data-fold="work" open>
+<summary id="fold-work"><h2 id="work-title">All agent work</h2></summary>
+<div class="fold-body">
 {{if .Work.Rows}}{{template "statistics-table" .Work}}
 {{else}}<p class="empty">No agent step finished in this period.</p>
 {{end}}<p class="note">Every agent step that finished in the period, also of release archives and of unfinished and failed tasks. It does not add up to the delivered tasks. {{template "statistics-cost-note"}}</p>
-<h3 id="limits-title">Use of weekly limits</h3>
+</div>
+</details>
+<details class="fold is-sub" data-fold="limits" open>
+<summary id="fold-limits"><h3 id="limits-title">Use of weekly limits</h3></summary>
+<div class="fold-body">
 {{if .Limits.Rows}}{{template "statistics-table" .Limits}}
 {{else}}<p class="empty">No weekly limit was recorded in this period.</p>
 {{end}}<p class="note">A lower bound in percentage points of the limit. It assumes one account per provider and includes use outside the factories.</p>
+</div>
+</details>
 </section>
 <section id="work-mix" aria-label="Tests and changes">
-<h2 id="tests-title">Test time</h2>
+<details class="fold" data-fold="tests" open>
+<summary id="fold-tests"><h2 id="tests-title">Test time</h2></summary>
+<div class="fold-body">
 {{template "statistics-table" .Tests}}
-<h2 id="changes-title">Changed lines</h2>
+</div>
+</details>
+<details class="fold" data-fold="changes" open>
+<summary id="fold-changes"><h2 id="changes-title">Changed lines</h2></summary>
+<div class="fold-body">
 {{template "statistics-bar" .ChangeBar}}{{template "statistics-table" .Changes}}
 <p class="note">Added and deleted lines of the delivered tasks. Lines measure neither effort nor time.</p>
+</div>
+</details>
 </section>
 <section id="tasks" aria-label="Tasks behind the figures">
-{{range .Tasks}}<h2 id="{{.Key}}-title">{{.Name}} delivered tasks</h2>
+{{range .Tasks}}<details class="fold" data-fold="{{.Key}}" open>
+<summary id="fold-{{.Key}}"><h2 id="{{.Key}}-title">{{.Name}} delivered tasks</h2></summary>
+<div class="fold-body">
 {{if .Rows}}{{template "statistics-table" .}}
 {{else}}<p class="empty">No delivered task with a known value in this period.</p>
-{{end}}{{end}}</section>{{end}}
+{{end}}{{if .Adjusted}}{{template "statistics-adjusted-note"}}{{end}}</div>
+</details>
+{{end}}</section>{{end}}
 <div class="container">
 <header class="fp-header">
 <div><a class="back" href="./"><span aria-hidden="true">← </span>All repositories</a><h1>Statistics</h1></div>

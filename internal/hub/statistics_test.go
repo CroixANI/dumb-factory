@@ -366,12 +366,130 @@ func TestMissingAdjustmentsNameTheirPossibleReasons(t *testing.T) {
 		tasks = append(tasks, task)
 	}
 	page := statisticsPageOf(t, newStatisticsServer(t, newSchedule(t, "UTC", "00:00-10:00"), recorded("o/r", tasks...)), "")
-	requireAll(t, "delivery", tile(t, page, "delivery"), "Delivery time 10h 0m", "adjusted unknown known for 0 of 10 tasks")
+	requireAll(t, "delivery", tile(t, page, "delivery"), "Delivery time 10h 0m")
+	requireNone(t, "delivery", tile(t, page, "delivery"), "adjusted")
 	requireAll(t, "human wait", tableRow(t, page, "phases", "human_wait"), "Median per task unknown known for 0 of 10 tasks", "Adjusted median unknown known for 0 of 10 tasks")
 	reasons := plainText(block(t, page, `id="missing-reasons">`, "</div>"))
 	requireAll(t, "reasons", reasons, "no CI result recorded", "merge without a recorded pass", "restart before the first pass", "Draft outside repair", "escalation without a later run")
 	if strings.Index(page, `id="missing-reasons"`) > strings.Index(page, `data-table="slots"`) {
 		t.Error("the reasons do not stand beside the coverage of the times")
+	}
+}
+
+const adjustedNote = "Adjusted time is elapsed time without human wait during quiet hours."
+
+func partlyAdjusted(name string, known, total int) fleet.RepositoryStatistics {
+	var tasks []store.TaskRecord
+	for i := 0; i < total; i++ {
+		task := delivered(i+1, time.Date(2026, 12, 26, 8, 0, 0, 0, time.UTC), 12*time.Hour, 1)
+		if i < known {
+			task = withWait(task, 2*time.Hour, 5*time.Hour)
+		}
+		tasks = append(tasks, task)
+	}
+	return recorded(name, tasks...)
+}
+
+func TestAdjustedTimeNeedsHalfOfTheTasks(t *testing.T) {
+	quiet := newSchedule(t, "UTC", "00:00-10:00")
+	for name, tc := range map[string]struct {
+		known, total int
+		shown        bool
+	}{
+		"no task":         {0, 0, false},
+		"none known":      {0, 4, false},
+		"below half":      {2, 5, false},
+		"just below half": {30, 61, false},
+		"exactly half":    {2, 4, true},
+		"above half":      {3, 5, true},
+		"all known":       {4, 4, true},
+	} {
+		page := statisticsPageOf(t, newStatisticsServer(t, quiet, partlyAdjusted("o/r", tc.known, tc.total)), "")
+		for section, figure := range map[string]string{"delivered": tile(t, page, "delivery"), "repositories": tableRow(t, page, "repositories", "o/r")} {
+			text := plainText(block(t, page, `<section id="`+section+`"`, "</section>"))
+			if strings.Contains(figure, "adjusted") != tc.shown || strings.Contains(text, adjustedNote) != tc.shown {
+				t.Errorf("%s: want adjusted time and its note in %s = %t: %s", name, section, tc.shown, text)
+			}
+		}
+	}
+}
+
+func TestAdjustedTimeIsDecidedForEachFigure(t *testing.T) {
+	quiet := newSchedule(t, "UTC", "00:00-10:00")
+	for name, tc := range map[string]struct {
+		repositories []fleet.RepositoryStatistics
+		tile         bool
+	}{
+		"tile and one row": {[]fleet.RepositoryStatistics{partlyAdjusted("o/few", 1, 4), partlyAdjusted("o/most", 4, 4)}, true},
+		"one row only":     {[]fleet.RepositoryStatistics{partlyAdjusted("o/few", 1, 9), partlyAdjusted("o/most", 1, 1)}, false},
+	} {
+		page := statisticsPageOf(t, newStatisticsServer(t, quiet, tc.repositories...), "")
+		if strings.Contains(tile(t, page, "delivery"), "adjusted") != tc.tile {
+			t.Errorf("%s: tile = %s", name, tile(t, page, "delivery"))
+		}
+		requireNone(t, name, tableRow(t, page, "repositories", "o/few"), "adjusted")
+		requireAll(t, name, tableRow(t, page, "repositories", "o/most"), "adjusted")
+	}
+	previous := partlyAdjusted("o/r", 1, 4)
+	for i := 0; i < 8; i++ {
+		previous.Tasks.Tasks = append(previous.Tasks.Tasks, withWait(delivered(i+10, now.AddDate(0, 0, -8), 12*time.Hour, 1), time.Hour, time.Hour))
+	}
+	page := statisticsPageOf(t, newStatisticsServer(t, quiet, previous), "")
+	requireNone(t, "well known previous period", tile(t, page, "delivery"), "adjusted")
+}
+
+func TestPhasesKeepAdjustedTimeWithLowCoverage(t *testing.T) {
+	r := partlyAdjusted("o/r", 1, 10)
+	page := statisticsPageOf(t, newStatisticsServer(t, newSchedule(t, "UTC", "00:00-10:00"), r), "")
+	requireAll(t, "human wait", tableRow(t, page, "phases", "human_wait"), "Adjusted median 0m p90 0m known for 1 of 10 tasks")
+	requireAll(t, "delivery", tableRow(t, page, "phases", "delivery"), "Adjusted median 7h 0m p90 7h 0m known for 1 of 10 tasks")
+	for start, end := range map[string]string{`<section id="time"`: "</section>", `data-fold="expensive"`: "</details>", `data-fold="slowest"`: "</details>"} {
+		requireAll(t, start, plainText(block(t, page, start, end)), adjustedNote)
+	}
+	off := statisticsPageOf(t, newStatisticsServer(t, newSchedule(t, "UTC", ""), r), "")
+	requireNone(t, "without quiet hours", strings.ToLower(plainText(block(t, off, `<main id="view"`, "</main>"))), "adjusted")
+}
+
+func TestLongSectionsFoldAndStayInThePage(t *testing.T) {
+	page := statisticsPageOf(t, newStatisticsServer(t, Schedule{}, fullStatistics()...), "")
+	for _, key := range []string{"work", "limits", "tests", "changes", "expensive", "slowest"} {
+		fold := block(t, page, ` data-fold="`+key+`" open>`, "</details>")
+		summary := block(t, fold, `<summary id="fold-`+key+`">`, "</summary>")
+		if !regexp.MustCompile(`^<h[23] id="` + key + `-title">[^<]+</h[23]>$`).MatchString(summary) {
+			t.Errorf("%s: the summary is not its heading alone: %s", key, summary)
+		}
+		requireAll(t, key, fold, `aria-labelledby="`+key+`-title" data-table="`+key+`"`)
+	}
+	if got := strings.Count(page, "<details"); got != 6 || strings.Count(page, " open>") != got {
+		t.Errorf("the page has %d folds, want 6 that are open without a script", got)
+	}
+	folds := regexp.MustCompile(`(?s)<details.*?</details>`)
+	rest := folds.ReplaceAllString(page, "")
+	requireAll(t, "always open", rest, `id="selection"`, `data-tile="cost"`, `data-table="outcomes"`, `data-table="phases"`, `data-table="slots"`, `data-table="repositories"`)
+	requireNone(t, "overview", request(newTestServer(t, snapshot(activeRepository("o/r"))), http.MethodGet, "/").Body.String(), "<details", "data-fold=")
+}
+
+func TestFoldRules(t *testing.T) {
+	css, err := pageFiles.ReadFile("statistics.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	phone := block(t, string(css), "@media (max-width:700px){", "\n}")
+	requireAll(t, "phone", phone, ".fold>summary{display:flex;", "min-height:var(--target)")
+	requireAll(t, "wide", strings.Replace(string(css), phone, "", 1), ".fold>summary{display:contents}")
+	script, err := pageFiles.ReadFile("hub.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireAll(t, "script", string(script), `window.matchMedia("(max-width:700px)")`)
+	last := -1
+	swap := block(t, string(script), "function swap(html){", "\n  }\n")
+	for _, step := range []string{"rememberFolds();", "applyFolds(view);", "current.replaceWith(view);", "target.focus({preventScroll:true});", "window.scrollTo(left,top);"} {
+		at := strings.Index(swap, step)
+		if at <= last {
+			t.Errorf("swap step %q is missing or out of order", step)
+		}
+		last = at
 	}
 }
 
