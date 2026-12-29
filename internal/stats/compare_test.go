@@ -47,6 +47,14 @@ func TestComparisonUnits(t *testing.T) {
 func TestRecordingStarts(t *testing.T) {
 	q := Query{Now: now, QuietEnd: 10 * time.Hour}
 	late := now.AddDate(0, 0, -5)
+	idle := func(r *fleet.RepositoryStatistics) {
+		start := utc(20, 2, 0)
+		r.Tasks = store.TasksFile{CommandTimeStartedAt: start, ChangeSizeStartedAt: start, PhasesStartedAt: &start}
+		r.Daily.SlotTimeStartedAt = &start
+		r.Daily.Days = []store.DailyRecord{{Day: "2026-12-20", Hours: []store.DailyHour{
+			{Hour: 2, RunningNS: 100, FreeByReason: map[string]int64{"no_tasks": 100}},
+		}}}
+	}
 	for _, tc := range []struct {
 		name   string
 		change func(*fleet.RepositoryStatistics)
@@ -59,6 +67,25 @@ func TestRecordingStarts(t *testing.T) {
 		{"phases", func(r *fleet.RepositoryStatistics) { r.Tasks.PhasesStartedAt = &late }, recording{true, true, true, false}},
 		{"previous incomplete", func(r *fleet.RepositoryStatistics) { r.Daily.Days[0].Incomplete = true }, recording{}},
 		{"current incomplete", func(r *fleet.RepositoryStatistics) { r.Daily.Days[1].Incomplete = true }, recording{}},
+		{"no runs", idle, recording{true, true, true, true}},
+		{"first run in current period", func(r *fleet.RepositoryStatistics) {
+			idle(r)
+			r.Tasks.FirstRunAt = ptr(utc(29, 2, 0))
+		}, recording{true, true, true, true}},
+		{"previous work only in daily records", func(r *fleet.RepositoryStatistics) {
+			idle(r)
+			r.Tasks.FirstRunAt = ptr(utc(16, 2, 0))
+			r.Tasks.PhasesStartedAt = &late
+			r.Daily.Days[0].Hours[0] = store.DailyHour{Hour: 2, RunningNS: 100, WorkingNS: 100}
+		}, recording{}},
+		{"no runs with previous incomplete day", func(r *fleet.RepositoryStatistics) {
+			idle(r)
+			r.Daily.Days[0].Incomplete = true
+		}, recording{}},
+		{"no runs with current incomplete day", func(r *fleet.RepositoryStatistics) {
+			idle(r)
+			r.Daily.Days = append(r.Daily.Days, store.DailyRecord{Day: "2026-12-29", Incomplete: true})
+		}, recording{}},
 		{"missing", func(r *fleet.RepositoryStatistics) {
 			r.Daily.SlotTimeStartedAt = nil
 			r.Tasks.PhasesStartedAt = nil
@@ -90,7 +117,12 @@ func TestRecordingStarts(t *testing.T) {
 			if got != tc.want {
 				t.Fatalf("comparisons = %+v, want %+v", got, tc.want)
 			}
-			for _, phase := range []Phase{AfterReady, LimitPause, CI, Merge, HumanWait} {
+			for _, phase := range []Phase{Coding, Review, Fix, ConflictRepair} {
+				if p.Seconds[phase].Elapsed.Median.Change == nil {
+					t.Fatalf("lost comparison for %s", phase)
+				}
+			}
+			for _, phase := range []Phase{AfterReady, LimitPause, CI, Merge, HumanWait, Other} {
 				if (p.Seconds[phase].Elapsed.Median.Change != nil) != tc.want.phases {
 					t.Fatalf("wrong comparison for %s", phase)
 				}

@@ -25,7 +25,7 @@ func recordingStarts(repos []fleet.RepositoryStatistics, previous, start, end ti
 			if day.Incomplete {
 				return recording{}
 			}
-			worked = worked || at.Before(start)
+			worked = worked || first != nil && at.Before(start)
 		}
 		for i := range r.Tasks.Tasks {
 			t := &r.Tasks.Tasks[i]
@@ -35,7 +35,7 @@ func recordingStarts(repos []fleet.RepositoryStatistics, previous, start, end ti
 			continue
 		}
 		since := previous
-		if first != nil && within(*first, previous, start) {
+		if first != nil && first.After(previous) {
 			since = *first
 		}
 		began := func(at *time.Time) bool { return at != nil && !at.IsZero() && !at.After(since) }

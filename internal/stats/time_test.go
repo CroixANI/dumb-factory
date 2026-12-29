@@ -42,18 +42,20 @@ func TestWarsawClockChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, test := range []struct {
-		month             time.Month
-		day               int
-		elapsed, repeated time.Duration
+		month                      time.Month
+		day, endHour               int
+		elapsed, outside, repeated time.Duration
 	}{
-		{time.March, 29, 9 * time.Hour, 0}, {time.October, 25, 11 * time.Hour, 2 * time.Hour},
+		{time.March, 29, 10, 9 * time.Hour, 0, 0},
+		{time.March, 29, 12, 11 * time.Hour, 2 * time.Hour, 0},
+		{time.October, 25, 10, 11 * time.Hour, 0, 2 * time.Hour},
 	} {
 		start := time.Date(2026, test.month, test.day, 0, 0, 0, 0, zone).UTC()
-		end := time.Date(2026, test.month, test.day, 10, 0, 0, 0, zone).UTC()
+		end := time.Date(2026, test.month, test.day, test.endHour, 0, 0, 0, zone).UTC()
 		q := Query{Now: end, Location: zone, QuietEnd: 10 * time.Hour}
 		p := Calculate([]fleet.RepositoryStatistics{repo("a", waiting(start, end))}, q).Current
-		checkTime(t, p, HumanWait, test.elapsed, 0)
-		checkTime(t, p, Delivery, test.elapsed, 0)
+		checkTime(t, p, HumanWait, test.elapsed, test.outside)
+		checkTime(t, p, Delivery, test.elapsed, test.outside)
 		q.QuietStart, q.QuietEnd = 2*time.Hour, 3*time.Hour
 		if got := q.overlap(start, end); got != test.repeated {
 			t.Fatalf("%v: counted %v in local 02:00-03:00", start, got)
