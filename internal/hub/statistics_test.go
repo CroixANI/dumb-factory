@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -475,8 +476,16 @@ func TestFoldRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	phone := block(t, string(css), "@media (max-width:700px){", "\n}")
-	requireAll(t, "phone", phone, ".fold>summary{display:flex;", "min-height:var(--target)")
-	requireAll(t, "wide", strings.Replace(string(css), phone, "", 1), ".fold>summary{display:contents}")
+	requireAll(t, "phone", phone, "\n.fold[open]>summary{display:flex;")
+	wide := strings.Replace(string(css), phone, "", 1)
+	requireAll(t, "wide", wide, "\n.fold[open]>summary{display:contents;")
+	for _, hidden := range []string{"display:contents", "display:none", "visibility:hidden"} {
+		requireNone(t, "closed section", block(t, wide, "\n.fold>summary{", "}"), hidden)
+	}
+	requireAll(t, "closed section", block(t, wide, "\n.fold>summary{", "}"), "display:flex;", "min-height:var(--target);")
+	if got := strings.Count(string(css), "display:contents"); got != 1 {
+		t.Errorf("%d rules remove an element from the layout, want only the one for the heading of an open section", got)
+	}
 	script, err := pageFiles.ReadFile("hub.js")
 	if err != nil {
 		t.Fatal(err)
@@ -490,6 +499,45 @@ func TestFoldRules(t *testing.T) {
 			t.Errorf("swap step %q is missing or out of order", step)
 		}
 		last = at
+	}
+}
+
+func TestFoldStateFollowsWidthAndRefresh(t *testing.T) {
+	script, err := pageFiles.ReadFile("hub.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireAll(t, "script", string(script),
+		"\n  var narrow=window.matchMedia(\"(max-width:700px)\"),folded=false,opened={};\n",
+		"\n  applyFolds(document);\n  revealTarget();\n")
+	for _, tc := range []struct {
+		start, end string
+		steps      []string
+	}{
+		{"\n  function rememberFolds(){", "\n  }\n", []string{
+			`if(!folded){return;}`,
+			`var folds=document.querySelectorAll("[data-fold]");`,
+			`for(var i=0;i<folds.length;i++){opened[folds[i].getAttribute("data-fold")]=folds[i].open;}`,
+		}},
+		{"\n  function applyFolds(root){", "\n  }\n", []string{
+			`var folds=root.querySelectorAll("[data-fold]");`,
+			`folded=narrow.matches;`,
+			`for(var i=0;i<folds.length;i++){`,
+			`folds[i].open=!folded||opened[folds[i].getAttribute("data-fold")]===true||folds[i].contains(document.activeElement);`,
+			`}`,
+		}},
+		{"\n  narrow.addEventListener(\"change\",function(){", "\n  });\n", []string{
+			`rememberFolds();`,
+			`applyFolds(document);`,
+		}},
+	} {
+		var got []string
+		for _, line := range strings.Split(strings.TrimSpace(block(t, string(script), tc.start, tc.end)), "\n") {
+			got = append(got, strings.TrimSpace(line))
+		}
+		if !slices.Equal(got, tc.steps) {
+			t.Errorf("%s has the steps\n%s\nwant\n%s", strings.TrimSpace(tc.start), strings.Join(got, "\n"), strings.Join(tc.steps, "\n"))
+		}
 	}
 }
 
