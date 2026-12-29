@@ -195,6 +195,12 @@ R24, R25 and R27 are deferred. Review the evidence in each brief before proposin
 
 ## Ideas for Future Releases
 
+### OpenSpec archives for completed Features without a milestone
+
+- Let the maintainer request an archive PR for the active changes explicitly referenced by a completed Feature. Verify that every child task is closed, recheck eligibility before publication and reuse any existing archive PR for the same work.
+- Add opt-in discovery of eligible completed Features after the explicit workflow is verified. Define maintainer authorization for public and internal repositories before enabling automatic dispatch.
+- Keep Feature archival independent of release publication. Reuse archive planning and verification, and leave the merge to the maintainer.
+
 ### Recovery after an interrupted run
 
 - Continue Drafts left by a shutdown automatically after a restart.
