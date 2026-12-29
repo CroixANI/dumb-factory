@@ -176,6 +176,9 @@ func TestACPQuotaAttemptHistory(t *testing.T) {
 					t.Fatalf("slot %d: %+v", i, r.Steps)
 				}
 				first := r.Steps[0]
+				if first.CommandTime != nil {
+					t.Fatalf("ACP step unexpectedly measured command time: %+v", first.CommandTime)
+				}
 				if first.Status != stepStatusQuota || first.Transport != "acp" || first.Round != 2 || first.Attempt != 1 || first.ACP == nil || len(first.ACP.SkillDigest) != 64 || first.ACP.PromptBytes != len(slots[i-1].p.prompt) || first.InputTokens == nil || *first.InputTokens != int64(i) || first.CostUSD != nil {
 					t.Fatalf("first attempt: %+v", first)
 				}

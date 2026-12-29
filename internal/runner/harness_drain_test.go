@@ -128,3 +128,31 @@ func TestSubprocessHarnessProvesAProcessThatNeverStarted(t *testing.T) {
 		t.Error("an unrelated error proves nothing")
 	}
 }
+
+func TestCommandTimePartialAfterStderrWaitDelay(t *testing.T) {
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "child.pid")
+	t.Cleanup(func() {
+		if pid, err := os.ReadFile(pidFile); err == nil {
+			killFixtureChild(pid)
+		}
+	})
+	writeHarnessData(t, dir, "with-child", "stderr")
+	writeHarnessData(t, dir, "go", "")
+	writeHarnessData(t, dir, "result", claudeFirstTest+"\n"+claudeFirstEnd+"\n"+coderSuccessJSON+"\n")
+	binary := writeFakeBinary(t, dir, "claude", "cancel-drain")
+	coder := &SubprocessCoder{
+		Provider: ProviderClaude, Binary: binary, SuppressStderr: true,
+		execution: harnessExecution{
+			command: harnessCommandWithShortWait,
+			now:     func() time.Time { return time.Unix(100, 0) },
+		},
+	}
+	res, err := coder.Run(context.Background(), "prompt", dir)
+	if !errors.Is(err, exec.ErrWaitDelay) {
+		t.Fatalf("error = %v, want pipe wait delay", err)
+	}
+	if res == nil || !equalPtr(res.Metrics.CommandTime, &CommandTime{TestCommands: 1, Partial: true}) {
+		t.Fatalf("result = %+v, want a partial measurement with one test command", res)
+	}
+}

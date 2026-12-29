@@ -116,6 +116,7 @@ type harnessCommandFactory func(context.Context, *harnessInvocation, string, str
 type harnessExecution struct {
 	command harnessCommandFactory
 	limits  harnessLimits
+	now     func() time.Time
 }
 
 func parseHarnessOutput[T any](run *harnessRun, fn func([]byte) (T, error)) (T, error) {
@@ -248,7 +249,7 @@ func runHarnessWith(ctx context.Context, inv *harnessInvocation, prompt, workDir
 
 	stdoutBuf := &cappedBuffer{limit: limits.output}
 	stderrBuf := &tailBuffer{limit: limits.diagnostic}
-	dec := newStreamDecoder(inv, &progressEmitter{fn: opts.progress, role: role, provider: inv.provider}, opts.onLimits)
+	dec := newStreamDecoder(inv, &progressEmitter{fn: opts.progress, role: role, provider: inv.provider}, opts.onLimits, opts.execution.now)
 	splitter := &lineSplitter{limit: limits.line, dec: dec}
 	stdoutSink := &streamSink{section: transcriptStdout, tr: tr, capture: io.MultiWriter(stdoutBuf, splitter)}
 	cmd.Stdout = stdoutSink
@@ -300,6 +301,9 @@ func runHarnessWith(ctx context.Context, inv *harnessInvocation, prompt, workDir
 	}
 	splitter.flush()
 	res.streamMetrics = dec.metrics()
+	if m := res.streamMetrics.CommandTime; m != nil && (stdoutSink.incomplete.Load() || errors.Is(runErr, exec.ErrWaitDelay)) {
+		m.Partial = true
+	}
 	if qs, ok := dec.(quotaSignaler); ok {
 		res.quota = qs.quotaSignal()
 	}
@@ -351,6 +355,10 @@ func (r *harnessRun) selectStreamOutput(dec streamDecoder, stdoutTruncated bool,
 		r.output = r.stdout
 		if stdoutTruncated {
 			r.outputErr = fmt.Errorf("%w: %s stdout is larger than %d bytes", errOutputTooLarge, r.role, limit)
+		} else if r.streamMetrics.CommandTime != nil {
+			if i := bytes.IndexByte(r.output, '{'); i >= 0 && json.Valid(r.output[i:]) {
+				r.streamMetrics.CommandTime = nil
+			}
 		}
 	default:
 		r.output = payload

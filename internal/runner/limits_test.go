@@ -177,7 +177,7 @@ func TestLimitsDoNotChangeQuotaDetection(t *testing.T) {
 
 func TestOtherProvidersReportNoLimits(t *testing.T) {
 	for _, provider := range []string{ProviderCodex, ProviderAntigravity} {
-		dec := newStreamDecoder(&harnessInvocation{provider: provider}, nil, func(r LimitReading) { t.Errorf("%s reported %+v", provider, r) })
+		dec := newStreamDecoder(&harnessInvocation{provider: provider}, nil, func(r LimitReading) { t.Errorf("%s reported %+v", provider, r) }, nil)
 		for _, line := range strings.Split(strings.TrimSpace(claudeRateLimitsJSONL), "\n") {
 			dec.line([]byte(line))
 		}

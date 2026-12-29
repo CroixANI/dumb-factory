@@ -3,9 +3,11 @@ package runner
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -15,6 +17,46 @@ import (
 
 	"dumb-factory/internal/config"
 )
+
+func TestSubprocessAgentExitIncludesStdout(t *testing.T) {
+	for _, tc := range []struct {
+		provider, output, diagnostic string
+	}{
+		{ProviderCodex, `{"type":"error","message":"401 Unauthorized"}`, "401 Unauthorized"},
+		{ProviderClaude, "Sign in to Claude to continue", "Sign in to Claude to continue"},
+	} {
+		for _, role := range []string{"coder", "reviewer"} {
+			t.Run(tc.provider+"/"+role, func(t *testing.T) {
+				dir := t.TempDir()
+				binary := writeFakeBinary(t, dir, tc.provider, "claude-stream-failed", tc.output+"\n")
+				var err error
+				if role == "coder" {
+					_, err = (&SubprocessCoder{Provider: tc.provider, Binary: binary, SuppressStderr: true}).Run(context.Background(), "prompt", dir)
+				} else {
+					_, err = (&SubprocessReviewer{Provider: tc.provider, Binary: binary, SuppressStderr: true}).Review(context.Background(), "prompt", dir)
+				}
+				var exitErr *exec.ExitError
+				if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 || !strings.Contains(err.Error(), tc.diagnostic) {
+					t.Fatalf("error = %v, want exit code 1 and diagnostic %q", err, tc.diagnostic)
+				}
+			})
+		}
+	}
+}
+
+func TestDecodeAgentOutputIncludesInvalidOutput(t *testing.T) {
+	for _, tc := range []struct {
+		output, want string
+	}{
+		{"Sign in to continue", "no JSON object in coder output: Sign in to continue"},
+		{`{"summary":`, `(raw: {"summary":)`},
+	} {
+		_, err := decodeAgentOutput([]byte(tc.output), "coder", "status", false)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("error = %v, want %q", err, tc.want)
+		}
+	}
+}
 
 func TestCoderProviderResolution(t *testing.T) {
 	cases := []struct {

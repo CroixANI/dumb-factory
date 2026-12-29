@@ -33,6 +33,7 @@ type Metrics struct {
 	CacheWriteTokens *int64
 	ReasoningTokens  *int64
 	CostUSD          *float64
+	CommandTime      *CommandTime
 }
 
 func (m Metrics) orElse(other Metrics) Metrics {
@@ -52,6 +53,9 @@ func (m Metrics) orElse(other Metrics) Metrics {
 	}
 	if m.CostUSD == nil {
 		m.CostUSD = other.CostUSD
+	}
+	if m.CommandTime == nil {
+		m.CommandTime = other.CommandTime
 	}
 	return m
 }
@@ -298,14 +302,18 @@ type streamDecoder interface {
 	metrics() Metrics
 }
 
-func newStreamDecoder(inv *harnessInvocation, progress *progressEmitter, onLimits LimitsFunc) streamDecoder {
+func newStreamDecoder(inv *harnessInvocation, progress *progressEmitter, onLimits LimitsFunc, now func() time.Time) streamDecoder {
 	switch inv.provider {
 	case ProviderAntigravity:
 		return &agyDecoder{progress: progress, allowLegacy: !inv.agyStream}
 	case ProviderCodex:
-		return &codexDecoder{progress: progress}
+		return &codexDecoder{progress: progress, commands: newCommandTracker(now)}
 	default:
-		return &claudeDecoder{progress: progress, onLimits: onLimits}
+		d := &claudeDecoder{progress: progress, onLimits: onLimits}
+		if inv.provider == ProviderClaude {
+			d.commands = newCommandTracker(now)
+		}
+		return d
 	}
 }
 
@@ -376,6 +384,7 @@ func missingResultErr(provider string, exceededLimit int) error {
 
 type claudeDecoder struct {
 	progress      *progressEmitter
+	commands      *commandTracker
 	payload       []byte
 	totals        resultTotals
 	sessionID     string
@@ -384,6 +393,7 @@ type claudeDecoder struct {
 	structured    bool
 	unfinished    bool
 	sawEvent      bool
+	untypedObject bool
 	exceededLimit int
 	ambiguous     bool
 	turn          int
@@ -393,17 +403,21 @@ type claudeDecoder struct {
 }
 
 func (d *claudeDecoder) line(b []byte) {
+	arrived := d.commands.arrival()
 	var ev struct {
 		Type    string          `json:"type"`
 		Subtype string          `json:"subtype"`
 		Message json.RawMessage `json:"message"`
 		Parent  json.RawMessage `json:"parent_tool_use_id"`
+		Replay  json.RawMessage `json:"isReplay"`
 	}
 	if json.Unmarshal(b, &ev) != nil {
+		d.commands.markPartial()
 		d.unfinished = d.unfinished || b[0] == '{'
 		return
 	}
 	if ev.Type == "" {
+		d.untypedObject = d.untypedObject || b[0] == '{'
 		return
 	}
 	d.sawEvent = true
@@ -420,7 +434,14 @@ func (d *claudeDecoder) line(b []byte) {
 			d.unfinished = true
 			d.progress.emit("started", d.turn)
 		}
+	case "user":
+		if !bytes.Equal(ev.Replay, []byte("true")) {
+			d.commands.claudeMessage(arrived, ev.Type, ev.Message)
+		}
 	case "assistant":
+		if !bytes.Equal(ev.Replay, []byte("true")) {
+			d.commands.claudeMessage(arrived, ev.Type, ev.Message)
+		}
 		if len(ev.Parent) == 0 || isJSONNull(ev.Parent) {
 			d.unfinished = true
 		}
@@ -543,6 +564,7 @@ func followUpOrigin(raw json.RawMessage) bool {
 func (*claudeDecoder) discriminator() string { return "type" }
 
 func (d *claudeDecoder) oversized(limit int, record *oversizedRecord) {
+	d.commands.markPartial()
 	d.exceededLimit = limit
 	if !record.plainText && !record.progress() {
 		d.ambiguous = true
@@ -573,7 +595,18 @@ func (d *claudeDecoder) result() ([]byte, bool, error) {
 	}
 }
 
-func (d *claudeDecoder) metrics() Metrics { return Metrics{} }
+func (d *claudeDecoder) metrics() Metrics {
+	m := d.commands.measured()
+	if m == nil || !d.untypedObject {
+		return Metrics{CommandTime: m}
+	}
+	if d.sawEvent {
+		m.Partial = true
+	} else if !m.Partial {
+		return Metrics{}
+	}
+	return Metrics{CommandTime: m}
+}
 
 func (d *claudeDecoder) quotaSignal() quotaSignal { return d.rateLimit }
 
@@ -581,20 +614,21 @@ func (d *claudeDecoder) resultTotals() resultTotals { return d.totals }
 
 type codexDecoder struct {
 	progress *progressEmitter
+	commands *commandTracker
 	turn     int
 	usage    cumulativeUsage
 	failed   bool
 }
 
 func (d *codexDecoder) line(b []byte) {
+	arrived := d.commands.arrival()
 	var ev struct {
-		Type string `json:"type"`
-		Item *struct {
-			Type string `json:"type"`
-		} `json:"item"`
+		Type  string          `json:"type"`
+		Item  *codexItem      `json:"item"`
 		Usage json.RawMessage `json:"usage"`
 	}
-	if json.Unmarshal(b, &ev) != nil {
+	if json.Unmarshal(b, &ev) != nil || ev.Type == "" {
+		d.commands.markPartial()
 		return
 	}
 	switch ev.Type {
@@ -602,6 +636,7 @@ func (d *codexDecoder) line(b []byte) {
 		d.turn++
 		d.progress.emit("turn started", d.turn)
 	case "item.started", "item.completed":
+		d.commands.codexItem(arrived, ev.Type, ev.Item)
 		if ev.Item != nil && ev.Item.Type != "" {
 			d.progress.emit(strings.ReplaceAll(ev.Item.Type, "_", " "), d.turn)
 		}
@@ -614,7 +649,7 @@ func (d *codexDecoder) line(b []byte) {
 
 func (*codexDecoder) discriminator() string { return "" }
 
-func (*codexDecoder) oversized(int, *oversizedRecord) {}
+func (d *codexDecoder) oversized(int, *oversizedRecord) { d.commands.markPartial() }
 
 func (d *codexDecoder) result() ([]byte, bool, error) {
 	if d.failed {
@@ -623,4 +658,8 @@ func (d *codexDecoder) result() ([]byte, bool, error) {
 	return nil, false, nil
 }
 
-func (d *codexDecoder) metrics() Metrics { return d.usage.metrics() }
+func (d *codexDecoder) metrics() Metrics {
+	m := d.usage.metrics()
+	m.CommandTime = d.commands.measured()
+	return m
+}

@@ -390,7 +390,14 @@ func TestSubprocessCodexJSONLWithOutputFile(t *testing.T) {
 			t.Setenv("FIXTURE_OUTPUT", tc.file)
 			binaryPath := writeFakeBinary(t, dir, "codex", "codex-stream")
 			rec := &progressRecorder{}
-			r := &SubprocessReviewer{Provider: "codex", Binary: binaryPath, LogDir: dir, SuppressStderr: true, OnProgress: rec.record}
+			now := time.Unix(100, 0)
+			r := &SubprocessReviewer{
+				Provider: "codex", Binary: binaryPath, LogDir: dir, SuppressStderr: true, OnProgress: rec.record,
+				execution: harnessExecution{now: func() time.Time {
+					now = now.Add(time.Second)
+					return now
+				}},
+			}
 			res, err := r.Review(context.Background(), "p", dir)
 			if tc.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
@@ -405,7 +412,10 @@ func TestSubprocessCodexJSONLWithOutputFile(t *testing.T) {
 			if res.Verdict != VerdictApprove || m.InputTokens == nil || *m.InputTokens != 20 || *m.OutputTokens != 4 || m.CostUSD != nil || m.NumTurns != nil {
 				t.Fatalf("res=%+v metrics=%+v", res, m)
 			}
-			if len(rec.labels()) != 2 {
+			if !equalPtr(m.CommandTime, &CommandTime{TestsMS: 1000, TestCommands: 1}) {
+				t.Fatalf("command time = %+v, want one test taking a second", m.CommandTime)
+			}
+			if len(rec.labels()) != 3 {
 				t.Fatalf("labels = %v", rec.labels())
 			}
 			log, _ := os.ReadFile(res.LogFile)
@@ -534,7 +544,7 @@ func TestOversizedReviewRecordAcrossWrites(t *testing.T) {
 			{"progress then approve", progress + "\n" + result, true},
 		} {
 			t.Run(provider+"/"+tc.name, func(t *testing.T) {
-				dec := newStreamDecoder(&harnessInvocation{provider: provider}, nil, nil)
+				dec := newStreamDecoder(&harnessInvocation{provider: provider}, nil, nil, nil)
 				res, err := parseStreamWithLimit(dec, tc.stream, ParseReviewOutput, limit)
 				if tc.wantApprove {
 					if err != nil || res.Verdict != VerdictApprove {

@@ -599,6 +599,10 @@ func (sr *stepRun) completedStep(blueprint string, end time.Time, out stepOutcom
 	step.CacheReadTokens = out.metrics.CacheReadTokens
 	step.CacheWriteTokens = out.metrics.CacheWriteTokens
 	step.ReasoningTokens = out.metrics.ReasoningTokens
+	if out.metrics.CommandTime != nil {
+		commandTime := *out.metrics.CommandTime
+		step.CommandTime = &commandTime
+	}
 	if out.acp != nil {
 		step.Transport = "acp"
 		step.ACP = out.acp
