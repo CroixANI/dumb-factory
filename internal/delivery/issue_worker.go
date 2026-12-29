@@ -470,9 +470,7 @@ func (w *issueWorker) newReviewLoop(issue *github.Issue, workflowPrompt, dir, br
 			return w.gate.gateReviewer(reviewer)
 		},
 		newCoder: func(round int) runner.Coder {
-			coder := w.newCoder(fmt.Sprintf("issue-%d-review-fix-%d", issue.Number, round), logger)
-			configureEdits(coder, w.cfg, w.wm, "")
-			return w.gate.gateCoder(coder, roleFix)
+			return w.newReviewFixCoder(fmt.Sprintf("issue-%d-review-fix-%d", issue.Number, round), logger)
 		},
 		comment:  github.CommentPR,
 		ready:    github.ReadyPR,
@@ -517,7 +515,8 @@ func promptIssue(skill string, issue *github.Issue) prompts.Issue {
 	return prompts.Issue{Skill: skill, Number: issue.Number, Title: issue.Title, Body: issue.Body, Milestone: strings.TrimSpace(issue.MilestoneTitle())}
 }
 
-func configureEdits(coder *runner.SubprocessCoder, cfg *config.Config, wm *git.WorktreeManager, branch string) {
+func configureEdits(coder *runner.SubprocessCoder, cfg *config.Config, wm *git.WorktreeManager, branch string) *git.EditSession {
 	session := wm.EditSession(cfg.Repo, branch, coder.EffectiveProvider())
 	coder.BeginEdits = session.Begin
+	return session
 }

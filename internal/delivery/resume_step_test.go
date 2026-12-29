@@ -878,8 +878,12 @@ func TestIssueWorkerResumeStepUsesTheRealGate(t *testing.T) {
 	if s.WaitProvider == nil || s.CoderProvider != "claude" || s.Config != cfg || s.Worktrees != continuous.wm {
 		t.Errorf("continuous step = %+v", s)
 	}
-	if _, ok := s.NewCoder(1).(gatedCoder); !ok {
-		t.Errorf("coder %T is not gated", s.NewCoder(1))
+	coder, ok := s.NewCoder(1).(reviewFixCoder)
+	if !ok || coder.edits == nil {
+		t.Fatalf("continuous fix coder does not retain its edit session: %+v", coder)
+	}
+	if gated, ok := coder.Coder.(gatedCoder); !ok || gated.gate != continuous.gate || gated.role != roleFix {
+		t.Errorf("fix coder gate = %+v, want the continuous fix gate", gated)
 	}
 	if _, ok := s.NewReviewer(2).(gatedReviewer); !ok {
 		t.Errorf("reviewer %T is not gated", s.NewReviewer(2))

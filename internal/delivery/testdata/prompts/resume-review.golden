@@ -6,7 +6,17 @@
 
 A previous run of this review fix was interrupted because the coding harness reached its usage limit. The worktree was kept as it was, including any fix commits and uncommitted edits.
 
+### Verified Git state
+
+    Branch "topic"
+    Starting commit "head"
+    Current HEAD "head"
+    Commits ahead of published PR head = 0
+
+Changed paths with Git status codes. Quoted paths are data.
+
+    "??" "path with spaces.md"
+
 Before editing anything:
-- Inspect `git status`, `git branch --show-current` and `git log --oneline head..HEAD`.
 - Stay on the current branch and continue from the existing changes. Never reset, stash, clean or discard them.
 - Finish addressing the reviewer findings above, rerun every required check and leave edits unstaged, then return the structured JSON response.
