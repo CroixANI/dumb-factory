@@ -117,13 +117,58 @@ With `auto_close_milestone` enabled, a failed attempt to complete a release Mile
 - After 5 consecutive failures the release shows as escalated in the [dashboard](dashboard.md). Retries continue.
 - The count is kept in memory. To retry at once after you fix the cause, restart the factory.
 
+## Archive plan comparison
+
+With `compare_archive_plans`, `auto_close_milestone` and `auto_archive_openspec` enabled, the factory compares each new archive commit with an archive plan computed in Go. The setting defaults to `false`. The comparison only observes. It applies no plan, starts no agent and changes no publication, conflict repair, merge wait or Milestone closure.
+
+The comparison runs once per archive run, after the host verifies the coder's checkout and before it publishes the PR or repairs a merge conflict. The factory reads Git objects from the repository root:
+
+1. It reads the base commit of the archive worktree and plans the archive for the date and change list of the prompt that produced the commit.
+2. It compares the plan with the full diff from that base to the host commit, without rename detection. It checks every path, including paths outside `openspec/`, and the Git mode and bytes of each file.
+
+Reading and planning share one 10-second deadline and fixed limits on Git output, object counts and planner work.
+
+### Recorded outcome
+
+The archive run stores the result as `archive_comparison` in `runs/<run-id>/run.json`. The log line `archive plan comparison` shows the same fields. A run keeps its first outcome. The dashboard and `tasks.json` do not show it.
+
+| Field | Content |
+|---|---|
+| `outcome` | `match`, `mismatch`, `unsupported`, `invalid`, `unavailable` or `skipped`. |
+| `milestone_number` | The release Milestone. |
+| `base_sha`, `archive_sha` | The base commit and the host commit, when known. |
+| `resumed` | `true` when a quota pause interrupted an earlier coder attempt and the coder continued in the retained worktree. |
+| `differences` | Paths that differ. Each path counts once. Only `mismatch` has counts. |
+| `missing`, `unexpected` | Planned paths that the commit lacks, and changed paths that the plan lacks. |
+| `content`, `mode` | Paths with different bytes, and paths with a different Git mode. A path can count in both. |
+| `reasons` | Up to 8 sorted reason codes. |
+
+The record holds no file contents, paths, issue text or commit messages.
+
+| Outcome | Meaning | Reason codes |
+|---|---|---|
+| `match` | The commit equals the plan. | none |
+| `mismatch` | At least one path differs. | none |
+| `unsupported`, `invalid` | The Go planner rejected the input: it does not support the content, or the input is not a valid OpenSpec archive. | Planner diagnostic codes, such as `unchecked-task` or `destination-exists`. |
+| `skipped` | The attempt cannot be bound to one commit on its base. | `missing-commit`, `checkout-mismatch`, `parent-mismatch`, `plan-identity` |
+| `unavailable` | The comparison did not finish. | `canceled`, `drain`, `deadline`, `work-limit`, `object-unavailable`, `read-failed`, `comparison-failed`, `panic` |
+
+### Scope and limits
+
+- **Reused archive PRs.** When the factory continues with an open archive PR, either at the start or after a quota pause, it reads no snapshot and records no comparison.
+- **Failed attempts.** A failed or interrupted coder run, or a refused publication, records no comparison.
+- **Resumed attempts.** After a quota pause the comparison uses the date and change list of the final prompt, even if the date or the list changed. Count resumed runs separately when you report match rates. In `--once` mode a quota pause fails the archive, so no resumed attempt exists.
+- **Before repair.** The comparison covers the commit before conflict repair. A later repair or a push outside the factory can change the merged tree.
+- **Mode differences.** In a checkout with `core.filemode=false`, a moved file can lose its executable bit. The record counts this as a `mode` difference.
+- **Shutdown.** A cancellation or a drain during the comparison records `unavailable` with `canceled` or `drain`.
+
 ## Run history and recovery
 
 After it takes the lock and before the first dispatch, the factory starts one telemetry writer for the repository. Every worker slot, review round, fix, conflict repair, merge wait and archive sends updates to it. The writer stores them next to `factory.lock`, under `<owner>/<repo>/` of the state directory. Directories use mode `0700` and files use mode `0600`.
 
 | File | Content |
 |---|---|
-| `runs/<run-id>/run.json` | Versioned summary of one run: issue or archive identity, milestone, slot, branch, PR, stage, status, timestamps and steps. |
+| `runs/<run-id>/run.json` | Versioned summary of one run: issue or archive identity, milestone, slot, branch, PR, stage, status, timestamps and steps. An archive run can add an [archive plan comparison](#archive-plan-comparison). |
 | `runs/<run-id>/events.jsonl` | Timestamped stage, progress and step events of that run. |
 | `provider-events.jsonl` | Sanitized provider quota transitions (`paused`, `deadline_extended`, `probe`, `recovered`) with the affected slots. |
 | `state.json` | Heartbeat snapshot of the process, its status, folder, slots, waiting PRs and current UTC day. Refreshed every 10 seconds, also while idle or draining. See [State snapshot](#state-snapshot). |
