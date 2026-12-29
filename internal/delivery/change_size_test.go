@@ -35,6 +35,11 @@ func TestChangeSizePathGroups(t *testing.T) {
 		"docs/examples/setup.py": "documentation", "docs/example.test.js": "tests",
 		"openspec/specs/transport/spec.md": "documentation", "guide.MDX": "documentation", "LICENSE": "documentation",
 		"Readme.TXT": "documentation", ".github/actions.yml": "other", "data.csv": "other", "feature.txt": "other",
+		"OpenSpec/Config.yaml": "documentation", "openspec/examples/setup.go": "documentation",
+		"internal/openspec/applydelta.go": "code", "internal/openspec/applydelta_test.go": "tests",
+		"internal/openspec/testdata/delta-spec.md": "tests", "internal/openspec/templates/new-spec.md.tmpl": "other",
+		"internal/openspec/README.md": "documentation", "tools/OpenSpec/config.yaml": "other",
+		"web/src/openspec/view.ts": "code", "docs/openspec/setup.py": "documentation",
 	}
 	for name, group := range cases {
 		var counts store.ChangeSize
