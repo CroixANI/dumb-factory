@@ -130,6 +130,7 @@ After it takes the lock and before the first dispatch, the factory starts one te
 | `reviews.json` | Cached human review times per PR and commit. See [Human review times](#human-review-times). |
 | `releases.json` | Cached GitHub Releases, `release.yml` publication attempts and release milestones, with coverage per source. |
 | `limits.json` | Last reading of the provider limit windows with its observation time. |
+| `daily.json` | Versioned agent usage and observed provider limit use for the latest 90 UTC days with data. See [Daily records](#daily-records). |
 | `dashboard.html` | Offline dashboard. See [Dashboard](dashboard.md). |
 | `review-records/`, `ci/`, `resume-mailbox/` | Review checkpoints, CI recovery handoffs and the resume mailbox. See [Review records](#review-records), [Failed GitHub Actions checks](#failed-github-actions-checks) and [Resume admission mailbox](#resume-admission-mailbox). |
 
@@ -141,6 +142,20 @@ After it takes the lock and before the first dispatch, the factory starts one te
 - **Recovery after a crash.** At startup the factory reads the stored summaries once. Unfinished runs get status `interrupted` and are not shown as active slots. An incomplete final event line is ignored, and an unreadable summary is skipped with a warning. Earlier provider pauses stay as history, but a restarted factory probes the provider itself.
 - **Telemetry never blocks work.** The writer uses a bounded queue. If storage fails or the queue fills, the factory logs a warning (once per failure streak) and keeps processing issues. If telemetry cannot start, it logs `telemetry disabled` and runs without history. A run's final summary has its own reserve. If that reserve is full, the factory logs `terminal reserve full`, and the run can stay `running` until the next start marks it `interrupted`.
 - **Shutdown.** The workers stop first. Then the writer stores every accepted update and publishes a final `stopped` snapshot. Only after that, the factory removes the runtime directory and releases the lock. The wait for the writer is bounded (10 seconds). If storage is stuck, the factory logs `telemetry did not drain before shutdown` and continues. A process that stays alive keeps the lock until the writer finishes.
+
+### Daily records
+
+The writer replaces `daily.json` atomically at startup, once a minute and at shutdown. It writes the file before the corresponding `state.json` heartbeat. If a write fails, the heartbeat still goes ahead and the writer retries on the next signal.
+
+Agent usage includes all completed agent steps from the run records, including release archives and unfinished or failed tasks. It groups steps by provider, model and role on the UTC day the step finished. Legacy steps without an end time use the step's start time or the run's start time if the step has neither. The same records include usage and available limit readings from `--once` and `resume`.
+
+Limit use is the observed increase in percentage points for each provider, model group and window. The first reading of a day sets the starting share. A fall adds nothing. A reset counts from zero only when a reading that day identified the previous window. A request spanning UTC midnight adds nothing to either day. With fewer than two readings that report a used share, that day's use is unknown.
+
+After a backward clock correction, the first reading adds no points. It keeps the highest share seen and the stored reset time.
+
+On startup, if the previous heartbeat is more than five minutes newer than the daily file, the writer marks the dates from that file's last write through the previous heartbeat as incomplete. After a temporary read error, the writer keeps the file and retries before the next write. It saves up to 4,096 limit readings in memory and applies them in order after the read succeeds. If the buffer fills, the writer logs a warning and marks the affected dates as incomplete.
+
+The writer replaces a damaged file, including a file larger than 4 MiB, and rebuilds agent usage from the run records. Observations from a damaged file are lost. A file from a newer version stays untouched.
 
 ### State snapshot
 

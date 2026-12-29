@@ -31,6 +31,7 @@ type backend interface {
 	WriteReleases(o ReleaseObservation) error
 	WriteReviews(o ReviewObservation) error
 	WriteLimits(limits []ProviderLimits) error
+	WriteDaily(file DailyFile) error
 }
 
 type Ticker interface {
@@ -153,7 +154,7 @@ type Writer struct {
 
 	progMu        sync.Mutex
 	progress      map[string]progressUpdate
-	pendingLimits map[string][]ProviderLimits
+	pendingLimits []pendingLimitReading
 
 	dropped         atomic.Int64
 	droppedTerminal atomic.Int64
@@ -174,6 +175,7 @@ type Writer struct {
 	tasks           TaskSummary
 	releaseOutcomes *ReleaseOutcomes
 	limits          []ProviderLimits
+	daily           dailyHistory
 	unresolved      []UnresolvedDelivery
 	targets         []ReviewTarget
 	runDirty        bool
@@ -258,22 +260,21 @@ func newWriter(st *Store, be backend, ids []string, runs []RunSummary, opts Writ
 		opts.ProviderHistoryLimit = DefaultProviderHistoryLimit
 	}
 	w := &Writer{
-		st:            st,
-		be:            be,
-		opts:          opts,
-		ch:            make(chan update, 2*opts.QueueSize),
-		reserve:       opts.QueueSize,
-		wake:          make(chan struct{}, 1),
-		done:          make(chan struct{}),
-		reserved:      make(map[string]struct{}, len(ids)+len(runs)),
-		progress:      map[string]progressUpdate{},
-		pendingLimits: map[string][]ProviderLimits{},
-		runs:          make(map[string]*runState, len(runs)),
-		cycles:        newCycleIndex(opts.Repository, runs),
-		runDirty:      true,
-		confirmed:     map[string]time.Time{},
-		changed:       true,
-		process:       ProcessRunning,
+		st:        st,
+		be:        be,
+		opts:      opts,
+		ch:        make(chan update, 2*opts.QueueSize),
+		reserve:   opts.QueueSize,
+		wake:      make(chan struct{}, 1),
+		done:      make(chan struct{}),
+		reserved:  make(map[string]struct{}, len(ids)+len(runs)),
+		progress:  map[string]progressUpdate{},
+		runs:      make(map[string]*runState, len(runs)),
+		cycles:    newCycleIndex(opts.Repository, runs),
+		runDirty:  true,
+		confirmed: map[string]time.Time{},
+		changed:   true,
+		process:   ProcessRunning,
 	}
 	w.startedAt = opts.Now().UTC()
 	for _, e := range tailProviderEvents(opts.ProviderHistory, opts.ProviderHistoryLimit) {
@@ -468,8 +469,9 @@ func (w *Writer) RecordReviews(o ReviewObservation) bool {
 }
 
 func (w *Writer) RecordLimits(provider string, observedAt time.Time, entries []ProviderLimits) bool {
+	completedAt := w.opts.Now().UTC()
 	if observedAt.IsZero() {
-		observedAt = w.opts.Now()
+		observedAt = completedAt
 	}
 	reading := CloneProviderLimits(entries)
 	for i := range reading {
@@ -484,9 +486,8 @@ func (w *Writer) RecordLimits(provider string, observedAt time.Time, entries []P
 	if w.closed {
 		return false
 	}
-	now := w.opts.Now()
 	w.progMu.Lock()
-	w.pendingLimits[provider], _ = replaceLimits(w.pendingLimits[provider], reading, now)
+	w.pendingLimits = append(w.pendingLimits, pendingLimitReading{entries: reading, completedAt: completedAt})
 	w.progMu.Unlock()
 	w.signal()
 	return true
@@ -633,8 +634,9 @@ func (w *Writer) stopTicker() { w.stopOnce.Do(w.ticker.Stop) }
 func (w *Writer) loop() {
 	defer close(w.done)
 	defer w.stopTicker()
+	w.initDaily()
 	w.notify()
-	w.writeState()
+	w.writeState(w.opts.Now(), true)
 	for {
 		open := true
 		select {
@@ -647,14 +649,14 @@ func (w *Writer) loop() {
 		case <-w.wake:
 		case <-w.ticker.C():
 			if !w.isClosed() {
-				w.writeState()
+				w.writeState(w.opts.Now(), false)
 			}
 			continue
 		}
 		w.progMu.Lock()
 		pending, limits := w.progress, w.pendingLimits
 		w.progress = make(map[string]progressUpdate)
-		w.pendingLimits = make(map[string][]ProviderLimits)
+		w.pendingLimits = nil
 		w.progMu.Unlock()
 		for n := len(w.ch); n > 0; n-- {
 			u := <-w.ch
@@ -670,11 +672,11 @@ func (w *Writer) loop() {
 		w.publish()
 		w.notify()
 		if !open {
-			w.writeState()
+			w.writeState(w.opts.Now(), true)
 			return
 		}
-		if w.stateDirty && !w.isClosed() {
-			w.writeState()
+		if now := w.opts.Now(); (w.stateDirty || w.daily.due(now)) && !w.isClosed() {
+			w.writeState(now, false)
 		}
 	}
 }
@@ -710,7 +712,8 @@ func (w *Writer) notify() {
 	}
 }
 
-func (w *Writer) writeState() {
+func (w *Writer) writeState(now time.Time, forceDaily bool) {
+	w.writeDaily(now, forceDaily)
 	snap := w.snap.Load()
 	since := make(map[string]time.Time, len(snap.Active))
 	for _, r := range snap.Active {
@@ -718,13 +721,12 @@ func (w *Writer) writeState() {
 			since[r.RunID] = rs.stageSince
 		}
 	}
-	now := w.opts.Now().UTC()
 	st := buildState(FactoryState{
 		Repository:    w.opts.Repository,
 		Folder:        w.opts.Folder,
 		PID:           w.opts.PID,
 		StartedAt:     w.startedAt,
-		HeartbeatAt:   now,
+		HeartbeatAt:   now.UTC(),
 		Status:        w.process,
 		DrainingSince: w.drainingSince(),
 		Slots:         w.opts.Slots,
@@ -989,12 +991,26 @@ func (w *Writer) applyReviews(o ReviewObservation) {
 	w.storageOK()
 }
 
-func (w *Writer) applyLimits(pending map[string][]ProviderLimits) {
-	limits, replaced := w.limits, false
-	now := w.opts.Now()
+func (w *Writer) applyLimits(pending []pendingLimitReading) {
+	if len(pending) == 0 {
+		return
+	}
+	latest := map[string][]ProviderLimits{}
+	now := w.opts.Now().UTC()
 	for _, reading := range pending {
-		merged, newer := replaceLimits(limits, reading, now)
-		limits, replaced = merged, replaced || newer
+		entry := reading.entries[0]
+		if olderLimitReading(latest[entry.Provider], entry, reading.completedAt) {
+			continue
+		}
+		latest[entry.Provider] = reading.entries
+		if !olderLimitReading(w.limits, entry, now) {
+			w.recordDailyLimits(reading)
+		}
+	}
+	limits, replaced := w.limits, false
+	for _, reading := range latest {
+		merged, accepted := replaceLimits(limits, reading, now)
+		limits, replaced = merged, replaced || accepted
 	}
 	if !replaced {
 		return

@@ -42,3 +42,37 @@ func assertClaudeLimits(t *testing.T, stateRoot string, usedHours float64, hours
 		t.Error("the offline dashboard does not show the reported limits")
 	}
 }
+
+func assertDailyClaudeUsage(t *testing.T, stateRoot string) {
+	t.Helper()
+	st, err := store.Open(stateRoot, "o", "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	daily, err := store.ReadDaily(st.DailyPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var steps, hours, weeks int
+	for _, day := range daily.Days {
+		for _, agent := range day.AgentUsage {
+			if agent.Provider == "claude" {
+				steps += agent.Usage.Steps
+			}
+		}
+		for _, use := range day.LimitUse {
+			if use.Provider != "claude" {
+				continue
+			}
+			switch use.Window {
+			case store.LimitWindow5h:
+				hours += use.Readings
+			case store.LimitWindowWeekly:
+				weeks += use.Readings
+			}
+		}
+	}
+	if steps < 1 || hours < 1 || weeks < 1 {
+		t.Fatalf("daily Claude usage = %d steps, %d 5h readings, %d weekly readings", steps, hours, weeks)
+	}
+}
