@@ -1,6 +1,7 @@
 package hub
 
 import (
+	_ "embed"
 	"errors"
 	"fmt"
 	"regexp"
@@ -8,6 +9,9 @@ import (
 	"strings"
 	"time"
 )
+
+//go:embed timezones.txt
+var timeZoneNames string
 
 var quietHoursPattern = regexp.MustCompile(`^((?:[01]\d|2[0-3]):[0-5]\d)-((?:[01]\d|2[0-3]):[0-5]\d)$`)
 
@@ -19,8 +23,7 @@ type Schedule struct {
 }
 
 func (s *Schedule) SetTimeZone(name string) error {
-	irregular := slices.ContainsFunc(strings.Split(name, "/"), func(part string) bool { return part == "" || part == "." })
-	if irregular || name == "Local" {
+	if !slices.Contains(strings.Fields(timeZoneNames), name) {
 		return errors.New("use an IANA time zone name such as Europe/Warsaw")
 	}
 	location, err := time.LoadLocation(name)

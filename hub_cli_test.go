@@ -95,6 +95,14 @@ func TestHubCLIInvalidArguments(t *testing.T) {
 }
 
 func TestHubCLIRejectsInvalidSchedule(t *testing.T) {
+	zones := t.TempDir()
+	hostZone := "TZif" + strings.Repeat("\x00", 35) + "\x01\x00\x00\x00\x04" + strings.Repeat("\x00", 6) + "XST\x00"
+	if _, err := time.LoadLocationFromTZData("host", []byte(hostZone)); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"posix/Europe/Warsaw", "right/Europe/Warsaw", "posixrules", "europe/warsaw"} {
+		writeFixture(t, zones, name, hostZone)
+	}
 	for name, tc := range map[string]struct {
 		flag, value string
 	}{
@@ -103,6 +111,10 @@ func TestHubCLIRejectsInvalidSchedule(t *testing.T) {
 		"unknown zone":   {"time-zone", "Europe/Nowhere"},
 		"empty part":     {"time-zone", "Europe//Warsaw"},
 		"dot part":       {"time-zone", "./UTC"},
+		"host posix":     {"time-zone", "posix/Europe/Warsaw"},
+		"host leap":      {"time-zone", "right/Europe/Warsaw"},
+		"host default":   {"time-zone", "posixrules"},
+		"host case":      {"time-zone", "europe/warsaw"},
 		"no hours":       {"quiet-hours", ""},
 		"malformed":      {"quiet-hours", "midnight"},
 		"outside a day":  {"quiet-hours", "00:00-24:00"},
@@ -113,6 +125,7 @@ func TestHubCLIRejectsInvalidSchedule(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			cmd := hubCLICommand(t, dir, "hub", "--ui=127.0.0.1:0", "--"+tc.flag, tc.value)
+			cmd.Env = append(cmd.Env, "ZONEINFO="+zones)
 			out, _ := cmd.CombinedOutput()
 			if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != exitUsage {
 				t.Fatalf("exit = %v, output = %s", cmd.ProcessState, out)

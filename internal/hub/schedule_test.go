@@ -1,12 +1,18 @@
 package hub
 
 import (
+	"archive/zip"
+	"go/build"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
 
 func TestScheduleRejectsInvalidValues(t *testing.T) {
-	for _, zone := range []string{"", "Local", "Europe/Nowhere", "../etc/localtime", "/etc/localtime", "UTC+1", "Europe//Warsaw", "Europe/./Warsaw", "./UTC", "UTC/.", "UTC/", "."} {
+	for _, zone := range []string{"", "Local", "Europe/Nowhere", "../etc/localtime", "/etc/localtime", "UTC+1", "Europe//Warsaw", "Europe/./Warsaw", "./UTC", "UTC/.", "UTC/", ".", "europe/warsaw", "utc", "posix/Europe/Warsaw", "right/Europe/Warsaw", "posixrules", "localtime"} {
 		var s Schedule
 		if err := s.SetTimeZone(zone); err == nil || s != (Schedule{}) {
 			t.Errorf("time zone %q = %v, %+v", zone, err, s)
@@ -16,6 +22,36 @@ func TestScheduleRejectsInvalidValues(t *testing.T) {
 		var s Schedule
 		if err := s.SetQuietHours(hours); err == nil || s != (Schedule{}) {
 			t.Errorf("quiet hours %q = %v, %+v", hours, err, s)
+		}
+	}
+}
+
+func TestScheduleAcceptsTheTimeZonesOfGo(t *testing.T) {
+	database, err := zip.OpenReader(filepath.Join(build.Default.GOROOT, "lib", "time", "zoneinfo.zip"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = database.Close() })
+	var embedded []string
+	for _, file := range database.File {
+		if !strings.HasSuffix(file.Name, "/") {
+			embedded = append(embedded, file.Name)
+		}
+	}
+	for _, alias := range []string{"UTC", "Etc/GMT+1", "GB-Eire", "US/Pacific"} {
+		if !slices.Contains(embedded, alias) {
+			t.Errorf("the time zone database of %s lacks %s", runtime.Version(), alias)
+		}
+	}
+	for _, zone := range embedded {
+		var s Schedule
+		if err := s.SetTimeZone(zone); err != nil || s.zone != zone || s.location == nil {
+			t.Errorf("time zone %q of %s = %v; update timezones.txt", zone, runtime.Version(), err)
+		}
+	}
+	for _, zone := range strings.Fields(timeZoneNames) {
+		if !slices.Contains(embedded, zone) {
+			t.Errorf("%s does not embed the time zone %q; update timezones.txt", runtime.Version(), zone)
 		}
 	}
 }
