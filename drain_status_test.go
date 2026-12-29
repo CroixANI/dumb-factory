@@ -144,7 +144,7 @@ func TestPoolQuarantineStopsFreeSlotTime(t *testing.T) {
 		t.Fatalf("expected one recorded hour, got %+v", daily.Days)
 	}
 	hour := daily.Days[0].Hours[0]
-	if hour.WorkingNS != (31*time.Second).Nanoseconds() || hour.FreeByReason["unknown"] != time.Second.Nanoseconds() {
+	if hour.WorkingNS != (31*time.Second).Nanoseconds() || len(hour.FreeByReason) != 1 || hour.FreeByReason["no_tasks"] != time.Second.Nanoseconds() {
 		t.Errorf("slot time = %+v, want 31s working and 1s free", hour)
 	}
 }

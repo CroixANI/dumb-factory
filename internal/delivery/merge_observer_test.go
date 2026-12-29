@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -221,5 +222,35 @@ func TestPendingRepairPrefersConflictAndDropsPreviousHeadCI(t *testing.T) {
 	current = snap("MERGEABLE", "OPEN", publishedSHA(1))
 	if o := p.Observe(ctx); o.Repair.Head != "" || checks != 3 {
 		t.Fatalf("old evidence survived push: %+v", o)
+	}
+}
+
+func TestFreeSlotWatchUsesExistingSnapshots(t *testing.T) {
+	ready := snap("UNKNOWN", "OPEN", publishedSHA(0))
+	draft := ready
+	draft.IsDraft = true
+	unread := ready
+	unread.DraftKnown = false
+	var states []readypr.WatchState
+	ctx := readypr.WithWatch(context.Background(), func(state readypr.WatchState) { states = append(states, state) })
+	s := &scriptedMonitor{
+		snaps: []github.PRSnapshot{unread, ready, {}, draft, snap("", "CLOSED", ready.HeadSHA)},
+		errs:  []error{nil, nil, github.ErrIncomplete},
+	}
+	s.monitor(ready.HeadSHA).run(ctx)
+	want := []readypr.WatchState{readypr.WatchUnknown, readypr.WatchUnknown, readypr.WatchReady, readypr.WatchDraft, readypr.Unwatched, readypr.Unwatched}
+	if !slices.Equal(states, want) || s.reads != 5 {
+		t.Fatalf("in-slot states %v, reads %d", states, s.reads)
+	}
+	states = nil
+	s.reads = 0
+	m := readyObserverFixture()
+	m.snapshot = s.monitor(ready.HeadSHA).snapshot
+	p := PendingReadyPR{observer: m}
+	for range s.snaps[:4] {
+		p.Observe(ctx)
+	}
+	if !slices.Equal(states, want[1:4]) || s.reads != 4 {
+		t.Fatalf("released states %v, reads %d", states, s.reads)
 	}
 }

@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	_ "embed"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -94,5 +95,29 @@ func TestArchiveApproval(t *testing.T) {
 				t.Fatalf("allow=%t err=%v", tc.allow, err)
 			}
 		})
+	}
+}
+
+func TestFreeSlotApprovalErrors(t *testing.T) {
+	for _, tc := range []struct {
+		from, to string
+		want     error
+	}{
+		{"WRITE", "READ", ErrApprovalRefused},
+		{"LabeledEvent", "UnlabeledEvent", ErrApprovalRefused},
+		{"details", "edited", ErrApprovalRefused},
+		{"lastEditedAt", "missing", ErrIncomplete},
+		{"timelineItems", "missing", ErrIncomplete},
+		{"hasNextPage", "missing", ErrIncomplete},
+	} {
+		calls := 0
+		c := NewClient(func(context.Context, ...string) (string, error) {
+			calls++
+			return strings.Replace(launchApprovalJSON, tc.from, tc.to, 1), nil
+		})
+		err := c.AuthorizeLaunch(context.Background(), "o", "r", Issue{Number: 7, Title: "task", Body: "details"})
+		if !errors.Is(err, tc.want) || calls != 1 {
+			t.Errorf("%s: got %v after %d calls, want %v", tc.from, err, calls, tc.want)
+		}
 	}
 }

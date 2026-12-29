@@ -11,7 +11,11 @@ import (
 func (p *Pool) recoverMonitors(ctx context.Context, run *poolRun, recovered map[readypr.Identity]bool) error {
 	prs, err := p.FetchClaims(ctx)
 	if err != nil {
+		run.claims.claimsFailed()
 		return err
+	}
+	if run.claims.freeSlots.report != nil {
+		run.claims.recordCapacity(newPRCapacity(p.openIssuePRLimit(), prs))
 	}
 	var incomplete error
 	for _, pr := range prs {

@@ -443,3 +443,10 @@ func githubIssueRevalidator(owner, repo string) func(ctx context.Context, n int)
 		return nil
 	}
 }
+
+func (g *providerGate) DispatchChanges() <-chan struct{} {
+	if g == nil || g.once {
+		return nil
+	}
+	return g.pauses.Changes()
+}

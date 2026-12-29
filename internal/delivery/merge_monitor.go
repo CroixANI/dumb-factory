@@ -104,6 +104,8 @@ func (m *mergeMonitor) log() *slog.Logger {
 }
 
 func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
+	readypr.ReportWatch(ctx, readypr.WatchUnknown)
+	defer readypr.ReportWatch(ctx, readypr.Unwatched)
 	logger := m.log().With("pr_url", m.prURL)
 	sleep := m.sleep
 	if sleep == nil {

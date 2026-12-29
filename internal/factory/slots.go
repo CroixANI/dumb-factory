@@ -15,6 +15,7 @@ type claimOwner struct {
 }
 
 type issueClaim struct {
+	watch       readypr.WatchState
 	pr          readypr.Identity
 	owner       claimOwner
 	slot        int
@@ -24,6 +25,7 @@ type issueClaim struct {
 }
 
 type slotClaims struct {
+	freeSlots    freeSlots
 	stopDispatch func(error)
 	nextRunID    uint64
 	mu           sync.Mutex
@@ -101,7 +103,12 @@ func (s *slotClaims) reserveNew(ctx context.Context, issue github.Issue, capacit
 func (s *slotClaims) reserve(issue, slot, reopenCount int, public bool, pr readypr.Identity) claimOwner {
 	s.nextRunID++
 	owner := claimOwner{issue: issue, runID: s.nextRunID}
-	s.issues[issue] = issueClaim{owner: owner, slot: slot, reopenCount: reopenCount, public: public, pr: pr}
+	claim := issueClaim{owner: owner, slot: slot, reopenCount: reopenCount, public: public, pr: pr}
+	if slot == 0 {
+		claim.watch = readypr.WatchUnknown
+	}
+	s.issues[issue] = claim
+	s.reportFreeSlots()
 	if slot > 0 {
 		s.busy[slot] = true
 	}
@@ -150,6 +157,9 @@ func (s *slotClaims) transferToPending(owner claimOwner, pr readypr.Identity) (c
 	s.busy[claim.slot] = false
 	claim.pr = pr
 	claim.slot = 0
+	if claim.watch == readypr.Unwatched {
+		claim.watch = readypr.WatchUnknown
+	}
 	claim.owner.generation++
 	s.issues[owner.issue] = claim
 	return claim.owner, true
@@ -167,7 +177,7 @@ func (s *slotClaims) quarantine(owner claimOwner, err error) {
 	s.stopDispatch(err)
 }
 
-func (s *slotClaims) retire(owner claimOwner) (issueClaim, bool) {
+func (s *slotClaims) retire(owner claimOwner, merged bool) (issueClaim, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	claim, ok := s.issues[owner.issue]
@@ -178,6 +188,10 @@ func (s *slotClaims) retire(owner claimOwner) (issueClaim, bool) {
 		s.busy[claim.slot] = false
 	}
 	delete(s.issues, owner.issue)
+	if merged {
+		delete(s.freeSlots.capacity.open, claim.pr)
+	}
+	s.reportFreeSlots()
 	return claim, true
 }
 

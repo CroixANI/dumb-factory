@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/readypr"
 )
 
 type observationKind int
@@ -66,6 +67,7 @@ func (m *mergeObserver) read(ctx context.Context) mergeObservation {
 		var delay time.Duration
 		delay, err = m.state.previousSnapshotDelay(snap, m.previousReads, m.retryPrevious)
 		if delay != 0 {
+			reportWatchSnapshot(ctx, snap)
 			m.previousReads++
 			return mergeObservation{kind: observedPrevious, snapshot: snap, after: delay}
 		}
@@ -88,6 +90,7 @@ func (m *mergeObserver) read(ctx context.Context) mergeObservation {
 			return mergeObservation{kind: observedInvalid, snapshot: snap, err: err, after: m.delay(true)}
 		}
 	}
+	reportWatchSnapshot(ctx, snap)
 	o := mergeObservation{snapshot: snap}
 	switch {
 	case snap.IsMerged():
@@ -111,6 +114,19 @@ func (m *mergeObserver) read(ctx context.Context) mergeObservation {
 		}
 	}
 	return o
+}
+
+func reportWatchSnapshot(ctx context.Context, snap github.PRSnapshot) {
+	switch {
+	case snap.IsClosed() || snap.IsMerged():
+		readypr.ReportWatch(ctx, readypr.Unwatched)
+	case !snap.DraftKnown:
+		readypr.ReportWatch(ctx, readypr.WatchUnknown)
+	case snap.IsDraft:
+		readypr.ReportWatch(ctx, readypr.WatchDraft)
+	default:
+		readypr.ReportWatch(ctx, readypr.WatchReady)
+	}
 }
 
 func (m *mergeObserver) retryPrevious(snap github.PRSnapshot) bool {

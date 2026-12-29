@@ -12,6 +12,8 @@ import (
 
 const ApprovalLabel = "agent:ready"
 
+var ErrApprovalRefused = errors.New("needs fresh " + ApprovalLabel + " approval from the authenticated maintainer")
+
 type repositoryAccess struct {
 	NameWithOwner, Visibility, ViewerPermission string
 	Issue                                       *approvalIssue
@@ -81,35 +83,55 @@ func (c *Client) AuthorizeLaunch(ctx context.Context, owner, repo string, issue 
 	}
 	switch r.ViewerPermission {
 	case "ADMIN", "MAINTAIN", "WRITE":
-		if data.Viewer.Login != "" && r.Issue.approved(issue, data.Viewer.Login) {
-			return nil
+		if data.Viewer.Login == "" {
+			return ErrIncomplete
 		}
+		if err := r.Issue.approval(issue, data.Viewer.Login); !errors.Is(err, ErrApprovalRefused) {
+			return err
+		}
+	case "":
+		return ErrIncomplete
 	}
-	return fmt.Errorf("issue #%d needs fresh %s approval from the authenticated maintainer", issue.Number, ApprovalLabel)
+	return fmt.Errorf("issue #%d %w", issue.Number, ErrApprovalRefused)
 }
 
-func (i *approvalIssue) approved(expected Issue, login string) bool {
-	if i == nil || i.Number != expected.Number || i.State != "OPEN" || i.Title == nil || *i.Title != expected.Title || i.Body == nil || *i.Body != expected.Body || i.Labels == nil {
-		return false
+func (i *approvalIssue) approval(expected Issue, login string) error {
+	if i == nil || i.Number != expected.Number || i.State == "" || i.Title == nil || i.Body == nil {
+		return ErrIncomplete
+	}
+	if i.State != "OPEN" || *i.Title != expected.Title || *i.Body != expected.Body {
+		return ErrApprovalRefused
 	}
 	next, err := i.Labels.nextCursor("labels", 1)
-	if err != nil || next != "" || !(Issue{Labels: i.Labels.Nodes}).HasLabel(ApprovalLabel) {
-		return false
+	if err != nil || next != "" {
+		return ErrIncomplete
+	}
+	if !(Issue{Labels: i.Labels.Nodes}).HasLabel(ApprovalLabel) {
+		return ErrApprovalRefused
 	}
 	var edited *time.Time
-	if json.Unmarshal(i.LastEditedAt, &edited) != nil {
-		return false
+	if json.Unmarshal(i.LastEditedAt, &edited) != nil || i.TimelineItems.Nodes == nil {
+		return ErrIncomplete
 	}
 	for n := len(i.TimelineItems.Nodes) - 1; n >= 0; n-- {
 		e := i.TimelineItems.Nodes[n]
-		if (e.Type != "LabeledEvent" && e.Type != "UnlabeledEvent") || e.Label.Name == "" {
-			return false
+		if e.Type == "" || (e.Type == "LabeledEvent" || e.Type == "UnlabeledEvent") && e.Label.Name == "" {
+			return ErrIncomplete
+		}
+		if e.Type != "LabeledEvent" && e.Type != "UnlabeledEvent" {
+			return ErrApprovalRefused
 		}
 		if strings.EqualFold(e.Label.Name, ApprovalLabel) {
-			return e.Type == "LabeledEvent" && strings.EqualFold(e.Actor.Login, login) && !e.CreatedAt.IsZero() && (edited == nil || edited.Before(e.CreatedAt))
+			if e.Type == "LabeledEvent" && (e.Actor.Login == "" || e.CreatedAt.IsZero()) {
+				return ErrIncomplete
+			}
+			if e.Type == "LabeledEvent" && strings.EqualFold(e.Actor.Login, login) && (edited == nil || edited.Before(e.CreatedAt)) {
+				return nil
+			}
+			return ErrApprovalRefused
 		}
 	}
-	return false
+	return ErrApprovalRefused
 }
 
 func (c *Client) AuthorizeArchive(ctx context.Context, owner, repo string, ms MilestoneInfo) error {

@@ -173,3 +173,7 @@ func (d *Delivery) DispatchReady() (bool, <-chan struct{}, time.Time) {
 func (d *Delivery) ExhaustedProviders() []string {
 	return d.gate.ExhaustedProviders()
 }
+
+func (d *Delivery) DispatchChanges() <-chan struct{} {
+	return d.gate.DispatchChanges()
+}

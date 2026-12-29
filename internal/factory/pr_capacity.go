@@ -45,5 +45,6 @@ func (s *slotClaims) published(owner claimOwner, url string) {
 	if ok && claim.owner == owner && claim.pr.Number == 0 {
 		claim.pr = readypr.Identify(repo, number)
 		s.issues[owner.issue] = claim
+		s.reportFreeSlots()
 	}
 }

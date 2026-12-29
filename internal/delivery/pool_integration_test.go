@@ -426,3 +426,51 @@ func TestOnceQuotaIsStickyAcrossBatchAndIdle(t *testing.T) {
 		t.Errorf("report = %+v, want no failed worker and quota exhausted %v", res.Report, want)
 	}
 }
+
+func TestFreeSlotPauseBetweenDiscoveries(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	gh := &fakeGitHub{}
+	p := newTestPool(gh, 2, false, nil)
+	p.Poll = time.Hour
+	clock := &manualClock{now: time.Now()}
+	p.Now = clock.Now
+	pc := runner.NewPauseCoordinator(runner.PauseOptions{Clock: clock, Logger: p.Logger})
+	p.Gate = delivery.NewProviderGate(pc, clock, false, "claude", p.Logger)
+	reasons := make(chan string, 8)
+	p.OnFreeSlotReason = func(reason string) { reasons <- reason }
+	check := func(want string) {
+		t.Helper()
+		select {
+		case got := <-reasons:
+			if got != want {
+				t.Fatalf("got %s, want %s", got, want)
+			}
+		case <-ctx.Done():
+			t.Fatalf("no reason %s", want)
+		}
+	}
+	done := runPool(ctx, t, p)
+	check("unknown")
+	check("no_tasks")
+	reset := clock.Now().Add(time.Hour)
+	other, err := pc.Acquire(ctx, "codex", "review")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other.Done(quotaErr(reset))
+	pauseProvider(t, pc, reset)
+	check("paused")
+	clock.set(reset)
+	probe, err := pc.Acquire(ctx, "claude", delivery.RoleImplementation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe.Done(nil)
+	check("no_tasks")
+	cancel()
+	waitDone(t, done)
+	if issues, claims, _ := gh.snapshot(); issues != 1 || claims != 1 {
+		t.Fatalf("pause caused extra discovery: issues %d, claims %d", issues, claims)
+	}
+}

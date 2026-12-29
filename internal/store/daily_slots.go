@@ -28,7 +28,48 @@ func (d *DailyHour) add(other DailyHour) {
 	}
 }
 
+type freeSlotChange struct {
+	at     time.Time
+	reason string
+}
+
+func (w *Writer) SetFreeSlotReason(reason string) {
+	if !w.opts.Continuous {
+		return
+	}
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	if w.closed {
+		return
+	}
+	w.qmu.Lock()
+	w.pendingReasons = append(w.pendingReasons, freeSlotChange{at: w.opts.Now(), reason: reason})
+	w.qmu.Unlock()
+	w.signal()
+}
+
+func (w *Writer) flushFreeSlotReasons() {
+	if !w.opts.Continuous {
+		return
+	}
+	w.qmu.Lock()
+	var changes []freeSlotChange
+	if len(w.ch) == 0 {
+		changes, w.pendingReasons = w.pendingReasons, nil
+	}
+	w.qmu.Unlock()
+	w.applyFreeSlotReasons(changes)
+}
+
+func (w *Writer) applyFreeSlotReasons(changes []freeSlotChange) {
+	for _, change := range changes {
+		w.advanceSlotTime(change.at)
+		w.slotCounts.reason = change.reason
+	}
+}
+
 type slotCounts struct {
+	reason  string
 	working int64
 	waiting int64
 	paused  int64
@@ -48,7 +89,7 @@ func (w *Writer) updateSlotCounts(freeAllowed bool) {
 		Active: active, Availability: buildAvailability(nil, w.transitions, nil, active),
 	}
 	state := buildState(FactoryState{Slots: w.opts.Slots}, snap, nil)
-	var counts slotCounts
+	counts := slotCounts{reason: w.slotCounts.reason}
 	for _, slot := range state.SlotActivity {
 		switch {
 		case !slot.Busy:
@@ -99,7 +140,11 @@ func (h *dailyHistory) addSlotTime(at time.Time, elapsed time.Duration, counts s
 		if hour.FreeByReason == nil {
 			hour.FreeByReason = make(map[string]int64)
 		}
-		hour.FreeByReason["unknown"] += counts.free * ns
+		reason := counts.reason
+		if reason == "" {
+			reason = "unknown"
+		}
+		hour.FreeByReason[reason] += counts.free * ns
 	}
 	if len(h.slotDays) > dailyDays {
 		oldest := key
