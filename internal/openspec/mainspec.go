@@ -11,6 +11,10 @@ const (
 	SectionOther SectionKind = iota
 	SectionPurpose
 	SectionRequirements
+	SectionAdded
+	SectionModified
+	SectionRemoved
+	SectionRenamed
 )
 
 const (
@@ -20,9 +24,13 @@ const (
 	scenarioPrefix     = "Scenario:"
 	requirementHeading = 3
 	scenarioHeading    = 4
+	addedTitle         = "ADDED Requirements"
+	modifiedTitle      = "MODIFIED Requirements"
+	removedTitle       = "REMOVED Requirements"
+	renamedTitle       = "RENAMED Requirements"
 )
 
-var deltaSectionTitles = []string{"ADDED Requirements", "MODIFIED Requirements", "REMOVED Requirements", "RENAMED Requirements"}
+var deltaSectionTitles = []string{addedTitle, modifiedTitle, removedTitle, renamedTitle}
 
 type Section struct {
 	Title   string
@@ -88,12 +96,11 @@ func cloneRequirement(requirement Requirement) Requirement {
 }
 
 type mainSpecParser struct {
-	path        string
-	spec        MainSpec
-	lines       []line
-	sourceEnd   int
-	requirement *Requirement
-	lastContent int
+	path         string
+	spec         MainSpec
+	lines        []line
+	sourceEnd    int
+	requirements *requirementCollector
 }
 
 func ParseMainSpec(path string, source []byte) (MainSpec, error) {
@@ -102,9 +109,10 @@ func ParseMainSpec(path string, source []byte) (MainSpec, error) {
 		return MainSpec{}, err
 	}
 	parser := mainSpecParser{
-		path:      path,
-		lines:     scanned.lines,
-		sourceEnd: len(source),
+		path:         path,
+		lines:        scanned.lines,
+		sourceEnd:    len(source),
+		requirements: newRequirementCollector(path, true),
 		spec: MainSpec{
 			Path:                path,
 			LineEnding:          scanned.lineEnding,
@@ -134,6 +142,7 @@ func (p *mainSpecParser) parse() error {
 		}
 	}
 	p.closeSection(p.sourceEnd)
+	p.spec.Requirements = p.requirements.requirements
 	return p.validate()
 }
 
@@ -152,7 +161,7 @@ func (p *mainSpecParser) consume(current line) error {
 	}
 	section := p.spec.Sections[len(p.spec.Sections)-1]
 	if section.Kind == SectionRequirements {
-		return p.consumeRequirementsLine(current)
+		return p.requirements.consume(current)
 	}
 	if current.kind == lineHeading && isStructuralHeading(current) {
 		return unsupported(CodeMisplacedHeading, p.path, current.number, current.heading)
@@ -200,66 +209,12 @@ func (p *mainSpecParser) openSection(current line) error {
 }
 
 func (p *mainSpecParser) closeSection(end int) {
-	p.closeRequirement(end)
+	p.requirements.close(end)
 	if len(p.spec.Sections) == 0 {
 		p.spec.Preamble.End = end
 		return
 	}
 	p.spec.Sections[len(p.spec.Sections)-1].Body.End = end
-}
-
-func (p *mainSpecParser) consumeRequirementsLine(current line) error {
-	if current.kind == lineHeading && current.level == requirementHeading {
-		name, ok := strings.CutPrefix(current.heading, requirementPrefix)
-		if !ok {
-			return unsupported(CodeMisplacedHeading, p.path, current.number, current.heading)
-		}
-		return p.openRequirement(current, strings.TrimSpace(name))
-	}
-	if p.requirement == nil {
-		if current.kind != lineBlank {
-			return unsupported(CodeUnexpectedContent, p.path, current.number, "content before the first requirement")
-		}
-		return nil
-	}
-	if current.kind != lineBlank {
-		p.lastContent = current.span.End
-	}
-	if current.kind == lineHeading && current.level == scenarioHeading {
-		if name, ok := strings.CutPrefix(current.heading, scenarioPrefix); ok {
-			name = strings.TrimSpace(name)
-			if name == "" {
-				return unsupported(CodeEmptyName, p.path, current.number, "scenario")
-			}
-			p.requirement.Scenarios = append(p.requirement.Scenarios, Scenario{Name: name, Line: current.number, Heading: current.span})
-		}
-	}
-	return nil
-}
-
-func (p *mainSpecParser) openRequirement(current line, name string) error {
-	if name == "" {
-		return unsupported(CodeEmptyName, p.path, current.number, "requirement")
-	}
-	for _, existing := range p.spec.Requirements {
-		if existing.Name == name {
-			return unsupported(CodeDuplicateRequirement, p.path, current.number, name)
-		}
-	}
-	p.closeRequirement(current.span.Start)
-	p.spec.Requirements = append(p.spec.Requirements, Requirement{Name: name, Line: current.number, Heading: current.span})
-	p.requirement = &p.spec.Requirements[len(p.spec.Requirements)-1]
-	p.lastContent = current.span.End
-	return nil
-}
-
-func (p *mainSpecParser) closeRequirement(end int) {
-	if p.requirement == nil {
-		return
-	}
-	p.requirement.Text = Span{Start: p.requirement.Heading.Start, End: p.lastContent}
-	p.requirement.Block = Span{Start: p.requirement.Heading.Start, End: end}
-	p.requirement = nil
 }
 
 func (p *mainSpecParser) validate() error {
@@ -270,25 +225,11 @@ func (p *mainSpecParser) validate() error {
 		return unsupported(CodeMissingSection, p.path, 0, requirementsTitle)
 	}
 	purpose := p.spec.Sections[p.spec.PurposeSection]
-	if !p.hasContent(purpose.Body) {
+	if !hasContent(p.lines, purpose.Body) {
 		return unsupported(CodeEmptyPurpose, p.path, purpose.Line, "")
 	}
 	if len(p.spec.Requirements) == 0 {
 		return unsupported(CodeEmptyRequirements, p.path, p.spec.Sections[p.spec.RequirementsSection].Line, "")
 	}
-	for _, requirement := range p.spec.Requirements {
-		if len(requirement.Scenarios) == 0 {
-			return unsupported(CodeMissingScenario, p.path, requirement.Line, requirement.Name)
-		}
-	}
-	return nil
-}
-
-func (p *mainSpecParser) hasContent(span Span) bool {
-	for _, current := range p.lines {
-		if current.span.Start >= span.Start && current.span.End <= span.End && current.kind != lineBlank {
-			return true
-		}
-	}
-	return false
+	return p.requirements.requireScenarios()
 }

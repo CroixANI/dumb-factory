@@ -32,6 +32,9 @@ const (
 	CodeDuplicateRequirement Code = "duplicate-requirement"
 	CodeEmptyRequirements    Code = "empty-requirements"
 	CodeMissingScenario      Code = "missing-scenario"
+	CodeUnknownSection       Code = "unknown-section"
+	CodeEmptyDelta           Code = "empty-delta"
+	CodeMalformedRename      Code = "malformed-rename"
 )
 
 type Diagnostic struct {
