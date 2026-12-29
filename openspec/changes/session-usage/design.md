@@ -50,7 +50,7 @@ A session has one category: the kind of work that took most of it. The operator 
 
 Alternatives:
 
-- **The hub reads all logs by itself.** It would miss no session, but it could not know the kind of work, and the hub would open private conversations of every project all the time. The command opens only the files of the session that the operator records.
+- **The hub reads all logs by itself.** It would miss no session, but it could not know the kind of work, and the hub would open private conversations of every project all the time. The command reads the usage of one session. In other files it reads at most the entry that names a parent session.
 - **Offer the other unrecorded sessions of the repository.** The operator would have to judge sessions without seeing what they were for. Running the skill in a session is the decision to count it.
 - **A hook at the end of a session.** It needs a change to the user's global settings and can run without a category.
 

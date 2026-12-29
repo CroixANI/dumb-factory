@@ -19,7 +19,7 @@ The repository SHALL provide a skill `record-session` for Claude Code, Codex and
 
 #### Scenario: Other sessions of the repository
 - **WHEN** the skill runs and the repository has sessions without a record
-- **THEN** only the current session is recorded, and the others are neither read nor offered
+- **THEN** only the current session is recorded, and the others are neither counted nor offered
 
 ### Requirement: Record command
 `dumb-factory session record --category <name>` SHALL record only the session that runs it. `--provider` and `--session` SHALL select another one and SHALL be used together. If the session cannot be identified, the command SHALL store nothing and say which flags to pass. It SHALL exit with code `2` for an unknown category or provider. It SHALL make no network or model call.
