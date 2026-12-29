@@ -48,7 +48,7 @@ The command SHALL take tokens and cost only from the session files of the harnes
 - **THEN** the record holds $3 for the first day and $2 for the second
 
 #### Scenario: Two models in Codex
-- **WHEN** the total of a Codex session rises to 100 tokens with one model and to 130 with the next
+- **WHEN** the calls of a Codex session use 100 tokens with one model and 30 with the next
 - **THEN** the record holds 100 tokens for the first model and 30 for the second, and the cost is unknown, not zero
 
 #### Scenario: Cached input
@@ -64,10 +64,10 @@ The command SHALL take tokens and cost only from the session files of the harnes
 - **THEN** the command fails, names the harness and stores nothing
 
 ### Requirement: Incomplete usage is marked
-The record SHALL be marked as partial if a total falls, if a Claude Code log has no total, or if usage is left out because its values, day or origin are unclear. After a fall the highest total SHALL stay. The record SHALL say `approximate days` if a part of the usage may belong to an earlier day.
+The record SHALL be marked as partial if a total falls, if a Claude Code log has no total, if usage is left out because its values, day or origin are unclear, or if files with usage can be missing. After a fall the highest total SHALL stay. The record SHALL say `approximate days` if a part of the usage may belong to an earlier day.
 
 #### Scenario: Total that falls
-- **WHEN** the totals of a session are 100, 80 and 110
+- **WHEN** the totals of a Claude Code session are 100, 80 and 110
 - **THEN** the record holds 110 and is partial
 
 #### Scenario: One total for two days
@@ -77,6 +77,14 @@ The record SHALL be marked as partial if a total falls, if a Claude Code log has
 #### Scenario: Call without a time
 - **WHEN** an Antigravity call has no time and the calls before and after it are on two days
 - **THEN** the record leaves it out and is partial
+
+#### Scenario: Context compaction in Codex
+- **WHEN** Codex uses 20 tokens to compact the context
+- **THEN** the record includes them
+
+#### Scenario: Subagent log that cannot be read
+- **WHEN** a session is recorded again after Codex compressed the log of its subagent
+- **THEN** the record keeps at least the usage of the earlier one and is partial
 
 #### Scenario: Harness without totals
 - **WHEN** all calls of an Antigravity session have verified values and times
@@ -94,15 +102,15 @@ The command SHALL use one committed state of the conversation file and its write
 - **THEN** the command does not mix the two states: it reads again or fails
 
 #### Scenario: Damaged log
-- **WHEN** a commit is already in the main file and its frames in the log are damaged
+- **WHEN** a commit is already in the main file and its frames in the log are damaged or missing
 - **THEN** the command fails and does not combine earlier frames with the newer file
 
 #### Scenario: Missing token fields
 - **WHEN** a new version stores the input or the output tokens of all calls in other fields
 - **THEN** the command fails and stores nothing, instead of recording zero tokens
 
-### Requirement: No double counting
-Recording a session again SHALL replace its record. A repetition without a category SHALL keep the stored one, and a first record without a category SHALL exit with code `2`. A second command for the same session SHALL fail while the first one works. Usage of subagents SHALL count only in the session at their root. Usage inherited from another session SHALL NOT count. The command SHALL refuse a session whose working folder is inside the runtime directory of a factory.
+### Requirement: One record per session
+Recording a session again SHALL replace its record, but never its usage with a smaller one. A repetition without a category SHALL keep the stored one, and a first record without a category SHALL exit with code `2`. A second command for the same session SHALL fail while the first one works.
 
 #### Scenario: Recorded twice
 - **WHEN** a session is recorded, continues and is recorded again
@@ -112,16 +120,19 @@ Recording a session again SHALL replace its record. A repetition without a categ
 - **WHEN** a second command starts while the first one still reads
 - **THEN** the second one fails, and the record holds the result of the first
 
+### Requirement: No double counting
+Usage of subagents SHALL count only in the session at their root. Usage inherited from another session SHALL NOT count. The command SHALL refuse a session whose working folder is inside the runtime directory of a factory.
+
 #### Scenario: Command in a subagent
 - **WHEN** the command runs in a subagent and later in its root session
 - **THEN** there is one record, for the root session, and it holds the usage of both
 
 #### Scenario: Forked session
-- **WHEN** the first total of a fork repeats 500 inherited tokens, the next one is 540, and it is recorded with or without a record of the original
+- **WHEN** a fork inherits 500 tokens, uses 40 in its own calls, and is recorded with or without a record of the original
 - **THEN** its record holds 40 tokens
 
-#### Scenario: Subagent that repeats a total
-- **WHEN** a root session ends at 100 tokens, and its subagent first repeats this total and then reports 140
+#### Scenario: Subagent that repeats usage
+- **WHEN** a root session uses 100 tokens, and its subagent repeats this usage and then uses 40 in its own calls
 - **THEN** the record of the root session holds 140 tokens
 
 #### Scenario: Factory agent
