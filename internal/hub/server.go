@@ -50,6 +50,8 @@ type Server struct {
 }
 
 type overviewState struct {
+	snapshot     *fleet.Snapshot
+	signalCount  string
 	html         []byte
 	status       []byte
 	repositories map[string]fleet.Repository
@@ -64,6 +66,10 @@ func NewServer(home string, schedule Schedule, warn func(error)) *Server {
 func (s *Server) Publish(snap *fleet.Snapshot) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.publishOverview(snap)
+}
+
+func (s *Server) publishOverview(snap *fleet.Snapshot) {
 	if err := s.render(snap); err != nil {
 		s.warn(fmt.Errorf("overview not updated: %w", err))
 	}
@@ -71,6 +77,9 @@ func (s *Server) Publish(snap *fleet.Snapshot) {
 
 func (s *Server) render(snap *fleet.Snapshot) error {
 	p := newPage(snap, s.home)
+	if latest := s.statistics.latest.Load(); latest != nil {
+		p.SignalCount = latest.signalCount
+	}
 	p.InstanceID = s.instanceID
 	p.Assets = assetFingerprint
 	p.RefreshMS = RefreshInterval.Milliseconds()
@@ -94,7 +103,7 @@ func (s *Server) render(snap *fleet.Snapshot) error {
 	for _, repo := range snap.Repositories {
 		repositories[repo.Name] = repo
 	}
-	s.state.Store(&overviewState{html: html, status: append(status, '\n'), repositories: repositories})
+	s.state.Store(&overviewState{snapshot: snap, signalCount: p.SignalCount, html: html, status: append(status, '\n'), repositories: repositories})
 	return nil
 }
 

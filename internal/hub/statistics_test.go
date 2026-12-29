@@ -186,7 +186,7 @@ func TestStatisticsSectionsFollowTheDesign(t *testing.T) {
 	page := statisticsPageOf(t, newStatisticsServer(t, Schedule{}, fullStatistics()...), "")
 	last := -1
 	for _, part := range []string{
-		`data-tile="cost"`, `data-tile="delivery"`, `data-tile="approvals"`, `data-tile="rounds"`, `data-tile="working"`, `data-table="outcomes"`,
+		`data-tile="cost"`, `data-tile="delivery"`, `data-tile="approvals"`, `data-tile="rounds"`, `data-tile="working"`, `id="signals"`, `data-table="outcomes"`,
 		`data-table="phases"`, `data-table="slots"`, `data-table="repositories"`, `data-table="work"`, `data-table="limits"`,
 		`data-table="tests"`, `data-table="changes"`, `data-table="expensive"`, `data-table="slowest"`,
 	} {
@@ -213,7 +213,8 @@ func TestStatisticsSectionsFollowTheDesign(t *testing.T) {
 		"Cost is the amount that the provider reported. It can differ from the bill of a subscription.",
 		"A lower bound in percentage points of the limit. It assumes one account per provider and includes use outside the factories.",
 		"Lines measure neither effort nor time.", "Figures count 2 of 4 selected repositories")
-	requireNone(t, "page", strings.ToLower(text), "signal", "statistics.md")
+	requireAll(t, "page", text, "Signals")
+	requireNone(t, "page", strings.ToLower(text), "statistics.md")
 }
 
 func TestFiguresShowCoverageAndChanges(t *testing.T) {
@@ -466,7 +467,7 @@ func TestLongSectionsFoldAndStayInThePage(t *testing.T) {
 	}
 	folds := regexp.MustCompile(`(?s)<details.*?</details>`)
 	rest := folds.ReplaceAllString(page, "")
-	requireAll(t, "always open", rest, `id="selection"`, `data-tile="cost"`, `data-table="outcomes"`, `data-table="phases"`, `data-table="slots"`, `data-table="repositories"`)
+	requireAll(t, "always open", rest, `id="selection"`, `data-tile="cost"`, `id="signals"`, `data-table="outcomes"`, `data-table="phases"`, `data-table="slots"`, `data-table="repositories"`)
 	requireNone(t, "overview", request(newTestServer(t, snapshot(activeRepository("o/r"))), http.MethodGet, "/").Body.String(), "<details", "data-fold=")
 }
 
@@ -801,7 +802,7 @@ func TestStatisticsFailuresLeaveTheOverviewAlone(t *testing.T) {
 	s := NewServer(testHome, Schedule{}, func(err error) { warnings = append(warnings, err.Error()) })
 	s.PublishStatistics(fullStatistics())
 	s.Publish(snapshot(activeRepository("o/r")))
-	s.statistics.render = func([]fleet.RepositoryStatistics, selection) ([]byte, string, error) {
+	s.statistics.render = func(*statisticsSnapshot, selection) ([]byte, string, error) {
 		return nil, "", errors.New("broken figure")
 	}
 	for path, want := range map[string]int{StatisticsPath: 500, statisticsStatusPath: 500, "/": 200, OverviewPath: 200} {
@@ -819,10 +820,10 @@ func TestSlowStatisticsDoNotDelayTheOverview(t *testing.T) {
 	s := newStatisticsServer(t, Schedule{}, fullStatistics()...)
 	started, release := make(chan struct{}), make(chan struct{})
 	render := s.statistics.render
-	s.statistics.render = func(repositories []fleet.RepositoryStatistics, selected selection) ([]byte, string, error) {
+	s.statistics.render = func(snapshot *statisticsSnapshot, selected selection) ([]byte, string, error) {
 		close(started)
 		<-release
-		return render(repositories, selected)
+		return render(snapshot, selected)
 	}
 	answer := make(chan *httptest.ResponseRecorder, 1)
 	go func() { answer <- request(s, http.MethodGet, StatisticsPath) }()
@@ -875,14 +876,16 @@ func TestStatisticsStayOutOfTheOverviewData(t *testing.T) {
 	for _, s := range []*Server{plain, full} {
 		s.Publish(snapshot(activeRepository("o/r")))
 	}
-	for _, path := range []string{"/", OverviewPath} {
-		if request(plain, http.MethodGet, path).Body.String() != request(full, http.MethodGet, path).Body.String() {
-			t.Errorf("statistics change %s", path)
-		}
+	if request(plain, http.MethodGet, OverviewPath).Body.String() != request(full, http.MethodGet, OverviewPath).Body.String() {
+		t.Error("statistics change the overview data")
 	}
 	requireNone(t, "overview data", strings.ToLower(request(full, http.MethodGet, OverviewPath).Body.String()), "statistic", "signal")
 	page := request(full, http.MethodGet, "/").Body.String()
-	requireAll(t, "overview", block(t, page, `<main id="view"`, "</main>"), `<a id="statistics-link" href="statistics">Statistics<span aria-hidden="true"> →</span></a>`)
+	link := block(t, page, `<a id="statistics-link" href="statistics">`, "</a>")
+	requireAll(t, "overview", link, `Statistics · 0 signals<span aria-hidden="true"> →</span>`)
+	if strings.Replace(page, "Statistics · 0 signals", "Statistics", 1) != request(plain, http.MethodGet, "/").Body.String() {
+		t.Error("statistics change more than the link")
+	}
 	if strings.Count(page, `href="statistics`) != 1 {
 		t.Error("the overview does not have exactly one link to the statistics")
 	}

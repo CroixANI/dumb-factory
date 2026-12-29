@@ -9,7 +9,7 @@
 - **Needs attention.** A repository needs attention when it has no signal, a waiting slot, a waiting PR or a paused provider.
 - **Phones.** On screens up to 700 CSS pixels wide, rows leave out the runs and the cost. The `Cost today (UTC)` total stays.
 - **Filters** (All, Active, Needs attention, Stopped) select rows and never change the totals. The address keeps the filter, for example `#filter=attention`.
-- **Statistics.** A link below the totals opens the [statistics page](#statistics).
+- **Statistics.** The [Statistics link](#statistics) below the totals shows the number of signals for 7 days across all repositories once enough data is available.
 - **Updates.** The page polls `GET /api/overview` every 5 seconds. That JSON belongs to the page and can change in any release. When the hub is unreachable, the page keeps the last data and shows `Connection lost`.
 
 A factory is not listed when telemetry is disabled, when it runs as another user or in a container, or when it uses another state directory, for example with a different `XDG_STATE_HOME`.
@@ -19,6 +19,8 @@ The hub has **no authentication** and shows every repository to anyone who can r
 ## Statistics
 
 `/statistics` shows cost, time, slot use, agent work and the most expensive and slowest tasks for the last 7 or 30 UTC days, next to the period before. The address keeps the selection, for example `/statistics?days=30&repository=owner/repo`. An unknown period shows 7 days. An unknown repository or a malformed address shows no figures. Each case shows a notice. The page is read-only and updates like the overview. On screens up to 700 pixels wide, the sections after the repositories start collapsed. The hub reads its data separately, so the overview does not wait for it. A repository whose data is missing, outdated or not readable counts in no figure, and its row gives the reason.
+
+**Signals** below the five main figures show which values reached a threshold for the selected period and repositories. Each signal shows the numbers behind it. Slot signals name the repository. Weekly limits use the latest reading for each provider group. Signals do not affect **Needs attention**.
 
 Two flags after `hub` set the schedule of this page. They change no factory and apply to all recorded data.
 

@@ -37,6 +37,7 @@ type page struct {
 	RefreshMS     int64
 	Assets        string
 	SignalSeconds int
+	SignalCount   string
 	Limits        []panel.LimitReading
 	Totals        []totalView
 	Filters       []filterView

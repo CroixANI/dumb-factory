@@ -96,14 +96,14 @@ func (s *slotTotals) result() SlotUse {
 	out := SlotUse{
 		Hours: s.hours, Working: share(s.working), Waiting: share(s.elapsed.waiting), Paused: share(s.paused), Free: share(s.free),
 		FreeByReason:   make(map[string]Figure),
-		BlockedOutside: ratio(float64(s.outside.blocked), float64(s.outside.total), s.hours),
+		BlockedOutside: signalRatio(s.outside.blocked, s.outside.total, s.hours),
 	}
 	if s.hours.Counted > 0 {
 		out.Elapsed = s.elapsed.result()
 		out.Outside = s.outside.result()
 	}
 	for reason, ns := range s.reasons {
-		out.FreeByReason[reason] = share(ns)
+		out.FreeByReason[reason] = signalRatio(ns, s.elapsed.total, s.hours)
 	}
 	for day := range s.incomplete {
 		out.IncompleteDays = append(out.IncompleteDays, day)

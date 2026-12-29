@@ -3,7 +3,9 @@ package stats
 import (
 	"cmp"
 	"math"
+	"math/big"
 	"slices"
+	"strconv"
 	"time"
 
 	"dumb-factory/internal/store"
@@ -132,23 +134,33 @@ func addMetric[T int64 | float64](m *store.Metric[T], v *T, measured, eligible i
 	}
 }
 
+func signalCost(usd float64) *big.Rat {
+	cost, _ := new(big.Rat).SetString(strconv.FormatFloat(usd, 'f', 9, 64))
+	return cost
+}
+
 func (s *taskSamples) finish(p *Period) {
 	n := p.Delivered.Count
 	p.CostUSD = distribution(s.costs, n)
+	if count := len(s.costs); count > 0 {
+		a, b := s.costs[(count-1)/2], s.costs[count/2]
+		sum := new(big.Rat).Add(signalCost(a), signalCost(b))
+		p.CostUSD.Median.exact = sum.Quo(sum, big.NewRat(2, 1))
+	}
 	p.Tokens = distribution(s.tokens, n)
 	p.Seconds = make(map[Phase]TimeStats)
 	for phase, sample := range s.timesByPhase {
 		p.Seconds[phase] = TimeStats{
 			Elapsed:                   distribution(sample.elapsed, n),
 			Adjusted:                  distribution(sample.adjusted, n),
-			MedianWhenElapsedPositive: distribution(sample.positive, n).Median,
+			MedianWhenElapsedPositive: sample.positiveMedian(n),
 		}
 	}
-	p.ReviewRounds = ratio(float64(s.rounds), float64(s.reviewed), Coverage{s.reviewed, s.reviewed})
-	p.FirstApproval = ratio(float64(s.approvals), float64(s.verdicts), Coverage{s.verdicts, s.reviewed})
-	p.Conflicts = ratio(float64(s.conflicts), float64(n), Coverage{n, n})
-	p.FailedCI = ratio(float64(s.failed), float64(s.ci), Coverage{s.ci, n})
-	p.Escalations = ratio(float64(s.escalated), float64(s.knownEscalations), Coverage{s.knownEscalations, n + p.Unmerged.Count})
+	p.ReviewRounds = signalRatio(s.rounds, int64(s.reviewed), Coverage{s.reviewed, s.reviewed})
+	p.FirstApproval = signalRatio(int64(s.approvals), int64(s.verdicts), Coverage{s.verdicts, s.reviewed})
+	p.Conflicts = signalRatio(int64(s.conflicts), int64(n), Coverage{n, n})
+	p.FailedCI = signalRatio(int64(s.failed), int64(s.ci), Coverage{s.ci, n})
+	p.Escalations = signalRatio(int64(s.escalated), int64(s.knownEscalations), Coverage{s.knownEscalations, n + p.Unmerged.Count})
 	p.TestTime = s.tests.share()
 	p.TestTasks = Coverage{s.tests.tasks, n}
 	p.Changes = s.lines.shares(n)

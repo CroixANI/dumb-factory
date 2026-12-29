@@ -435,3 +435,27 @@ func TestStatisticsTransientReadFailure(t *testing.T) {
 		}
 	}
 }
+
+func TestStatisticsKeepOptionalLimitReadingsPerRepository(t *testing.T) {
+	d := newStateDir(t)
+	d.writeStatistics("o/r")
+	const data = `{"schema_version":1,"provider_limits":[{"provider":"claude","group":"g","observed_at":"2026-12-27T09:59:00Z","windows":[{"kind":"weekly","used_percent":75,"resets_at":"2026-12-30T21:59:00Z"}]}]}`
+	d.write("o/r/limits.json", data)
+	reader := NewStatisticsReader(d.root, Options{})
+	check := func(want int) {
+		t.Helper()
+		limits := expectStatistics(t, reader, "", "").Limits
+		if len(limits) != want || want > 0 && (limits[0].Group != "g" || limits[0].Windows[0].DurationSeconds != store.LimitWindowWeeklySeconds) {
+			t.Fatalf("limits = %+v", limits)
+		}
+	}
+	check(1)
+	unblock := blockStatisticsFile(t, d.path("o", "r", store.LimitsFileName))
+	check(1)
+	check(0)
+	unblock()
+	d.write("o/r/limits.json", data)
+	check(1)
+	d.write("o/r/limits.json", "{damaged")
+	check(0)
+}

@@ -45,13 +45,28 @@
 {{define "statistics-adjusted-note"}}<p class="note">Adjusted time is elapsed time without human wait during quiet hours. CI and agent work during quiet hours still count.</p>
 {{end}}
 {{define "statistics-cost-note"}}Cost is the amount that the provider reported. It can differ from the bill of a subscription.{{end}}
+{{define "statistics-signals"}}<section id="signals" aria-labelledby="signals-title">
+<h2 id="signals-title">Signals{{if .Signals}} ({{len .Signals}}){{end}}</h2>
+{{if .Signals}}<ul class="signals" role="list">
+{{range .Signals}}<li><strong>{{.Title}}</strong>{{with .Context}} · {{.}}{{end}}
+<div class="figure"><strong class="figure-value">{{.Value}}</strong>
+{{with .Forecast}}<span>used at {{template "clock" .Observed}}</span> <span>Projected to reach 100% at {{template "clock" .Limit}}, {{.HoursEarly}} {{if eq .HoursEarly "1"}}hour{{else}}hours{{end}} before the reset at {{template "clock" .Reset}}.</span>
+{{else}}<span>{{.Sample}}</span> {{with .Change}}{{template "statistics-change" .}}{{end}}{{with .Threshold}}<span>Threshold {{.}}</span>{{end}}
+{{end}}</div></li>
+{{end}}</ul>
+{{else if .SignalsAvailable}}<p class="empty">No signals for this selection.</p>
+{{else}}<p class="empty">Not enough data to check for signals.</p>
+{{end}}</section>{{end}}
 {{define "statistics-figures"}}<section id="delivered" aria-labelledby="delivered-title">
 <h2 id="delivered-title">Delivered tasks</h2>
 <div class="stats">
 {{range .Tiles}}{{template "statistics-tile" .}}
 {{end}}</div>
 <p class="note">A task counts in the period of its merge, with all its runs. Cost and time are medians, p90 is the 90th percentile. {{template "statistics-cost-note"}}</p>
-{{if .TilesAdjusted}}{{template "statistics-adjusted-note"}}{{end}}<h3 id="outcomes-title">Finished tasks</h3>
+{{if .TilesAdjusted}}{{template "statistics-adjusted-note"}}{{end}}</section>
+{{template "statistics-signals" .}}
+<section aria-labelledby="outcomes-title">
+<h3 id="outcomes-title">Finished tasks</h3>
 {{template "statistics-table" .Outcomes}}
 </section>
 <section id="time" aria-labelledby="phases-title">

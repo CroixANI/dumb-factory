@@ -2,6 +2,7 @@ package stats
 
 import (
 	"math"
+	"math/big"
 	"slices"
 	"time"
 
@@ -19,7 +20,9 @@ type Query struct {
 type Report struct {
 	Coverage
 	Results
-	Repositories []Repository
+	Repositories     []Repository
+	Signals          []Signal
+	SignalsAvailable bool
 }
 
 type Repository struct {
@@ -58,6 +61,7 @@ type Figure struct {
 	Coverage
 	Value  *float64
 	Change *Change
+	exact  *big.Rat
 }
 
 type Change struct {
@@ -98,6 +102,7 @@ func Calculate(repositories []fleet.RepositoryStatistics, q Query) Report {
 	} else {
 		report.Results = calculate(counted, q, previous, start, end)
 	}
+	report.findSignals(counted, q.Now)
 	return report
 }
 
@@ -140,6 +145,14 @@ func ratio(n, d float64, coverage Coverage) Figure {
 	f := Figure{Coverage: coverage}
 	if d > 0 && valid(n/d) {
 		f.Value = ptr(n / d)
+	}
+	return f
+}
+
+func signalRatio(n, d int64, coverage Coverage) Figure {
+	f := ratio(float64(n), float64(d), coverage)
+	if f.Value != nil {
+		f.exact = big.NewRat(n, d)
 	}
 	return f
 }

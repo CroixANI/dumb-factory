@@ -2,6 +2,8 @@ package store
 
 import (
 	"math"
+	"math/big"
+	"strconv"
 	"time"
 )
 
@@ -66,13 +68,21 @@ func (w LimitWindow) Pace(observedAt, renderedAt time.Time) LimitPace {
 	if pace.OutOfDate || elapsedPercent == 0 || used == nil || *used < minPacePercent || *used >= 100 {
 		return pace
 	}
-	elapsed, _ := w.elapsedSeconds(observedAt)
-	secondsToLimit := math.Round(elapsed * 100 / *used)
-	limitAt := w.start().Add(time.Duration(secondsToLimit) * time.Second).UTC()
+	start := w.start()
+	limitAt := start.Add(projectedDuration(observedAt.Sub(start), *used)).UTC()
 	if limitAt.Before(*w.ResetsAt) {
 		pace.AheadOfPace, pace.LimitAt = true, &limitAt
 	}
 	return pace
+}
+
+func projectedDuration(elapsed time.Duration, used float64) time.Duration {
+	percent, _ := new(big.Rat).SetString(strconv.FormatFloat(used, 'g', -1, 64))
+	seconds := big.NewRat(int64(elapsed), int64(time.Second/100))
+	seconds.Quo(seconds, percent)
+	seconds.Add(seconds, big.NewRat(1, 2))
+	whole := new(big.Int).Quo(seconds.Num(), seconds.Denom())
+	return time.Duration(whole.Int64()) * time.Second
 }
 
 func (w LimitWindow) start() time.Time {

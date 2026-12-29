@@ -52,6 +52,9 @@ type statisticsPage struct {
 	Changes       tableView
 	ChangeBar     []barPart
 	Tasks         []tableView
+
+	Signals          []signalView
+	SignalsAvailable bool
 }
 
 type periodView struct {
@@ -125,10 +128,11 @@ type barPart struct {
 	Width string
 }
 
-func newStatisticsPage(repositories []fleet.RepositoryStatistics, selected selection, schedule Schedule, at time.Time) statisticsPage {
+func newStatisticsPage(snapshot *statisticsSnapshot, selected selection, schedule Schedule) statisticsPage {
+	at := snapshot.query.Now
 	p := statisticsPage{
 		Favicon: panel.FaviconURL, Selected: selected, AllHref: statisticsHref(selected.Days, ""),
-		Zone: schedule.zoneText(at), QuietHours: schedule.quietHours, Repositories: len(repositories),
+		Zone: schedule.zoneText(at), QuietHours: schedule.quietHours, Repositories: len(snapshot.repositories),
 	}
 	for _, days := range statisticsPeriods {
 		p.Periods = append(p.Periods, periodView{Days: days, Href: statisticsHref(days, selected.Repository), Selected: days == selected.Days})
@@ -136,10 +140,12 @@ func newStatisticsPage(repositories []fleet.RepositoryStatistics, selected selec
 	if selected.Unusable() {
 		return p
 	}
-	report := stats.Calculate(repositories, stats.Query{
-		Now: at, Days: selected.Days, Repository: selected.Repository,
-		Location: schedule.timeZone(), QuietStart: schedule.quietStart, QuietEnd: schedule.quietEnd,
-	})
+	report := snapshot.report
+	if selected.Days != defaultPeriod || selected.Repository != "" {
+		query := snapshot.query
+		query.Days, query.Repository = selected.Days, selected.Repository
+		report = stats.Calculate(snapshot.repositories, query)
+	}
 	p.Dates, p.PreviousDates = datesText(report.Current), datesText(report.Previous)
 	p.Counted, p.Total = report.Counted, report.Total
 	b := statisticsBuilder{quiet: schedule.quietHours != "", days: selected.Days, at: at}
@@ -149,6 +155,10 @@ func newStatisticsPage(repositories []fleet.RepositoryStatistics, selected selec
 	}
 	current, previous := report.Current, report.Previous
 	p.Tiles = b.tiles(current, previous)
+	p.SignalsAvailable = report.SignalsAvailable
+	for _, signal := range report.Signals {
+		p.Signals = append(p.Signals, b.signal(signal))
+	}
 	p.Outcomes = b.outcomes(current, previous)
 	p.Phases = b.phases(current, previous)
 	p.Slots, p.SlotBar = b.slots(current.Slots, previous.Slots)
