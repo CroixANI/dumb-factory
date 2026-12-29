@@ -65,6 +65,8 @@ func (r FeatureArchiveRecord) validate() error {
 		problem = "missing source commit"
 	case len(r.Changes) == 0 || !slices.IsSorted(r.Changes) || len(slices.Compact(slices.Clone(r.Changes))) != len(r.Changes):
 		problem = "changes must be a sorted non-empty set"
+	case slices.ContainsFunc(r.Changes, func(change string) bool { return strings.TrimSpace(change) == "" }):
+		problem = "changes must not contain an empty name"
 	case (r.PRURL == "") != (r.PRNumber == 0) || r.PRNumber < 0:
 		problem = "incomplete pull request binding"
 	default:

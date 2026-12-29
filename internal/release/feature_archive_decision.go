@@ -66,6 +66,9 @@ func DecideFeatureArchive(e FeatureArchiveEvidence) FeatureArchiveDecision {
 	if latest != nil {
 		return decideClosedFeatureArchive(request, record, *latest)
 	}
+	if record != nil && record.PRNumber != 0 {
+		return featureArchiveHandoff(record.PRURL, "the recorded archive PR no longer targets main")
+	}
 	if request.NoWork() {
 		return FeatureArchiveDecision{Kind: FeatureArchiveNoWork, Reason: "all referenced changes are absent from main"}
 	}

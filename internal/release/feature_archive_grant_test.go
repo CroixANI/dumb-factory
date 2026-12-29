@@ -177,6 +177,10 @@ func TestFeatureArchiveGrantMatchesUnsortedResolvedChanges(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(grant.Changes, []string{"alpha", "beta"}) || !grant.ExplicitChanges {
 		t.Fatalf("grant = %+v, err = %v", grant, err)
 	}
+	_, err = issueFeatureArchiveGrant(access, request, FeatureArchiveDecision{Kind: FeatureArchiveLaunch}, nil)
+	if !errors.Is(err, ErrFeatureArchiveChanges) || !strings.HasSuffix(err.Error(), ": alpha, beta") {
+		t.Fatalf("missing names: %v", err)
+	}
 }
 
 func TestFeatureArchiveRefusesUnverifiedAuthorityBeforeReadingEvidence(t *testing.T) {
@@ -466,6 +470,9 @@ func TestDecideFeatureArchive(t *testing.T) {
 		{"merge with other head", request, recordFor(request, otherHead), []github.FeatureArchivePR{merged}, "", FeatureArchiveHandoff, merged.URL},
 		{"merge with other head without work", archived, recordFor(request, otherHead), []github.FeatureArchivePR{merged}, "", FeatureArchiveHandoff, merged.URL},
 		{"merge of other recorded PR with work", request, numbered, []github.FeatureArchivePR{merged}, "", FeatureArchiveHandoff, merged.URL},
+		{"recorded PR missing", request, published, nil, "", FeatureArchiveHandoff, published.PRURL},
+		{"recorded PR missing with pushed head", request, published, nil, archiveHead, FeatureArchiveHandoff, published.PRURL},
+		{"recorded PR missing without work", archived, published, nil, "", FeatureArchiveHandoff, published.PRURL},
 		{"absent changes", archived, nil, nil, "", FeatureArchiveNoWork, ""},
 		{"pushed intent", request, record, nil, archiveHead, FeatureArchivePublish, ""},
 		{"pushed intent after main moved", moved, record, nil, archiveHead, FeatureArchivePublish, ""},
@@ -514,6 +521,8 @@ func TestFeatureArchiveRecords(t *testing.T) {
 		"no changes":  func(r *FeatureArchiveRecord) { r.Changes = nil },
 		"unsorted":    func(r *FeatureArchiveRecord) { r.Changes = []string{"beta", "alpha"} },
 		"duplicate":   func(r *FeatureArchiveRecord) { r.Changes = []string{"alpha", "alpha"} },
+		"empty name":  func(r *FeatureArchiveRecord) { r.Changes = []string{""} },
+		"blank name":  func(r *FeatureArchiveRecord) { r.Changes = []string{" ", "alpha"} },
 		"half PR":     func(r *FeatureArchiveRecord) { r.PRURL = "https://github.com/o/r/pull/3" },
 	} {
 		invalid := record

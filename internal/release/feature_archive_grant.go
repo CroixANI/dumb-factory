@@ -95,7 +95,7 @@ func issueFeatureArchiveGrant(access github.FeatureArchiveAccess, request Featur
 	changes := sortedCopy(request.Changes)
 	if !valid || (access.RequiresExplicitChanges() || len(names) > 0) && !slices.Equal(names, changes) {
 		return FeatureArchiveGrant{}, fmt.Errorf("%w: resolved active changes for feature #%d: %s",
-			ErrFeatureArchiveChanges, request.Feature.Number, strings.Join(request.Changes, ", "))
+			ErrFeatureArchiveChanges, request.Feature.Number, strings.Join(changes, ", "))
 	}
 	return FeatureArchiveGrant{
 		Repository:      request.Repository,
