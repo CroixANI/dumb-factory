@@ -69,6 +69,8 @@ type LimitForecast struct {
 	ObservedAt, LimitAt, ResetsAt time.Time
 }
 
+func (f LimitForecast) UsedUp() bool { return f.UsedPercent >= 100 }
+
 func (r *Report) findSignals(repos []fleet.RepositoryStatistics, now time.Time) {
 	c, p := &r.Current, &r.Previous
 	r.comparison(CostPerTask, "", c.CostUSD.Median, p.CostUSD.Median)
@@ -199,7 +201,7 @@ func (r *Report) weeklySignals(repos []fleet.RepositoryStatistics, now time.Time
 			if pace.LimitAt != nil {
 				forecast.LimitAt = *pace.LimitAt
 			}
-			r.check(Signal{Kind: WeeklyPace, Forecast: forecast}, enough, pace.AheadOfPace && pace.LimitAt != nil)
+			r.check(Signal{Kind: WeeklyPace, Forecast: forecast}, enough, forecast.UsedUp() || pace.LimitAt != nil)
 		}
 	}
 }

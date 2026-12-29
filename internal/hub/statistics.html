@@ -42,8 +42,8 @@
 {{end}}{{end}}
 {{define "check-card"}}<li class="check-card" data-signal="{{.Key}}">
 <div class="check-head"><strong>{{.Title}}</strong><span class="chip is-waiting"><span aria-hidden="true">!</span>signal</span></div>
-<div class="tile-line"><span class="check-value">{{.Value}}</span> {{with .Forecast}}<span class="check-delta">100% on {{template "clock" .Limit}}</span>{{else}}{{with .Change}}<span class="check-delta">{{template "statistics-change" .}}</span>{{else}}<span class="check-delta">{{.Detail}}</span>{{end}}{{end}}</div>
-{{template "check-bar" .}}{{with .Forecast}}<span class="check-rule">Hits the limit {{.Early}} before reset ({{template "clock" .Reset}})</span>
+<div class="tile-line"><span class="check-value">{{.Value}}</span> {{with .Forecast}}<span class="check-delta">{{if .UsedUp}}limit already reached{{else}}100% on {{template "clock" .Limit}}{{end}}</span>{{else}}{{with .Change}}<span class="check-delta">{{template "statistics-change" .}}</span>{{else}}<span class="check-delta">{{.Detail}}</span>{{end}}{{end}}</div>
+{{template "check-bar" .}}{{with .Forecast}}<span class="check-rule">{{if .UsedUp}}Used up until the reset{{else}}Hits the limit {{.Early}} before reset{{end}} ({{template "clock" .Reset}})</span>
 <span class="note">Latest reading {{template "clock" .Observed}} · tick = time elapsed in the week</span>
 {{else}}<span class="check-rule">Signal at {{.Rule}}{{with .Scale}} · {{.}}{{end}}</span>
 {{if ne .Sample .Detail}}<span class="note">{{.Sample}}</span>

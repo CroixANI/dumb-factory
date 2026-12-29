@@ -117,7 +117,7 @@ Weekly use assumes **one account per provider**. Readings identify the provider 
 
 ## Signals
 
-Signals describe the selection and leave **Needs attention** unchanged. Each condition that meets its threshold adds one signal. The page counts the checks that fired, stayed within their threshold or lack data. **All checks with thresholds** lists each one with its value, threshold and sample. The number of checks grows with the repositories and the limits of the selection. A weekly limit that is already used up gives no signal and reads `limit already reached`. Thresholds use values before display rounding.
+Signals describe the selection and leave **Needs attention** unchanged. Each condition that meets its threshold adds one signal. The page counts the checks that fired, stayed within their threshold or lack data. **All checks with thresholds** lists each one with its value, threshold and sample. The number of checks grows with the repositories and the limits of the selection. Thresholds use values before display rounding.
 
 | Comparison signal | Minimum in **each** period | Threshold against the previous period |
 | --- | --- | --- |
@@ -136,8 +136,8 @@ The hub checks coding, review, fix, conflict repair, limit pause, After Ready, C
 | Test time | Complete timing in at least 10 distinct deliveries and at least half of all coding and fix steps | Tests take at least 40% of the measured step time. |
 | No eligible tasks | 24 hours of factory running time in one repository | At least 30% of all slot time was free for this reason. |
 | Blocked by merges | 24 hours of factory running time outside quiet hours in one repository | At least 20% of slot time outside quiet hours was free for this reason. |
-| Weekly limit | Latest reading at or before the current time per provider and group, at most 30 minutes old, with a known reset, positive elapsed time in the active window and at least 10% but less than 100% used | At the average rate since the window began, usage will reach the limit before reset. |
+| Weekly limit | Latest reading at or before the current time per provider and group, at most 30 minutes old, with a known reset, an active window and at least 10% used | The limit is used up, or at the average rate since the window began usage will reach it before reset. |
 
 Slot signals show affected and total slot hours. The same hourly estimate applies to running time and both slot times outside quiet hours. Zero total slot time yields no share or signal. With quiet hours off, both checks use all hours.
 
-The weekly signal uses the latest reading regardless of the period length. It shows the used share, reading time, projected limit time, reset time and how many hours early the limit would arrive.
+The weekly signal uses the latest reading regardless of the period length. It shows the used share, reading time, projected limit time, reset time and how many hours early the limit would arrive. A limit that is used up reads `limit already reached` with its reset time instead of a projection.

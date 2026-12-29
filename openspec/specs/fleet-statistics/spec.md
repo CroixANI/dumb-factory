@@ -245,7 +245,7 @@ The page SHALL show a signal when a figure meets its documented threshold and mi
 - **THEN** the page says that there are no signals
 
 ### Requirement: Minimum samples of signals
-A comparison of tasks SHALL need at least 10 tasks with a known value in both periods, and other task signals at least 10 tasks. Slot signals SHALL be computed per repository. The test time signal SHALL need steps with complete command time in at least 10 different tasks, and these SHALL be at least half of all coding and fix steps of the delivered tasks. A limit reading older than 30 minutes SHALL NOT cause a signal.
+A comparison of tasks SHALL need at least 10 tasks with a known value in both periods, and other task signals at least 10 tasks. Slot signals SHALL be computed per repository. The test time signal SHALL need steps with complete command time in at least 10 different tasks, and these SHALL be at least half of all coding and fix steps of the delivered tasks. A limit reading older than 30 minutes SHALL NOT cause a signal. A weekly limit that is used up SHALL cause a signal until its reset.
 
 #### Scenario: Too few tasks
 - **WHEN** the median cost of 6 tasks is $8 after $5 for 15 tasks in the period before
@@ -254,6 +254,10 @@ A comparison of tasks SHALL need at least 10 tasks with a known value in both pe
 #### Scenario: Two short runs
 - **WHEN** two factories each ran for 12 hours without an eligible task
 - **THEN** no slot signal appears
+
+#### Scenario: Used up weekly limit
+- **WHEN** the latest reading of a weekly limit is 10 minutes old and shows 100% before the reset
+- **THEN** a signal says that the limit is already reached and shows the reset time
 
 #### Scenario: Few measured steps
 - **WHEN** one task has nine steps with complete command time and nine other tasks have one partial step each

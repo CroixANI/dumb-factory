@@ -378,7 +378,7 @@ func TestWeeklySignalPaceAndAge(t *testing.T) {
 		show bool
 	}{
 		{30*time.Minute - 1, 75, true}, {30 * time.Minute, 75, true}, {30*time.Minute + 1, 75, false},
-		{0, 49.99, false}, {0, 50, false}, {0, 50.01, true}, {0, 100, false}, {-1, 75, false},
+		{0, 49.99, false}, {0, 50, false}, {0, 50.01, true}, {0, 100, true}, {30*time.Minute + 1, 100, false}, {-1, 75, false},
 	} {
 		r := repo("a")
 		l := reading("g", tc.age, tc.used)
@@ -390,8 +390,20 @@ func TestWeeklySignalPaceAndAge(t *testing.T) {
 		}
 		signalKinds(t, got, WeeklyPace)
 		f := got.Signals[0].Forecast
-		if f == nil || f.UsedPercent != tc.used || f.ObservedAt != l.ObservedAt || f.ResetsAt != *l.Windows[0].ResetsAt || !f.LimitAt.Before(f.ResetsAt) {
+		if f == nil || f.UsedPercent != tc.used || f.ObservedAt != l.ObservedAt || f.ResetsAt != *l.Windows[0].ResetsAt || f.UsedUp() != f.LimitAt.IsZero() || !f.LimitAt.Before(f.ResetsAt) {
 			t.Fatal(f)
+		}
+	}
+}
+
+func TestUsedUpWeeklyLimitNeedsAnActiveWindow(t *testing.T) {
+	for name, reset := range map[string]*time.Time{"ended": ptr(now), "unknown reset": nil} {
+		r := repo("a")
+		l := reading("g", time.Minute, 100)
+		l.Windows[0].ResetsAt = reset
+		r.Limits = []store.ProviderLimits{l}
+		if got := Calculate([]fleet.RepositoryStatistics{r}, Query{Now: now}); len(got.Signals) != 0 {
+			t.Errorf("%s: signals = %+v", name, got.Signals)
 		}
 	}
 }

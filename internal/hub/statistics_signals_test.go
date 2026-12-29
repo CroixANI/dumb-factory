@@ -122,6 +122,13 @@ func TestSignalsShowThresholdsAndSamples(t *testing.T) {
 		"Test time ! signal 40% of coding and fix time Signal at ≥40% of coding and fix time · scale 0–100% 10 of 10 coding and fix steps in 10 tasks",
 		"First-round approvals Status ○ not enough data Value no data")
 	requireAll(t, "bars", block(t, statisticsPageOf(t, s, ""), `data-signal="weekly-provider-group">`, "</li>"), `class="check-fill" y="3" width="75%"`, `class="check-mark" x="50%"`)
+	r.Limits[0].Windows[0].UsedPercent = ptr(100.0)
+	s.PublishStatistics([]fleet.RepositoryStatistics{r})
+	usedUp := signalSection(t, statisticsPageOf(t, s, ""))
+	requireAll(t, "used up limit", usedUp, "Signals · 7 of 18 checks fired",
+		"Weekly limit · provider · group ! signal 100% limit already reached Used up until the reset ( 2026-12-30 22:00 UTC ) Latest reading 10:00 UTC",
+		"Status ! fired Value 100% Threshold · sample reaches 100% before reset · limit already reached")
+	requireNone(t, "used up limit", usedUp, "Hits the limit")
 	r.Name, r.Limits[0].Group = "<script>", "<img>"
 	s.PublishStatistics([]fleet.RepositoryStatistics{r})
 	markup := block(t, statisticsPageOf(t, s, ""), `<section id="signals"`, "</section>")

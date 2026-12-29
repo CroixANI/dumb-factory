@@ -30,6 +30,7 @@ type checkView struct {
 type forecastView struct {
 	Observed, Limit, Reset panel.Clock
 	Early                  string
+	UsedUp                 bool
 }
 
 func (c checkView) Fired() bool { return c.State == stats.SignalFired }
@@ -207,17 +208,19 @@ func (b statisticsBuilder) weeklyCheck(v *checkView, f *stats.LimitForecast) {
 	}
 	v.Key += "-" + f.Provider + "-" + f.Group
 	v.Name, v.Value, v.Rule = "Weekly limit · "+name, shareText(f.UsedPercent/100), "reaches 100% before reset"
-	v.Forecast = &forecastView{Observed: panel.NewClock(f.ObservedAt, b.at)}
+	v.Forecast = &forecastView{Observed: panel.NewClock(f.ObservedAt, b.at), UsedUp: f.UsedUp()}
 	switch v.State {
 	case stats.SignalInsufficient:
 		v.Need = "needs a reading of the current week from the last 30 minutes"
 		return
 	case stats.SignalFired:
-		v.Forecast.Limit, v.Forecast.Reset = panel.NewClock(f.LimitAt, b.at), panel.NewClock(f.ResetsAt, b.at)
+		v.Forecast.Reset = panel.NewClock(f.ResetsAt, b.at)
+		if f.UsedUp() {
+			v.Sample = "limit already reached"
+			break
+		}
+		v.Forecast.Limit = panel.NewClock(f.LimitAt, b.at)
 		v.Forecast.Early = earlyText(f.ResetsAt.Sub(f.LimitAt))
-	}
-	if f.UsedPercent >= 100 {
-		v.Sample = "limit already reached"
 	}
 	v.setBar(f.UsedPercent, f.ElapsedPercent, 100)
 }
