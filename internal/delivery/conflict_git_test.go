@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -205,9 +206,9 @@ func TestAdjacentTaskConflictIssuePRRepaired(t *testing.T) {
 		t.Fatal("published head is not an ancestor of the resolution")
 	}
 	tr.finishIssue(ResultMerged)
-	want := store.ChangeSize{BaseSHA: main, HeadSHA: newHead,
+	want := store.ChangeSize{TestData: &store.LineCounts{}, BaseSHA: main, HeadSHA: newHead,
 		Documentation: store.LineCounts{Added: 1, Deleted: 1}, Other: store.LineCounts{Added: 1}}
-	if sizes := runForIssue(t, env.runs(), 70).ChangeSizes; len(sizes) != 1 || sizes[0] != want {
+	if sizes := runForIssue(t, env.runs(), 70).ChangeSizes; len(sizes) != 1 || !reflect.DeepEqual(sizes[0], want) {
 		t.Errorf("repair sizes = %+v, want %+v", sizes, want)
 	}
 }

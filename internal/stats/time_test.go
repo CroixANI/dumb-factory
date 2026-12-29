@@ -214,7 +214,7 @@ func TestCorruptTasks(t *testing.T) {
 	b.StartedAt = now.AddDate(-400, 0, 0)
 	c.Phases = &store.TaskPhases{Coding: -1, Other: time.Hour + 1}
 	a.Usage.InputTokens = metric(int64(math.MaxInt64), 2)
-	a.ChangeSize = &store.ChangeSize{Code: store.LineCounts{Added: math.MaxUint64, Deleted: 1}}
+	a.ChangeSize = &store.ChangeSize{TestData: &store.LineCounts{}, Code: store.LineCounts{Added: math.MaxUint64, Deleted: 1}}
 	b.Commands = []store.TaskCommandStep{command("fix", -1, 0, false), command("implementation", 1, 2, false)}
 	c.Commands = []store.TaskCommandStep{command("fix", 1, -1, false)}
 	p := Calculate([]fleet.RepositoryStatistics{repo("a", a, b, c)}, Query{Now: now}).Current

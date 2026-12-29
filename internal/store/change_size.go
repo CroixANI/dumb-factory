@@ -6,10 +6,11 @@ type LineCounts struct {
 }
 
 type ChangeSize struct {
-	BaseSHA       string     `json:"base_sha"`
-	HeadSHA       string     `json:"head_sha"`
-	Code          LineCounts `json:"code"`
-	Tests         LineCounts `json:"tests"`
-	Documentation LineCounts `json:"documentation"`
-	Other         LineCounts `json:"other"`
+	BaseSHA       string      `json:"base_sha"`
+	HeadSHA       string      `json:"head_sha"`
+	Code          LineCounts  `json:"code"`
+	Tests         LineCounts  `json:"tests"`
+	TestData      *LineCounts `json:"test_data,omitempty"`
+	Documentation LineCounts  `json:"documentation"`
+	Other         LineCounts  `json:"other"`
 }

@@ -142,10 +142,10 @@ func (k *resumePushFixture) beginPushTrace() (*runTrace, func(bool)) {
 		k.t.Helper()
 		var want []store.ChangeSize
 		if recorded {
-			want = []store.ChangeSize{{BaseSHA: base, HeadSHA: k.result.FixSHA,
+			want = []store.ChangeSize{{TestData: &store.LineCounts{}, BaseSHA: base, HeadSHA: k.result.FixSHA,
 				Documentation: store.LineCounts{Added: 1, Deleted: 1}, Other: store.LineCounts{Added: 3}}}
 		}
-		if sizes := runForIssue(k.t, env.runs(), k.az.Issue.Number).ChangeSizes; !slices.Equal(sizes, want) {
+		if sizes := runForIssue(k.t, env.runs(), k.az.Issue.Number).ChangeSizes; !reflect.DeepEqual(sizes, want) {
 			k.t.Errorf("preserved fix sizes = %+v, want %+v", sizes, want)
 		}
 	}

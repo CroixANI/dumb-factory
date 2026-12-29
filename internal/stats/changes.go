@@ -7,21 +7,21 @@ import (
 )
 
 type ChangeMix struct {
-	Code, Tests, Documentation, Other Figure
+	Code, Tests, TestData, Documentation, Other Figure
 }
 
 type lineTotals struct {
-	groups   [4]uint64
+	groups   [5]uint64
 	total    uint64
 	tasks    int
 	overflow bool
 }
 
 func (l *lineTotals) add(size *store.ChangeSize) {
-	if size == nil {
+	if size == nil || size.TestData == nil {
 		return
 	}
-	groups := [...]store.LineCounts{size.Code, size.Tests, size.Documentation, size.Other}
+	groups := [...]store.LineCounts{size.Code, size.Tests, *size.TestData, size.Documentation, size.Other}
 	var total uint64
 	for _, g := range groups {
 		if g.Added > math.MaxUint64-g.Deleted || total > math.MaxUint64-(g.Added+g.Deleted) {
@@ -48,7 +48,7 @@ func (l *lineTotals) shares(tasks int) ChangeMix {
 		}
 		return ratio(float64(l.groups[i]), float64(l.total), coverage)
 	}
-	return ChangeMix{share(0), share(1), share(2), share(3)}
+	return ChangeMix{share(0), share(1), share(2), share(3), share(4)}
 }
 
 type commandTotals struct {

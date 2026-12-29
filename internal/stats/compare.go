@@ -41,7 +41,7 @@ func recordingStarts(repos []fleet.RepositoryStatistics, previous, start, end ti
 		began := func(at *time.Time) bool { return at != nil && !at.IsZero() && !at.After(since) }
 		ok.slots = ok.slots && began(r.Daily.SlotTimeStartedAt)
 		ok.commands = ok.commands && began(&r.Tasks.CommandTimeStartedAt)
-		ok.changes = ok.changes && began(&r.Tasks.ChangeSizeStartedAt)
+		ok.changes = ok.changes && began(r.Tasks.TestDataStartedAt)
 		ok.phases = ok.phases && began(r.Tasks.PhasesStartedAt)
 	}
 	return ok
@@ -94,6 +94,7 @@ func (r *Results) compare(ok recording, quiet bool) {
 	if ok.changes {
 		c.Changes.Code.compare(b.Changes.Code, true)
 		c.Changes.Tests.compare(b.Changes.Tests, true)
+		c.Changes.TestData.compare(b.Changes.TestData, true)
 		c.Changes.Documentation.compare(b.Changes.Documentation, true)
 		c.Changes.Other.compare(b.Changes.Other, true)
 	}

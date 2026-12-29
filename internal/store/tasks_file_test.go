@@ -370,3 +370,49 @@ func TestTaskRecordsRetryIncludesNewWork(t *testing.T) {
 		t.Fatalf("retried tasks = %+v", tasks)
 	}
 }
+
+func TestTestDataRecordingStart(t *testing.T) {
+	s, _ := openTest(t)
+	legacy := t0.Add(-time.Hour)
+	writeDailyRun(t, s, RunSummary{Kind: KindIssue, IssueNumber: 1, Status: StatusFailed, StartedAt: legacy, FinishedAt: &t0, ChangeSizes: []ChangeSize{{HeadSHA: "legacy"}}})
+	writeLegacy := func() {
+		data, err := encodeTasks(TasksFile{SchemaVersion: 1, ChangeSizeStartedAt: legacy, Tasks: []TaskRecord{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.writeTaskData(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restart := func(at, want time.Time) {
+		w := openDailyWriter(t, s, func() time.Time { return at }, nil)
+		closeWriter(t, w)
+		f := mustReadTasks(t, s)
+		if !f.ChangeSizeStartedAt.Equal(legacy) || f.TestDataStartedAt == nil || !f.TestDataStartedAt.Equal(want) {
+			t.Fatalf("at %v, starts = %v, %v, want %v, %v", at, f.ChangeSizeStartedAt, f.TestDataStartedAt, legacy, want)
+		}
+	}
+	writeLegacy()
+	restart(t0, t0)
+	next := t0.Add(time.Hour)
+	writeDailyRun(t, s, RunSummary{Kind: KindIssue, IssueNumber: 2, Status: StatusFailed, StartedAt: t0, FinishedAt: &next, ChangeSizes: []ChangeSize{{HeadSHA: "new", TestData: &LineCounts{}}}})
+	restart(next, t0)
+	writeLegacy()
+	back := next.Add(time.Hour)
+	restart(back, back)
+	restart(back.Add(time.Hour), back)
+}
+
+func TestChangeSizeTestDataEncoding(t *testing.T) {
+	for _, counts := range []*LineCounts{nil, {}, {Added: 12, Deleted: 2}} {
+		size := &ChangeSize{TestData: counts}
+		data, err := encodeTasks(TasksFile{SchemaVersion: 1, Tasks: []TaskRecord{{CycleID: "cycle", Status: TaskSucceeded, EndedAt: t0, ChangeSize: size}}})
+		if err != nil || strings.Contains(string(data), `"test_data":`) != (counts != nil) {
+			t.Fatalf("encoding = %s, %v", data, err)
+		}
+		f, err := DecodeTasks(data)
+		if err != nil || !reflect.DeepEqual(f.Tasks[0].ChangeSize, size) {
+			t.Fatalf("decoded = %+v, %v", f, err)
+		}
+	}
+}

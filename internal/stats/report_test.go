@@ -18,7 +18,7 @@ var now = time.Date(2026, 12, 30, 23, 30, 0, 0, time.UTC)
 
 func repo(name string, tasks ...store.TaskRecord) fleet.RepositoryStatistics {
 	first := now.AddDate(0, 0, -60)
-	return fleet.RepositoryStatistics{Name: name, Tasks: store.TasksFile{FirstRunAt: &first, CommandTimeStartedAt: first, ChangeSizeStartedAt: first, PhasesStartedAt: &first, Tasks: tasks},
+	return fleet.RepositoryStatistics{Name: name, Tasks: store.TasksFile{FirstRunAt: &first, CommandTimeStartedAt: first, ChangeSizeStartedAt: first, TestDataStartedAt: &first, PhasesStartedAt: &first, Tasks: tasks},
 		Daily: store.DailyFile{SlotTimeStartedAt: &first, TasksWritten: true, WrittenAt: now}}
 }
 
@@ -203,7 +203,8 @@ func command(stage string, minutes, tests int64, partial bool) store.TaskCommand
 
 func TestChangesAndCommands(t *testing.T) {
 	a, b := merged(now, 1), merged(now, 2)
-	a.ChangeSize = &store.ChangeSize{Code: store.LineCounts{Added: 200, Deleted: 100}, Tests: store.LineCounts{Added: 100}, Documentation: store.LineCounts{Deleted: 500}, Other: store.LineCounts{Added: 100}}
+	b.ChangeSize = &store.ChangeSize{Tests: store.LineCounts{Added: 10000}}
+	a.ChangeSize = &store.ChangeSize{Code: store.LineCounts{Added: 200, Deleted: 100}, Tests: store.LineCounts{Added: 100}, TestData: &store.LineCounts{Added: 150, Deleted: 50}, Documentation: store.LineCounts{Deleted: 300}, Other: store.LineCounts{Added: 100}}
 	a.Commands = []store.TaskCommandStep{command("implementation", 60, 30, false), command("fix", 100, 60, true), command("review", 30, 30, false)}
 	b.Commands = []store.TaskCommandStep{command("fix", 40, 0, false), command(store.StageIDConflictRepair, 40, 40, false)}
 	p := Calculate([]fleet.RepositoryStatistics{repo("a", a, b)}, Query{Now: now}).Current
@@ -213,8 +214,13 @@ func TestChangesAndCommands(t *testing.T) {
 	}
 	figure(t, p.Changes.Code, .3, 1, 2)
 	figure(t, p.Changes.Tests, .1, 1, 2)
-	figure(t, p.Changes.Documentation, .5, 1, 2)
+	figure(t, p.Changes.TestData, .2, 1, 2)
+	figure(t, p.Changes.Documentation, .3, 1, 2)
 	figure(t, p.Changes.Other, .1, 1, 2)
+	a.ChangeSize.TestData = &store.LineCounts{}
+	p = Calculate([]fleet.RepositoryStatistics{repo("a", a, b)}, Query{Now: now}).Current
+	figure(t, p.Changes.TestData, 0, 1, 2)
+	b.ChangeSize = nil
 	b.Commands = append(b.Commands, store.TaskCommandStep{StageID: "implementation"})
 	p = Calculate([]fleet.RepositoryStatistics{repo("a", b)}, Query{Now: now}).Current
 	figure(t, p.TestTime, 0, 1, 2)

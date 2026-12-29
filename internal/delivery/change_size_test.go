@@ -5,8 +5,8 @@ import (
 	"errors"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,12 +24,12 @@ func TestChangeSizePathGroups(t *testing.T) {
 		"pkg/foo_test.go": "tests", "py/test_utils.py": "tests", "web/app.test.tsx": "tests",
 		"api/foo.spec.ts": "tests", "ruby/item_spec.rb": "tests", "java/ParserTest.java": "tests",
 		"dotnet/ParserTests.cs": "tests", "ios/ParserSpec.swift": "tests", "src/test/scala/Helper.scala": "tests",
-		"pkg/TESTDATA/input.json": "tests", "web/__tests__/README.md": "tests", "docs/tests/setup.json": "tests",
+		"pkg/TESTDATA/input.json": "data", "web/__tests__/README.md": "data", "docs/tests/setup.json": "data",
 		"polls/tests.py": "tests", "src/parser/tests.rs": "tests", "test.js": "tests", "test.cjs": "tests",
 		"conftest.py": "tests", "spec/spec_helper.rb": "tests", "spec/factories/users.rb": "tests",
-		"spec/support/login.rb": "tests", "spec/fixtures/a.json": "tests", "e2e/login.ts": "tests",
+		"spec/support/login.rb": "tests", "spec/fixtures/a.json": "data", "e2e/login.ts": "tests",
 		"cypress/e2e/a.cy.ts": "tests", "cypress/support/setup.ts": "tests", "App.Tests/AppFactory.cs": "tests",
-		"App.Tests/App.Tests.csproj": "tests", "App.Test/data.json": "tests", "src/integrationTest/java/Base.java": "tests",
+		"App.Tests/App.Tests.csproj": "data", "App.Test/data.json": "data", "src/integrationTest/java/Base.java": "tests",
 		"src/androidTest/kotlin/Helper.kt": "tests", "test.json": "other", "contest.py": "code",
 		"openspec/changes/demo/tasks.md": "documentation", "openspec/config.yaml": "documentation",
 		"docs/examples/setup.py": "documentation", "docs/example.test.js": "tests",
@@ -37,14 +37,27 @@ func TestChangeSizePathGroups(t *testing.T) {
 		"Readme.TXT": "documentation", ".github/actions.yml": "other", "data.csv": "other", "feature.txt": "other",
 		"OpenSpec/Config.yaml": "documentation", "openspec/examples/setup.go": "documentation",
 		"internal/openspec/applydelta.go": "code", "internal/openspec/applydelta_test.go": "tests",
-		"internal/openspec/testdata/delta-spec.md": "tests", "internal/openspec/templates/new-spec.md.tmpl": "other",
+		"internal/openspec/testdata/delta-spec.md": "data", "internal/openspec/templates/new-spec.md.tmpl": "other",
 		"internal/openspec/README.md": "documentation", "tools/OpenSpec/config.yaml": "other",
 		"web/src/openspec/view.ts": "code", "docs/openspec/setup.py": "documentation",
 	}
+	for _, dir := range []string{"testdata", "__FIXTURES__"} {
+		for _, name := range []string{"foo_test.go", "README.md", "snapshot"} {
+			cases["tests/"+dir+"/nested/"+name] = "data"
+		}
+	}
+	for _, dir := range []string{"test", "tests", "__tests__", "__mocks__", "spec", "e2e", "cypress", "integrationTest", "androidTest", "App.Test", "App.Tests"} {
+		cases[dir+"/nested/source.GO"] = "tests"
+		cases[dir+"/nested/output.golden"] = "data"
+		cases[dir+"/README.md"] = "data"
+	}
+	cases["testdata2/helper.go"] = "code"
+	cases["__fixtures__.md"] = "documentation"
+	cases["tests/output"] = "data"
 	for name, group := range cases {
-		var counts store.ChangeSize
+		counts := store.ChangeSize{TestData: &store.LineCounts{}}
 		got := changeSizeGroup(&counts, name)
-		want := map[string]*store.LineCounts{"code": &counts.Code, "tests": &counts.Tests,
+		want := map[string]*store.LineCounts{"data": counts.TestData, "code": &counts.Code, "tests": &counts.Tests,
 			"documentation": &counts.Documentation, "other": &counts.Other}
 		if got != want[group] {
 			t.Errorf("%q did not count under %s", name, group)
@@ -118,10 +131,10 @@ func TestChangeSizeFromCommitsAfterSlotReuse(t *testing.T) {
 	tr.recordChangeSize(ctx, repo, head)
 	other.finishIssue(ResultFailed)
 	tr.finishIssue(ResultMerged)
-	want := store.ChangeSize{BaseSHA: base, HeadSHA: head, Code: store.LineCounts{Added: 1}, Tests: store.LineCounts{Added: 1, Deleted: 1}}
+	want := store.ChangeSize{BaseSHA: base, HeadSHA: head, Code: store.LineCounts{Added: 1}, TestData: &store.LineCounts{Added: 1, Deleted: 1}}
 	runs := env.runs()
 	run := runForIssue(t, runs, 7)
-	if !run.SlotReleased() || !slices.Equal(run.ChangeSizes, []store.ChangeSize{want}) {
+	if !run.SlotReleased() || !reflect.DeepEqual(run.ChangeSizes, []store.ChangeSize{want}) {
 		t.Fatalf("released run size = %+v, want %+v", run.ChangeSizes, want)
 	}
 	if other := runForIssue(t, runs, 8); other.CurrentSlot() != 1 || len(other.ChangeSizes) != 0 {
@@ -132,7 +145,7 @@ func TestChangeSizeFromCommitsAfterSlotReuse(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, event := range log.Events {
-		if event.Type == store.EventChangeSize && event.ChangeSize != nil && *event.ChangeSize == want {
+		if event.Type == store.EventChangeSize && event.ChangeSize != nil && reflect.DeepEqual(*event.ChangeSize, want) {
 			return
 		}
 	}
@@ -150,9 +163,9 @@ func TestChangeSizeWithoutGitAttrSourceOption(t *testing.T) {
 	testcmd.Install(t, filepath.Join(bin, "git"), "git-without-attr-source", realGit)
 	t.Setenv("PATH", bin)
 	got, err := measureChangeSize(context.Background(), dir, head)
-	want := store.ChangeSize{BaseSHA: base, HeadSHA: head,
+	want := store.ChangeSize{TestData: &store.LineCounts{}, BaseSHA: base, HeadSHA: head,
 		Documentation: store.LineCounts{Added: 1, Deleted: 1}, Other: store.LineCounts{Added: 1}}
-	if err != nil || got != want {
+	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("size = %+v, %v, want %+v", got, err, want)
 	}
 }
@@ -174,8 +187,8 @@ func TestPublishRecordsChangeSize(t *testing.T) {
 	}
 	tr.published(pub.url, e.cell.branch())
 	tr.finishIssue(ResultMerged)
-	want := store.ChangeSize{BaseSHA: base, HeadSHA: head, Other: store.LineCounts{Added: 1}}
-	if sizes := runForIssue(t, env.runs(), matrixIssue).ChangeSizes; !slices.Equal(sizes, []store.ChangeSize{want}) {
+	want := store.ChangeSize{TestData: &store.LineCounts{}, BaseSHA: base, HeadSHA: head, Other: store.LineCounts{Added: 1}}
+	if sizes := runForIssue(t, env.runs(), matrixIssue).ChangeSizes; !reflect.DeepEqual(sizes, []store.ChangeSize{want}) {
 		t.Errorf("published sizes = %+v, want %+v", sizes, want)
 	}
 }
@@ -222,9 +235,9 @@ func TestPublicationRecordsChangeSizeAndIgnoresGitFailure(t *testing.T) {
 			tr.finishIssue(ResultMerged)
 			var want []store.ChangeSize
 			if scenario == "issue" {
-				want = []store.ChangeSize{{BaseSHA: base, HeadSHA: head, Documentation: store.LineCounts{Added: 1, Deleted: 1}, Other: store.LineCounts{Added: 1}}}
+				want = []store.ChangeSize{{TestData: &store.LineCounts{}, BaseSHA: base, HeadSHA: head, Documentation: store.LineCounts{Added: 1, Deleted: 1}, Other: store.LineCounts{Added: 1}}}
 			}
-			if got := runForIssue(t, env.runs(), 7).ChangeSizes; !slices.Equal(got, want) {
+			if got := runForIssue(t, env.runs(), 7).ChangeSizes; !reflect.DeepEqual(got, want) {
 				t.Errorf("sizes = %+v, want %+v", got, want)
 			}
 			if logs := logText(env.logs); strings.Contains(logs, "change size unavailable") != (scenario == "failed count") {
@@ -292,11 +305,11 @@ func TestReviewPushRecordsOnlyFactoryHead(t *testing.T) {
 			tr.finishIssue(ResultMerged)
 			r := runForIssue(t, env.runs(), 7)
 			want := []store.ChangeSize{
-				{BaseSHA: base, HeadSHA: initial, Documentation: store.LineCounts{Added: 1, Deleted: 1}, Other: store.LineCounts{Added: 1}},
-				{BaseSHA: base, HeadSHA: pushed, Documentation: store.LineCounts{Added: 1, Deleted: 1},
+				{TestData: &store.LineCounts{}, BaseSHA: base, HeadSHA: initial, Documentation: store.LineCounts{Added: 1, Deleted: 1}, Other: store.LineCounts{Added: 1}},
+				{TestData: &store.LineCounts{}, BaseSHA: base, HeadSHA: pushed, Documentation: store.LineCounts{Added: 1, Deleted: 1},
 					Tests: store.LineCounts{Added: 1}, Other: store.LineCounts{Added: 1}},
 			}
-			if !slices.Equal(r.ChangeSizes, want) || r.Delivery == nil || r.Delivery.HeadSHA != head {
+			if !reflect.DeepEqual(r.ChangeSizes, want) || r.Delivery == nil || r.Delivery.HeadSHA != head {
 				t.Fatalf("sizes = %+v, delivery = %+v", r.ChangeSizes, r.Delivery)
 			}
 		})
@@ -327,9 +340,9 @@ func TestCIFixPushRecordsChangeSize(t *testing.T) {
 		t.Fatalf("CI repair = %+v, %v, head = %s, pushes = %v", action, err, head, pushes)
 	}
 	tr.finishIssue(ResultMerged)
-	want := store.ChangeSize{BaseSHA: base, HeadSHA: head, Tests: store.LineCounts{Added: 1},
+	want := store.ChangeSize{TestData: &store.LineCounts{}, BaseSHA: base, HeadSHA: head, Tests: store.LineCounts{Added: 1},
 		Documentation: store.LineCounts{Added: 1, Deleted: 1}, Other: store.LineCounts{Added: 1}}
-	if got := runForIssue(t, env.runs(), 7).ChangeSizes; !slices.Equal(got, []store.ChangeSize{want}) {
+	if got := runForIssue(t, env.runs(), 7).ChangeSizes; !reflect.DeepEqual(got, []store.ChangeSize{want}) {
 		t.Errorf("CI sizes = %+v, want %+v", got, want)
 	}
 }
@@ -384,10 +397,10 @@ func TestResumeRecordsPendingPushSize(t *testing.T) {
 			tr.finishIssue(ResultCanceled)
 			var want []store.ChangeSize
 			if tc.wantOtherAdded != 0 {
-				want = []store.ChangeSize{{BaseSHA: base, HeadSHA: head, Documentation: store.LineCounts{Added: 1, Deleted: 1},
+				want = []store.ChangeSize{{TestData: &store.LineCounts{}, BaseSHA: base, HeadSHA: head, Documentation: store.LineCounts{Added: 1, Deleted: 1},
 					Other: store.LineCounts{Added: tc.wantOtherAdded}}}
 			}
-			if got := runForIssue(t, env.runs(), 97).ChangeSizes; !slices.Equal(got, want) {
+			if got := runForIssue(t, env.runs(), 97).ChangeSizes; !reflect.DeepEqual(got, want) {
 				t.Errorf("sizes = %+v, want %+v", got, want)
 			}
 			if logs := logText(env.logs); strings.Contains(logs, "change size unavailable") != tc.missing {

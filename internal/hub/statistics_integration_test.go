@@ -42,6 +42,7 @@ func recordStatisticsDelivery(t *testing.T, st *store.Store, repo string, issue 
 	run.PRURL = fmt.Sprintf("https://github.com/%s/pull/%d", repo, issue)
 	run.Stage = store.StageWaitingMerge
 	run.Steps = []store.Step{{StageID: "implementation", Role: "coding", Provider: "claude", StartedAt: &start, FinishedAt: &ready, CostUSD: &cost}}
+	run.ChangeSizes = []store.ChangeSize{{HeadSHA: "abc", Tests: store.LineCounts{Added: 3}, TestData: &store.LineCounts{Deleted: 1}}}
 	run.Phases = &store.RunPhases{Events: []store.PhaseEvent{{Kind: store.ReadyConfirmed, Time: ready, HeadSHA: "abc"}}}
 	if !writer.Update(run, nil) {
 		t.Fatal("Ready update refused")
@@ -94,6 +95,7 @@ func TestStatisticsFromTwoFactories(t *testing.T) {
 			}
 			s := newStatisticsServer(t, newSchedule(t, "UTC", tc.quiet), repos...)
 			page := statisticsPageOf(t, s, "")
+			requireAll(t, "test data", tableRow(t, page, "changes", "test-data"), "Test data", "25% 2 tasks", "from 25%")
 			requireAll(t, "delivered", tableRow(t, page, "outcomes", "delivered"), "Tasks 2 ", "Reported cost $6.00 2 tasks")
 			requireAll(t, "cost", tile(t, page, "cost"), "Cost per task $3.00")
 			requireAll(t, "delivery", tile(t, page, "delivery"), "Delivery time 6m", "adjusted "+tc.current, "from "+tc.previous+" in 2 tasks")

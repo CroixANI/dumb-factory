@@ -480,6 +480,7 @@ func (b statisticsBuilder) changes(current, previous stats.ChangeMix) (tableView
 	}{
 		{"code", "Code", current.Code, previous.Code},
 		{"tests", "Tests", current.Tests, previous.Tests},
+		{"test-data", "Test data", current.TestData, previous.TestData},
 		{"documentation", "Documentation", current.Documentation, previous.Documentation},
 		{"other", "Other files", current.Other, previous.Other},
 	} {

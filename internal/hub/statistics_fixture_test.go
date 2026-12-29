@@ -23,7 +23,7 @@ func recorded(name string, tasks ...store.TaskRecord) fleet.RepositoryStatistics
 	first := now.AddDate(0, 0, -89)
 	return fleet.RepositoryStatistics{
 		Name:  name,
-		Tasks: store.TasksFile{FirstRunAt: &first, CommandTimeStartedAt: first, ChangeSizeStartedAt: first, PhasesStartedAt: &first, Tasks: tasks},
+		Tasks: store.TasksFile{FirstRunAt: &first, CommandTimeStartedAt: first, ChangeSizeStartedAt: first, TestDataStartedAt: &first, PhasesStartedAt: &first, Tasks: tasks},
 		Daily: store.DailyFile{WrittenAt: now, TasksWritten: true, SlotTimeStartedAt: &first},
 	}
 }
@@ -74,7 +74,7 @@ func fullStatistics() []fleet.RepositoryStatistics {
 		}
 		task.Commands = []store.TaskCommandStep{{StageID: "implementation", DurationMS: &minutes, CommandTime: commandTime}}
 		if i%4 == 1 {
-			task.ChangeSize = &store.ChangeSize{Code: store.LineCounts{Added: 300}, Tests: store.LineCounts{Added: 100}, Documentation: store.LineCounts{Deleted: 500}, Other: store.LineCounts{Added: 100}}
+			task.ChangeSize = &store.ChangeSize{Code: store.LineCounts{Added: 300}, Tests: store.LineCounts{Added: 100}, TestData: &store.LineCounts{Added: 150, Deleted: 50}, Documentation: store.LineCounts{Deleted: 300}, Other: store.LineCounts{Added: 100}}
 		}
 		task.Listed = i%2 == 0
 		busy.Tasks.Tasks = append(busy.Tasks.Tasks, task)
@@ -87,6 +87,7 @@ func fullStatistics() []fleet.RepositoryStatistics {
 	small.Tasks.Tasks = []store.TaskRecord{delivered(7, now.Add(-20*time.Hour), 90*time.Minute, 0.4)}
 	upgraded := now.AddDate(0, 0, -5)
 	busy.Daily.SlotTimeStartedAt, busy.Tasks.PhasesStartedAt = &upgraded, &upgraded
+	busy.Tasks.TestDataStartedAt = &upgraded
 	busy.Tasks.CommandTimeStartedAt, busy.Tasks.ChangeSizeStartedAt = upgraded, upgraded
 	const minute = int64(time.Minute)
 	for i := 0; i < 5; i++ {

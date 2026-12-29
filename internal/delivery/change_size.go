@@ -65,7 +65,7 @@ func measureChangeSize(ctx context.Context, repoDir, head string) (store.ChangeS
 		"--find-renames=50%", "--rename-empty", "-l0", base, head, "--"); err != nil {
 		return store.ChangeSize{}, fmt.Errorf("count changed lines: %w", err)
 	}
-	size := store.ChangeSize{BaseSHA: base, HeadSHA: head}
+	size := store.ChangeSize{BaseSHA: base, HeadSHA: head, TestData: &store.LineCounts{}}
 	if err := accumulateNumstat(numstat.data.String(), &size); err != nil {
 		return store.ChangeSize{}, err
 	}
@@ -106,23 +106,32 @@ func accumulateNumstat(raw string, size *store.ChangeSize) error {
 
 func changeSizeGroup(size *store.ChangeSize, name string) *store.LineCounts {
 	lower := strings.ToLower(name)
+	testDir := false
 	documentation := strings.HasPrefix(lower, "openspec/")
 	for _, dir := range strings.Split(path.Dir(lower), "/") {
 		switch dir {
-		case "test", "tests", "testdata", "__tests__", "__fixtures__", "__mocks__",
+		case "testdata", "__fixtures__":
+			return size.TestData
+		case "test", "tests", "__tests__", "__mocks__",
 			"spec", "e2e", "cypress", "integrationtest", "androidtest":
-			return &size.Tests
+			testDir = true
 		case "doc", "docs", "documentation":
 			documentation = true
 		}
 		if strings.HasSuffix(dir, ".tests") || strings.HasSuffix(dir, ".test") {
-			return &size.Tests
+			testDir = true
 		}
 	}
 	file := path.Base(lower)
 	ext := path.Ext(file)
 	stem := strings.TrimSuffix(file, ext)
 	code := sourceExtension(ext)
+	if testDir {
+		if code {
+			return &size.Tests
+		}
+		return size.TestData
+	}
 	if code && testSource(stem, strings.TrimSuffix(path.Base(name), path.Ext(name))) {
 		return &size.Tests
 	}
