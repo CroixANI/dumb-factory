@@ -19,7 +19,9 @@ type Query struct {
 type Report struct {
 	Coverage
 	Results
-	Repositories []Repository
+	Repositories     []Repository
+	Signals          []Signal
+	SignalsAvailable bool
 }
 
 type Repository struct {
@@ -40,6 +42,7 @@ type Period struct {
 	CostUSD, Tokens                  Distribution
 	Seconds                          map[Phase]TimeStats
 	ReviewRounds, FirstApproval      Figure
+	rounds                           int64
 	Conflicts, FailedCI, Escalations Figure
 	TestTime                         Figure
 	TestTasks                        Coverage
@@ -98,6 +101,7 @@ func Calculate(repositories []fleet.RepositoryStatistics, q Query) Report {
 	} else {
 		report.Results = calculate(counted, q, previous, start, end)
 	}
+	report.findSignals(counted, q.Now)
 	return report
 }
 

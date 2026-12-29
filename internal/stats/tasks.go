@@ -26,7 +26,6 @@ type Task struct {
 type taskSamples struct {
 	costs, tokens                                      []float64
 	timesByPhase                                       map[Phase]*timeSample
-	rounds                                             int64
 	reviewed, verdicts, approvals                      int
 	conflicts, ci, failed, escalated, knownEscalations int
 	tests                                              commandTotals
@@ -65,7 +64,7 @@ func (s *taskSamples) add(p *Period, repo string, t *store.TaskRecord, q Query) 
 	}
 	if t.ReviewRounds > 0 {
 		s.reviewed++
-		s.rounds = addCount(s.rounds, int64(t.ReviewRounds))
+		p.rounds = addCount(p.rounds, int64(t.ReviewRounds))
 		switch t.FirstVerdict {
 		case store.ReviewVerdictApprove:
 			s.approvals++
@@ -144,7 +143,7 @@ func (s *taskSamples) finish(p *Period) {
 			MedianWhenElapsedPositive: distribution(sample.positive, n).Median,
 		}
 	}
-	p.ReviewRounds = ratio(float64(s.rounds), float64(s.reviewed), Coverage{s.reviewed, s.reviewed})
+	p.ReviewRounds = ratio(float64(p.rounds), float64(s.reviewed), Coverage{s.reviewed, s.reviewed})
 	p.FirstApproval = ratio(float64(s.approvals), float64(s.verdicts), Coverage{s.verdicts, s.reviewed})
 	p.Conflicts = ratio(float64(s.conflicts), float64(n), Coverage{n, n})
 	p.FailedCI = ratio(float64(s.failed), float64(s.ci), Coverage{s.ci, n})

@@ -14,6 +14,7 @@ import (
 
 	"dumb-factory/internal/fleet"
 	"dumb-factory/internal/panel"
+	"dumb-factory/internal/stats"
 )
 
 const (
@@ -25,10 +26,17 @@ const (
 var statisticsPeriods = []int{defaultPeriod, 30}
 
 type statisticsPages struct {
-	schedule     Schedule
-	now          func() time.Time
-	render       func([]fleet.RepositoryStatistics, selection) ([]byte, string, error)
-	repositories atomic.Pointer[[]fleet.RepositoryStatistics]
+	schedule Schedule
+	now      func() time.Time
+	render   func(*statisticsSnapshot, selection) ([]byte, string, error)
+	latest   atomic.Pointer[statisticsSnapshot]
+}
+
+type statisticsSnapshot struct {
+	repositories []fleet.RepositoryStatistics
+	query        stats.Query
+	report       stats.Report
+	signalCount  string
 }
 
 type statisticsStatus struct {
@@ -66,16 +74,28 @@ func newSelection(rawQuery string, repositories []fleet.RepositoryStatistics) se
 }
 
 func (s *Server) PublishStatistics(repositories []fleet.RepositoryStatistics) {
-	s.statistics.repositories.Store(&repositories)
+	schedule := s.statistics.schedule
+	query := stats.Query{Now: s.statistics.now(), Days: defaultPeriod, Location: schedule.timeZone(), QuietStart: schedule.quietStart, QuietEnd: schedule.quietEnd}
+	report := stats.Calculate(repositories, query)
+	next := &statisticsSnapshot{repositories: repositories, query: query, report: report}
+	if report.SignalsAvailable {
+		next.signalCount = count(len(report.Signals), "signal", "signals")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.statistics.latest.Store(next)
+	if current := s.state.Load(); current != nil && current.signalCount != next.signalCount {
+		s.publishOverview(current.snapshot)
+	}
 }
 
 func (s *Server) serveStatistics(w http.ResponseWriter, r *http.Request) {
-	repositories := s.statistics.repositories.Load()
-	if repositories == nil {
+	snapshot := s.statistics.latest.Load()
+	if snapshot == nil {
 		http.Error(w, noScanYet, http.StatusServiceUnavailable)
 		return
 	}
-	html, version, err := s.statistics.render(*repositories, newSelection(r.URL.RawQuery, *repositories))
+	html, version, err := s.statistics.render(snapshot, newSelection(r.URL.RawQuery, snapshot.repositories))
 	if err != nil {
 		s.warn(fmt.Errorf("statistics: %w", err))
 		http.Error(w, "the statistics cannot be shown", http.StatusInternalServerError)
@@ -93,8 +113,8 @@ func (s *Server) serveStatistics(w http.ResponseWriter, r *http.Request) {
 	panel.WriteResponse(w, r, jsonContent, append(status, '\n'))
 }
 
-func (s *Server) renderStatistics(repositories []fleet.RepositoryStatistics, selected selection) ([]byte, string, error) {
-	p := newStatisticsPage(repositories, selected, s.statistics.schedule, s.statistics.now())
+func (s *Server) renderStatistics(snapshot *statisticsSnapshot, selected selection) ([]byte, string, error) {
+	p := newStatisticsPage(snapshot, selected, s.statistics.schedule)
 	p.InstanceID, p.Assets, p.RefreshMS = s.instanceID, assetFingerprint, RefreshInterval.Milliseconds()
 	html, err := execute(statisticsTemplate, p)
 	if err != nil {

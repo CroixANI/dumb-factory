@@ -27,6 +27,7 @@ type RepositoryStatistics struct {
 	Name          string
 	Daily         store.DailyFile
 	Tasks         store.TasksFile
+	Limits        []store.ProviderLimits
 	Excluded      StatisticsExclusion
 	File          string
 	RecordedUntil time.Time
@@ -41,6 +42,7 @@ type statisticsRecord struct {
 	state     statisticsFile[store.FactoryState]
 	daily     statisticsFile[store.DailyFile]
 	tasks     statisticsFile[store.TasksFile]
+	limits    statisticsFile[[]store.ProviderLimits]
 	result    RepositoryStatistics
 	canRetain bool
 	foreign   bool
@@ -139,7 +141,13 @@ func (r *statisticsRecord) checkPair(dir string) {
 	case !r.tasks.unchanged(filepath.Join(dir, store.TasksFileName)):
 		r.failed(store.TasksFileName, StatisticsUnreadable)
 	default:
-		r.setResult(RepositoryStatistics{Daily: daily, Tasks: r.tasks.value})
+		previous := r.limits
+		r.limits.read(filepath.Join(dir, store.LimitsFileName), store.MaxSharedFileSize, store.DecodeLimits)
+		limits := r.limits.value
+		if r.limits.problem == StatisticsUnreadable {
+			limits = previous.value
+		}
+		r.setResult(RepositoryStatistics{Daily: daily, Tasks: r.tasks.value, Limits: limits})
 	}
 }
 

@@ -71,7 +71,7 @@
 <main id="view" class="blocks">
 {{template "limits" .Limits}}
 {{template "totals" .Totals}}
-<p class="view-link"><a id="statistics-link" href="statistics">Statistics<span aria-hidden="true"> →</span></a></p>
+<p class="view-link"><a id="statistics-link" href="statistics">Statistics{{with .SignalCount}} · {{.}}{{end}}<span aria-hidden="true"> →</span></a></p>
 {{template "tools" .Filters}}
 {{template "repositories" .}}
 </main>
