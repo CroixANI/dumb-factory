@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -100,6 +101,9 @@ func (s *FeatureArchiveRecords) Load(feature int) (*FeatureArchiveRecord, error)
 	var record FeatureArchiveRecord
 	if err := dec.Decode(&record); err != nil {
 		return nil, fmt.Errorf("%w: %s: %w", ErrFeatureArchiveRecord, s.path(feature), err)
+	}
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("%w: %s: trailing data after the record", ErrFeatureArchiveRecord, s.path(feature))
 	}
 	if err := record.validate(); err != nil {
 		return nil, err

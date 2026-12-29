@@ -73,14 +73,15 @@ func sortedCopy(in []string) []string {
 }
 
 type FeatureArchiveGrant struct {
-	Repository   string
-	Viewer       string
-	Feature      int
-	Fingerprint  string
-	Branch       string
-	Changes      []string
-	SourceCommit string
-	request      FeatureArchiveRequest
+	Repository      string
+	Viewer          string
+	Feature         int
+	Fingerprint     string
+	Branch          string
+	Changes         []string
+	ExplicitChanges bool
+	SourceCommit    string
+	request         FeatureArchiveRequest
 }
 
 func issueFeatureArchiveGrant(access github.FeatureArchiveAccess, request FeatureArchiveRequest, decision FeatureArchiveDecision, explicit []string) (FeatureArchiveGrant, error) {
@@ -91,19 +92,21 @@ func issueFeatureArchiveGrant(access github.FeatureArchiveAccess, request Featur
 		return FeatureArchiveGrant{}, fmt.Errorf("%w: access verified for %s, request targets %s", github.ErrFeatureArchiveAuthority, access.Repository, request.Repository)
 	}
 	names, valid := explicitChangeNames(explicit)
-	if !valid || (access.RequiresExplicitChanges() || len(names) > 0) && !slices.Equal(names, request.Changes) {
+	changes := sortedCopy(request.Changes)
+	if !valid || (access.RequiresExplicitChanges() || len(names) > 0) && !slices.Equal(names, changes) {
 		return FeatureArchiveGrant{}, fmt.Errorf("%w: resolved active changes for feature #%d: %s",
 			ErrFeatureArchiveChanges, request.Feature.Number, strings.Join(request.Changes, ", "))
 	}
 	return FeatureArchiveGrant{
-		Repository:   request.Repository,
-		Viewer:       access.Viewer,
-		Feature:      request.Feature.Number,
-		Fingerprint:  request.Fingerprint(),
-		Branch:       github.FeatureArchiveBranchName(request.Feature.Number),
-		Changes:      sortedCopy(request.Changes),
-		SourceCommit: request.MainCommit,
-		request:      request,
+		Repository:      request.Repository,
+		Viewer:          access.Viewer,
+		Feature:         request.Feature.Number,
+		Fingerprint:     request.Fingerprint(),
+		Branch:          github.FeatureArchiveBranchName(request.Feature.Number),
+		Changes:         changes,
+		ExplicitChanges: len(names) > 0,
+		SourceCommit:    request.MainCommit,
+		request:         request,
 	}, nil
 }
 
@@ -200,6 +203,9 @@ func (a *FeatureArchiveAuthority) Recheck(ctx context.Context, grant FeatureArch
 	}
 	if !strings.EqualFold(access.Repository, grant.Repository) || !strings.EqualFold(access.Viewer, grant.Viewer) {
 		return fmt.Errorf("%w: authority changed since the request", github.ErrFeatureArchiveAuthority)
+	}
+	if access.RequiresExplicitChanges() && !grant.ExplicitChanges {
+		return fmt.Errorf("%w: %s is now %s", ErrFeatureArchiveChanges, access.Repository, access.Visibility)
 	}
 	fresh, err := a.resolver.Recheck(ctx, grant.request)
 	if err != nil {

@@ -64,10 +64,15 @@ func DecideFeatureArchive(e FeatureArchiveEvidence) FeatureArchiveDecision {
 		return decideOpenFeatureArchive(request, record, open[0])
 	}
 	if latest != nil && latest.State == github.PRStateMerged && record != nil && latest.HeadSHA == record.ExpectedHead {
-		if selectedChangesAbsent(record.Changes, request.Absent) {
-			return FeatureArchiveDecision{Kind: FeatureArchiveNoWork, PRURL: latest.URL, Reason: "the verified archive PR merged"}
+		switch {
+		case record.PRNumber != 0 && record.PRNumber != latest.Number:
+			return featureArchiveHandoff(latest.URL, "the merged archive PR differs from the recorded PR")
+		case !selectedChangesAbsent(record.Changes, request.Absent):
+			return featureArchiveHandoff(latest.URL, "the merged archive PR left selected changes active")
+		case !request.NoWork():
+			return featureArchiveHandoff(latest.URL, "the Feature references active changes after the archive PR merged")
 		}
-		return featureArchiveHandoff(latest.URL, "the merged archive PR left selected changes active")
+		return FeatureArchiveDecision{Kind: FeatureArchiveNoWork, PRURL: latest.URL, Reason: "the verified archive PR merged"}
 	}
 	if latest != nil && latest.State != github.PRStateMerged {
 		return featureArchiveHandoff(latest.URL, "the prior archive PR closed without merging")

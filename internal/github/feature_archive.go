@@ -167,10 +167,11 @@ func featureArchivePRState(state string, mergedAt json.RawMessage) (string, erro
 }
 
 func (c *Client) BranchHead(ctx context.Context, owner, repo, branch string) (string, error) {
-	if strings.TrimSpace(branch) == "" {
-		return "", errors.New("branch head lookup requires a branch")
+	refPath, ok := branchRefPath(branch)
+	if !ok {
+		return "", fmt.Errorf("branch head lookup requires a valid branch, got %q", branch)
 	}
-	out, err := c.run(ctx, "api", "repos/"+owner+"/"+repo+"/git/ref/heads/"+url.PathEscape(branch))
+	out, err := c.run(ctx, "api", "repos/"+owner+"/"+repo+"/git/ref/heads/"+refPath)
 	if err != nil {
 		err = classifyAPIError(err)
 		if errors.Is(err, ErrNotFound) {
@@ -192,4 +193,15 @@ func (c *Client) BranchHead(ctx context.Context, owner, repo, branch string) (st
 		return "", fmt.Errorf("branch %s: missing or invalid ref: %w", branch, ErrIncomplete)
 	}
 	return sha, nil
+}
+
+func branchRefPath(branch string) (string, bool) {
+	segments := strings.Split(branch, "/")
+	for i, segment := range segments {
+		if strings.TrimSpace(segment) == "" {
+			return "", false
+		}
+		segments[i] = url.PathEscape(segment)
+	}
+	return strings.Join(segments, "/"), true
 }

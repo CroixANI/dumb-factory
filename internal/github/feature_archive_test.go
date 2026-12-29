@@ -181,9 +181,29 @@ func TestBranchHead(t *testing.T) {
 			if (err != nil) != tc.fail || got != tc.want {
 				t.Fatalf("head = %q, err = %v", got, err)
 			}
-			if len(calls) != 1 || calls[0] != "api repos/o/r/git/ref/heads/spec%2Farchive-feature-7" {
+			if len(calls) != 1 || calls[0] != "api repos/o/r/git/ref/heads/spec/archive-feature-7" {
 				t.Fatalf("calls = %q", calls)
 			}
 		})
+	}
+}
+
+func TestBranchHeadEscapesEachSegment(t *testing.T) {
+	var calls []string
+	c := NewClient(func(_ context.Context, args ...string) (string, error) {
+		calls = append(calls, strings.Join(args, " "))
+		return "", errors.New("gh: Not Found (HTTP 404)")
+	})
+	if got, err := c.BranchHead(context.Background(), "o", "r", "spec/a b#c"); err != nil || got != "" {
+		t.Fatalf("head = %q, err = %v", got, err)
+	}
+	if len(calls) != 1 || calls[0] != "api repos/o/r/git/ref/heads/spec/a%20b%23c" {
+		t.Fatalf("calls = %q", calls)
+	}
+	for _, branch := range []string{"", " ", "spec//x", "/spec", "spec/"} {
+		calls = nil
+		if _, err := c.BranchHead(context.Background(), "o", "r", branch); err == nil || len(calls) != 0 {
+			t.Errorf("branch %q: err = %v, calls = %q", branch, err, calls)
+		}
 	}
 }

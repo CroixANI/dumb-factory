@@ -169,6 +169,16 @@ func TestFeatureArchiveRequiresExplicitNamesInPublicAndInternalRepos(t *testing.
 	}
 }
 
+func TestFeatureArchiveGrantMatchesUnsortedResolvedChanges(t *testing.T) {
+	request := resolvedRequest(t)
+	request.Changes = []string{"beta", "alpha"}
+	access := newFakeFeatureArchiveGitHub("PUBLIC").access
+	grant, err := issueFeatureArchiveGrant(access, request, FeatureArchiveDecision{Kind: FeatureArchiveLaunch}, []string{"alpha", "beta"})
+	if err != nil || !reflect.DeepEqual(grant.Changes, []string{"alpha", "beta"}) || !grant.ExplicitChanges {
+		t.Fatalf("grant = %+v, err = %v", grant, err)
+	}
+}
+
 func TestFeatureArchiveRefusesUnverifiedAuthorityBeforeReadingEvidence(t *testing.T) {
 	for name, accessErr := range map[string]error{
 		"read only": github.ErrFeatureArchiveAuthority,
@@ -214,6 +224,33 @@ func TestFeatureArchiveRecheckRefusesRevokedAuthority(t *testing.T) {
 			revoke(gh)
 			if err := authority.Recheck(context.Background(), grant, RoleFeatureArchive); !errors.Is(err, github.ErrFeatureArchiveAuthority) {
 				t.Fatalf("err = %v", err)
+			}
+		})
+	}
+}
+
+func TestFeatureArchiveRecheckRequiresNamesAfterVisibilityChange(t *testing.T) {
+	for _, visibility := range []string{"PUBLIC", "INTERNAL"} {
+		t.Run(visibility, func(t *testing.T) {
+			f, gh := newFeatureEvidence(), newFakeFeatureArchiveGitHub("PRIVATE")
+			authority := gh.authority(f, NewFeatureArchiveRecords(t.TempDir()))
+			implicit, err := authority.Prepare(context.Background(), 7, nil)
+			if err != nil || implicit.Grant == nil || implicit.Grant.ExplicitChanges {
+				t.Fatalf("implicit plan = %+v, err = %v", implicit, err)
+			}
+			explicit, err := authority.Prepare(context.Background(), 7, []string{"beta", "alpha"})
+			if err != nil || explicit.Grant == nil || !explicit.Grant.ExplicitChanges {
+				t.Fatalf("explicit plan = %+v, err = %v", explicit, err)
+			}
+			if err := authority.Recheck(context.Background(), *implicit.Grant, RoleFeatureArchive); err != nil {
+				t.Fatalf("private recheck: %v", err)
+			}
+			gh.access.Visibility = visibility
+			if err := authority.Recheck(context.Background(), *implicit.Grant, RoleFeatureArchive); !errors.Is(err, ErrFeatureArchiveChanges) {
+				t.Fatalf("implicit grant after visibility change: %v", err)
+			}
+			if err := authority.Recheck(context.Background(), *explicit.Grant, RoleFeatureArchive); err != nil {
+				t.Fatalf("explicit grant after visibility change: %v", err)
 			}
 		})
 	}
@@ -377,11 +414,15 @@ func TestDecideFeatureArchive(t *testing.T) {
 	archived.Changes, archived.Absent = nil, []string{"alpha", "beta"}
 	partly := request
 	partly.Changes, partly.Absent = []string{"beta"}, []string{"alpha"}
+	extended := request
+	extended.Changes, extended.Absent = []string{"gamma"}, []string{"alpha", "beta"}
 	moved := request
 	moved.MainCommit = "def456"
 	record := recordFor(request, archiveHead)
 	numbered := recordFor(request, archiveHead)
 	numbered.PRURL, numbered.PRNumber = "https://github.com/o/r/pull/19", 19
+	published := recordFor(request, archiveHead)
+	published.PRURL, published.PRNumber = "https://github.com/o/r/pull/18", 18
 	foreign := recordFor(request, archiveHead)
 	foreign.Repository = "o/s"
 	open := archivePR(20, github.PRStateOpen, archiveHead)
@@ -415,7 +456,10 @@ func TestDecideFeatureArchive(t *testing.T) {
 		{"closed unmerged without work", archived, nil, []github.FeatureArchivePR{closed}, "", FeatureArchiveHandoff, closed.URL},
 		{"closed then reopened as new", request, record, []github.FeatureArchivePR{closed, open}, archiveHead, FeatureArchiveReuse, open.URL},
 		{"verified merge", archived, record, []github.FeatureArchivePR{merged}, "", FeatureArchiveNoWork, merged.URL},
+		{"verified merge of recorded PR", archived, published, []github.FeatureArchivePR{merged}, "", FeatureArchiveNoWork, merged.URL},
+		{"merge of other recorded PR", archived, numbered, []github.FeatureArchivePR{merged}, "", FeatureArchiveHandoff, merged.URL},
 		{"merge left changes", partly, record, []github.FeatureArchivePR{merged}, "", FeatureArchiveHandoff, merged.URL},
+		{"merge then new active change", extended, record, []github.FeatureArchivePR{merged}, "", FeatureArchiveHandoff, merged.URL},
 		{"unrecorded merge without work", archived, nil, []github.FeatureArchivePR{merged}, "", FeatureArchiveNoWork, ""},
 		{"unrecorded merge with work", request, nil, []github.FeatureArchivePR{merged}, "", FeatureArchiveHandoff, merged.URL},
 		{"merge with other head", request, recordFor(request, otherHead), []github.FeatureArchivePR{merged}, "", FeatureArchiveHandoff, merged.URL},
@@ -483,6 +527,7 @@ func TestFeatureArchiveRecords(t *testing.T) {
 	path := filepath.Join(dir, "feature-archive-7.json")
 	for name, content := range map[string]string{
 		"corrupt":       "{",
+		"trailing data": mustRead(t, path) + "{}\n",
 		"unknown field": strings.Replace(mustRead(t, path), `"version": 1,`, `"version": 1, "extra": true,`, 1),
 		"other feature": strings.Replace(strings.Replace(mustRead(t, path), `"feature": 7`, `"feature": 8`, 1), "feature-7", "feature-8", 1),
 	} {
