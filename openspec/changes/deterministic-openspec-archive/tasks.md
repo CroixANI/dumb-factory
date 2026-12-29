@@ -4,7 +4,7 @@ Each task is one pull request. Add offline unit tests and run the checks in AGEN
 
 ## 1. Read and transform documents
 
-- [ ] 1.1 Define the snapshot, plan and diagnostic types and parse main specs into byte spans. Test fences, unique headings, scenario recognition, CRLF, missing final newline and unsupported syntax.
+- [x] 1.1 Define the snapshot, plan and diagnostic types and parse main specs into byte spans. Test fences, unique headings, scenario recognition, CRLF, missing final newline and unsupported syntax.
 - [ ] 1.2 Blocked by 1.1. Parse delta sections and exact requirement targets. Test all four operations, duplicate sections, malformed rename pairs and unsupported headings.
 - [ ] 1.3 Blocked by 1.2. Apply operations to one capability and validate the resulting document. Test new capabilities, rename followed by modify, missing targets, collisions and byte preservation for untouched content.
 
