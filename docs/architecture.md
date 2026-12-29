@@ -343,8 +343,9 @@ For example, with `slots` set to two and `max_open_issue_prs` set to three, thre
 | [`internal/store`](../internal/store) | Own local lock and state primitives, review records, mailbox and telemetry snapshots. |
 | [`internal/dashboard`](../internal/dashboard) | Render offline and live views from store snapshots. |
 | [`internal/panel`](../internal/panel) | Own what the dashboard and the hub share: Factory Panel styles, theme and time scripts, the provider limit reading, short amounts and the response headers with the Content Security Policy. |
-| [`internal/fleet`](../internal/fleet) | Find every repository in the state directory and build one immutable snapshot of all factories. Read only, without a repository lock. |
-| [`internal/hub`](../internal/hub) | Serve the overview of all factories and its private JSON from fleet snapshots. Open each repository dashboard under `/r/<owner>/<repo>/`: the live one from its factory over HTTP, otherwise the saved report. |
+| [`internal/fleet`](../internal/fleet) | Find repositories in the state directory and read overview and statistics snapshots separately. Read only, without a repository lock. |
+| [`internal/stats`](../internal/stats) | Calculate figures, coverage, comparisons and signals for the selected repositories and schedule. |
+| [`internal/hub`](../internal/hub) | Serve the overview, statistics and their private JSON endpoints. Open each repository dashboard under `/r/<owner>/<repo>/`: the live one from its factory over HTTP, otherwise the saved report. |
 
 ### Dependency direction
 
@@ -360,6 +361,9 @@ flowchart TD
     Main --> Hub["Hub"]
     Main --> Fleet["Fleet model"]
     Hub --> Fleet
+    Hub --> Stats["Statistics"]
+    Stats --> Fleet
+    Stats --> Store
     Hub --> Panel["Shared page parts"]
     Hub --> Store["Store"]
     Fleet --> Store
@@ -380,7 +384,7 @@ flowchart TD
     Config --> AtomicFile
 ```
 
-The root injects worker callbacks, idle steps and quota policy into the scheduler. Delivery and release return their own outcomes. Root wiring maps them to scheduler results. Delivery receives a telemetry recorder and a review record handle from the owner. The root starts the writer and dashboard. For `dumb-factory hub`, the root starts the fleet reader instead and passes each snapshot to every configured output through one [small interface](../hub_cli.go). The [end-to-end test](../hub_e2e_test.go) covers two factories and one hub through a crash, a stop and a hub restart. See [delivery wiring](../delivery_wiring.go), [release wiring](../release_wiring.go) and [runner dependency tests](../internal/runner/boundary_test.go).
+The root injects worker callbacks, idle steps and quota policy into the scheduler. Delivery and release return their own outcomes. Root wiring maps them to scheduler results. Delivery receives a telemetry recorder and a review record handle from the owner. The root starts the writer and dashboard. For `dumb-factory hub`, the root starts [separate readers](../hub_cli.go) for the overview and statistics. The [end-to-end test](../hub_e2e_test.go) covers two factories and one hub through a crash, a stop and a hub restart. See [delivery wiring](../delivery_wiring.go), [release wiring](../release_wiring.go) and [runner dependency tests](../internal/runner/boundary_test.go).
 
 Boundary tests (`internal/<package>/boundary_test.go`) check direct production imports on all platforms. They skip `_test.go` files and allow transitive dependencies. They keep `scheduling` and `shutdown` free of internal packages and I/O, `store`, `config`, `fleet`, `hub`, `panel` and `dashboard` free of orchestration, Git, GitHub and subprocess launches, `factory` limited to GitHub and `scheduling` with delivery and release behind callbacks, and `limits` away from scheduling, delivery, Git, GitHub and the dashboard, so a reading cannot affect work.
 
@@ -409,6 +413,8 @@ A waiting slot keeps its current work and review round. Active PR monitoring can
 ### Telemetry and restart
 
 One writer per owned repository receives bounded updates from delivery and release. It writes versioned JSON summaries, JSONL events and the heartbeat outside worktrees. It produces the offline dashboard from snapshots. With `--ui` it supplies the same data to a live, read-only HTTP server. Heartbeats update the status file. Dashboard files update on recorded changes. Storage or dashboard failure can drop telemetry while work continues.
+
+The factory writer saves [finished tasks](operations.md#task-records) in `tasks.json` and [daily usage and hourly slot time](operations.md#daily-records) in `daily.json`. The statistics reader in `internal/fleet` checks the pair against `state.json` and reads the latest limits. The hub passes the records to `internal/stats` and renders the result at [`/statistics`](statistics.md).
 
 The writer also keeps the last provider limit reading in `limits.json`. An older reading never replaces a newer one, unless the stored time is later than the current time because the clock was corrected. Readings wait outside the run update queue. The writer uses each accepted reading for [daily records](operations.md#daily-records) and writes the latest readings to `limits.json` once per batch. See [limit decoding](../internal/runner/limits.go) and [limit storage](../internal/store/limit_readings.go).
 

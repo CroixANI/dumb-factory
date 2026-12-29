@@ -1,0 +1,143 @@
+# Factory statistics
+
+Open `/statistics` from the [hub overview](hub.md#statistics). Select all repositories or one repository and the last 7 or 30 UTC days, including today. The address keeps the selection, for example `/statistics?days=30&repository=owner/repo`. An unknown period selects 7 days. An unknown repository or a malformed address leaves the figures blank. The page explains each case.
+
+The page refreshes like the overview. The hub reads statistics separately so the overview can update independently. On screens up to 700 CSS pixels wide, sections below Repositories start collapsed.
+
+## Schedule
+
+Set these flags after `hub`. Restarting the hub applies the new schedule to both periods without changing the factory files or the UTC dates of the periods.
+
+```sh
+dumb-factory hub --ui 127.0.0.1:8090 --time-zone Europe/Warsaw --quiet-hours 22:00-08:00
+```
+
+| Flag | Default | Accepted values |
+| --- | --- | --- |
+| `--time-zone <IANA name>` | Server's local time zone | A name from the time zone database included in the binary. An empty value and `Local` are invalid. |
+| `--quiet-hours <HH:MM-HH:MM>` | Off | Two different 24-hour clock times. The daily range includes the start and excludes the end. An earlier end falls on the next day. |
+
+The page shows the zone name or `server time`, the current UTC offset and the range or `off`. Quiet hours follow the local clock through daylight saving changes. An invalid value makes the hub print the flag and value and exit with code `2` before listening.
+
+## Reading the figures
+
+The page shows how many selected repositories contribute. The repository row gives the reason when the hub excludes a repository from both periods and all signals. Missing, unreadable, damaged, oversized or newer files can cause this. The hub can keep the last values for one failed read. It also excludes a repository if [daily records](operations.md#daily-records) do not confirm the last task write or trail the factory heartbeat by more than five minutes. A stopped factory can still contribute.
+
+| Label | Meaning |
+| --- | --- |
+| Coverage | The number of tasks, steps, days or repository hours with a measurement. Partial totals include only known values. |
+| Zero | A measured zero counts in the sample. |
+| Unknown | Some expected measurements are missing and the hub cannot calculate a value. The hub never substitutes zero. |
+| No data | The period has nothing to measure for this figure, or coverage is complete and the denominator is zero. |
+| Median | The middle known value, or the mean of the two middle values. |
+| p90 | Sort the known values from smallest to largest. Take the value at position 90% of the sample size, rounded up, counting from one. |
+| Change | Compare with the immediately preceding period of equal length. Shares change in percentage points. Medians and averages change in percent. A previous zero appears without a percentage. Totals have no comparison. |
+
+A comparison needs both values. Some comparisons require a full recording history. These cover slot time, command time, change size, adjusted delivery time and all phase rows except elapsed delivery, coding, review, fix and conflict repair. Each contributing repository that worked in the previous period must have recorded that metric since the later of its first run and the start of that period. An incomplete day in either period also suppresses those comparisons.
+
+## Delivered and finished tasks
+
+A delivery is one merged issue task. The merge date determines the period. All runs of the task count, even earlier ones. [Task records](operations.md#task-records) explain how retries, open PRs and later merges affect the history.
+
+| Figure | What it counts |
+| --- | --- |
+| Delivered | Number of merged tasks, their reported cost and tokens. |
+| Ended without a merge | Separate count, cost and tokens for tasks that ended in the period without a merge. |
+| Cost per task | Median reported USD per delivered task. Provider reports can differ from a subscription bill. |
+| Tokens per task | Median sum of input and output tokens per delivered task. |
+| Delivery time | Median time from the first run's start to merge, including gaps between runs. |
+| First-round approvals | Share of delivered tasks with a known first verdict that received approval in that round. |
+| Review rounds per reviewed task | Total logical rounds divided by delivered tasks with a review. A recorded round counts even if the reviewer never started. Retries and resumes of that round add nothing. |
+| Working share of slot time | Working slot time divided by total slot time. |
+
+A task needs cost from every eligible step to enter the cost figures. Tokens require complete input and output counts for the same number of steps. The Repositories table shows the delivery count and the five headline figures for each repository. Select a row to see its details.
+
+**Most expensive** ranks delivered tasks by reported cost. **Slowest** always ranks them by elapsed delivery time. Each list includes up to five tasks with a known value for its ranking. Each row shows cost and elapsed delivery time. With quiet hours on, it also shows [adjusted delivery time](#adjusted-time) or `unknown` if the hub cannot calculate it. The row links to the PR when available. A task still in dashboard history also has a task link. A missing or older saved dashboard may fail to open that task.
+
+## Time by phase
+
+The table shows medians and p90 across delivered tasks. The seven phases divide each task's delivery time. Their medians need not add up. Agent work takes priority over provider pauses, which take priority over Ready waits.
+
+| Phase | Time included |
+| --- | --- |
+| Coding | Implementation steps. |
+| Review | Review steps. |
+| Fix | Fix steps, including CI repairs. |
+| Conflict repair | Steps that resolve merge conflicts. |
+| Limit pause | Recorded waits for provider limits. |
+| After Ready | All confirmed waits from Ready until repair, return to Draft, closure or merge. |
+| Other | Remaining time, including gaps and waits without a confirmed start. |
+
+A wait starts when the factory makes the PR Ready or resumes waiting after a repair that left it Ready. A confirmed wait continues through a restart. Finding a PR already Ready cannot establish the start.
+
+**CI in the last wait** runs until the first recorded pass for the merged head. **Merge in the last wait** covers the rest. The split requires the same run to confirm the start and record the pass. CI takes zero time if the last result for that head in that run was already a pass at the start.
+
+**Human wait** overlaps the phases. It includes the time after CI passes in each confirmed wait and gaps after escalation until a later run. After a pass, it includes time a conflicting PR spends waiting for a paused provider or a free slot before repair starts.
+
+A cancelled workflow or `action_required` gives the factory neither a pass nor a failure to record. An earlier `pending` can remain the last result. If a conflict repair ends that wait in the same run without a pass, the factory then counts zero human wait even though the actual wait is unknown. A repair after a recorded failure in the same run also counts zero human wait.
+
+### Adjusted time
+
+With quiet hours on, the hub subtracts only human wait inside the range. CI and agent work still count. Delivery and human wait use all such intervals. After Ready uses merge waits across repairs. Merge uses only the last wait. The headline and each repository row show adjusted delivery time when at least half of their current deliveries have a known adjustment. This threshold does not apply to individual tasks in either ranked list. The phase table shows coverage even below that threshold.
+
+An unknown wait stays unknown. If its outer bounds lie entirely outside quiet hours, it leaves the adjustment unchanged. Missing bounds or any overlap make the affected adjusted time unknown. The page shows a fixed list of possible reasons beside coverage. It cannot identify the cause for a particular task.
+
+| Possible reason | What is missing |
+| --- | --- |
+| no CI result recorded | There is no observation to locate the end of CI. |
+| merge without a recorded pass | The PR merged before the factory saw a pass for the merged head. |
+| restart before the first pass | The run that confirmed Ready did not see the first pass. |
+| Draft outside repair | The watcher saw Draft. A person making the PR Ready again cannot confirm a new start for the factory. |
+| escalation without a later run | No later run marks the end of the gap after escalation. |
+| run of an older version | The run can lack phase or wait records. |
+
+## Slot use
+
+Running time adds the time each factory ran. Slot time adds the time of each recorded slot. Two slots running for an hour contribute two slot hours. Coverage counts UTC hours with running time per repository against all hours through the current hour. The page lists incomplete dates. See [daily records](operations.md#daily-records) for gaps, shutdown, work outside slots and the priority of free-slot reasons.
+
+| Share | Numerator |
+| --- | --- |
+| Working | Occupied time outside merge waits and provider pauses. |
+| Waiting for merge | Time a PR holds a slot while waiting for merge. |
+| Paused | Time a provider pause holds an occupied slot. |
+| Free | Unoccupied time, split by coder pause, open PR limit, merge blockers, unknown reason, open issue blockers or no eligible tasks. |
+
+Every row uses all recorded slot time as its denominator, including the free-time breakdown. Waiting for merge and Blocked by merges also show durations. With quiet hours on, they show the portion outside the range. For a partially covered UTC hour the hub multiplies the recorded time by the fraction of that hour outside the range. It labels the result as estimated.
+
+## Work, limits and changes
+
+| Figure | Calculation and limits |
+| --- | --- |
+| All agent work | Steps that finished in the period by provider, model and role. Each row totals reported input tokens, output tokens and cost separately. This includes release archives and unfinished or failed tasks. It can differ from the totals by merge date. |
+| Use of weekly limits | For each provider and group, take the largest observed increase across repositories each UTC day. Add those daily values in percentage points. Coverage counts days with a known increase. |
+| Test time | Sum of test command time divided by total step duration for coding and fix steps of delivered tasks with complete command timing. Partial and missing steps enter neither sum. Coverage shows steps and distinct tasks. |
+| Changed lines | Share of all added and deleted lines in code, tests, documentation and other files across deliveries with a [known size for the merged head](operations.md#change-sizes). Lines measure neither effort nor time. |
+
+Weekly use assumes **one account per provider**. Readings identify the provider and group but carry no account identity the hub can compare. Different accounts can hide usage. Select one repository to isolate its readings. The result is a lower bound because the factory can miss increases between readings. A day needs at least two readings with a used share. Usage outside the factories also counts, so the hub cannot allocate it to tasks.
+
+## Signals
+
+Signals describe the selection and leave **Needs attention** unchanged. Each condition that meets its threshold adds one signal. The page distinguishes insufficient data from a sample that meets no threshold. Thresholds use values before display rounding.
+
+| Comparison signal | Minimum in **each** period | Threshold against the previous period |
+| --- | --- | --- |
+| Median cost per task | 10 delivered tasks with known cost | At least 1.3 times the previous median. |
+| Phase time | 10 deliveries with positive elapsed time in that phase and a known value for comparison | Median at least 1.5 times the previous median and at least 5 minutes higher. |
+| First-round approvals | 10 deliveries with a known first verdict | Below 75% and lower than before. |
+| Average review rounds | 10 reviewed deliveries | At least 0.5 rounds higher. |
+
+The hub checks coding, review, fix, conflict repair, limit pause, After Ready, CI and merge separately. With quiet hours on, After Ready and merge use adjusted times in both periods. A known adjusted zero counts if elapsed time was positive.
+
+| Other signal | Minimum sample | Threshold |
+| --- | --- | --- |
+| Conflicts | 10 deliveries | At least 10% had a conflict repair. |
+| Failed CI after Ready | 10 deliveries with a pass or failure after Ready | At least 10% had a failure, even if CI later passed. |
+| Escalations | 10 finished tasks with known escalation counts, including unmerged tasks | At least 10% had an escalated run. |
+| Test time | Complete timing in at least 10 distinct deliveries and at least half of all coding and fix steps | Tests take at least 40% of the measured step time. |
+| No eligible tasks | 24 hours of factory running time in one repository | At least 30% of all slot time was free for this reason. |
+| Blocked by merges | 24 hours of factory running time outside quiet hours in one repository | At least 20% of slot time outside quiet hours was free for this reason. |
+| Weekly limit | Latest reading at or before the current time per provider and group, at most 30 minutes old, with a known reset, positive elapsed time in the active window and at least 10% but less than 100% used | At the average rate since the window began, usage will reach the limit before reset. |
+
+Slot signals show affected and total slot hours. The same hourly estimate applies to running time and both slot times outside quiet hours. Zero total slot time yields no share or signal. With quiet hours off, both checks use all hours.
+
+The weekly signal uses the latest reading regardless of the period length. It shows the used share, reading time, projected limit time, reset time and how many hours early the limit would arrive.
