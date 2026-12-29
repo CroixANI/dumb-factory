@@ -68,3 +68,24 @@ func FromContext(ctx context.Context) *Handoff {
 	h, _ := ctx.Value(handoffKey{}).(*Handoff)
 	return h
 }
+
+type WatchState uint8
+
+const (
+	Unwatched WatchState = iota
+	WatchUnknown
+	WatchReady
+	WatchDraft
+)
+
+type watchKey struct{}
+
+func WithWatch(ctx context.Context, report func(WatchState)) context.Context {
+	return context.WithValue(ctx, watchKey{}, report)
+}
+
+func ReportWatch(ctx context.Context, state WatchState) {
+	if report, ok := ctx.Value(watchKey{}).(func(WatchState)); ok {
+		report(state)
+	}
+}

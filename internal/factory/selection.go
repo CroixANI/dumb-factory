@@ -2,6 +2,7 @@ package factory
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -63,6 +64,7 @@ func SelectIssues(ctx context.Context, src IssueSource, opts SelectOptions, limi
 		openNums[iss.Number] = true
 	}
 
+	search, _ := ctx.Value(discoveryKey{}).(*discovery)
 	var selected []github.Issue
 	requiredLabel := strings.TrimSpace(opts.RequiredLabel)
 	for _, iss := range issues {
@@ -104,6 +106,9 @@ func SelectIssues(ctx context.Context, src IssueSource, opts SelectOptions, limi
 				if ctx.Err() != nil {
 					return nil, ctx.Err()
 				}
+				if search != nil && !errors.Is(err, github.ErrApprovalRefused) {
+					search.incomplete = true
+				}
 				logger.Warn("deferring issue without verified approval", "issue", iss.Number, "err", err)
 				continue
 			}
@@ -114,12 +119,18 @@ func SelectIssues(ctx context.Context, src IssueSource, opts SelectOptions, limi
 		}
 		switch scheduling.AfterBlockers(err == nil, len(blockers) > 0) {
 		case scheduling.IncompleteBlockers:
+			if search != nil {
+				search.incomplete = true
+			}
 			logger.Warn("blocker data incomplete; deferring issue",
 				"issue", iss.Number,
 				"err", err,
 			)
 			continue
 		case scheduling.Blocked:
+			if search != nil {
+				search.blockers = append(search.blockers, blockers)
+			}
 			logger.Info("skipping blocked issue",
 				"issue", iss.Number,
 				"title", iss.Title,
@@ -137,6 +148,9 @@ func SelectIssues(ctx context.Context, src IssueSource, opts SelectOptions, limi
 			previous, merged := opts.Merged[iss.Number]
 			switch scheduling.AfterVerification(err == nil, open, count, previous, merged) {
 			case scheduling.Unverified:
+				if search != nil {
+					search.incomplete = true
+				}
 				logger.Warn("cannot verify issue before dispatch", "issue", iss.Number)
 				continue
 			case scheduling.ClosedOrMerged:

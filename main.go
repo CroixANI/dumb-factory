@@ -346,6 +346,7 @@ func run() int {
 func runPool(ctx context.Context, p *factory.Pool, tele *telemetry) factory.Result {
 	if !p.Once && tele != nil {
 		p.OnSlotQuarantine = tele.w.StopSlotDispatch
+		p.OnFreeSlotReason = tele.w.SetFreeSlotReason
 	}
 	return p.Run(ctx)
 }

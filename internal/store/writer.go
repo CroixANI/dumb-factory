@@ -109,6 +109,7 @@ type update struct {
 	at        time.Time
 	drain     bool
 	stopSlots bool
+	reasons   []freeSlotChange
 }
 
 type deliveryUpdate struct {
@@ -148,6 +149,7 @@ type Writer struct {
 	reserve        int
 	drainQueued    bool
 	slotStopQueued bool
+	pendingReasons []freeSlotChange
 
 	mu       sync.RWMutex
 	closed   bool
@@ -575,7 +577,7 @@ func (w *Writer) admit(u update) bool {
 		if !*queued {
 			*queued = true
 			u.at = w.opts.Now()
-			w.ch <- u
+			w.enqueue(u)
 		}
 		return true
 	}
@@ -590,8 +592,13 @@ func (w *Writer) admit(u update) bool {
 	if w.opts.Continuous || u.prov != nil {
 		u.at = w.opts.Now()
 	}
-	w.ch <- u
+	w.enqueue(u)
 	return true
+}
+
+func (w *Writer) enqueue(u update) {
+	u.reasons, w.pendingReasons = w.pendingReasons, nil
+	w.ch <- u
 }
 
 func (w *Writer) dequeued(u update) {
@@ -709,6 +716,7 @@ func (w *Writer) loop() {
 			w.dequeued(u)
 			w.apply(u)
 		}
+		w.flushFreeSlotReasons()
 		w.applyProgress(pending)
 		w.applyLimits(limits)
 		w.reportDrops()
@@ -763,7 +771,7 @@ func (w *Writer) writeState(now time.Time, forceDaily bool) {
 	if w.opts.Continuous && w.process.Live() {
 		w.mu.RLock()
 		w.qmu.Lock()
-		caughtUp := !w.closed && len(w.ch) == 0
+		caughtUp := !w.closed && len(w.ch) == 0 && len(w.pendingReasons) == 0
 		w.qmu.Unlock()
 		w.mu.RUnlock()
 		if caughtUp {
@@ -810,6 +818,7 @@ func (w *Writer) writeState(now time.Time, forceDaily bool) {
 }
 
 func (w *Writer) apply(u update) {
+	w.applyFreeSlotReasons(u.reasons)
 	w.advanceSlotTime(u.at)
 	if u.drain || u.stopSlots {
 		if w.opts.Continuous {

@@ -148,7 +148,20 @@ After it takes the lock and before the first dispatch, the factory starts one te
 
 The writer replaces `daily.json` atomically at startup, once a minute and at shutdown. It writes the file before the corresponding `state.json` heartbeat. If a write fails, the heartbeat still goes ahead and the writer retries on the next signal.
 
-In continuous mode, the writer records factory running time and slot time in nanoseconds for each UTC hour with data. Each slot is working, waiting for merge, paused for a provider or free. Free time has the reason `unknown`. Release archives and released pull requests run outside slots. After a stop signal or slot quarantine, only occupied slots accrue slot time until their work ends.
+In continuous mode, the writer records factory running time and slot time in nanoseconds for each UTC hour with data. Each slot is working, waiting for merge, paused for a provider or free. Release archives and released pull requests run outside slots. After a stop signal or slot quarantine, only occupied slots accrue slot time until their work ends.
+
+Each hour groups free slot time in `free_slot_ns_by_reason`. All free slots share the first applicable reason in this table.
+
+| Reason | When it applies |
+| --- | --- |
+| `paused` | A quota pause prevents the configured coder from starting work. |
+| `pr_limit` | Open issue PRs and reservations fill the configured PR limit. |
+| `blocked_by_merge` | At least one eligible task waits only for issues whose Ready PRs this factory watches for a merge. |
+| `unknown` | No discovery has finished, the last discovery failed, or a task needs data the factory could not read. This includes a watched blocker whose Draft status is still unknown. |
+| `blocked` | An eligible task has another blocker, including an issue in another repository, a Draft or a PR this factory does not watch. |
+| `no_tasks` | No eligible task remains. Tasks in progress, parent features and tasks awaiting a label, approval or retry do not qualify. |
+
+The first two reasons follow current availability. The other four reflect the last discovery. Discovery uses the latest snapshot from each PR watcher, including watchers outside slots. A return to Draft takes effect at the next discovery. An hour can contain several reasons. Older records keep their `unknown` time.
 
 The writer measures elapsed time with the monotonic clock. It splits time at UTC hour boundaries and skips gaps longer than one minute. After a clock correction, hours already recorded keep their original UTC dates. Provider pauses and recoveries still update both slot time and the hub overview, even if the clock moves back past startup.
 

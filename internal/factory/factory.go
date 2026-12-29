@@ -154,6 +154,7 @@ type Pool struct {
 	Gate             Gate
 	Resume           *ResumeOptions
 	OnSlotQuarantine func()
+	OnFreeSlotReason func(string)
 }
 
 func (p *Pool) openIssuePRLimit() int {
@@ -196,6 +197,9 @@ func (p *Pool) Run(ctx context.Context) Result {
 	}
 
 	claims := newSlotClaims(slots)
+	if !p.Once {
+		claims.freeSlots.report = p.OnFreeSlotReason
+	}
 	execution := ctx
 	if p.openIssuePRLimit() > 0 {
 		var cancel context.CancelCauseFunc
@@ -211,8 +215,10 @@ func (p *Pool) Run(ctx context.Context) Result {
 	}
 	sched, endScheduling := shutdown.WaitContext(ctx)
 	defer endScheduling()
+	defer p.trackGate(sched, claims, now)()
 	defer p.startOutcomeSettlement(sched)()
 	run := poolRun{claims: claims, cooldowns: make(map[int]time.Time)}
+	run.watchers.claims = claims
 	doneCh := make(chan claimCompletion, slots)
 	var resumeDone <-chan struct{}
 	var recovered map[readypr.Identity]bool
@@ -288,7 +294,7 @@ func (p *Pool) Run(ctx context.Context) Result {
 		canDispatch := !stopping && recovered == nil && !batchDone && claims.active() < slots
 		if canDispatch {
 			var ready bool
-			ready, pauseChanged, pauseUntil = p.dispatchReady()
+			ready, pauseChanged, pauseUntil = p.observeGate(claims)
 			paused = !ready
 			switch {
 			case paused && !dispatchPaused:
@@ -386,7 +392,7 @@ func (p *Pool) finish(run *poolRun, d claimCompletion, logger *slog.Logger, now 
 		}
 		return
 	}
-	claim, ok := run.claims.retire(d.owner)
+	claim, ok := run.claims.retire(d.owner, d.result == WorkMerged)
 	if !ok {
 		return
 	}
@@ -491,6 +497,7 @@ func (p *Pool) dispatch(
 		return 0, false
 	}
 	if err != nil {
+		slots.claimsFailed()
 		p.logFetchFailure(logger, "open PR claim fetch failed", err)
 		return 0, false
 	}
@@ -498,9 +505,7 @@ func (p *Pool) dispatch(
 	limit := p.openIssuePRLimit()
 	capacity := newPRCapacity(limit, prs)
 	if limit > 0 {
-		slots.mu.Lock()
-		counted, reserved := capacity.count(slots.issues)
-		slots.mu.Unlock()
+		counted, reserved := slots.recordCapacity(capacity)
 		free = min(free, limit-counted-reserved)
 		if free <= 0 {
 			logger.Info("open issue PR limit reached", "limit", limit, "prs", counted, "reservations", reserved)
@@ -529,16 +534,23 @@ func (p *Pool) dispatch(
 		logger.Debug("issue already has an open PR; skipping", "issue", n, "pr_url", claims[n])
 	}
 
-	issues, err := p.FetchIssues(sched, exclude, free)
+	var search discovery
+	readCtx := sched
+	if slots.freeSlots.report != nil {
+		readCtx = context.WithValue(sched, discoveryKey{}, &search)
+	}
+	issues, err := p.FetchIssues(readCtx, exclude, free)
 	if stopped() {
 		logger.Info("discovery canceled; dispatching no work")
 		return 0, false
 	}
 	if err != nil {
+		slots.discovered(nil)
 		p.logFetchFailure(logger, "issue fetch failed", err)
 		return 0, false
 	}
 
+	slots.discovered(&search)
 	started := 0
 	for _, issue := range issues {
 		if started >= free || stopped() {
@@ -583,6 +595,7 @@ func (p *Pool) logFetchFailure(logger *slog.Logger, msg string, err error) {
 var errSlotQuarantined = errors.New("worker slot quarantined")
 
 func (s *slotClaims) runWorker(ctx context.Context, owner claimOwner, doneCh chan<- claimCompletion, work func(context.Context) WorkResult) {
+	ctx = s.watchContext(ctx, owner)
 	var handoff readypr.Handoff
 	if s.stopDispatch != nil {
 		handoff.Accept = func(pr readypr.Identity) bool {

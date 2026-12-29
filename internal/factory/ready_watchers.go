@@ -17,6 +17,7 @@ type readyWatch struct {
 }
 
 type readyWatchers struct {
+	claims   *slotClaims
 	rotation []*readyWatch
 	queue    []*readyWatch
 }
@@ -71,7 +72,7 @@ func (w *readyWatchers) observe(ctx context.Context, watch *readyWatch, logger *
 	const readTimeout = 30 * time.Second
 	readCtx, cancel := context.WithTimeout(ctx, readTimeout)
 	defer cancel()
-	o := watch.monitor.Observe(readCtx)
+	o := watch.monitor.Observe(w.claims.watchContext(readCtx, watch.owner))
 	if readCtx.Err() == context.DeadlineExceeded && ctx.Err() == nil && (o.Terminal == readypr.Canceled || o.Terminal == "") {
 		o = readypr.Observation{After: readTimeout, Err: readCtx.Err()}
 	}

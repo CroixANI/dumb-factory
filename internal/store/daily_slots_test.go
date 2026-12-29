@@ -487,3 +487,81 @@ func TestDailySlotHoursSizeBudget(t *testing.T) {
 		t.Fatalf("read %d hours in the first day, want 24", len(got.Days[0].Hours))
 	}
 }
+
+func TestFreeSlotReasonsAcrossRestart(t *testing.T) {
+	s, _ := openTest(t)
+	w, clock, _ := startSlotClock(t, s, t0, 2, true)
+	at := clock.Advance(time.Second)
+	closeWriter(t, w)
+	for _, kind := range []string{KindIssue, KindResume} {
+		w, clock, _ = startSlotClock(t, s, at, 2, false)
+		w.SetFreeSlotReason("paused")
+		beginTimedRun(t, w, 1, kind)
+		at = clock.Advance(time.Second)
+		closeWriter(t, w)
+		requireSlotHours(t, mustReadDaily(t, s), t0, slotHour(t0.Hour(), time.Second, 0, 0, 0, 2*time.Second))
+	}
+	w, clock, _ = startSlotClock(t, s, at, 2, true)
+	want := slotHour(t0.Hour(), 2*time.Second, 0, 0, 0, 4*time.Second)
+	clock.Advance(time.Second)
+	for i, reason := range []string{"paused", "pr_limit", "blocked_by_merge", "blocked", "no_tasks"} {
+		duration := time.Duration(i+1) * time.Second
+		w.SetFreeSlotReason(reason)
+		clock.Advance(duration)
+		want.RunningNS += duration.Nanoseconds()
+		want.FreeByReason[reason] = 2 * duration.Nanoseconds()
+	}
+	closeWriter(t, w)
+	requireSlotHours(t, mustReadDaily(t, s), t0, want)
+}
+
+func TestFreeSlotReasonsWithFullQueue(t *testing.T) {
+	clock := &fakeClock{now: t0}
+	be := newFakeBackend()
+	unblock := make(chan struct{})
+	w, _ := newFakeWriter(t, be, WriterOptions{
+		Continuous: true, Slots: 2, QueueSize: 1, Now: clock.Now,
+		OnSnapshot: func(*Snapshot) { <-unblock },
+	})
+	t.Cleanup(func() {
+		select {
+		case <-unblock:
+		default:
+			close(unblock)
+		}
+	})
+	clock.Advance(time.Second)
+	w.SetFreeSlotReason("blocked")
+	clock.Advance(time.Second)
+	run := beginTimedRun(t, w, 1, KindIssue)
+	clock.Advance(time.Second)
+	w.SetFreeSlotReason("no_tasks")
+	at := clock.Advance(time.Second)
+	run.Status, run.FinishedAt = StatusSucceeded, &at
+	updateTimedRun(t, w, run)
+	sent := make(chan struct{})
+	go func() {
+		w.SetFreeSlotReason("pr_limit")
+		clock.Advance(time.Second)
+		w.SetFreeSlotReason("paused")
+		clock.Advance(time.Second)
+		w.StopSlotDispatch()
+		w.Drain()
+		w.SetFreeSlotReason("blocked")
+		clock.Advance(time.Second)
+		close(sent)
+	}()
+	select {
+	case <-sent:
+	case <-time.After(5 * time.Second):
+		t.Fatal("scheduler blocked on a full writer queue")
+	}
+	close(unblock)
+	closeWriter(t, w)
+	want := slotHour(t0.Hour(), 7*time.Second, 2*time.Second, 0, 0, 2*time.Second)
+	want.FreeByReason["blocked"] = int64(3 * time.Second)
+	want.FreeByReason["no_tasks"] = int64(time.Second)
+	want.FreeByReason["pr_limit"] = int64(2 * time.Second)
+	want.FreeByReason["paused"] = int64(2 * time.Second)
+	requireSlotHours(t, be.daily[len(be.daily)-1], t0, want)
+}
