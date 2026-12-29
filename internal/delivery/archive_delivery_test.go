@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -294,19 +296,29 @@ func TestBuildArchivePrompt(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(skill, "SKILL.md"), []byte("ARCHIVE SKILL"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	got, err := buildArchivePrompt(&config.Config{}, dir, completeMilestone(), []string{"a", "b"})
+	now := time.Date(2026, time.December, 29, 23, 59, 59, 0, time.Local)
+	input := []string{"b", "a"}
+	render, err := buildArchivePrompt(&config.Config{}, dir, completeMilestone(), input, now)
 	if err != nil {
 		t.Fatal(err)
 	}
+	got := render.prompt
 	for _, want := range []string{
 		"ARCHIVE SKILL", "## Milestone #2", "**Title:** release/0.0.3",
-		"spec/archive-milestone-2", "**Date:** ", "`openspec/changes/a/`", "`openspec/changes/b/`",
+		"spec/archive-milestone-2", "**Date:** 2026-12-29", "`openspec/changes/a/`", "`openspec/changes/b/`",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("prompt missing %q:\n%s", want, got)
 		}
 	}
-	if _, err := buildArchivePrompt(&config.Config{ArchiveSkill: "missing.md"}, dir, completeMilestone(), nil); err == nil {
+	if strings.Index(got, "`openspec/changes/a/`") > strings.Index(got, "`openspec/changes/b/`") {
+		t.Errorf("prompt does not list the sorted selection:\n%s", got)
+	}
+	want := archiveAssignment{date: "2026-12-29", changes: []string{"a", "b"}}
+	if !reflect.DeepEqual(render.assignment, want) || !slices.Equal(input, []string{"b", "a"}) {
+		t.Errorf("assignment = %+v, input = %v; want %+v and the input unchanged", render.assignment, input, want)
+	}
+	if _, err := buildArchivePrompt(&config.Config{ArchiveSkill: "missing.md"}, dir, completeMilestone(), nil, now); err == nil {
 		t.Error("expected error for missing skill file")
 	}
 }
@@ -318,9 +330,11 @@ func archiveLoop(gate *providerGate, coder runner.Coder, dir string, resume Arch
 		provider: "claude",
 		dir:      dir,
 		logger:   discardLogger(),
-		build:    func(changes []string) (string, error) { return "archive " + strings.Join(changes, ","), nil },
-		resume:   resume,
-		collect:  fakeImplementationSnapshot,
+		build: func(changes []string) (archiveRender, error) {
+			return archiveRender{prompt: "archive " + strings.Join(changes, ","), assignment: archiveAssignment{date: "test-date", changes: changes}}, nil
+		},
+		resume:  resume,
+		collect: fakeImplementationSnapshot,
 	}
 }
 

@@ -340,7 +340,7 @@ func TestRefusedArchiveTurnStartsNoCoder(t *testing.T) {
 	coder := &scriptedCoder{step: func(int, string, string) (*runner.CoderResult, error) { return success() }}
 	gate := newProviderGate(runner.NewPauseCoordinator(runner.PauseOptions{Logger: discardLogger()}), nil, false, "claude", discardLogger())
 	loop := archiveCoderLoop{gate: gate, coder: gatedCoder{gate: gate, inner: coder, provider: "claude", role: roleArchive},
-		provider: "claude", dir: t.TempDir(), logger: discardLogger(), build: func([]string) (string, error) { return "p", nil }}
+		provider: "claude", dir: t.TempDir(), logger: discardLogger(), build: func([]string) (archiveRender, error) { return archiveRender{prompt: "p"}, nil }}
 	_, err := loop.run(stoppedExecution(), []string{"graceful-agent-shutdown"})
 	assertStopped(t, "archive", err)
 	if coder.calls() != 0 || gate.pauses.Status("claude").Paused {
