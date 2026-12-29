@@ -37,8 +37,6 @@ type page struct {
 	RefreshMS     int64
 	Assets        string
 	SignalSeconds int
-	SignalCount   string
-	Limits        []panel.LimitReading
 	Totals        []totalView
 	Filters       []filterView
 	Rows          []rowView
@@ -56,7 +54,6 @@ type totalView struct {
 type filterView struct {
 	Key   string
 	Label string
-	Count int
 }
 
 type rowView struct {
@@ -69,6 +66,7 @@ type rowView struct {
 	Runs    *runsView
 	Cost    costView
 	Pauses  []pauseView
+	Limits  []limitAlertView
 }
 
 type runsView struct {
@@ -81,11 +79,10 @@ type stateView struct {
 	Word       string
 	Glyph      string
 	Class      string
-	Uptime     string
+	Note       string
+	Title      string
 	Since      panel.Clock
 	ReportedAt panel.Clock
-	Age        string
-	Unreadable bool
 }
 
 type slotsView struct {
@@ -103,6 +100,12 @@ type costView struct {
 	Note  string
 }
 
+type limitAlertView struct {
+	Name    string
+	Percent string
+	LimitAt panel.Clock
+}
+
 type pauseView struct {
 	Name        string
 	NextAttempt panel.Clock
@@ -114,14 +117,11 @@ func newPage(snap *fleet.Snapshot, home string) page {
 		Favicon:       panel.FaviconURL,
 		SignalSeconds: int(fleet.SignalTimeout.Seconds()),
 		Totals:        newTotals(snap.Summary),
-	}
-	for _, limits := range snap.Limits {
-		p.Limits = append(p.Limits, panel.NewLimitReading(limits, snap.GeneratedAt))
+		Filters:       overviewFilters,
 	}
 	for _, repo := range snap.Repositories {
 		p.Rows = append(p.Rows, newRow(repo, labels, home, snap.GeneratedAt))
 	}
-	p.Filters = newFilters(p.Rows)
 	return p
 }
 
@@ -146,7 +146,7 @@ func newTotals(sum fleet.Summary) []totalView {
 		{Key: "factories", Label: "Factories", Value: fmt.Sprintf("%d / %d", sum.Active, sum.Repositories), Sub: "active / all"},
 		{Key: "slots", Label: "Slots busy", Value: fmt.Sprintf("%d / %d", sum.BusySlots, sum.Capacity), Sub: fmt.Sprintf("%d working · %d waiting", sum.WorkingSlots, sum.WaitingSlots), Extra: outsideText(sum.Outside)},
 		{Key: "attention", Label: "Need attention", Value: strconv.Itoa(sum.NeedsAttention), State: attentionState(sum.NeedsAttention), Sub: plural(sum.NeedsAttention, "repository", "repositories")},
-		{Key: "cost", Label: "Cost today (UTC)", Value: cost.Text, State: cost.State, Sub: cost.Note},
+		{Key: "cost", Label: "Cost today", Value: cost.Text, State: cost.State, Sub: cost.Note},
 	}
 }
 
@@ -162,13 +162,13 @@ func newTotalCost(cost fleet.CostSummary) costView {
 	if repositories == 0 {
 		return costView{Text: "no data", State: "nodata", Note: "no steps today"}
 	}
-	v := costView{Text: "unknown", State: "unknown", Note: fmt.Sprintf("measured in %d of %s", cost.MeasuredRepositories, count(repositories, "repository", "repositories"))}
+	v := costView{Text: "unknown", State: "unknown", Note: fmt.Sprintf("%d of %s measured", cost.MeasuredRepositories, count(repositories, "repo", "repos"))}
 	if cost.Steps.Known() {
 		v.Text, v.State = panel.CompactCost(*cost.Steps.Total), "complete"
 	}
 	if cost.Steps.Partial() {
 		v.State = "partial"
-		v.Note += ", " + stepCoverage(cost.Steps)
+		v.Note += " · " + stepCoverage(cost.Steps)
 	}
 	return v
 }
@@ -180,13 +180,13 @@ func newCost(day *store.DaySummary) costView {
 	case day.CostUSD.Known():
 		v := costView{Text: panel.CompactCost(*day.CostUSD.Total), State: "complete"}
 		if day.CostUSD.Partial() {
-			v.State, v.Note = "partial", "partial, measured on "+stepCoverage(day.CostUSD)
+			v.State, v.Note = "partial", stepCoverage(day.CostUSD)
 		}
 		return v
 	case day.CostUSD.Eligible == 0:
 		return costView{Text: "no data", State: "nodata"}
 	default:
-		return costView{Text: "unknown", State: "unknown", Note: "measured on " + stepCoverage(day.CostUSD)}
+		return costView{Text: "unknown", State: "unknown", Note: stepCoverage(day.CostUSD)}
 	}
 }
 
@@ -217,7 +217,21 @@ func newRow(repo fleet.Repository, labels panel.GroupLabels, home string, at tim
 		}
 		row.Pauses = append(row.Pauses, v)
 	}
+	for _, alert := range repo.LimitAlerts {
+		v := limitAlertView{Name: labels.Name(alert.Provider, groupNames(alert.Group)) + " " + panel.LimitLabel(alert.Window), Percent: panel.UsedPercent(alert.UsedPercent)}
+		if alert.LimitAt != nil {
+			v.LimitAt = panel.NewClock(*alert.LimitAt, at)
+		}
+		row.Limits = append(row.Limits, v)
+	}
 	return row
+}
+
+func groupNames(group string) []string {
+	if group == "" {
+		return nil
+	}
+	return []string{group}
 }
 
 func newState(repo fleet.Repository, at time.Time) stateView {
@@ -226,7 +240,7 @@ func newState(repo fleet.Repository, at time.Time) stateView {
 	case fleet.StateActive:
 		v.Glyph, v.Class = "●", "live"
 		if repo.StartedAt != nil && !repo.StartedAt.After(at) {
-			v.Uptime = elapsed(at.Sub(*repo.StartedAt))
+			v.Note = "up " + elapsed(at.Sub(*repo.StartedAt))
 		}
 	case fleet.StateStopping:
 		v.Glyph, v.Class = "◐", "stopping"
@@ -235,24 +249,38 @@ func newState(repo fleet.Repository, at time.Time) stateView {
 		}
 	case fleet.StateStopped:
 		v.Glyph, v.Class = "○", "offline"
-		v.Since = panel.NewClock(repo.HeartbeatAt, at)
+		if !repo.HeartbeatAt.IsZero() {
+			v.Note, v.Title = "stopped "+shortAge(repo.HeartbeatAt, at), panel.NewTime(repo.HeartbeatAt).Text
+		}
 	case fleet.StateNoSignal:
 		v.Glyph, v.Class = "⚠", "lost"
 		v.ReportedAt = panel.NewClock(repo.HeartbeatAt, at)
-		if !repo.HeartbeatAt.IsZero() {
-			v.Age = age(at.Sub(repo.HeartbeatAt))
+		switch {
+		case repo.HeartbeatAt.IsZero():
+		case repo.HeartbeatAt.After(at):
+			v.Note = "last report in the future"
+		default:
+			v.Note = "no report for " + elapsed(at.Sub(repo.HeartbeatAt))
 		}
 	default:
-		v.Glyph, v.Class, v.Unreadable = "?", "unknown", true
+		v.Glyph, v.Class, v.Note = "?", "unknown", "state file not readable"
 	}
 	return v
 }
 
-func age(since time.Duration) string {
-	if since < 0 {
+func shortAge(then, at time.Time) string {
+	switch since := at.Sub(then); {
+	case since < 0:
 		return "in the future"
+	case since < time.Hour:
+		return strconv.Itoa(int(since.Minutes())) + "m ago"
+	case since < 24*time.Hour:
+		return strconv.Itoa(int(since.Hours())) + "h ago"
+	case then.UTC().Year() != at.UTC().Year():
+		return then.UTC().Format("Jan 2, 2006")
+	default:
+		return then.UTC().Format("Jan 2")
 	}
-	return elapsed(since) + " ago"
 }
 
 func elapsed(d time.Duration) string {
@@ -273,17 +301,31 @@ func newSlots(repo fleet.Repository) slotsView {
 	if slots.Capacity() == 0 {
 		return v
 	}
-	v.Counts = fmt.Sprintf("%d working · %d waiting · %d free", slots.Working, slots.Waiting, slots.Free)
+	v.Counts = slotCountsText(repo)
 	order := []fleet.SlotStatus{fleet.SlotWorking, fleet.SlotWaiting, fleet.SlotFree}
 	v.Squares = slices.Clone(slots.Statuses)
 	slices.SortStableFunc(v.Squares, func(a, b fleet.SlotStatus) int {
 		return slices.Index(order, a) - slices.Index(order, b)
 	})
 	if len(v.Squares) > maxSquares {
-		v.Hidden = len(v.Squares) - maxSquares
-		v.Squares = v.Squares[:maxSquares]
+		v.Hidden = len(v.Squares) - maxSquares + 1
+		v.Squares = v.Squares[:maxSquares-1]
 	}
 	return v
+}
+
+func slotCountsText(repo fleet.Repository) string {
+	slots := repo.Slots
+	switch {
+	case repo.State.Live():
+		return fmt.Sprintf("%d working · %d waiting · %d free", slots.Working, slots.Waiting, slots.Free)
+	case repo.State == fleet.StateStopped && slots.Busy() == 0:
+		return count(slots.Capacity(), "slot", "slots") + ", idle"
+	case slots.Waiting > 0:
+		return fmt.Sprintf("last known: %d working, %d waiting of %d", slots.Working, slots.Waiting, slots.Capacity())
+	default:
+		return fmt.Sprintf("last known: %d working of %d", slots.Working, slots.Capacity())
+	}
 }
 
 func outsideText(work []fleet.OutsideWork) string {
@@ -317,21 +359,11 @@ func rowFilters(repo fleet.Repository) []string {
 	return filters
 }
 
-func newFilters(rows []rowView) []filterView {
-	filters := []filterView{
-		{Key: "all", Label: "All"},
-		{Key: "active", Label: "Active"},
-		{Key: "attention", Label: "Needs attention"},
-		{Key: "stopped", Label: "Stopped"},
-	}
-	for i := range filters {
-		for _, row := range rows {
-			if slices.Contains(row.Filters, filters[i].Key) {
-				filters[i].Count++
-			}
-		}
-	}
-	return filters
+var overviewFilters = []filterView{
+	{Key: "all", Label: "All"},
+	{Key: "active", Label: "Active"},
+	{Key: "attention", Label: "Needs attention"},
+	{Key: "stopped", Label: "Stopped"},
 }
 
 func count(n int, one, many string) string {

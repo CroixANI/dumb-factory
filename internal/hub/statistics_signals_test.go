@@ -1,9 +1,6 @@
 package hub
 
 import (
-	"net/http"
-	"reflect"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -15,7 +12,7 @@ import (
 
 func signalSection(t *testing.T, page string) string {
 	t.Helper()
-	return plainText(block(t, page, `<section id="signals" aria-labelledby="signals-title">`, "</section>"))
+	return plainText(block(t, page, `<section id="signals"`, "</section>"))
 }
 
 func costSample(name string, current, previous int) fleet.RepositoryStatistics {
@@ -49,15 +46,15 @@ func TestSignalComparisons(t *testing.T) {
 		}
 	}
 	s := newStatisticsServer(t, Schedule{}, r)
-	requireAll(t, "signals", signalSection(t, statisticsPageOf(t, s, "")), "Signals (2)", "Median cost per task $8.00 12 tasks ▲ +60% from $5.00 in 15 tasks", "Average review rounds 1.8 10 reviewed tasks ▲ +50% from 1.2 in 10 reviewed tasks")
+	requireAll(t, "signals", signalSection(t, statisticsPageOf(t, s, "")), "Signals · 2 of 17 checks fired", "Median cost per task ! signal $8.00 ▲ +60% from $5.00 Signal at ≥1.3× previous median ($6.50) 12 tasks now, 15 before", "Review rounds ! signal 1.8 ▲ +50% from 1.2 Signal at +0.5 rounds (1.7) 10 reviewed tasks now, 10 before")
 	r.Tasks.Tasks[0].FirstVerdict = store.ReviewVerdictRequestChanges
 	s.PublishStatistics([]fleet.RepositoryStatistics{r})
-	requireAll(t, "approvals", signalSection(t, statisticsPageOf(t, s, "")), "First-round approvals 70% 10 reviewed tasks ▼ −10 percentage points from 80% in 10 reviewed tasks")
+	requireAll(t, "approvals", signalSection(t, statisticsPageOf(t, s, "")), "First-round approvals ! signal 70% ▼ −10 points from 80% Signal at <75% and lower than before 10 reviewed tasks now, 10 before")
 	s.PublishStatistics([]fleet.RepositoryStatistics{costSample("o/r", 6, 15)})
 	page := statisticsPageOf(t, s, "")
-	requireAll(t, "tile", tile(t, page, "cost"), "$8.00", "6 tasks", "+60% from $5.00 in 15 tasks")
-	requireAll(t, "small sample", signalSection(t, page), "Not enough data to check for signals.")
-	requireNone(t, "small sample", signalSection(t, page), "No signals", "$8.00")
+	requireAll(t, "tile", tile(t, page, "cost"), "$8.00", "+60% from $5.00", "6 tasks · 15 before")
+	requireAll(t, "small sample", signalSection(t, page), "0 fired", "Not enough data to check for signals.", "Median cost per task Status ○ not enough data Value $8.00 Threshold · sample ≥1.3× previous median ($6.50) · 6 tasks now, 15 before · needs 10 in each period")
+	requireNone(t, "small sample", signalSection(t, page), "No signals", "! signal")
 	s.PublishStatistics([]fleet.RepositoryStatistics{costSample("o/r", 10, 0)})
 	requireAll(t, "no threshold reached", signalSection(t, statisticsPageOf(t, s, "")), "No signals for this selection.")
 }
@@ -75,8 +72,8 @@ func TestSignalTimesWithLowAdjustedCoverage(t *testing.T) {
 	page := statisticsPageOf(t, s, "")
 	requireNone(t, "tile", tile(t, page, "delivery"), "adjusted")
 	signals := signalSection(t, page)
-	requireAll(t, "phase comparisons", signals, "Signals (2)", "After Ready · adjusted median", "Merge in the last wait · adjusted median")
-	if strings.Count(signals, "10m 10 tasks was 0m in 10 tasks") != 2 || strings.Contains(signals, "%") {
+	requireAll(t, "phase comparisons", signals, "Signals · 2 of 17 checks fired", "After Ready, adjusted takes longer", "Merge in last wait, adjusted takes longer")
+	if strings.Count(signals, "10m = was 0m Signal at ≥1.5× previous median and +5m (5m) 10 tasks with this phase now, 10 before") != 2 {
 		t.Fatal(signals)
 	}
 }
@@ -117,78 +114,24 @@ func TestSignalsShowThresholdsAndSamples(t *testing.T) {
 	r := signalExamples()
 	s := newStatisticsServer(t, newSchedule(t, "UTC", "00:00-08:00"), r)
 	signals := signalSection(t, statisticsPageOf(t, s, ""))
-	requireAll(t, "thresholds", signals, "Signals (7)",
-		"Weekly limit · provider · group 75% used at 10:00 UTC Projected to reach 100% at 2026-12-28 14:00 UTC", "56 hours before the reset at 2026-12-30 22:00 UTC",
-		"No eligible tasks · o/r 40% 16 of 40 slot hours Threshold 30%", "Blocked by merges · o/r · outside quiet hours 25% 6 of 24 slot hours Threshold 20%",
-		"Conflicts 10% 10 tasks Threshold 10%", "Failed CI after Ready 10% 10 tasks Threshold 10%", "Escalations 10% 10 tasks Threshold 10%",
-		"Test time 40% 10 of 10 coding and fix steps in 10 tasks Threshold 40%")
+	requireAll(t, "thresholds", signals, "Signals · 7 of 18 checks fired", "! 7 fired · ✓ 0 within · ○ 11 not enough data",
+		"Weekly limit · provider · group ! signal 75% 100% on 2026-12-28 14:00 UTC Hits the limit 56h before reset ( 2026-12-30 22:00 UTC ) Latest reading 10:00 UTC",
+		"No eligible tasks · o/r ! signal 40% 16 of 40 slot hours Signal at ≥30% of slot time · scale 0–90% Blocked", "Blocked by merges · o/r ! signal 25% 6 of 24 slot hours Signal at ≥20% of slot time outside quiet hours",
+		"Conflicts ! signal 10% 1 of 10 needed a conflict repair Signal at ≥10% of deliveries · scale 0–30% 10 deliveries", "Failed CI after Ready ! signal 10% 1 of 10 failed CI after Ready",
+		"Escalations ! signal 10% 1 of 10 were escalated Signal at ≥10% of finished tasks",
+		"Test time ! signal 40% of coding and fix time Signal at ≥40% of coding and fix time · scale 0–100% 10 of 10 coding and fix steps in 10 tasks",
+		"First-round approvals Status ○ not enough data Value no data")
+	requireAll(t, "bars", block(t, statisticsPageOf(t, s, ""), `data-signal="weekly-provider-group">`, "</li>"), `class="check-fill" y="3" width="75%"`, `class="check-mark" x="50%"`)
+	r.Limits[0].Windows[0].UsedPercent = ptr(100.0)
+	s.PublishStatistics([]fleet.RepositoryStatistics{r})
+	usedUp := signalSection(t, statisticsPageOf(t, s, ""))
+	requireAll(t, "used up limit", usedUp, "Signals · 7 of 18 checks fired",
+		"Weekly limit · provider · group ! signal 100% limit already reached Used up until the reset ( 2026-12-30 22:00 UTC ) Latest reading 10:00 UTC",
+		"Status ! fired Value 100% Threshold · sample reaches 100% before reset · limit already reached")
+	requireNone(t, "used up limit", usedUp, "Hits the limit")
 	r.Name, r.Limits[0].Group = "<script>", "<img>"
 	s.PublishStatistics([]fleet.RepositoryStatistics{r})
 	markup := block(t, statisticsPageOf(t, s, ""), `<section id="signals"`, "</section>")
 	requireNone(t, "escaped signals", markup, "<script>", "<img>")
 	requireAll(t, "escaped signals", markup, "&lt;script&gt;", "&lt;img&gt;")
-}
-
-func TestOverviewSignalCountTracksDefaultSelectionOnly(t *testing.T) {
-	s := newStatisticsServer(t, Schedule{})
-	first, second := activeRepository("o/a"), activeRepository("o/b")
-	second.State = fleet.StateStopped
-	first.NeedsAttention = true
-	snap := snapshot(first, second)
-	snap.Summary.NeedsAttention = 1
-	s.Publish(snap)
-	before := readStatus(t, s)
-	check := func(want string, version uint64) {
-		t.Helper()
-		st := readStatus(t, s)
-		if st.Version != version {
-			t.Errorf("version %d, want %d", st.Version, version)
-		}
-		st.Version = before.Version
-		if !reflect.DeepEqual(st, before) {
-			t.Fatalf("overview changed: %+v", st)
-		}
-		page := request(s, http.MethodGet, "/").Body.String()
-		requireAll(t, "overview", page, `data-version="`+strconv.FormatUint(version, 10)+`"`, `data-filter="attention" aria-pressed="false">Needs attention <span class="mono">1</span>`, `data-repository="o/a" data-filters="all active attention"`, `data-repository="o/b" data-filters="all stopped"`)
-		if got := plainText(block(t, page, `id="statistics-link" href="statistics">`, "</a>")); got != want+" →" {
-			t.Errorf("link = %q, want %q", got, want)
-		}
-	}
-	check("Statistics", 1)
-	s.PublishStatistics([]fleet.RepositoryStatistics{recorded("o/a"), {Name: "o/b", Excluded: fleet.StatisticsNoData}})
-	check("Statistics", 1)
-	a, b := costSample("o/a", 6, 7), costSample("o/b", 6, 8)
-	a.Tasks.Tasks[0].ConflictRepair = true
-	b.Tasks.Tasks[0].ConflictRepair = true
-	s.PublishStatistics([]fleet.RepositoryStatistics{a, b})
-	check("Statistics · 2 signals", 2)
-	for query, want := range map[string]string{"": "Signals (2)", "?days=7": "Signals (2)", "?days=30": "No signals", "?repository=o/a": "Not enough data", "?repository=o/b": "Not enough data"} {
-		requireAll(t, query, signalSection(t, statisticsPageOf(t, s, query)), want)
-	}
-	check("Statistics · 2 signals", 2)
-	s.Publish(snap)
-	check("Statistics · 2 signals", 2)
-	b.Tasks.Tasks[0].ConflictRepair = false
-	s.PublishStatistics([]fleet.RepositoryStatistics{a, b})
-	check("Statistics · 1 signal", 3)
-	s.PublishStatistics([]fleet.RepositoryStatistics{costSample("o/a", 10, 0)})
-	check("Statistics · 0 signals", 4)
-	s.PublishStatistics(nil)
-	check("Statistics", 5)
-}
-
-func TestOverviewDoesNotWaitForSignalCalculation(t *testing.T) {
-	s := newStatisticsServer(t, Schedule{})
-	started, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	s.statistics.now = func() time.Time { close(started); <-release; return now }
-	go func() {
-		defer close(done)
-		s.PublishStatistics([]fleet.RepositoryStatistics{costSample("o/a", 12, 15)})
-	}()
-	<-started
-	s.Publish(snapshot(activeRepository("o/a")))
-	requireAll(t, "before", request(s, http.MethodGet, "/").Body.String(), `href="statistics">Statistics<span`)
-	close(release)
-	<-done
-	requireAll(t, "after", request(s, http.MethodGet, "/").Body.String(), `href="statistics">Statistics · 1 signal`)
 }

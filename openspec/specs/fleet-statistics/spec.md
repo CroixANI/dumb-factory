@@ -7,7 +7,7 @@ Defines the figures, comparisons and signals that show where factories spend mon
 ## Requirements
 
 ### Requirement: Statistics page
-The hub SHALL serve a Statistics page for all listed repositories or one of them, for the last 7 or 30 UTC days including today. The overview SHALL link to it and SHALL show in that link the number of signals for 7 days and all repositories. The address SHALL keep the period and the repository. The page SHALL be read-only, refresh like the overview and stay readable on a screen 360 CSS pixels wide without sideways scrolling.
+The hub SHALL serve a Statistics page for all listed repositories or one of them, for the last 7 or 30 UTC days including today. The overview SHALL link to it. The address SHALL keep the period and the repository. The page SHALL be read-only, refresh like the overview and stay readable on a screen 360 CSS pixels wide without sideways scrolling.
 
 #### Scenario: One repository
 - **WHEN** the operator selects one repository and 30 days and reloads the page
@@ -133,9 +133,9 @@ The hub SHALL subtract only human wait during quiet hours from delivery time. If
 - **THEN** adjusted delivery time is unknown
 
 ### Requirement: Quiet hours on the page
-The page SHALL show the configured zone name or `server time` with the current UTC offset for the default zone. It SHALL show the range or say quiet hours are off. With a range set, it SHALL show elapsed and adjusted human wait and delivery time, including measured zeros.
+The page SHALL say that quiet hours are off, or show the range with the configured zone name, or `server time` for the default zone, and the current UTC offset. With a range set, it SHALL show elapsed and adjusted human wait and delivery time, including measured zeros.
 
-Beside coverage, the page SHALL show a fixed list of possible reasons including `no CI result recorded`, merge without a recorded pass, restart before the first pass, Draft outside repair and escalation without a later run.
+With the time by phase, the page SHALL offer a fixed list of possible reasons including `no CI result recorded`, merge without a recorded pass, restart before the first pass, Draft outside repair and escalation without a later run.
 
 #### Scenario: Missing CI coverage
 - **WHEN** all ten tasks have unsplit waits across quiet hours because no `pull_request` workflow ran
@@ -230,7 +230,7 @@ The page SHALL show the observed use of each weekly limit in points as a lower b
 - **THEN** the page shows at least 20 used points for that day
 
 ### Requirement: Signals
-The page SHALL show a signal when a figure meets its documented threshold and minimum sample, with the current value, the previous value or threshold and the number of tasks or hours. Signals SHALL NOT name a cause and SHALL NOT change the overview's list of repositories that need attention.
+The page SHALL show a signal when a figure meets its documented threshold and minimum sample, with the current value, the previous value or threshold and the number of tasks or hours. It SHALL count all checks as fired, within their threshold or without enough data, and SHALL list each check with its value, threshold and sample. Signals SHALL NOT name a cause and SHALL NOT change the overview's list of repositories that need attention.
 
 #### Scenario: Rising cost
 - **WHEN** the median cost of 12 tasks is $8 after $5 for 15 tasks in the period before
@@ -245,7 +245,7 @@ The page SHALL show a signal when a figure meets its documented threshold and mi
 - **THEN** the page says that there are no signals
 
 ### Requirement: Minimum samples of signals
-A comparison of tasks SHALL need at least 10 tasks with a known value in both periods, and other task signals at least 10 tasks. Slot signals SHALL be computed per repository. The test time signal SHALL need steps with complete command time in at least 10 different tasks, and these SHALL be at least half of all coding and fix steps of the delivered tasks. A limit reading older than 30 minutes SHALL NOT cause a signal.
+A comparison of tasks SHALL need at least 10 tasks with a known value in both periods, and other task signals at least 10 tasks. Slot signals SHALL be computed per repository. The test time signal SHALL need steps with complete command time in at least 10 different tasks, and these SHALL be at least half of all coding and fix steps of the delivered tasks. A limit reading older than 30 minutes SHALL NOT cause a signal. A weekly limit that is used up SHALL cause a signal until its reset.
 
 #### Scenario: Too few tasks
 - **WHEN** the median cost of 6 tasks is $8 after $5 for 15 tasks in the period before
@@ -254,6 +254,10 @@ A comparison of tasks SHALL need at least 10 tasks with a known value in both pe
 #### Scenario: Two short runs
 - **WHEN** two factories each ran for 12 hours without an eligible task
 - **THEN** no slot signal appears
+
+#### Scenario: Used up weekly limit
+- **WHEN** the latest reading of a weekly limit is 10 minutes old and shows 100% before the reset
+- **THEN** a signal says that the limit is already reached and shows the reset time
 
 #### Scenario: Few measured steps
 - **WHEN** one task has nine steps with complete command time and nine other tasks have one partial step each
@@ -306,8 +310,8 @@ The page SHALL list the five most expensive and the five slowest delivered tasks
 - **THEN** the link to the pull request still works, and the second link may not open
 
 ### Requirement: Local statistics only
-Statistics data, the link to the page and the number of signals SHALL appear only in the local output of the hub. Published data SHALL NOT contain them.
+Statistics data and the link to the page SHALL appear only in the local output of the hub. Published data SHALL NOT contain them.
 
 #### Scenario: Hub with publishing
-- **WHEN** a hub with two signals serves the local page and also publishes to a site
-- **THEN** the published overview has no Statistics link and no number of signals
+- **WHEN** a hub serves the local page and also publishes to a site
+- **THEN** the published overview has no Statistics link

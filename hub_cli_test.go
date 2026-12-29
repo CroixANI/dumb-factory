@@ -197,7 +197,7 @@ func TestHubCLIServesStatistics(t *testing.T) {
 		code, page = get(t, base+hub.StatisticsPath+"?days=30&repository=o/first")
 		return code == http.StatusOK
 	})
-	for _, want := range []string{"Quiet hours 22:00–06:00 · Asia/Kathmandu, UTC&#43;05:45", "#7 A delivered task", `href="r/o/first/#task=cycle"`, "Figures count 1 of 1 selected repository"} {
+	for _, want := range []string{"quiet hours 22:00–06:00 · Asia/Kathmandu, UTC&#43;05:45", "#7 A delivered task", `href="r/o/first/#task=cycle"`, "Repositories · 1 of 1 contributes"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %q", want)
 		}

@@ -1,6 +1,8 @@
 package hub
 
 import (
+	"cmp"
+	"fmt"
 	"html/template"
 	"math"
 	"net/url"
@@ -21,6 +23,7 @@ const (
 	outsideLabel   = "outside quiet hours"
 
 	minAdjustedShare = 0.5
+	minReasonScale   = 0.5
 )
 
 type statisticsPage struct {
@@ -31,30 +34,77 @@ type statisticsPage struct {
 	Assets        string
 	Selected      selection
 	Periods       []periodView
+	Choices       []choiceView
 	AllHref       string
 	Dates         string
 	PreviousDates string
-	Zone          string
-	QuietHours    string
-	Repositories  int
+	Schedule      string
+	Quiet         bool
 	Counted       int
 	Total         int
+	Delivered     int
+	Signals       signalsView
 	Tiles         []tileView
-	Outcomes      tableView
-	Phases        tableView
-	Slots         tableView
-	SlotBar       []barPart
-	SlotTime      []string
+	Phases        phasesView
+	Slots         slotsUseView
 	Compared      tableView
-	Work          tableView
-	Limits        tableView
-	Tests         tableView
-	Changes       tableView
-	ChangeBar     []barPart
-	Tasks         []tableView
+	Details       []foldView
+}
 
-	Signals          []signalView
-	SignalsAvailable bool
+type choiceView struct {
+	Name     string
+	Value    string
+	Selected bool
+}
+
+type phasesView struct {
+	Rows  []phaseView
+	Scale string
+}
+
+type phaseView struct {
+	Key, Name    string
+	Nested       bool
+	Fired        bool
+	Bar, Whisker string
+	Over         bool
+	Median       figureView
+	P90          string
+	Adjusted     *figureView
+}
+
+type slotsUseView struct {
+	Recorded  string
+	Running   string
+	Notes     []string
+	Bar       []barPart
+	States    []slotShare
+	FreeShare string
+	Reasons   []freeReason
+}
+
+type slotShare struct {
+	Key, Name string
+	Figure    figureView
+}
+
+type freeReason struct {
+	Key, Name string
+	Fired     bool
+	Figure    figureView
+	Bar, Mark string
+	Note      string
+}
+
+type foldView struct {
+	Key     string
+	Title   string
+	Summary string
+	Tone    string
+	Bar     []barPart
+	Table   tableView
+	Empty   string
+	Notes   []string
 }
 
 type periodView struct {
@@ -66,6 +116,7 @@ type periodView struct {
 type tileView struct {
 	Key     string
 	Label   string
+	Rule    string
 	Figures []figureView
 }
 
@@ -76,20 +127,6 @@ type tableView struct {
 	Rows []rowCells
 }
 
-func (t tableView) Adjusted() bool {
-	return slices.ContainsFunc(t.Rows, func(row rowCells) bool {
-		return slices.ContainsFunc(row.Cells, func(cell cellView) bool { return hasAdjusted(cell.Figures) })
-	})
-}
-
-func (p statisticsPage) TilesAdjusted() bool {
-	return slices.ContainsFunc(p.Tiles, func(tile tileView) bool { return hasAdjusted(tile.Figures) })
-}
-
-func hasAdjusted(figures []figureView) bool {
-	return slices.ContainsFunc(figures, func(figure figureView) bool { return figure.Label == adjustedLabel })
-}
-
 type rowCells struct {
 	Key      string
 	Name     string
@@ -97,8 +134,6 @@ type rowCells struct {
 	Href     string
 	Nested   bool
 	Swatch   string
-	Bar      string
-	Links    []linkView
 	Excluded *exclusionView
 	Cells    []cellView
 }
@@ -107,6 +142,7 @@ type cellView struct {
 	Label   string
 	Absent  bool
 	Figures []figureView
+	Links   []linkView
 }
 
 type linkView struct {
@@ -130,12 +166,17 @@ type barPart struct {
 
 func newStatisticsPage(snapshot *statisticsSnapshot, selected selection, schedule Schedule) statisticsPage {
 	at := snapshot.query.Now
-	p := statisticsPage{
-		Favicon: panel.FaviconURL, Selected: selected, AllHref: statisticsHref(selected.Days, ""),
-		Zone: schedule.zoneText(at), QuietHours: schedule.quietHours, Repositories: len(snapshot.repositories),
+	p := statisticsPage{Favicon: panel.FaviconURL, Selected: selected, AllHref: statisticsHref(selected.Days, ""), Schedule: "quiet hours off"}
+	if schedule.quietHours != "" {
+		p.Quiet = true
+		p.Schedule = "quiet hours " + schedule.quietHours + " · " + schedule.zoneText(at)
 	}
 	for _, days := range statisticsPeriods {
 		p.Periods = append(p.Periods, periodView{Days: days, Href: statisticsHref(days, selected.Repository), Selected: days == selected.Days})
+	}
+	p.Choices = []choiceView{{Name: fmt.Sprintf("All (%d)", len(snapshot.repositories)), Selected: selected.Repository == "" && !selected.Unusable()}}
+	for _, r := range snapshot.repositories {
+		p.Choices = append(p.Choices, choiceView{Name: r.Name, Value: r.Name, Selected: r.Name == selected.Repository && !selected.Unusable()})
 	}
 	if selected.Unusable() {
 		return p
@@ -154,19 +195,12 @@ func newStatisticsPage(snapshot *statisticsSnapshot, selected selection, schedul
 		return p
 	}
 	current, previous := report.Current, report.Previous
+	p.Delivered = current.Delivered.Count
+	p.Signals = b.signals(report)
 	p.Tiles = b.tiles(current, previous)
-	p.SignalsAvailable = report.SignalsAvailable
-	for _, signal := range report.Signals {
-		p.Signals = append(p.Signals, b.signal(signal))
-	}
-	p.Outcomes = b.outcomes(current, previous)
-	p.Phases = b.phases(current, previous)
-	p.Slots, p.SlotBar = b.slots(current.Slots, previous.Slots)
-	p.SlotTime = slotTimeNotes(current.Slots)
-	p.Work, p.Limits = b.work(current.Work), b.limits(current.Limits)
-	p.Tests = b.tests(current, previous)
-	p.Changes, p.ChangeBar = b.changes(current.Changes, previous.Changes)
-	p.Tasks = []tableView{b.tasks("expensive", "Most expensive", current.MostExpensive), b.tasks("slowest", "Slowest", current.Slowest)}
+	p.Phases = b.phases(current, previous, report.Signals)
+	p.Slots = b.slots(current.Slots, previous.Slots, report.Checks)
+	p.Details = b.details(current, previous)
 	return p
 }
 
@@ -179,7 +213,7 @@ func statisticsHref(days int, repository string) string {
 }
 
 func datesText(p stats.Period) string {
-	return p.Start.Format("Jan 2") + " – " + p.End.AddDate(0, 0, -1).Format("Jan 2, 2006")
+	return p.Start.Format("Jan 2") + " – " + p.End.AddDate(0, 0, -1).Format("Jan 2")
 }
 
 type statisticsBuilder struct {
@@ -193,9 +227,9 @@ func coversEnoughAdjusted(c stats.Coverage) bool {
 }
 
 func (b statisticsBuilder) times(current, previous stats.TimeStats) []figureView {
-	figures := []figureView{unit(secondsText).distribution(current.Elapsed, previous.Elapsed, tasksSample)}
+	figures := []figureView{unit(secondsText).distribution(current.Elapsed, previous.Elapsed, tasksSample).toned(true)}
 	if b.quiet && coversEnoughAdjusted(current.Adjusted.Median.Coverage) {
-		adjusted := unit(secondsText).distribution(current.Adjusted, previous.Adjusted, tasksSample)
+		adjusted := unit(secondsText).distribution(current.Adjusted, previous.Adjusted, tasksSample).toned(true)
 		adjusted.Label = adjustedLabel
 		figures = append(figures, adjusted)
 	}
@@ -204,11 +238,11 @@ func (b statisticsBuilder) times(current, previous stats.TimeStats) []figureView
 
 func (b statisticsBuilder) tiles(current, previous stats.Period) []tileView {
 	return []tileView{
-		{"cost", "Cost per task", []figureView{unit(costText).distribution(current.CostUSD, previous.CostUSD, tasksSample)}},
-		{"delivery", "Delivery time", b.times(current.Seconds[stats.Delivery], previous.Seconds[stats.Delivery])},
-		{"approvals", "First-round approvals", []figureView{unit(shareText).figure(current.FirstApproval, previous.FirstApproval, reviewedSample)}},
-		{"rounds", "Review rounds per reviewed task", []figureView{unit(roundsText).figure(current.ReviewRounds, previous.ReviewRounds, reviewedSample)}},
-		{"working", "Working share of slot time", []figureView{unit(shareText).figure(current.Slots.Working, previous.Slots.Working, hoursSample)}},
+		{"cost", "Cost per task", "", []figureView{unit(costText).distribution(current.CostUSD, previous.CostUSD, tasksSample).toned(true)}},
+		{"delivery", "Delivery time", "", b.times(current.Seconds[stats.Delivery], previous.Seconds[stats.Delivery])},
+		{"approvals", "First-round approvals", "signal below " + shareText(stats.ApprovalFloor), []figureView{unit(shareText).figure(current.FirstApproval, previous.FirstApproval, reviewedSample).toned(false)}},
+		{"rounds", "Review rounds", "", []figureView{unit(roundsText).figure(current.ReviewRounds, previous.ReviewRounds, reviewedSample).toned(true).noted("per reviewed task")}},
+		{"working", "Working share", "", []figureView{unit(shareText).figure(current.Slots.Working, previous.Slots.Working, hoursSample).toned(false).noted("of slot time")}},
 	}
 }
 
@@ -218,7 +252,7 @@ func (b statisticsBuilder) outcomes(current, previous stats.Period) tableView {
 		t.add(rowCells{Key: key, Name: name}, []figureView{countFigure(totals.Count)},
 			[]figureView{metricFigure(costText, totals.CostUSD, tasksSample)}, []figureView{metricFigure(tokensText, totals.Tokens, tasksSample)}, []figureView{perTask})
 	}
-	add("delivered", "Delivered", current.Delivered, unit(tokensText).distribution(current.Tokens, previous.Tokens, tasksSample))
+	add("delivered", "Delivered", current.Delivered, unit(tokensText).distribution(current.Tokens, previous.Tokens, tasksSample).toned(true))
 	add("unmerged", "Ended without a merge", current.Unmerged, absentFigure())
 	return t
 }
@@ -243,40 +277,70 @@ var phaseRows = []struct {
 	{stats.ConflictRepair, "Conflict repair", false, false},
 	{stats.LimitPause, "Limit pause", false, false},
 	{stats.AfterReady, "After Ready", false, true},
-	{stats.CI, "CI in the last wait", true, false},
-	{stats.Merge, "Merge in the last wait", true, true},
+	{stats.CI, "CI in last wait", true, false},
+	{stats.Merge, "Merge in last wait", true, true},
 	{stats.Other, "Other", false, false},
-	{stats.HumanWait, "Human wait within these phases", false, true},
+	{stats.HumanWait, "Human wait", false, true},
 }
 
-func (b statisticsBuilder) phases(current, previous stats.Period) tableView {
-	t := tableView{Key: "phases", Name: "Phase", Head: []string{"Median per task"}}
-	if b.quiet {
-		t.Head = append(t.Head, "Adjusted median")
+var phaseScales = []time.Duration{
+	5 * time.Minute, 15 * time.Minute, 30 * time.Minute, time.Hour, 2 * time.Hour, 4 * time.Hour, 8 * time.Hour, 12 * time.Hour,
+	24 * time.Hour, 2 * 24 * time.Hour, 7 * 24 * time.Hour, 14 * 24 * time.Hour, 30 * 24 * time.Hour,
+}
+
+func phaseScale(longest float64) time.Duration {
+	for _, scale := range phaseScales {
+		if longest <= scale.Seconds() {
+			return scale
+		}
 	}
+	return time.Duration(math.Ceil(longest)) * time.Second
+}
+
+func scaleText(scale time.Duration) string {
+	switch {
+	case scale < time.Hour:
+		return strconv.Itoa(int(scale.Minutes())) + "m"
+	case scale < 24*time.Hour:
+		return strconv.Itoa(int(scale.Hours())) + "h"
+	default:
+		return strconv.Itoa(int(scale.Hours()/24)) + "d"
+	}
+}
+
+func (b statisticsBuilder) phases(current, previous stats.Period, fired []stats.Signal) phasesView {
 	var longest float64
 	for _, row := range phaseRows {
 		if median := current.Seconds[row.phase].Elapsed.Median.Value; median != nil {
 			longest = max(longest, *median)
 		}
 	}
+	scale := phaseScale(longest)
+	v := phasesView{Scale: scaleText(scale)}
 	for _, row := range phaseRows {
 		now, before := current.Seconds[row.phase], previous.Seconds[row.phase]
-		cells := [][]figureView{{unit(secondsText).distribution(now.Elapsed, before.Elapsed, tasksSample)}}
-		if b.quiet {
-			adjusted := absentFigure()
-			if row.human {
-				adjusted = unit(secondsText).distribution(now.Adjusted, before.Adjusted, tasksSample)
-			}
-			cells = append(cells, []figureView{adjusted})
+		line := phaseView{Key: string(row.phase), Name: row.name, Nested: row.nested, Median: unit(secondsText).figure(now.Elapsed.Median, before.Elapsed.Median, tasksSample).toned(true)}
+		if row.phase == stats.HumanWait {
+			line.Name += " (overlaps)"
 		}
-		cellsRow := rowCells{Key: string(row.phase), Name: row.name, Nested: row.nested}
+		line.Fired = slices.ContainsFunc(fired, func(s stats.Signal) bool { return s.Kind == stats.PhaseTime && s.Phase == row.phase })
 		if median := now.Elapsed.Median.Value; median != nil && *median > 0 {
-			cellsRow.Bar = svgPercent(*median / longest)
+			line.Bar = svgPercent(max(*median/scale.Seconds(), 0.01))
 		}
-		t.add(cellsRow, cells...)
+		if p90 := now.Elapsed.P90; p90 != nil {
+			line.P90 = secondsText(*p90)
+			line.Over = *p90 > scale.Seconds()
+			if *p90 > 0 {
+				line.Whisker = svgPercent(min(*p90/scale.Seconds(), 1))
+			}
+		}
+		if b.quiet && row.human {
+			adjusted := unit(secondsText).distribution(now.Adjusted, before.Adjusted, tasksSample).toned(true)
+			line.Adjusted = &adjusted
+		}
+		v.Rows = append(v.Rows, line)
 	}
-	return t
+	return v
 }
 
 func svgPercent(share float64) string {
@@ -284,49 +348,50 @@ func svgPercent(share float64) string {
 }
 
 var freeReasons = []struct{ key, name string }{
-	{"paused", "The coder's provider is paused"},
-	{"pr_limit", "Limit of open pull requests"},
+	{"no_tasks", "No eligible tasks"},
+	{"blocked", "Blocked by open issues"},
 	{"blocked_by_merge", "Blocked by merges"},
 	{"unknown", "Reason unknown"},
-	{"blocked", "Blocked by open issues"},
-	{"no_tasks", "No eligible tasks"},
+	{"paused", "Coder provider paused"},
+	{"pr_limit", "Open PR limit"},
 }
 
-func (b statisticsBuilder) slots(current, previous stats.SlotUse) (tableView, []barPart) {
-	t := tableView{Key: "slots", Name: "Slots", Head: []string{"Share of slot time"}}
-	states := []struct {
+func (b statisticsBuilder) slots(current, previous stats.SlotUse, checks []stats.Signal) slotsUseView {
+	v := slotsUseView{Recorded: hoursSample.coverage(current.Hours), Notes: incompleteNotes(current)}
+	if current.Elapsed.Running != nil {
+		v.Running = secondsText(current.Elapsed.Running.Seconds())
+	}
+	var working []string
+	if total := current.Elapsed.Total; total != nil && current.Working.Value != nil {
+		working = []string{secondsText(*current.Working.Value*total.Seconds()) + " of slot time"}
+	}
+	var shares []namedShare
+	for _, state := range []struct {
 		key, name   string
 		now, before stats.Figure
+		notes       []string
 	}{
-		{"working", "Working", current.Working, previous.Working},
-		{"waiting", "Waiting for merge", current.Waiting, previous.Waiting},
-		{"paused", "Paused", current.Paused, previous.Paused},
-		{"free", "Free", current.Free, previous.Free},
-	}
-	shares := make([]namedShare, 0, len(states))
-	for _, state := range states {
-		figure := unit(shareText).figure(state.now, state.before, hoursSample)
-		if state.key == "waiting" {
-			figure.Notes = b.slotTime(current.Elapsed.Waiting, current.Outside.Waiting, current.Outside.Estimated)
-		}
-		t.add(rowCells{Key: state.key, Name: state.name, Swatch: state.key}, []figureView{figure})
+		{"working", "Working", current.Working, previous.Working, working},
+		{"waiting", "Waiting for merge", current.Waiting, previous.Waiting, b.slotTime(current.Elapsed.Waiting, current.Outside.Waiting, current.Outside.Estimated)},
+		{"paused", "Paused", current.Paused, previous.Paused, []string{"provider pauses"}},
+		{"free", "Free", current.Free, previous.Free, []string{"see below"}},
+	} {
+		v.States = append(v.States, slotShare{state.key, state.name, unit(shareText).figure(state.now, state.before, hoursSample).noted(state.notes...)})
 		shares = append(shares, namedShare{state.key, state.now.Value})
 	}
-	reason := func(key, name string) {
-		figure := unit(shareText).figure(current.FreeByReason[key], previous.FreeByReason[key], hoursSample)
-		if key == "blocked_by_merge" {
-			figure.Notes = b.slotTime(current.Elapsed.BlockedByMerge, current.Outside.BlockedByMerge, current.Outside.Estimated)
-		}
-		figure.Coverage = ""
-		t.add(rowCells{Key: "free-" + key, Name: name, Nested: true}, []figureView{figure})
-	}
 	if len(current.FreeByReason) == 0 {
-		return t, nil
+		return v
 	}
-	known := make(map[string]bool, len(freeReasons))
-	for _, r := range freeReasons {
-		known[r.key] = true
-		reason(r.key, r.name)
+	v.Bar, v.FreeShare = stackedBar(shares), figureText(shareText, current.Free)
+	v.Reasons = b.freeReasons(current, previous, checks)
+	return v
+}
+
+func (b statisticsBuilder) freeReasons(current, previous stats.SlotUse, checks []stats.Signal) []freeReason {
+	reasons := slices.Clone(freeReasons)
+	known := make(map[string]bool, len(reasons))
+	for _, reason := range reasons {
+		known[reason.key] = true
 	}
 	var others []string
 	for key := range current.FreeByReason {
@@ -336,9 +401,65 @@ func (b statisticsBuilder) slots(current, previous stats.SlotUse) (tableView, []
 	}
 	slices.Sort(others)
 	for _, key := range others {
-		reason(key, shorten(key, maxLabelLength))
+		reasons = append(reasons, struct{ key, name string }{key, shorten(key, maxLabelLength)})
 	}
-	return t, stackedBar(shares)
+	share := func(key string) float64 {
+		if value := current.FreeByReason[key].Value; value != nil {
+			return *value
+		}
+		return 0
+	}
+	slices.SortStableFunc(reasons, func(x, y struct{ key, name string }) int { return cmp.Compare(share(y.key), share(x.key)) })
+	scale := max(minReasonScale, share(reasons[0].key))
+	var rows []freeReason
+	for _, reason := range reasons {
+		row := freeReason{Key: reason.key, Name: reason.name, Figure: unit(shareText).figure(current.FreeByReason[reason.key], previous.FreeByReason[reason.key], hoursSample)}
+		row.Bar = svgPercent(share(reason.key) / scale)
+		var notes []string
+		switch reason.key {
+		case "no_tasks":
+			b.markReason(&row, &notes, stats.NoEligibleTasks, stats.MinNoTasks, scale, checks)
+		case "blocked_by_merge":
+			notes = b.slotTime(current.Elapsed.BlockedByMerge, current.Outside.BlockedByMerge, current.Outside.Estimated)
+			b.markReason(&row, &notes, stats.BlockedByMerges, stats.MinBlocked, scale, checks)
+		}
+		row.Note = strings.Join(notes, " · ")
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+func (b statisticsBuilder) markReason(row *freeReason, notes *[]string, kind stats.SignalKind, threshold, scale float64, checks []stats.Signal) {
+	row.Mark = svgPercent(threshold / scale)
+	rule := "signal at ≥" + shareText(threshold)
+	if kind == stats.BlockedByMerges && b.quiet {
+		rule += " " + outsideLabel
+	}
+	var repositories, short int
+	var running *time.Duration
+	for _, check := range checks {
+		if check.Kind != kind {
+			continue
+		}
+		repositories++
+		row.Fired = row.Fired || check.State == stats.SignalFired
+		if check.State == stats.SignalInsufficient {
+			short++
+			running = check.Slots.Running
+		}
+	}
+	if repositories > 1 {
+		rule += " in one repository"
+	}
+	*notes = append(*notes, rule)
+	switch {
+	case row.Fired:
+		*notes = append(*notes, "signal")
+	case short == 1 && repositories == 1:
+		*notes = append(*notes, "not enough data: "+runningNeed(running))
+	case short == repositories:
+		*notes = append(*notes, "not enough data")
+	}
 }
 
 func (b statisticsBuilder) slotTime(elapsed, outside *time.Duration, estimated bool) []string {
@@ -356,15 +477,11 @@ func (b statisticsBuilder) slotTime(elapsed, outside *time.Duration, estimated b
 	return append(notes, note)
 }
 
-func slotTimeNotes(s stats.SlotUse) []string {
-	var notes []string
-	if s.Elapsed.Running != nil && s.Elapsed.Total != nil {
-		notes = append(notes, "Factories ran for "+secondsText(s.Elapsed.Running.Seconds())+" with "+secondsText(s.Elapsed.Total.Seconds())+" of slot time.")
+func incompleteNotes(s stats.SlotUse) []string {
+	if len(s.IncompleteDays) == 0 {
+		return nil
 	}
-	if len(s.IncompleteDays) > 0 {
-		notes = append(notes, "Incomplete records on "+strings.Join(s.IncompleteDays, ", ")+".")
-	}
-	return notes
+	return []string{"Incomplete records on " + strings.Join(s.IncompleteDays, ", ") + "."}
 }
 
 type namedShare struct {
@@ -388,7 +505,7 @@ func stackedBar(shares []namedShare) []barPart {
 }
 
 func (b statisticsBuilder) repositories(repositories []stats.Repository) tableView {
-	t := tableView{Key: "repositories", Name: "Repository", Head: []string{"Delivered tasks", "Cost per task", "Delivery time", "First-round approvals", "Review rounds", "Working share"}}
+	t := tableView{Key: "repositories", Name: "Repository", Head: []string{"Delivered", "Cost / task", "Delivery", "1st-round ok", "Rounds", "Working"}}
 	for _, r := range repositories {
 		row := rowCells{Key: r.Name, Name: r.Name, Href: statisticsHref(b.days, r.Name)}
 		if r.Excluded != "" {
@@ -399,7 +516,7 @@ func (b statisticsBuilder) repositories(repositories []stats.Repository) tableVi
 		cells := [][]figureView{{countFigure(r.Current.Delivered.Count)}}
 		for _, tile := range b.tiles(r.Current, r.Previous) {
 			for i := range tile.Figures {
-				tile.Figures[i].Notes = nil
+				tile.Figures[i].Notes, tile.Figures[i].Compact = nil, true
 			}
 			cells = append(cells, tile.Figures)
 		}
@@ -426,53 +543,68 @@ func (b statisticsBuilder) exclusion(r stats.Repository) *exclusionView {
 	return &exclusionView{Text: firstText(texts[r.Excluded], file+" cannot be used")}
 }
 
-var roleNames = map[string]string{"implementation": "coding", "fix": "fix", "conflict": "conflict repair", "archive": "release archive", "review": "review"}
+var roleNames = map[string]string{"implementation": "coding", "fix": "fixing", "conflict": "conflict repair", "archive": "archiving", "review": "reviewing"}
 
 func (b statisticsBuilder) work(work []stats.AgentWork) tableView {
-	t := tableView{Key: "work", Name: "Agent", Head: []string{"Steps", "Tokens", "Reported cost"}}
+	t := tableView{Key: "work", Name: "Agent · role", Head: []string{"Steps", "Input", "Output", "Cost"}}
 	for i, a := range work {
 		steps := figureView{Value: "unknown", State: "unknown"}
 		if a.Steps != nil {
 			steps = countFigure(*a.Steps)
 		}
 		in, out := metricFigure(tokensText, a.InputTokens, stepsSample), metricFigure(tokensText, a.OutputTokens, stepsSample)
-		in.Label, out.Label = "in", "out"
 		row := rowCells{
 			Key:  strconv.Itoa(i),
-			Name: shorten(firstText(a.Provider, "unknown provider"), maxLabelLength) + " · " + shorten(firstText(a.Model, "unknown model"), maxLabelLength),
-			Sub:  shorten(firstText(roleNames[a.Role], a.Role, "unknown role"), maxLabelLength),
+			Name: shorten(firstText(a.Provider, "unknown provider"), maxLabelLength) + " · " + shorten(firstText(a.Model, "unknown model"), maxLabelLength) + " · " + shorten(firstText(roleNames[a.Role], a.Role, "unknown role"), maxLabelLength),
 		}
-		t.add(row, []figureView{steps}, []figureView{in, out}, []figureView{metricFigure(costText, a.CostUSD, stepsSample)})
+		t.add(row, []figureView{steps}, []figureView{in}, []figureView{out}, []figureView{metricFigure(costText, a.CostUSD, stepsSample)})
 	}
 	return t
 }
 
 func (b statisticsBuilder) limits(limits []stats.WeeklyLimit) tableView {
-	t := tableView{Key: "limits", Name: "Weekly limit", Head: []string{"Observed use"}}
-	for i, limit := range limits {
-		figure := figureView{Value: "unknown", State: "unknown", Coverage: daysSample.coverage(limit.Days)}
+	t := tableView{Key: "limits", Name: "Provider · group", Head: []string{"Observed use", "Coverage"}}
+	for i, limit := range byObservedUse(limits) {
+		figure := figureView{Value: "unknown", State: "unknown"}
 		if limit.Points != nil {
 			figure.Value, figure.State = observedPointsText(*limit.Points), "complete"
 		}
-		name := shorten(firstText(limit.Provider, "unknown provider"), maxLabelLength)
-		if limit.Group != "" {
-			name += " · " + shorten(limit.Group, maxLabelLength)
-		}
-		t.add(rowCells{Key: strconv.Itoa(i), Name: name}, []figureView{figure})
+		t.add(rowCells{Key: strconv.Itoa(i), Name: limitName(limit)}, []figureView{figure}, []figureView{coverageFigure(daysSample.coverage(limit.Days))})
 	}
 	return t
 }
 
+func byObservedUse(limits []stats.WeeklyLimit) []stats.WeeklyLimit {
+	sorted := slices.Clone(limits)
+	points := func(limit stats.WeeklyLimit) float64 {
+		if limit.Points == nil {
+			return -1
+		}
+		return *limit.Points
+	}
+	slices.SortStableFunc(sorted, func(x, y stats.WeeklyLimit) int { return cmp.Compare(points(y), points(x)) })
+	return sorted
+}
+
+func limitName(limit stats.WeeklyLimit) string {
+	name := shorten(firstText(limit.Provider, "unknown provider"), maxLabelLength)
+	if limit.Group != "" {
+		name += " · " + shorten(limit.Group, maxLabelLength)
+	}
+	return name
+}
+
 func (b statisticsBuilder) tests(current, previous stats.Period) tableView {
-	t := tableView{Key: "tests", Name: "Commands", Head: []string{"Share of coding and fix time"}}
+	t := tableView{Key: "tests", Name: "Commands", Head: []string{"Share of coding and fix time", "Coverage"}}
 	figure := unit(shareText).figure(current.TestTime, previous.TestTime, commandsSample)
-	figure.Notes = append(figure.Notes, "in "+strconv.Itoa(current.TestTasks.Counted)+" of "+tasksSample.count(current.TestTasks.Total))
-	t.add(rowCells{Key: "tests", Name: "Tests"}, []figureView{figure})
+	coverage := figure.Coverage + " in " + strconv.Itoa(current.TestTasks.Counted) + " of " + tasksSample.count(current.TestTasks.Total)
+	figure.Short = ""
+	t.add(rowCells{Key: "tests", Name: "Tests"}, []figureView{figure}, []figureView{coverageFigure(coverage)})
 	return t
 }
 
 func (b statisticsBuilder) changes(current, previous stats.ChangeMix) (tableView, []barPart) {
-	t := tableView{Key: "changes", Name: "Changed lines", Head: []string{"Share of lines"}}
+	t := tableView{Key: "changes", Name: "Kind", Head: []string{"Share of lines", "Coverage"}}
 	var shares []namedShare
 	for _, group := range []struct {
 		key, name   string
@@ -484,14 +616,16 @@ func (b statisticsBuilder) changes(current, previous stats.ChangeMix) (tableView
 		{"documentation", "Documentation", current.Documentation, previous.Documentation},
 		{"other", "Other files", current.Other, previous.Other},
 	} {
-		t.add(rowCells{Key: group.key, Name: group.name, Swatch: group.key}, []figureView{unit(shareText).figure(group.now, group.before, tasksSample)})
+		figure := unit(shareText).figure(group.now, group.before, tasksSample)
+		figure.Short = ""
+		t.add(rowCells{Key: group.key, Name: group.name, Swatch: group.key}, []figureView{figure}, []figureView{coverageFigure(figure.Coverage)})
 		shares = append(shares, namedShare{group.key, group.now.Value})
 	}
 	return t, stackedBar(shares)
 }
 
 func (b statisticsBuilder) tasks(key, name string, tasks []stats.Task) tableView {
-	t := tableView{Key: key, Name: name, Head: []string{"Reported cost", "Delivery time"}}
+	t := tableView{Key: key, Name: name, Head: []string{"Cost", "Delivery", "PR"}}
 	for i, task := range tasks {
 		cost, seconds := []figureView{valueFigure(costText, task.CostUSD)}, []figureView{valueFigure(secondsText, durationSeconds(task.Elapsed))}
 		if b.quiet {
@@ -503,8 +637,10 @@ func (b statisticsBuilder) tasks(key, name string, tasks []stats.Task) tableView
 		if task.IssueNumber > 0 {
 			title = strings.TrimSpace("#" + strconv.Itoa(task.IssueNumber) + " " + title)
 		}
-		row := rowCells{Key: key + "-" + strconv.Itoa(i+1), Name: firstText(title, "Untitled task"), Sub: task.Repository, Links: taskLinks(key, task)}
-		t.add(row, cost, seconds)
+		row := rowCells{Key: key + "-" + strconv.Itoa(i+1), Name: firstText(title, "Untitled task"), Sub: task.Repository}
+		t.add(row, cost, seconds, nil)
+		cells := t.Rows[len(t.Rows)-1].Cells
+		cells[len(cells)-1].Links = taskLinks(key, task)
 	}
 	return t
 }

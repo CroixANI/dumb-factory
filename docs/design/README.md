@@ -110,13 +110,14 @@ Stage rail: `.rail-scroll` wraps one `ol.rail` that never wraps. Each `li.rail-s
 
 `internal/hub/overview.html` and `hub.css` draw the page of [`dumb-factory hub`](../hub.md) with the same tokens.
 
-- The heading of the repository list is for screen readers only. The captions `Today (UTC)`, `Cost today` and `Cost today (UTC)` name the day.
+- The heading of the repository list is for screen readers only. The footer says that runs and cost cover the current UTC day.
+- The header holds the tabs `Repositories` and `Statistics`. Up to 700 pixels wide they are a fixed bar at the bottom with a glyph above each name.
 - A row has exactly one link, which holds the repository name and the folder. Its `::after` covers the row, so a click anywhere opens the dashboard without a script. The row has a hover background, and keyboard focus draws the frame around the whole row.
 - `up 6h 12m` below the `active` chip has minute precision, so the page changes at most once a minute because of it.
 - The check mark of the succeeded runs has a word for screen readers. Cost and its caption are aligned right.
-- On phones the state chip and its line stand to the right of the name, and a long name wraps beside them. The runs and cost columns are hidden. The limits block comes first and uses the short line of Now.
+- On phones the state chip and its line stand to the right of the name, and a long name wraps beside them. The runs and cost columns are hidden. Pauses, limit warnings and the last snapshot stand in lines across the whole row.
 
-`statistics.html` and `statistics.css` draw the [statistics page](../hub.md#statistics). It adds its own styles to `hub.css` and shares `hub.js`. Up to 900 pixels wide, each table row becomes a block with a label above each value. The bars are inline SVG and hidden from screen readers, because the numbers stand beside them as text.
+`statistics.html` and `statistics.css` draw the [statistics page](../hub.md#statistics). It adds its own styles to `hub.css` and shares `hub.js`. The sections are bands: signals, delivered tasks, time by phase, slot time, repositories and details. The signals band has the warning colours only while a signal shows. A signal card has a bar with a tick at the threshold, or at the elapsed part of the week for a weekly limit. Phase bars share one scale: the bar ends at the median, the line at p90, and an arrow marks a p90 beyond the scale. Sections in Details, all checks and the reasons for unknown waits are closed `details` elements, and `hub.js` keeps the open ones open over a refresh. The repository `select` opens the address with the chosen repository and the current period. Up to 900 pixels wide, each row of the other tables becomes a block with a label above each value. The bars are inline SVG and hidden from screen readers, because the numbers stand beside them as text.
 
 ## Verification
 
