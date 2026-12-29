@@ -199,6 +199,7 @@ func (p *Pool) Run(ctx context.Context) Result {
 	claims := newSlotClaims(slots)
 	if !p.Once {
 		claims.freeSlots.report = p.OnFreeSlotReason
+		claims.freeSlots.capacity.limit = p.openIssuePRLimit()
 	}
 	execution := ctx
 	if p.openIssuePRLimit() > 0 {

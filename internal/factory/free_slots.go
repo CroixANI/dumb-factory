@@ -78,7 +78,7 @@ type freeSlots struct {
 func (s *slotClaims) claimsFailed() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.freeSlots.capacity = prCapacity{}
+	s.freeSlots.capacity.open = nil
 	s.freeSlots.discovery = "unknown"
 	s.reportFreeSlots()
 }

@@ -249,3 +249,66 @@ func TestFreeSlotOnceSkipsReporting(t *testing.T) {
 	p.OnFreeSlotReason = func(r string) { t.Errorf("once reported %q", r) }
 	p.Run(context.Background())
 }
+
+func TestFreeSlotLimitAfterFailedClaimsRead(t *testing.T) {
+	ctx := context.Background()
+	gh := &fakeGitHub{claims: []github.OpenPRClaim{openPR(12, 1)}}
+	p := newTestPool(gh, 3, false, nil)
+	p.MaxOpenIssuePRs = 1
+	run := poolRun{claims: newSlotClaims(3)}
+	var reason string
+	run.claims.freeSlots.report = func(r string) { reason = r }
+	owner := run.claims.reserve(1, 0, 0, false, readypr.Identify("o/r", 12))
+	if n, ok := p.dispatch(ctx, ctx, p.Logger, time.Now(), &run, nil); n != 0 || !ok || reason != "pr_limit" {
+		t.Fatalf("at capacity: %d, %v, reason %s", n, ok, reason)
+	}
+	gh.claimErr = github.ErrIncomplete
+	if n, ok := p.dispatch(ctx, ctx, p.Logger, time.Now(), &run, nil); n != 0 || ok || reason != "pr_limit" {
+		t.Fatalf("failed read: %d, %v, reason %s", n, ok, reason)
+	}
+	run.claims.retire(owner, false)
+	if reason != "unknown" {
+		t.Fatalf("after local claim retired: %s", reason)
+	}
+}
+
+func TestFreeSlotRecoveredWatcher(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	gh := &fakeGitHub{claims: []github.OpenPRClaim{openPR(12, 1)}}
+	p := newTestPool(gh, 3, false, nil)
+	p.MaxOpenIssuePRs = 2
+	p.Poll = 0
+	var reason string
+	p.OnFreeSlotReason = func(r string) { reason = r }
+	src := &fakeSource{issues: []github.Issue{labeled(1, ""), labeled(2, "Blocked by #1")}, blockers: bodyBlockers}
+	p.FetchIssues = func(ctx context.Context, exclude map[int]bool, limit int) ([]github.Issue, error) {
+		return SelectIssues(ctx, src, SelectOptions{Logger: p.Logger, Exclude: exclude}, limit)
+	}
+	var reasons []string
+	var observations int
+	monitor := &testReadyMonitor{
+		observe: func(ctx context.Context) readypr.Observation {
+			observations++
+			switch observations {
+			case 1:
+				return readypr.Observation{Err: github.ErrIncomplete}
+			case 2:
+				reasons = append(reasons, reason)
+				readypr.ReportWatch(ctx, readypr.WatchReady)
+			default:
+				reasons = append(reasons, reason)
+				cancel()
+			}
+			return readypr.Observation{}
+		},
+		finish: func(readypr.Outcome) {},
+	}
+	p.RecoverReady = func(context.Context, github.OpenPRClaim) (*readypr.Recovered, error) {
+		return &readypr.Recovered{Issue: github.Issue{Number: 1}, Monitor: monitor}, nil
+	}
+	p.Run(ctx)
+	if !slices.Equal(reasons, []string{"unknown", "blocked_by_merge"}) || !slices.Equal(src.calls, []string{"list", "blockers 2", "list", "blockers 2"}) {
+		t.Fatalf("reasons %v, calls %v", reasons, src.calls)
+	}
+}
