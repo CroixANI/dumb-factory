@@ -125,18 +125,20 @@ A recovered run writes a Ready milestone at its own start. This is an observatio
 
 The watcher reads the Draft state in every snapshot anyway. When it sees a Draft, the run records the end of the wait. The time in Draft and the time until a new confirmed start belong to Other, except agent work and limit pauses. If the factory makes the pull request Ready again, this is an ordinary confirmed start. If a person does it, the factory has no confirmed start. The task's time after Ready and its split are then unknown, and an earlier passed CI is not used.
 
-The last wait after Ready, the one that ends with the merge, is split into CI and merge at the first passed CI of the merged head. This needs the head in the merge evidence, which the snapshot of the pull request already contains. The split is known only when one run recorded both the confirmed start of this wait and that result. Otherwise it is unknown, also when the whole wait is known.
+Only the wait that ends in a merge supplies the CI and merge figures. It uses the merged head from the merge evidence. The split is unknown unless one run recorded both the confirmed start and the CI pass.
 
 A run stores each limit pause with its start and end, also when a stop ends it. If the end is missing after a crash, or an older version wrote a run, the pause of the task is unknown and its time stays in Other.
 
 ### Human waits within phases
 
-Human waits stay in their phases. Agent work, CI, provider pauses and factory retries take precedence. The factory stores each known wait's reason and UTC endpoints in `tasks.json`. For an unknown wait it stores the outer UTC bounds if known.
+Human waits stay in their phases. Agent work, CI, recorded provider pauses and factory retries take precedence. The factory stores each known wait's reason and UTC endpoints in `tasks.json`. For an unknown wait it stores the outer UTC bounds if known.
 
-- **Merge.** Apply the [human wait rules](specs/run-telemetry-store/spec.md#requirement-human-wait-after-ready) to each confirmed wait after Ready. Each wait uses its own head and first CI pass. Observed CI with no pass means zero human wait. Missing observations or a restart before the first pass leave it unknown. Only the last wait supplies the CI and merge figures.
+- **Merge.** Each confirmed [wait after Ready](specs/run-telemetry-store/spec.md#requirement-human-wait-after-ready) starts with the same run's last CI result for its head. A pass at the start makes the whole wait a merge wait with zero CI time. Otherwise the first pass during the wait in that run starts the merge wait. Without a recorded owner, merge wait counts as human wait.
+- **No pass.** Only a repair in the same run can confirm zero human wait. The last CI result for that head must be `failed` or, for a conflict repair, `pending`. Otherwise human wait is unknown from the last non-passing observation in the wait (or the confirmed start) to the end of the wait. The same bounds apply if a restart separates the start from the first recorded pass.
+- **Draft.** Apply the Ready rules until the watcher sees a Draft outside repair. Human wait is then unknown until the next confirmed Ready start, or until merge or closure if none follows. A return to Draft during a repair is factory work.
 - **Escalation.** Count time in Other from the end of the escalated run to the next run of the same task. Without a next run, human wait is unknown, bounded by the run end and the merge or closure when known.
 
-A Draft seen by the watcher outside a factory repair makes human wait unknown. A return to Draft during a repair is factory work.
+The factory records when a conflict repair starts. It has no timestamp for the conflict itself. After CI passes, human wait therefore includes time a conflicting PR spends waiting for the provider to resume or a slot to become free.
 
 ### Time outside quiet hours
 
@@ -232,7 +234,7 @@ The last list leads from a number to its cause. Each row links to the pull reque
 
 The page shows the configured zone name or `server time` with the current UTC offset. It shows the quiet hours or says they are off. With quiet hours set, it pairs elapsed and adjusted delivery times and human waits.
 
-Next to coverage, explain why adjusted values may be missing. Examples include no `pull_request` CI, a restart before CI passed, a Draft outside a factory repair and an escalation without a later run.
+Show the [reasons for missing adjusted values](specs/fleet-statistics/spec.md#requirement-quiet-hours-on-the-page) next to coverage.
 
 ### Local only
 

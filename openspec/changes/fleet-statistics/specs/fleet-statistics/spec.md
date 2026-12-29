@@ -103,7 +103,7 @@ Every figure SHALL state how many tasks, steps, days or hours it covers when som
 - **THEN** the median cost covers 14 of 20 tasks and the provider's cost reads `unknown`
 
 ### Requirement: Time by phase
-The page SHALL split delivery time into coding, review, fix, conflict repair, limit pause, after Ready and other. These phases SHALL NOT overlap and SHALL add up to the delivery time. The last wait after Ready SHALL be split into CI and merge at the first passed CI of the merged head, but only if one run recorded the confirmed start of this wait and that result. Otherwise the split SHALL be unknown.
+The page SHALL split delivery time into coding, review, fix, conflict repair, limit pause, after Ready and other. These phases SHALL NOT overlap and SHALL add up to the delivery time. The last wait after Ready SHALL split into CI and merge at the merged head's first pass during the wait. If the run's last result for that head was already `passed` at the start, CI time SHALL be zero. The split SHALL be unknown unless one run recorded the confirmed start and the pass.
 
 #### Scenario: Merge the next morning
 - **WHEN** a pull request becomes Ready, CI passes after 4 minutes and the merge follows 8 hours later
@@ -135,7 +135,7 @@ The hub SHALL subtract only human wait during quiet hours from delivery time. If
 ### Requirement: Quiet hours on the page
 The page SHALL show the configured zone name or `server time` with the current UTC offset for the default zone. It SHALL show the range or say quiet hours are off. With a range set, it SHALL show elapsed and adjusted human wait and delivery time, including measured zeros.
 
-Next to coverage, the page SHALL explain why adjusted values may be missing, including no `pull_request` CI, a restart before CI passed, a Draft outside a factory repair and an escalation without a later run.
+Next to coverage, it SHALL explain missing adjustments from absent `pull_request` CI, a merge without a recorded pass, a restart before the first pass, a Draft outside repair or an escalation without a later run.
 
 #### Scenario: Missing CI coverage
 - **WHEN** all ten tasks have unsplit waits across quiet hours because no `pull_request` workflow ran
