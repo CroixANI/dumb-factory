@@ -13,7 +13,7 @@ A manual analysis of 127 stored runs shows what such statistics find. More than 
 - Record in each factory: slot time per day with the reason for free slots, observed use of provider limits, the time that agents spend in commands, limit pauses, and the size of a change split into code, tests, documentation and other files.
 - Write one compact record per finished task, so that the hub does not rebuild tasks from run records.
 - Add a Statistics page to the hub for the last 7 or 30 days: cost, delivery time, review rounds, first-round approvals, slot use, time by phase, change mix, repositories and providers. Medians, shares and averages are compared with the period before.
-- Let the hub show how much of human wait and delivery time falls outside configured quiet hours.
+- Let the hub show elapsed and adjusted delivery time. Subtract only time spent waiting for a person during quiet hours.
 - Show signals when a figure crosses a fixed threshold, with the numbers behind it.
 
 ## Capabilities

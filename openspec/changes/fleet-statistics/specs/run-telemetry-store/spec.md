@@ -195,56 +195,54 @@ A record SHALL hold identity, outcome, times, phases, usage, review rounds as co
 - **THEN** its record stays and says that the dashboard no longer lists it
 
 ### Requirement: Human-wait intervals
-The factory SHALL store each known human wait's UTC start, end and reason in `tasks.json`. Agent work, CI, provider pauses and factory retries SHALL take precedence. Intervals SHALL NOT overlap. Escalation SHALL take precedence over a Draft wait. The record SHALL distinguish unknown waits from a confirmed absence of waiting.
+The factory SHALL store each known human wait's UTC start, end and reason in `tasks.json`. Agent work, CI, provider pauses and factory retries SHALL take precedence. Known intervals SHALL NOT overlap. The record SHALL distinguish zero human wait from an unknown wait and store the outer UTC bounds of each unknown wait when both are known.
 
 #### Scenario: Known wait with an overlapping pause
 - **WHEN** a human-wait interval contains a recorded provider pause
 - **THEN** the record holds the UTC endpoints and reason of each remaining part of the wait and omits the pause from those intervals
 
 ### Requirement: Human wait after Ready
-The merge portion of the final After Ready wait SHALL count as human wait when the CI split is known and a human must merge the pull request.
+For each confirmed wait after Ready, the factory SHALL use only CI observations during that wait for its own head. A merge wait without a recorded owner SHALL count as human wait.
 
-#### Scenario: Merge with recorded CI
-- **WHEN** one run records a confirmed Ready start, passed CI of the merged head and a human merge
-- **THEN** the record has a merge wait from the passed CI to the merge and includes no time before CI passed
+- If one run recorded the start and the first CI pass, the merge wait SHALL last from that pass to the end of the wait.
+- If the factory observed CI but recorded no pass during the wait, human wait SHALL be zero.
+- In all other cases, including an unconfirmed start, human wait SHALL be unknown.
 
-#### Scenario: Merge without the CI split
-- **WHEN** a restart separates the confirmed Ready start and the CI result
-- **THEN** the record keeps the elapsed After Ready time and marks the merge wait unknown
+#### Scenario: Conflict after CI passes
+- **WHEN** a PR becomes Ready at 20:00 UTC, CI passes at 20:05 and a conflict repair runs from 08:00 to 08:40 the next day
+- **AND** the PR is Ready again at 08:40, the new head passes CI at 08:45 and the PR merges at 09:00 with no owner recorded
+- **THEN** the record counts 20:05–08:00 and 08:45–09:00 as human waits without a recorded owner
 
-### Requirement: Human wait in Draft
-After a return to Draft with evidence that the next action belongs to a person, the wait SHALL start at the watcher's first observation and end at a recorded factory takeover of that Draft. A return to Draft for a factory repair SHALL NOT start a human wait.
+#### Scenario: Failed CI before a fix
+- **WHEN** the only CI result for the head during a ten-minute wait is a failure that triggers a fix
+- **THEN** the record counts ten minutes after Ready and zero human wait for that interval
 
-#### Scenario: Draft with a known end
-- **WHEN** a watcher records a return to Draft with a manual hold and a later factory run resumes that Draft
-- **THEN** the record has a human wait from the Draft observation to the start of the resume
+#### Scenario: Restart before CI passes
+- **WHEN** a restart separates a confirmed Ready start from the first recorded pass
+- **THEN** the record keeps the elapsed After Ready time and marks human wait unknown within the UTC bounds of that wait
+
+#### Scenario: No CI observation
+- **WHEN** no `pull_request` workflow runs for the head between Ready and merge
+- **THEN** the record marks human wait unknown between Ready and merge
+
+### Requirement: Draft observed after Ready
+A Draft seen by the watcher outside a factory repair SHALL make human wait unknown. A return to Draft during a factory repair SHALL count as factory work.
+
+#### Scenario: Draft outside a repair
+- **WHEN** the watcher sees a Draft without a hold outside a factory repair
+- **THEN** the record marks human wait unknown
 
 #### Scenario: Repair in Draft
 - **WHEN** the factory returns a pull request to Draft to repair it
-- **THEN** the record adds no human wait for the return to Draft
-
-#### Scenario: Draft with an unknown end
-- **WHEN** the watcher sees a return to Draft and later sees the pull request Ready without a confirmed transition
-- **THEN** the record marks the Draft wait unknown
+- **THEN** the repair adds no human wait
 
 ### Requirement: Human wait after escalation
-Time in Other between a recorded escalation to a person and the start of the next run of the same task SHALL count as human wait.
+Time in Other from the end of a run escalated to a person to the start of the next run of the same task SHALL count as human wait. Without a next run, the wait SHALL be unknown. Its outer bounds SHALL be the run end and the merge or closure time when known.
 
 #### Scenario: Escalation followed by a resume
 - **WHEN** a run ends in escalation to a person and a later run resumes the task
 - **THEN** the part of that gap in Other is a human wait and the later run's retry and repair time adds no human wait
 
 #### Scenario: Escalation without a next run
-- **WHEN** a run escalates to a person and no later run exists
-- **THEN** the escalation wait has no measured duration
-
-### Requirement: Responsibility for a merge wait
-A factory version that can merge pull requests SHALL record who is responsible for every merge wait. It SHALL separately account for occupied slots awaiting an automatic merge and free slots blocked by automatic merges. A missing merge owner SHALL mean a human.
-
-#### Scenario: Manual-merge version
-- **WHEN** a factory that cannot merge records a merge wait without an owner
-- **THEN** the wait is human-owned
-
-#### Scenario: Automatic merge pending
-- **WHEN** a factory owns a merge wait and one slot is waiting for it while a free slot has only work blocked by that merge
-- **THEN** the wait names the factory and both kinds of slot time are identifiable as waiting on an automatic merge
+- **WHEN** an escalated run ends at 21:00 UTC and reconciliation finds a merge at 08:00 UTC the next day with no intervening run
+- **THEN** the record marks the escalation wait unknown with outer bounds of 21:00 and 08:00 UTC

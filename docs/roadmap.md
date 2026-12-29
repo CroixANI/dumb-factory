@@ -135,7 +135,7 @@ Once the risk assessment is calibrated, let the factory merge PRs that it rates 
 - Decide on risk in Go from recorded facts such as changed paths, diff size and review history. A model can raise the risk but never lower it. Always leave changes to workflows, permissions, credentials, release automation and the merge policy itself to a human.
 - Merge only the exact reviewed head SHA after an approving review and all required checks. Any push requires a new assessment.
 - Record the assessment and its reasons on the PR and in telemetry. Provide one switch that returns every merge to the human.
-- Record who must merge each PR during a wait and count slots waiting on automatic merges separately.
+- Record who must merge the PR for each wait. Count slots waiting on automatic merges separately. Exclude factory waits from human-wait figures.
 - Resolve repository protection first. `main` requires a code owner approval, and the factory opens PRs as the maintainer, who cannot approve their own PR. Compare a separate GitHub identity with a narrower ruleset. Never use an administrator bypass.
 - First run the assessment without merging and compare it with human decisions and later defects. Agree on the threshold for enabling merges from that evidence.
 
