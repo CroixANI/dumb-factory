@@ -135,11 +135,11 @@ The hub SHALL subtract only human wait during quiet hours from delivery time. If
 ### Requirement: Quiet hours on the page
 The page SHALL show the configured zone name or `server time` with the current UTC offset for the default zone. It SHALL show the range or say quiet hours are off. With a range set, it SHALL show elapsed and adjusted human wait and delivery time, including measured zeros.
 
-Next to coverage, it SHALL explain missing adjustments from absent `pull_request` CI, a merge without a recorded pass, a restart before the first pass, a Draft outside repair or an escalation without a later run.
+Beside coverage, the page SHALL show a fixed list of possible reasons including `no CI result recorded`, merge without a recorded pass, restart before the first pass, Draft outside repair and escalation without a later run.
 
 #### Scenario: Missing CI coverage
 - **WHEN** all ten tasks have unsplit waits across quiet hours because no `pull_request` workflow ran
-- **THEN** adjusted delivery time covers 0 of 10 tasks and the page lists missing `pull_request` CI next to the count
+- **THEN** adjusted delivery time covers 0 of 10 tasks and the fixed list next to the count includes `no CI result recorded`
 
 ### Requirement: Wait after Ready
 A wait after Ready SHALL start when a run records that the factory made the pull request Ready, or when the run waits again after a repair that left it Ready. It SHALL end with a repair, closure or merge, or when the watcher sees the pull request in Draft, and SHALL continue through a restart. A pull request that is found Ready after a restart SHALL NOT confirm a start. Without a confirmed start the time SHALL stay in other, and the time after Ready SHALL be unknown and marked.

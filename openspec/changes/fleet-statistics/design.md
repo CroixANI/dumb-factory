@@ -140,6 +140,8 @@ Human waits stay in their phases. Agent work, CI, recorded provider pauses and f
 
 The factory records when a conflict repair starts. It has no timestamp for the conflict itself. After CI passes, human wait therefore includes time a conflicting PR spends waiting for the provider to resume or a slot to become free.
 
+The factory records no CI result for a cancelled workflow or `action_required`. If `pending` remains the last result and a conflict repair ends the wait in the same run, the factory counts zero human wait even though the actual wait is unknown.
+
 ### Time outside quiet hours
 
 Subtract only human wait during quiet hours from delivery time. For After Ready, subtract only the overlap within that phase. A wait entirely within quiet hours has zero time outside them. If an unknown wait has missing bounds or could overlap quiet hours, the affected adjusted values are unknown. With quiet hours off, use elapsed times.
@@ -234,7 +236,7 @@ The last list leads from a number to its cause. Each row links to the pull reque
 
 The page shows the configured zone name or `server time` with the current UTC offset. It shows the quiet hours or says they are off. With quiet hours set, it pairs elapsed and adjusted delivery times and human waits.
 
-Show the [reasons for missing adjusted values](specs/fleet-statistics/spec.md#requirement-quiet-hours-on-the-page) next to coverage.
+Show a fixed list of [possible reasons for missing adjusted values](specs/fleet-statistics/spec.md#requirement-quiet-hours-on-the-page) next to coverage. The hub cannot identify the reason for each task.
 
 ### Local only
 
