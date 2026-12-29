@@ -16,6 +16,9 @@ var approvalQuery string
 //go:embed queries/archive-approval.graphql
 var archiveApprovalQuery string
 
+//go:embed queries/feature-archive-access.graphql
+var featureArchiveAccessQuery string
+
 //go:embed queries/open-prs.graphql
 var openPRsQuery string
 
