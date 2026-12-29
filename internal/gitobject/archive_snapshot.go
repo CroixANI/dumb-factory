@@ -192,6 +192,9 @@ func (c *snapshotCollector) walk(path, id string) error {
 }
 
 func (c *snapshotCollector) readDirectory(path, id string) ([]Entry, bool, error) {
+	if err := c.reserveRecord(); err != nil {
+		return nil, false, err
+	}
 	entries, err := c.objects.Tree(id)
 	if errors.Is(err, ErrUnavailable) {
 		return nil, false, c.addDirectory(openspec.Directory{Path: path, Presence: openspec.PresenceUnavailable})
@@ -207,15 +210,15 @@ func (c *snapshotCollector) readDirectory(path, id string) ([]Entry, bool, error
 }
 
 func (c *snapshotCollector) readFile(path string, entry Entry) error {
+	if err := c.reserveRecord(); err != nil {
+		return err
+	}
 	content, err := c.objects.Blob(entry.ID)
 	file := openspec.File{Path: path, Presence: openspec.PresencePresent, Mode: openspec.Mode(entry.Mode), Content: content}
 	if errors.Is(err, ErrUnavailable) {
 		file = openspec.File{Path: path, Presence: openspec.PresenceUnavailable, Mode: openspec.Mode(entry.Mode)}
 	} else if err != nil {
 		return fmt.Errorf("read blob %q: %w", path, err)
-	}
-	if err := c.reserveRecord(); err != nil {
-		return err
 	}
 	c.input.Files = append(c.input.Files, file)
 	return nil

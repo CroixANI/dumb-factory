@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -142,6 +143,55 @@ func TestObjectsStopAtLimitsBeforeReadingContent(t *testing.T) {
 	}
 }
 
+func TestObjectsChargeTheRequestedKindForMismatchedObjects(t *testing.T) {
+	r := newRepository(t, "sha1")
+	small := r.blob("a")
+	tree := r.tree(rawEntry{"100644", "a.md", small})
+	commit := r.commit(tree)
+	size, err := strconv.Atoi(r.git(nil, "cat-file", "-s", commit))
+	if err != nil {
+		t.Fatal(err)
+	}
+	blobBudget := Limits{TreeEntries: 8, TreeBytes: 1 << 10, TotalTreeBytes: 1 << 12, BlobBytes: size, TotalBlobBytes: size}
+	err = readObjects(t, r, blobBudget, func(objects *Objects) error {
+		if _, err := objects.Blob(commit); !errors.Is(err, ErrUnavailable) {
+			t.Errorf("commit read as a blob: %v, want %v", err, ErrUnavailable)
+		}
+		if _, err := objects.Blob(small); !errors.Is(err, ErrLimit) {
+			t.Errorf("blob after the budget was spent: %v, want %v", err, ErrLimit)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	noBudget := Limits{TreeEntries: 8, TreeBytes: 1 << 10}
+	err = readObjects(t, r, noBudget, func(objects *Objects) error {
+		if _, err := objects.Commit(small); !errors.Is(err, ErrUnavailable) {
+			t.Errorf("blob read as a commit: %v, want %v", err, ErrUnavailable)
+		}
+		if _, err := objects.Commit(tree); !errors.Is(err, ErrUnavailable) {
+			t.Errorf("tree read as a commit: %v, want %v", err, ErrUnavailable)
+		}
+		if got, err := objects.Commit(commit); err != nil || got.Tree != tree {
+			t.Errorf("commit after mismatches %+v: %v", got, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReadWrapsCommandFailures(t *testing.T) {
+	gittest.Isolate(t)
+	called := false
+	err := Read(context.Background(), filepath.Join(t.TempDir(), "missing"), testLimits, func(*Objects) error { called = true; return nil })
+	if !errors.Is(err, ErrReadFailed) || called {
+		t.Fatalf("missing repository: called %v, error %v, want %v", called, err, ErrReadFailed)
+	}
+}
+
 func TestReadRejectsOversizedHeaders(t *testing.T) {
 	gittest.Isolate(t)
 	installGit(t, "long-header")
@@ -229,7 +279,7 @@ func TestReadDoesNotFetchMissingObjects(t *testing.T) {
 			}
 			snapshot, err := CollectArchiveSnapshot(context.Background(), clone.dir, ArchiveSnapshotRequest{Commit: commit, Date: archiveDate, Changes: []string{"demo"}})
 			t.Setenv("PATH", path)
-			if legacy {
+			if legacy || !gitSupportsNoLazyFetch() {
 				if !errors.Is(err, ErrReadFailed) {
 					t.Fatalf("blocked lazy fetch error %v, want %v", err, ErrReadFailed)
 				}

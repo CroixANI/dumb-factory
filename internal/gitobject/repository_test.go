@@ -55,6 +55,10 @@ func installGit(t *testing.T, mode string, data ...string) {
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
+func gitSupportsNoLazyFetch() bool {
+	return exec.Command("git", "--no-lazy-fetch", "version").Run() == nil
+}
+
 type rawEntry struct {
 	mode, name, id string
 }

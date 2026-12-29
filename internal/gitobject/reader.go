@@ -106,9 +106,18 @@ func Read(ctx context.Context, repository string, limits Limits, read func(*Obje
 		return read(objects)
 	}, "git", readArgs...)
 	if err != nil && ctx.Err() != nil && !errors.Is(err, ctx.Err()) {
-		return fmt.Errorf("%w: %w", ctx.Err(), err)
+		err = fmt.Errorf("%w: %w", ctx.Err(), err)
 	}
-	return err
+	return readError(err)
+}
+
+func readError(err error) error {
+	for _, known := range []error{ErrUnavailable, ErrReadFailed, ErrLimit, context.Canceled, context.DeadlineExceeded} {
+		if err == nil || errors.Is(err, known) {
+			return err
+		}
+	}
+	return fmt.Errorf("%w: %w", ErrReadFailed, err)
 }
 
 func localEnv(environ []string) []string {
@@ -187,17 +196,34 @@ func (o *Objects) object(id, kind string, limit int) ([]byte, error) {
 	if err != nil || size < 0 || fields[2] != strconv.Itoa(size) {
 		return nil, o.fail(fmt.Errorf("%w: unexpected size for %s", ErrReadFailed, id))
 	}
-	if err := o.reserve(fields[1], size, limit); err != nil {
-		return nil, o.fail(fmt.Errorf("%w: %s %s: %w", ErrLimit, fields[1], id, err))
+	if err := o.reserve(kind, size, limit); err != nil {
+		return nil, o.fail(fmt.Errorf("%w: %s %s: %w", ErrLimit, kind, id, err))
+	}
+	if fields[1] != kind {
+		if err := o.discard(size); err != nil {
+			return nil, o.fail(fmt.Errorf("%w: body of %s: %w", ErrReadFailed, id, err))
+		}
+		return nil, fmt.Errorf("%w: %s is a %s, not a %s", ErrUnavailable, id, fields[1], kind)
 	}
 	data := make([]byte, size+1)
 	if _, err := io.ReadFull(o.out, data); err != nil || data[size] != '\n' {
 		return nil, o.fail(fmt.Errorf("%w: body of %s", ErrReadFailed, id))
 	}
-	if fields[1] != kind {
-		return nil, fmt.Errorf("%w: %s is a %s, not a %s", ErrUnavailable, id, fields[1], kind)
-	}
 	return data[:size], nil
+}
+
+func (o *Objects) discard(size int) error {
+	if _, err := io.CopyN(io.Discard, o.out, int64(size)); err != nil {
+		return err
+	}
+	terminator, err := o.out.ReadByte()
+	if err != nil {
+		return err
+	}
+	if terminator != '\n' {
+		return errors.New("missing object terminator")
+	}
+	return nil
 }
 
 func (o *Objects) reserve(kind string, size, limit int) error {

@@ -463,6 +463,20 @@ func TestCollectArchiveSnapshotBoundsWork(t *testing.T) {
 			}
 		})
 	}
+	oversized := r.blob("ccccc")
+	wide := r.tree(rawEntry{"100644", "a", oversized}, rawEntry{"100644", "b", oversized}, rawEntry{"100644", "c", oversized})
+	for name, last := range map[string]rawEntry{"file": {"100644", "z.md", oversized}, "directory": {"40000", "z", wide}} {
+		t.Run("records before reading the next "+name, func(t *testing.T) {
+			limits := exact
+			limits.SnapshotRecords = 4
+			request := request
+			request.Commit = r.nest("openspec/changes/demo", rawEntry{"100644", "a.md", r.blob("aaaa")}, last)
+			_, err := collectArchiveSnapshot(context.Background(), r.dir, request, limits)
+			if !errors.Is(err, ErrLimit) || !strings.Contains(err.Error(), "snapshot records") {
+				t.Fatalf("error %v, want the snapshot record limit", err)
+			}
+		})
+	}
 	planner := openspec.PlannerWorkLimits()
 	big := r.nest("openspec/changes/demo", rawEntry{"100644", "big.md", r.blob(strings.Repeat("x", planner.FileBytes+1))})
 	if _, err := CollectArchiveSnapshot(context.Background(), r.dir, ArchiveSnapshotRequest{Commit: big, Date: archiveDate, Changes: []string{"demo"}}); !errors.Is(err, ErrLimit) {
