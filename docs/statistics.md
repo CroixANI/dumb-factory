@@ -27,8 +27,8 @@ The page shows how many selected repositories contribute. The repository row giv
 | --- | --- |
 | Coverage | The number of tasks, steps, days or repository hours with a measurement. Partial totals include only known values. |
 | Zero | A measured zero counts in the sample. |
-| Unknown | Missing measurements leave the sample smaller. The hub never substitutes zero. |
-| No data | There are no observations or the denominator is zero. |
+| Unknown | Some expected measurements are missing and the hub cannot calculate a value. The hub never substitutes zero. |
+| No data | The period has nothing to measure for this figure, or coverage is complete and the denominator is zero. |
 | Median | The middle known value, or the mean of the two middle values. |
 | p90 | Sort the known values from smallest to largest. Take the value at position 90% of the sample size, rounded up, counting from one. |
 | Change | Compare with the immediately preceding period of equal length. Shares change in percentage points. Medians and averages change in percent. A previous zero appears without a percentage. Totals have no comparison. |
@@ -52,7 +52,7 @@ A delivery is one merged issue task. The merge date determines the period. All r
 
 A task needs cost from every eligible step to enter the cost figures. Tokens require complete input and output counts for the same number of steps. The Repositories table shows the delivery count and the five headline figures for each repository. Select a row to see its details.
 
-**Most expensive** and **Slowest** each list up to five delivered tasks with known cost or elapsed delivery time, respectively. Each row shows both figures and links to the PR when available. A task still in dashboard history also has a task link. A missing or older saved dashboard may fail to open that task.
+**Most expensive** ranks delivered tasks by reported cost. **Slowest** always ranks them by elapsed delivery time. Each list includes up to five tasks with a known value for its ranking. Each row shows cost and elapsed delivery time. With quiet hours on, it also shows [adjusted delivery time](#adjusted-time) or `unknown` if the hub cannot calculate it. The row links to the PR when available. A task still in dashboard history also has a task link. A missing or older saved dashboard may fail to open that task.
 
 ## Time by phase
 
@@ -78,7 +78,7 @@ A cancelled workflow or `action_required` gives the factory neither a pass nor a
 
 ### Adjusted time
 
-With quiet hours on, the hub subtracts only human wait inside the range. CI and agent work still count. Delivery and human wait use all such intervals. After Ready uses merge waits across repairs. Merge uses only the last wait. The headline and each repository row show adjusted delivery time when at least half of their current deliveries have a known adjustment. The phase table shows coverage even below that threshold.
+With quiet hours on, the hub subtracts only human wait inside the range. CI and agent work still count. Delivery and human wait use all such intervals. After Ready uses merge waits across repairs. Merge uses only the last wait. The headline and each repository row show adjusted delivery time when at least half of their current deliveries have a known adjustment. This threshold does not apply to individual tasks in either ranked list. The phase table shows coverage even below that threshold.
 
 An unknown wait stays unknown. If its outer bounds lie entirely outside quiet hours, it leaves the adjustment unchanged. Missing bounds or any overlap make the affected adjusted time unknown. The page shows a fixed list of possible reasons beside coverage. It cannot identify the cause for a particular task.
 

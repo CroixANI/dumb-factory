@@ -17,7 +17,7 @@ The hub has **no authentication** and shows every repository to anyone who can r
 
 ## Statistics
 
-Open [Statistics](statistics.md) below the totals. The link shows the number of signals for 7 days across all repositories once enough data is available.
+Open [Statistics](statistics.md) below the totals. The link shows the number of signals for 7 days across all repositories once enough data is available. See [Schedule](statistics.md#schedule) for `--time-zone` and `--quiet-hours`.
 
 ## Repository dashboards through the hub
 
