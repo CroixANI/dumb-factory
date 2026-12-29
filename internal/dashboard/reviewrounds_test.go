@@ -1,9 +1,12 @@
 package dashboard
 
 import (
+	"context"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"dumb-factory/internal/store"
 )
@@ -401,5 +404,56 @@ func TestResumeOfAnEvictedRoundKeepsOtherTiles(t *testing.T) {
 		if r.Review.Executions != 0 || r.Label != "approved" || r.Observed {
 			t.Errorf("a tile took the executions of a round whose record is gone: %+v", r)
 		}
+	}
+}
+
+func TestTaskRecordsMatchTaskPage(t *testing.T) {
+	for _, verdict := range []string{"", store.ReviewVerdictRequestChanges} {
+		t.Run("first_verdict="+verdict, func(t *testing.T) {
+			s, err := store.Open(t.TempDir(), "o", "r")
+			if err != nil {
+				t.Fatal(err)
+			}
+			first := roundsRun([]store.ReviewRound{roundRecord(slotPR, 1, slotHead, 12, verdict)},
+				slotStep("review", 1, 1, 12, 14, "error"), slotStep("review", 2, 1, 15, 17, "error"))
+			first.Status, first.FinishedAt = store.StatusInterrupted, ptr(slotAt(18))
+			first.Steps[0].InputTokens = ptr(int64(45))
+			second := roundsRun([]store.ReviewRound{roundRecord(slotPR, 2, slotNext, 30, "")})
+			second.Kind, second.RunID, second.RunSequence, second.StartedAt = store.KindResume, "run-8", 2, slotAt(20)
+			second.Status, second.FinishedAt = store.StatusFailed, ptr(slotAt(31))
+			second.Steps = []store.Step{slotStep("review", 1, 1, 20, 23, "approve"), slotStep("fix", 1, 1, 24, 29, "success")}
+			second.Steps[1].OutputTokens = ptr(int64(7))
+			for _, run := range []store.RunSummary{first, second} {
+				if _, err := s.StartRun(run, run.StartedAt); err != nil {
+					t.Fatal(err)
+				}
+			}
+			recovered, err := s.Recover(slotAt(60))
+			if err != nil {
+				t.Fatal(err)
+			}
+			w, err := store.NewWriter(s, recovered, store.WriterOptions{Now: func() time.Time { return slotAt(60) }})
+			if err != nil {
+				t.Fatal(err)
+			}
+			accepted := w.SettleCycle(first.CycleID, store.DeliveryEvidence{Kind: store.DeliveryMerged, At: slotAt(40), PRURL: slotPR, HeadSHA: slotNext})
+			if err := w.Close(context.Background()); err != nil || !accepted {
+				t.Fatalf("settlement accepted = %v, close = %v", accepted, err)
+			}
+			file, err := store.ReadTasks(s.TasksPath())
+			if err != nil || len(file.Tasks) != 1 {
+				t.Fatalf("tasks = %+v, %v", file, err)
+			}
+			cycle, ok := w.Snapshot().Tasks.Cycle(first.CycleID)
+			if !ok {
+				t.Fatal("task missing from dashboard")
+			}
+			page, got := newTaskPage(cycle), file.Tasks[0]
+			if got.CycleID != page.CycleID || got.Reason != store.DeliveryMerged || !got.EndedAt.Equal(slotAt(40)) || got.ReviewRounds != 2 || got.ReviewRounds != page.Rounds ||
+				got.FirstVerdict != verdict || !reflect.DeepEqual(got.Usage, cycle.Usage) || !reflect.DeepEqual(newTaskTokens(got.Usage), page.Tokens) ||
+				!reflect.DeepEqual(compactCost(costMetric(got.Usage.CostUSD), got.Usage.CostUSD.Total), page.Cost) {
+				t.Fatalf("record = %+v, page rounds = %d, usage = %+v", got, page.Rounds, cycle.Usage)
+			}
+		})
 	}
 }

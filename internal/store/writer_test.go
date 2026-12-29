@@ -33,6 +33,8 @@ type fakeBackend struct {
 	failReviews  error
 	limits       [][]ProviderLimits
 	failLimits   error
+	tasks        [][]byte
+	failTasks    error
 	daily        []DailyFile
 	failDaily    error
 }
@@ -139,6 +141,18 @@ func (f *fakeBackend) WriteLimits(limits []ProviderLimits) error {
 		return f.failLimits
 	}
 	f.limits = append(f.limits, limits)
+	return nil
+}
+
+func (f *fakeBackend) writeTaskData(data []byte) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failTasks != nil {
+		f.ops = append(f.ops, "tasks:failed")
+		return f.failTasks
+	}
+	f.tasks = append(f.tasks, data)
+	f.ops = append(f.ops, "tasks:written")
 	return nil
 }
 

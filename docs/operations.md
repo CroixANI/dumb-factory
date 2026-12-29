@@ -130,6 +130,7 @@ After it takes the lock and before the first dispatch, the factory starts one te
 | `reviews.json` | Cached human review times per PR and commit. See [Human review times](#human-review-times). |
 | `releases.json` | Cached GitHub Releases, `release.yml` publication attempts and release milestones, with coverage per source. |
 | `limits.json` | Last reading of the provider limit windows with its observation time. |
+| `tasks.json` | One record per finished issue task. See [Task records](#task-records). |
 | `daily.json` | Versioned factory running time, slot time, agent usage and observed provider limit use for the latest 90 UTC days with data. See [Daily records](#daily-records). |
 | `dashboard.html` | Offline dashboard. See [Dashboard](dashboard.md). |
 | `review-records/`, `ci/`, `resume-mailbox/` | Review checkpoints, CI recovery handoffs and the resume mailbox. See [Review records](#review-records), [Failed GitHub Actions checks](#failed-github-actions-checks) and [Resume admission mailbox](#resume-admission-mailbox). |
@@ -161,9 +162,17 @@ The factory leaves the size unknown for a head pushed outside the factory. Relea
 
 Merge evidence includes `head_sha` when GitHub reports the merged PR branch head, including merges found after a restart. Older run summaries can omit either field.
 
+### Task records
+
+`tasks.json` covers the current UTC day and the preceding 89 days. A task belongs to the day it merged or ended without a merge. It includes all its runs, even those before the window. The file follows the dashboard's History grouping and marks each task still visible there with `listed`. It excludes release archives, active tasks and tasks waiting for a merge. A resumed task disappears until it ends again. If the factory later finds a merge, it updates the same record with the merge time and outcome.
+
+Each record includes the issue title, PR link when available, start and end times, outcome, usage, review round count and first-round verdict when recorded. It also reports conflict repairs, CI results after Ready, escalations, command time by step and [change size](#change-sizes) for the merged head. Missing measurements stay unknown. The file omits log paths, agent output and comment bodies.
+
+The writer rebuilds the versioned file from run records at startup and replaces it atomically when its contents change. It replaces a damaged file and leaves a newer schema untouched. A newer schema or an output larger than 16 MiB counts as a failed write.
+
 ### Daily records
 
-The writer replaces `daily.json` atomically at startup, once a minute and at shutdown. It writes the file before the corresponding `state.json` heartbeat. If a write fails, the heartbeat still goes ahead and the writer retries on the next signal.
+The writer replaces `daily.json` atomically at startup, once a minute and at shutdown. It writes any changed `tasks.json` first, then `daily.json`, then the `state.json` heartbeat. The `tasks_written` field in `daily.json` reports whether the last task file write succeeded, including at shutdown. A missing field gives no confirmation. If either write fails, delivery and heartbeats continue. The writer retries by the next heartbeat.
 
 In continuous mode, the writer records factory running time and slot time in nanoseconds for each UTC hour with data. Each slot is working, waiting for merge, paused for a provider or free. Release archives and released pull requests run outside slots. After a stop signal or slot quarantine, only occupied slots accrue slot time until their work ends.
 

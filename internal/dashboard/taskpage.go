@@ -139,28 +139,6 @@ type taskPageView struct {
 	Timeline     []executionView
 }
 
-var stageIDLabels = map[string]string{
-	"implementation":            "Code",
-	"review":                    "Review",
-	"fix":                       "Fix",
-	"archive":                   "Archive",
-	store.StageIDConflictRepair: "Conflict repair",
-	store.StageIDMergeWait:      "Merge",
-}
-
-var stageLabels = map[store.Stage]string{
-	store.StagePreparingWorktree: "Prepare",
-	store.StageCoding:            "Code",
-	store.StagePublishingPR:      "PR",
-	store.StageReviewing:         "Review",
-	store.StageFixing:            "Fix",
-	store.StageWaitingMerge:      "Merge",
-	store.StageArchiving:         "Archive",
-	store.StageCompleted:         "Completed",
-	store.StageEscalated:         "Escalated",
-	store.StageFailed:            "Failed",
-}
-
 var (
 	chipChangesRequested = chipView{Class: "waiting", Glyph: "↺"}
 	chipStopped          = chipView{Class: "interrupted", Glyph: "■"}
@@ -283,23 +261,6 @@ func newTaskDetail(c store.CycleOutcome) taskView {
 	return v
 }
 
-func stepLabel(stageID string, stage store.Stage) string {
-	if label := stageIDLabels[stageID]; label != "" {
-		return label
-	}
-	if label := stageLabels[stage]; label != "" {
-		return label
-	}
-	switch {
-	case stageID != "":
-		return stageID
-	case stage != "":
-		return string(stage)
-	default:
-		return "unknown"
-	}
-}
-
 var forwardStageRanks = map[string]int{
 	"Prepare": 1,
 	"Code":    2,
@@ -318,9 +279,9 @@ func newTransitions(in []store.CycleTransition) ([]transitionView, int) {
 	var out []transitionView
 	previous, furthest, loops := "", 0, 0
 	for _, t := range in {
-		label := stepLabel(t.StageID, t.Stage)
+		label := store.StepLabel(t.StageID, t.Stage)
 		if t.StageID == "" && t.Stage == store.StageFixing && t.Reason == store.RetryCauseConflict {
-			label = stageIDLabels[store.StageIDConflictRepair]
+			label = store.StepLabel(store.StageIDConflictRepair, "")
 		}
 		rank := forwardStageRanks[label]
 		v := transitionView{
@@ -360,12 +321,12 @@ func joinWorker(provider, model string) string {
 	}
 }
 
-func newRoundRuns(attempts []roundAttempt) roundRunsView {
+func newRoundRuns(attempts []store.ReviewAttempt) roundRunsView {
 	var spent phaseTime
 	v, cost := roundRunsView{Executions: len(attempts)}, store.Metric[float64]{Eligible: len(attempts)}
 	for _, a := range attempts {
-		spent.add(a.StepAttempt, a.active)
-		if a.active {
+		spent.add(a.StepAttempt, a.Active)
+		if a.Active {
 			v.Running++
 			continue
 		}
@@ -424,7 +385,7 @@ func newReviewCard(r store.CycleReviewRound, round recordedRound) reviewCardView
 
 func newExecution(c store.CycleOutcome, run int, a store.RunAttempt, s store.StepAttempt, active bool) executionView {
 	v := executionView{
-		Key: "execution:" + c.CycleID + ":" + s.ExecutionID, ExecutionID: s.ExecutionID, Run: run, RunID: a.RunID, Stage: stepLabel(s.StageID, ""),
+		Key: "execution:" + c.CycleID + ":" + s.ExecutionID, ExecutionID: s.ExecutionID, Run: run, RunID: a.RunID, Stage: store.StepLabel(s.StageID, ""),
 		Attempt: s.Attempt, Round: s.Round, Worker: joinWorker(s.Provider, s.Model),
 		Result: s.Status, Active: active, Host: s.WorkerID == store.WorkerHost,
 		MergeWait: s.StageID == store.StageIDMergeWait,

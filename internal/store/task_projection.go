@@ -9,6 +9,66 @@ import (
 
 const issuePathMarker = "/issues/"
 
+var stageIDLabels = map[string]string{
+	"implementation":      "Code",
+	"review":              "Review",
+	"fix":                 "Fix",
+	"archive":             "Archive",
+	StageIDConflictRepair: "Conflict repair",
+	StageIDMergeWait:      "Merge",
+}
+
+var stageLabels = map[Stage]string{
+	StagePreparingWorktree: "Prepare",
+	StageCoding:            "Code",
+	StagePublishingPR:      "PR",
+	StageReviewing:         "Review",
+	StageFixing:            "Fix",
+	StageWaitingMerge:      "Merge",
+	StageArchiving:         "Archive",
+	StageCompleted:         "Completed",
+	StageEscalated:         "Escalated",
+	StageFailed:            "Failed",
+}
+
+func StepLabel(stageID string, stage Stage) string {
+	if label := stageIDLabels[stageID]; label != "" {
+		return label
+	}
+	if label := stageLabels[stage]; label != "" {
+		return label
+	}
+	switch {
+	case stageID != "":
+		return stageID
+	case stage != "":
+		return string(stage)
+	default:
+		return "unknown"
+	}
+}
+
+const (
+	StepPhaseCode   = "code"
+	StepPhaseReview = "review"
+	StepPhaseOther  = "other"
+)
+
+func StepPhase(stageID string, stage Stage) string {
+	return labelPhase(StepLabel(stageID, stage))
+}
+
+func labelPhase(label string) string {
+	switch label {
+	case "Code", "Archive", "Fix", "Conflict repair":
+		return StepPhaseCode
+	case "Review":
+		return StepPhaseReview
+	default:
+		return StepPhaseOther
+	}
+}
+
 type StepCounts struct {
 	Started        int `json:"started"`
 	Finished       int `json:"finished"`

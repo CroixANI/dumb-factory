@@ -180,7 +180,7 @@ func TestHeartbeatIdleTicksOnlyRefreshState(t *testing.T) {
 	if h.snapshots() != 1 {
 		t.Errorf("heartbeat ticks triggered %d snapshot callbacks, want only the initial one", h.snapshots())
 	}
-	if got := strings.Join(h.ops(), ","); got != "daily:written,state:running,state:running,state:running,state:running" {
+	if got := strings.Join(h.ops(), ","); got != "tasks:written,daily:written,state:running,state:running,state:running,state:running" {
 		t.Errorf("ops = %s", got)
 	}
 }

@@ -26,6 +26,7 @@ var errNewerDailyFile = errors.New("unsupported daily records schema version")
 type DailyFile struct {
 	SchemaVersion     int                `json:"schema_version"`
 	WrittenAt         time.Time          `json:"written_at"`
+	TasksWritten      bool               `json:"tasks_written"`
 	LimitUseStartedAt time.Time          `json:"limit_use_started_at"`
 	SlotTimeStartedAt *time.Time         `json:"slot_time_started_at,omitempty"`
 	Days              []DailyRecord      `json:"days"`
@@ -235,6 +236,7 @@ func (w *Writer) writeDaily(now time.Time, force bool) {
 		}
 	}
 	file := w.daily.build(now, w.runs)
+	file.TasksWritten = !w.taskRecords.failed
 	if err := w.be.WriteDaily(file); err != nil {
 		w.storageErrors++
 		w.lastErr = err.Error()
