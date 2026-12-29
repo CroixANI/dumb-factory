@@ -130,7 +130,7 @@ After it takes the lock and before the first dispatch, the factory starts one te
 | `reviews.json` | Cached human review times per PR and commit. See [Human review times](#human-review-times). |
 | `releases.json` | Cached GitHub Releases, `release.yml` publication attempts and release milestones, with coverage per source. |
 | `limits.json` | Last reading of the provider limit windows with its observation time. |
-| `daily.json` | Versioned agent usage and observed provider limit use for the latest 90 UTC days with data. See [Daily records](#daily-records). |
+| `daily.json` | Versioned factory running time, slot time, agent usage and observed provider limit use for the latest 90 UTC days with data. See [Daily records](#daily-records). |
 | `dashboard.html` | Offline dashboard. See [Dashboard](dashboard.md). |
 | `review-records/`, `ci/`, `resume-mailbox/` | Review checkpoints, CI recovery handoffs and the resume mailbox. See [Review records](#review-records), [Failed GitHub Actions checks](#failed-github-actions-checks) and [Resume admission mailbox](#resume-admission-mailbox). |
 
@@ -146,6 +146,12 @@ After it takes the lock and before the first dispatch, the factory starts one te
 ### Daily records
 
 The writer replaces `daily.json` atomically at startup, once a minute and at shutdown. It writes the file before the corresponding `state.json` heartbeat. If a write fails, the heartbeat still goes ahead and the writer retries on the next signal.
+
+In continuous mode, the writer records factory running time and slot time in nanoseconds for each UTC hour with data. Each slot is working, waiting for merge, paused for a provider or free. Free time has the reason `unknown`. Release archives and released pull requests run outside slots. After a stop signal or slot quarantine, only occupied slots accrue slot time until their work ends.
+
+The writer splits elapsed time at UTC hour boundaries and skips gaps longer than one minute. After a clock correction, hours already recorded keep their original UTC dates. A crash can lose time since the last write. Slot time continues across restarts, including after a change in the number of slots. `--once` and standalone `resume` add no running time or slot time. A resume accepted by a running factory uses a slot.
+
+The file records the start of slot time separately from the start of limit use. Hours without a time record are unknown. During a temporary read failure, the writer accumulates time in memory and adds it to the saved hours when it can read the file again.
 
 Agent usage includes all completed agent steps from the run records, including release archives and unfinished or failed tasks. It groups steps by provider, model and role on the UTC day the step finished. Legacy steps without an end time use the step's start time or the run's start time if the step has neither. The same records include usage and available limit readings from `--once` and `resume`.
 

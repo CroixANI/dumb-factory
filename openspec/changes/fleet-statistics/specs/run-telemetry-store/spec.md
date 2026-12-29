@@ -33,7 +33,7 @@ If the daily records are more than a minute old, and always at start and at stop
 - **THEN** tasks and agent usage include the work of the older version, and the days from the last daily record to Thursday are marked as incomplete
 
 ### Requirement: Slot time
-In continuous mode the writer SHALL add elapsed time per day to slots that are working, waiting for a merge, paused or free. Time without a running factory and gaps of more than one minute SHALL NOT count. Free slots SHALL NOT count after a stop signal or a quarantined slot. `--once` and a separate `resume` SHALL add no slot time.
+In continuous mode the writer SHALL add elapsed time to factory running time and to slots that are working, waiting for a merge, paused or free. Each day SHALL store this time by UTC hour. Hours and states without elapsed time SHALL be omitted. Time without a running factory and gaps of more than one minute SHALL NOT count. Free slots SHALL NOT count after a stop signal or a quarantined slot. `--once` and a separate `resume` SHALL add no running time or slot time.
 
 #### Scenario: Crash
 - **WHEN** a factory is killed, a separate `resume` runs, and the factory starts again three hours later
@@ -41,11 +41,15 @@ In continuous mode the writer SHALL add elapsed time per day to slots that are w
 
 #### Scenario: Midnight
 - **WHEN** a slot works from 23:50 to 00:20 UTC
-- **THEN** the first day has 10 minutes of working time and the second has 20 minutes
+- **THEN** hour 23 of the first day has 10 minutes of working time and hour 0 of the second day has 20 minutes
+
+#### Scenario: Hour boundary
+- **WHEN** a slot works from 14:59:50 to 15:00:20 UTC
+- **THEN** hour 14 has 10 seconds of working time and hour 15 has 20 seconds
 
 #### Scenario: Stop signal
 - **WHEN** a factory with two slots receives a stop signal and one agent works for 5 more minutes
-- **THEN** these minutes add 5 minutes of working time and no free time
+- **THEN** the hours crossed during the drain add a total of 5 minutes of working time and no free time
 
 ### Requirement: Reasons for free slots
 The writer SHALL add free slot time to the first reason that applies: provider pause, pull request limit, blocked by a Ready pull request that this factory watches, unknown, blocked by other issues or no eligible task. Whether a watched pull request is a Draft SHALL come from the latest snapshot that its watcher has read. If a task waits for a pull request without a snapshot since the start, the task SHALL count as unknown. Recording the reason SHALL NOT cause a GitHub request or delay dispatch.

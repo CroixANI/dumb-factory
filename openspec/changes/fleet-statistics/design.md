@@ -32,14 +32,14 @@ Figures per task describe the tasks delivered in the period. Totals by provider,
 
 | File | Content | Written |
 | --- | --- | --- |
-| `daily.json` | One record per UTC day, at most the newest 90: running time, slot time, limit use, and agent usage by provider, model and role. Also the result of the last `tasks.json` write. | Once a minute, also without changes, and at stop |
+| `daily.json` | One record per UTC day, at most the newest 90. It holds running time and slot time by UTC hour, limit use, and agent usage by provider, model and role. It also holds the result of the last `tasks.json` write. | Once a minute, also without changes, and at stop |
 | `tasks.json` | One record per finished issue task of the last 90 days | At start and when its content changes |
 
 Both are versioned and replaced atomically. A failed write is repeated at the next heartbeat. Agent usage and task records are always rebuilt from the run records, so they cover earlier runs after the first start of a new version. Slot time and limit use exist nowhere else. A crash loses about a minute of them. A damaged `daily.json` is replaced. A file of a newer version stays untouched, and nothing is recorded in it. For `tasks.json` this counts as a failed write.
 
 Alternatives:
 
-- **Journals of every change.** They need rules for open intervals, restarts, damaged lines and compaction. Periods consist of whole days, so daily sums are enough.
+- **Journals of every change.** They need rules for open intervals, restarts, damaged lines and compaction. UTC hour sums retain the time of day needed to group slot time later.
 - **Reading all run records in the hub.** The hub would repeat the recovery and grouping rules and could disagree with the dashboard of the factory. The change `cloud-publishing` rejected this for the same reason.
 
 ### Outdated files
@@ -57,9 +57,9 @@ The next start of a version with statistics brings the repository back, because 
 
 ### Slot time
 
-In continuous mode the writer adds the time since its last step to the state of each configured slot. The states are `working`, `waiting for merge`, `paused` and `free`, with the slot rules of the overview. Work outside slots does not count. `--once` and a separate `resume` add no slot time.
+In continuous mode the writer adds the time since its last step to the factory running time and to the state of each configured slot. The states are `working`, `waiting for merge`, `paused` and `free`, with the slot rules of the overview. Work outside slots does not count as slot time. `--once` and a separate `resume` add no running time or slot time.
 
-- **Clock.** The elapsed time comes from the monotonic clock. A gap of more than one minute, such as a suspended machine, is not counted. The part since midnight UTC goes to the new day, the rest to the day before.
+- **Clock.** The elapsed time comes from the monotonic clock. A gap of more than one minute, such as a suspended machine, is not counted. The writer splits time at UTC hour boundaries, including midnight. It places each interval from the preceding wall clock reading and starts the next interval at the current reading. Hours already recorded keep their dates after a correction. The file omits hours and states without time. Daily totals are sums of the hourly records.
 - **Stop.** After a stop signal, or after a quarantined slot ends dispatch, free slots no longer count. Busy slots count until their work ends.
 - **Slot count.** It can change only at a restart. The sums are slot hours, so they need no correction.
 

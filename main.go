@@ -208,7 +208,7 @@ func run() int {
 		logger.Warn("startup git worktree prune failed", "repo_root", repoRoot, "err", err)
 	}
 
-	tele := startTelemetry(logger, store.StateRoot, owner, repo, repoRoot, slots, cfg.RoleProviders(), *uiFlag, time.Now, nil)
+	tele := startTelemetry(logger, store.StateRoot, owner, repo, repoRoot, slots, !*onceFlag, cfg.RoleProviders(), *uiFlag, time.Now, nil)
 	defer func() { pending = tele.close(telemetryCloseTimeout) }()
 	defer tele.drainOnShutdown(ctx)()
 	if tele == nil && *uiFlag != "" {
@@ -313,6 +313,9 @@ func run() int {
 	}
 	if !*onceFlag {
 		p.Resume = resumeOptions(ownership, d, logger)
+		if tele != nil {
+			p.OnSlotQuarantine = tele.w.StopSlotDispatch
+		}
 	}
 	p.SettleOutcomes = tele.outcomeSettler(cfg.Repo, cfg.HumanReviewLogins, tele.publicationCollector(owner, repo))
 	idle := []func(context.Context) factory.IdleResult{
@@ -430,7 +433,7 @@ func logOnceReport(logger *slog.Logger, r *factory.Report) {
 
 const telemetryCloseTimeout = 10 * time.Second
 
-func startTelemetry(logger *slog.Logger, stateRoot func() (string, error), owner, repo, folder string, slots int, providers []string, uiAddr string, now func() time.Time, newTicker func(time.Duration) store.Ticker) *telemetry {
+func startTelemetry(logger *slog.Logger, stateRoot func() (string, error), owner, repo, folder string, slots int, continuous bool, providers []string, uiAddr string, now func() time.Time, newTicker func(time.Duration) store.Ticker) *telemetry {
 	root, err := stateRoot()
 	if err != nil {
 		logger.Warn("telemetry disabled: cannot resolve state directory", "err", err)
@@ -462,6 +465,7 @@ func startTelemetry(logger *slog.Logger, stateRoot func() (string, error), owner
 		Repository:    strings.ToLower(displayName),
 		Folder:        folder,
 		Slots:         slots,
+		Continuous:    continuous,
 		Providers:     providers,
 		DashboardAddr: boundAddr,
 		Now:           now,
@@ -496,8 +500,13 @@ func (t *telemetry) drainOnShutdown(ctx context.Context) func() {
 	if t == nil || c == nil {
 		return func() {}
 	}
-	stop := context.AfterFunc(c.Scheduling(), func() { t.w.Drain() })
-	return func() { stop() }
+	drain := func() { t.w.Drain() }
+	unregister := c.OnStop(drain)
+	stop := context.AfterFunc(c.Execution(), drain)
+	return func() {
+		unregister()
+		stop()
+	}
 }
 
 const (

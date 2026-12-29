@@ -27,6 +27,7 @@ type DailyFile struct {
 	SchemaVersion     int                `json:"schema_version"`
 	WrittenAt         time.Time          `json:"written_at"`
 	LimitUseStartedAt time.Time          `json:"limit_use_started_at"`
+	SlotTimeStartedAt *time.Time         `json:"slot_time_started_at,omitempty"`
 	Days              []DailyRecord      `json:"days"`
 	LimitWindows      []dailyLimitWindow `json:"limit_windows,omitempty"`
 }
@@ -36,6 +37,7 @@ type DailyRecord struct {
 	Incomplete bool              `json:"incomplete,omitempty"`
 	AgentUsage []DailyAgentUsage `json:"agent_usage,omitempty"`
 	LimitUse   []DailyLimitUse   `json:"limit_use,omitempty"`
+	Hours      []DailyHour       `json:"hours,omitempty"`
 }
 
 type DailyAgentUsage struct {
@@ -93,15 +95,22 @@ func decodeDaily(data []byte) (DailyFile, error) {
 		if _, err := time.Parse(DayLayout, day.Day); err != nil || i > 0 && file.Days[i-1].Day >= day.Day {
 			return DailyFile{}, errors.New("invalid daily record date")
 		}
+		for j, hour := range day.Hours {
+			if hour.Hour < 0 || hour.Hour >= 24 || j > 0 && day.Hours[j-1].Hour >= hour.Hour {
+				return DailyFile{}, errors.New("invalid daily record hour")
+			}
+		}
 	}
 	return file, nil
 }
 
 type dailyHistory struct {
 	startedAt         time.Time
+	slotTimeStartedAt *time.Time
 	writtenAt         time.Time
 	previousHeartbeat time.Time
 	days              map[string]*DailyRecord
+	slotDays          map[string]*[24]DailyHour
 	windows           map[LimitKey]dailyLimitWindow
 	pending           []pendingLimitReading
 	skippedFrom       time.Time
@@ -116,7 +125,11 @@ func (w *Writer) initDaily() {
 	w.daily = dailyHistory{
 		startedAt: w.startedAt,
 		days:      map[string]*DailyRecord{},
+		slotDays:  map[string]*[24]DailyHour{},
 		windows:   map[LimitKey]dailyLimitWindow{},
+	}
+	if w.opts.Continuous {
+		w.daily.slotTimeStartedAt = utcPtr(&w.slotAt)
 	}
 	if prev, err := w.st.ReadState(); err == nil {
 		w.daily.previousHeartbeat = prev.HeartbeatAt
@@ -162,10 +175,17 @@ func (h *dailyHistory) restore(file DailyFile) {
 	if !file.LimitUseStartedAt.IsZero() {
 		h.startedAt = file.LimitUseStartedAt
 	}
+	if file.SlotTimeStartedAt != nil {
+		h.slotTimeStartedAt = file.SlotTimeStartedAt
+	}
 	for _, record := range file.Days {
+		for _, hour := range record.Hours {
+			h.slotHour(record.Day, hour.Hour).add(hour)
+		}
 		if record.Incomplete || len(record.LimitUse) > 0 {
 			day := record
 			day.AgentUsage = nil
+			day.Hours = nil
 			h.days[day.Day] = &day
 		}
 	}
@@ -238,6 +258,11 @@ func (h *dailyHistory) build(now time.Time, runs map[string]*runState) DailyFile
 	for key, day := range h.days {
 		days[key] = *day
 	}
+	for key, hours := range h.slotDays {
+		day := days[key]
+		day.Day, day.Hours = key, recordedSlotHours(hours)
+		days[key] = day
+	}
 	for key, group := range usage {
 		day := days[key]
 		day.Day, day.AgentUsage = key, group
@@ -252,12 +277,14 @@ func (h *dailyHistory) build(now time.Time, runs map[string]*runState) DailyFile
 		cut := len(keys) - dailyDays
 		for _, key := range keys[:cut] {
 			delete(h.days, key)
+			delete(h.slotDays, key)
 		}
 		keys = keys[cut:]
 	}
 	file := DailyFile{
 		SchemaVersion: DailySchemaVersion, WrittenAt: now.UTC(), LimitUseStartedAt: h.startedAt,
-		Days: make([]DailyRecord, 0, len(keys)),
+		SlotTimeStartedAt: h.slotTimeStartedAt,
+		Days:              make([]DailyRecord, 0, len(keys)),
 	}
 	for _, key := range keys {
 		day := days[key]

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"slices"
@@ -71,6 +72,16 @@ func TestResumeLegacy116CLIEndToEnd(t *testing.T) {
 		f.finishResumeSlots(owner, nil, []string{"developer #98", "developer #99"})
 		owner.stop(t)
 		f.assertStopped()
+		var worked, waited int64
+		for _, hours := range f.recordedSlotHours() {
+			for _, hour := range hours {
+				worked += hour.WorkingNS
+				waited += hour.WaitingNS
+			}
+		}
+		if worked <= 0 || waited <= 0 {
+			t.Errorf("accepted resume recorded %d ns working and %d ns waiting for merge", worked, waited)
+		}
 	})
 
 	t.Run("running owner with PR limit", func(t *testing.T) {
@@ -110,6 +121,7 @@ func TestResumeLegacy116CLIEndToEnd(t *testing.T) {
 		f.assertNoWrites()
 		previous.stop(t)
 		f.assertStopped()
+		ownerTime := f.recordedSlotHours()
 		ownerCalls := len(f.operations("gh-operations"))
 		assertResumeCLIAbsent(t, resumeE2ERecordPath(f.dir))
 		if calls := f.operations("harness-calls"); len(calls) != 0 {
@@ -158,6 +170,9 @@ func TestResumeLegacy116CLIEndToEnd(t *testing.T) {
 		f.run(exitFailure, "disposition=refused")
 		f.assertReady()
 		f.assertStopped()
+		if got := f.recordedSlotHours(); !reflect.DeepEqual(got, ownerTime) {
+			t.Errorf("standalone resume changed factory and slot time from %+v to %+v", ownerTime, got)
+		}
 		after := f.operations("gh-operations")[ownerCalls:]
 		for _, kind := range []string{"discovery", "open-pulls"} {
 			if slices.Contains(after, kind) {
@@ -175,6 +190,21 @@ type resumeE2E struct {
 	store                                 *store.Store
 	initial                               resumeE2EGitHub
 	processTimeout                        time.Duration
+}
+
+func (f *resumeE2E) recordedSlotHours() map[string][]store.DailyHour {
+	f.t.Helper()
+	file, err := store.ReadDaily(f.store.DailyPath())
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	hours := map[string][]store.DailyHour{}
+	for _, day := range file.Days {
+		if len(day.Hours) > 0 {
+			hours[day.Day] = day.Hours
+		}
+	}
+	return hours
 }
 
 func newResumeE2E(t *testing.T) *resumeE2E {

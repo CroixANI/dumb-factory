@@ -1,0 +1,379 @@
+package store
+
+import (
+	"fmt"
+	"os"
+	"reflect"
+	"testing"
+	"time"
+)
+
+func startSlotClock(t *testing.T, s *Store, start time.Time, slots int, continuous bool) (*Writer, *fakeClock, *fakeTicker) {
+	t.Helper()
+	clock := &fakeClock{now: start}
+	ticker := &fakeTicker{c: make(chan time.Time)}
+	rec, err := s.Recover(start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := NewWriter(s, rec, WriterOptions{
+		Continuous: continuous, Slots: slots, Now: clock.Now,
+		NewTicker: func(time.Duration) Ticker { return ticker },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { closeWriter(t, w) })
+	waitFor(t, w, "initial heartbeat", func(*Snapshot) bool {
+		state, err := s.ReadState()
+		return err == nil && state.StartedAt.Equal(start) && state.HeartbeatAt.Equal(start)
+	})
+	return w, clock, ticker
+}
+
+func beginTimedRun(t *testing.T, w *Writer, slot int, kind string) RunSummary {
+	t.Helper()
+	run, err := w.Begin(RunSummary{Slot: slot, Kind: kind, Stage: StageCoding})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return run
+}
+
+func updateTimedRun(t *testing.T, w *Writer, run RunSummary) {
+	t.Helper()
+	if !w.Update(run, nil) {
+		t.Fatal("run update was refused")
+	}
+}
+
+func slotHeartbeat(t *testing.T, w *Writer, ticker *fakeTicker, at time.Time) FactoryState {
+	t.Helper()
+	ticker.tick(t, at)
+	var state FactoryState
+	waitFor(t, w, "written heartbeat", func(*Snapshot) bool {
+		var err error
+		state, err = w.st.ReadState()
+		return err == nil && state.HeartbeatAt.Equal(at)
+	})
+	return state
+}
+
+func requireSlotHours(t *testing.T, f DailyFile, day time.Time, want ...DailyHour) {
+	t.Helper()
+	for _, record := range f.Days {
+		if record.Day == day.UTC().Format(DayLayout) {
+			if !reflect.DeepEqual(record.Hours, want) {
+				t.Fatalf("hours on %s = %+v, want %+v", record.Day, record.Hours, want)
+			}
+			return
+		}
+	}
+	t.Fatalf("no record on %s", day.Format(DayLayout))
+}
+
+func slotHour(hour int, running, working, waiting, paused, free time.Duration) DailyHour {
+	out := DailyHour{
+		Hour: hour, RunningNS: running.Nanoseconds(), WorkingNS: working.Nanoseconds(),
+		WaitingNS: waiting.Nanoseconds(), PausedNS: paused.Nanoseconds(),
+	}
+	if free > 0 {
+		out.FreeByReason = map[string]int64{"unknown": free.Nanoseconds()}
+	}
+	return out
+}
+
+func TestDailySlotTransitionsBetweenHeartbeats(t *testing.T) {
+	s, _ := openTest(t)
+	queueOpen := make(chan struct{})
+	defer func() {
+		select {
+		case <-queueOpen:
+		default:
+			close(queueOpen)
+		}
+	}()
+	clock := &fakeClock{now: t0}
+	be := newFakeBackend()
+	w := newWriter(s, be, nil, nil, WriterOptions{
+		Continuous: true, Slots: 2, Now: clock.Now,
+		OnSnapshot: func(*Snapshot) { <-queueOpen },
+	})
+	t.Cleanup(func() { closeWriter(t, w) })
+
+	clock.Advance(time.Second)
+	run := beginTimedRun(t, w, 1, KindIssue)
+	clock.Advance(2 * time.Second)
+	run.Stage = StageWaitingMerge
+	updateTimedRun(t, w, run)
+	at := clock.Advance(3 * time.Second)
+	if !w.RecordProvider(ProviderEvent{Kind: "paused", Provider: "claude", Slots: []int{1}, Runs: []string{run.RunID}, Time: at}) {
+		t.Fatal("pause was refused")
+	}
+	at = clock.Advance(4 * time.Second)
+	if !w.RecordProvider(ProviderEvent{Kind: "probe", Provider: "claude", Slots: []int{1}, Runs: []string{run.RunID}, Time: at}) {
+		t.Fatal("probe was refused")
+	}
+	at = clock.Advance(time.Second)
+	if !w.RecordProvider(ProviderEvent{Kind: "recovered", Provider: "claude", Time: at}) {
+		t.Fatal("recovery was refused")
+	}
+	at = clock.Advance(time.Second)
+	run.SlotTransitions = []SlotTransition{{Time: at, Slot: 0}}
+	updateTimedRun(t, w, run)
+	clock.Advance(time.Second)
+	archive := beginTimedRun(t, w, 0, KindArchive)
+	at = clock.Advance(2 * time.Second)
+	archive.Status, archive.FinishedAt = StatusSucceeded, &at
+	archive.Steps = []Step{{Role: "coding", Provider: "claude", FinishedAt: &at, CostUSD: ptr(2.0)}}
+	updateTimedRun(t, w, archive)
+	close(queueOpen)
+	closeWriter(t, w)
+
+	f := be.daily[len(be.daily)-1]
+	const second = time.Second
+	requireSlotHours(t, f, t0, slotHour(t0.Hour(), 15*second, 2*second, 4*second, 5*second, 19*second))
+	if len(f.Days[0].AgentUsage) != 1 || f.Days[0].AgentUsage[0].Usage.CostUSD.Total == nil ||
+		*f.Days[0].AgentUsage[0].Usage.CostUSD.Total != 2 {
+		t.Fatalf("archive usage = %+v", f.Days[0].AgentUsage)
+	}
+}
+
+func TestDailySlotTimeAcrossMidnightAndHours(t *testing.T) {
+	s, _ := openTest(t)
+	start := utcMidnight(t0).Add(-10 * time.Minute)
+	w, clock, ticker := startSlotClock(t, s, start, 1, true)
+	run := beginTimedRun(t, w, 1, KindIssue)
+	waitFor(t, w, "working slot", func(s *Snapshot) bool { return len(s.Active) == 1 && s.Active[0].RunID == run.RunID })
+	for i := 0; i < 30; i++ {
+		slotHeartbeat(t, w, ticker, clock.Advance(time.Minute))
+	}
+
+	clock.Advance(39*time.Minute + 50*time.Second)
+	slotHeartbeat(t, w, ticker, clock.Now())
+	slotHeartbeat(t, w, ticker, clock.Advance(30*time.Second))
+	closeWriter(t, w)
+
+	f := mustReadDaily(t, s)
+	first, second := 10*time.Minute, 20*time.Minute+10*time.Second
+	requireSlotHours(t, f, start, slotHour(23, first, first, 0, 0, 0))
+	requireSlotHours(t, f, t0, slotHour(0, second, second, 0, 0, 0),
+		slotHour(1, 20*time.Second, 20*time.Second, 0, 0, 0))
+}
+
+func TestDailySlotTimeUsesElapsedTimeAcrossClockCorrections(t *testing.T) {
+	start := utcMidnight(t0).Add(23*time.Hour + 59*time.Minute + 55*time.Second)
+	w := &Writer{
+		daily:  dailyHistory{slotDays: map[string]*[24]DailyHour{}},
+		slotAt: start, slotCounts: slotCounts{working: 1},
+	}
+	fast := utcMidnight(start).AddDate(0, 0, 2).Add(2 * time.Hour)
+	w.recordSlotSample(fast, 10*time.Second)
+	w.recordSlotSample(fast.Add(8*time.Second), 8*time.Second)
+	w.recordSlotSample(start.Add(2*time.Second), 7*time.Second)
+	w.recordSlotSample(start.Add(2*time.Minute), time.Minute+time.Nanosecond)
+
+	f := w.daily.build(start, nil)
+	requireSlotHours(t, f, start, slotHour(23, 5*time.Second, 5*time.Second, 0, 0, 0))
+	requireSlotHours(t, f, start.Add(5*time.Second), slotHour(0, 5*time.Second, 5*time.Second, 0, 0, 0))
+	requireSlotHours(t, f, fast, slotHour(2, 15*time.Second, 15*time.Second, 0, 0, 0))
+}
+
+func TestDailySlotTimeWhileDispatchStops(t *testing.T) {
+	for _, mode := range []string{"signal", "quarantine"} {
+		t.Run(mode, func(t *testing.T) {
+			s, _ := openTest(t)
+			start := utcMidnight(t0).Add(58*time.Minute - time.Second)
+			w, clock, ticker := startSlotClock(t, s, start, 2, true)
+			run := beginTimedRun(t, w, 1, KindIssue)
+			clock.Advance(time.Second)
+			if mode == "signal" {
+				if !w.Drain() {
+					t.Fatal("stop signal was refused")
+				}
+			} else {
+				w.StopSlotDispatch()
+			}
+			run.ProgressNote = "dispatch stopped"
+			updateTimedRun(t, w, run)
+			waitFor(t, w, "update following dispatch stop", func(s *Snapshot) bool {
+				return len(s.Active) == 1 && s.Active[0].ProgressNote == run.ProgressNote
+			})
+			for i := 0; i < 5; i++ {
+				slotHeartbeat(t, w, ticker, clock.Advance(time.Minute))
+			}
+			at := clock.Now()
+			run.Status, run.FinishedAt = StatusSucceeded, &at
+			updateTimedRun(t, w, run)
+			clock.Advance(time.Second)
+			closeWriter(t, w)
+			requireSlotHours(t, mustReadDaily(t, s), start,
+				slotHour(0, 2*time.Minute+time.Second, 2*time.Minute+time.Second, 0, 0, time.Second),
+				slotHour(1, 3*time.Minute+time.Second, 3*time.Minute, 0, 0, 0))
+		})
+	}
+}
+
+func TestDailySlotTimeRecoversWithChangedSlotCountAfterCrash(t *testing.T) {
+	s, _ := openTest(t)
+	w, clock, ticker := startSlotClock(t, s, t0, 1, true)
+	run := beginTimedRun(t, w, 1, KindIssue)
+	waitFor(t, w, "working slot before crash", func(s *Snapshot) bool { return len(s.Active) == 1 && s.Active[0].RunID == run.RunID })
+	for i := 0; i < 6; i++ {
+		slotHeartbeat(t, w, ticker, clock.Advance(10*time.Second))
+	}
+	crashed := slotHeartbeat(t, w, ticker, clock.Advance(10*time.Second))
+	flushed := mustReadDaily(t, s)
+	minute := time.Minute
+	requireSlotHours(t, flushed, t0, slotHour(t0.Hour(), minute, minute, 0, 0, 0))
+	closeWriter(t, w)
+	if err := s.WriteDaily(flushed); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteState(crashed); err != nil {
+		t.Fatal(err)
+	}
+
+	w, clock, _ = startSlotClock(t, s, t0.Add(time.Hour), 1, false)
+	beginTimedRun(t, w, 1, KindResume)
+	clock.Advance(20 * time.Second)
+	closeWriter(t, w)
+	requireSlotHours(t, mustReadDaily(t, s), t0, slotHour(t0.Hour(), minute, minute, 0, 0, 0))
+
+	start := t0.Add(3 * time.Hour)
+	w, clock, ticker = startSlotClock(t, s, start, 3, true)
+	slotHeartbeat(t, w, ticker, clock.Advance(10*time.Second))
+	closeWriter(t, w)
+	f := mustReadDaily(t, s)
+	requireSlotHours(t, f, t0, slotHour(t0.Hour(), minute, minute, 0, 0, 0),
+		slotHour(start.Hour(), 10*time.Second, 0, 0, 0, 30*time.Second))
+	if f.SlotTimeStartedAt == nil || !f.SlotTimeStartedAt.Equal(t0) {
+		t.Fatalf("slot time started at %v, want %v", f.SlotTimeStartedAt, t0)
+	}
+}
+
+func TestDailySlotTimeStartsSeparatelyFromLimits(t *testing.T) {
+	s, _ := openTest(t)
+	previousDay := t0.AddDate(0, 0, -1)
+	key := LimitKey{Provider: "claude", Window: LimitWindowWeekly}
+	saved := DailyRecord{Day: previousDay.Format(DayLayout), LimitUse: []DailyLimitUse{{key, 2, ptr(10.0)}}}
+	if err := s.WriteDaily(DailyFile{
+		SchemaVersion: DailySchemaVersion, WrittenAt: previousDay, LimitUseStartedAt: previousDay,
+		Days: []DailyRecord{saved},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w, clock, _ := startSlotClock(t, s, t0, 1, true)
+	clock.Advance(time.Second)
+	closeWriter(t, w)
+	f := mustReadDaily(t, s)
+	if f.SlotTimeStartedAt == nil || !f.SlotTimeStartedAt.Equal(t0) ||
+		!f.LimitUseStartedAt.Equal(previousDay) || len(f.Days) != 2 || !reflect.DeepEqual(f.Days[0], saved) {
+		t.Fatalf("after upgrade, history = %+v", f)
+	}
+	requireSlotHours(t, f, t0, slotHour(t0.Hour(), time.Second, 0, 0, 0, time.Second))
+}
+
+func TestDailySlotTimeMergesAfterTemporaryReadError(t *testing.T) {
+	s, _ := openTest(t)
+	w, clock, _ := startSlotClock(t, s, t0, 2, true)
+	clock.Advance(3 * time.Second)
+	closeWriter(t, w)
+	path, backup := s.DailyPath(), s.DailyPath()+".saved"
+	if err := os.Rename(path, backup); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, DirPerm); err != nil {
+		t.Fatal(err)
+	}
+	start := t0.Add(10 * time.Second)
+	w, clock, ticker := startSlotClock(t, s, start, 2, true)
+	slotHeartbeat(t, w, ticker, start)
+	beginTimedRun(t, w, 2, KindResume)
+	slotHeartbeat(t, w, ticker, clock.Advance(5*time.Second))
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(backup, path); err != nil {
+		t.Fatal(err)
+	}
+	slotHeartbeat(t, w, ticker, clock.Advance(2*time.Second))
+	closeWriter(t, w)
+	f := mustReadDaily(t, s)
+	requireSlotHours(t, f, t0, slotHour(t0.Hour(), 10*time.Second, 7*time.Second, 0, 0, 13*time.Second))
+	if f.SlotTimeStartedAt == nil || !f.SlotTimeStartedAt.Equal(t0) {
+		t.Fatalf("restored slot time started at %v, want %v", f.SlotTimeStartedAt, t0)
+	}
+}
+
+func TestDailySlotHoursSurviveWriteRetry(t *testing.T) {
+	s, _ := openTest(t)
+	w, clock, ticker := startSlotClock(t, s, t0, 2, true)
+	path := s.DailyPath()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, DirPerm); err != nil {
+		t.Fatal(err)
+	}
+	slotHeartbeat(t, w, ticker, clock.Advance(time.Minute))
+	if w.Snapshot().Health.StorageErrors != 1 {
+		t.Fatalf("daily write failure was not reported: %+v", w.Snapshot().Health)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	at := clock.Advance(time.Second)
+	slotHeartbeat(t, w, ticker, at)
+	file := mustReadDaily(t, s)
+	if !file.WrittenAt.Equal(at) {
+		t.Fatalf("daily write was not retried at %v: %v", at, file.WrittenAt)
+	}
+	requireSlotHours(t, file, t0, slotHour(t0.Hour(), 61*time.Second, 0, 0, 0, 122*time.Second))
+}
+
+func TestDailySlotHoursSizeBudget(t *testing.T) {
+	s, _ := openTest(t)
+	file := DailyFile{SchemaVersion: DailySchemaVersion, WrittenAt: t0, SlotTimeStartedAt: &t0}
+	const maxSlotNS = int64(64 * time.Hour)
+	for i := dailyDays - 1; i >= 0; i-- {
+		day := DailyRecord{Day: t0.AddDate(0, 0, -i).Format(DayLayout)}
+		for hour := 0; hour < 24; hour++ {
+			day.Hours = append(day.Hours, DailyHour{
+				Hour: hour, RunningNS: int64(time.Hour), WorkingNS: maxSlotNS, WaitingNS: maxSlotNS, PausedNS: maxSlotNS,
+				FreeByReason: map[string]int64{
+					"paused": maxSlotNS, "pr_limit": maxSlotNS, "blocked_by_merge": maxSlotNS,
+					"unknown": maxSlotNS, "blocked": maxSlotNS, "no_tasks": maxSlotNS,
+				},
+			})
+		}
+		for group := 0; group < 24; group++ {
+			usage := Usage{}
+			usage.add(&Step{DurationMS: 1800000, InputTokens: ptr(int64(100000)), OutputTokens: ptr(int64(10000)),
+				CacheReadTokens: ptr(int64(50000)), CacheWriteTokens: ptr(int64(25000)),
+				ReasoningTokens: ptr(int64(10000)), CostUSD: ptr(2.0)})
+			day.AgentUsage = append(day.AgentUsage, DailyAgentUsage{
+				Provider: "claude", Model: fmt.Sprintf("claude-test-model-%02d", group), Role: "coding", Usage: usage,
+			})
+		}
+		file.Days = append(file.Days, day)
+	}
+	if err := s.WriteDaily(file); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(s.DailyPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("daily records fixture size = %d bytes", info.Size())
+	if info.Size() > MaxDailyFileSize/2 {
+		t.Errorf("daily records fixture uses more than half of the %d-byte limit", MaxDailyFileSize)
+	}
+	got := mustReadDaily(t, s)
+	if len(got.Days) != dailyDays {
+		t.Fatalf("read %d days, want %d", len(got.Days), dailyDays)
+	}
+	if len(got.Days[0].Hours) != 24 {
+		t.Fatalf("read %d hours in the first day, want 24", len(got.Days[0].Hours))
+	}
+}
