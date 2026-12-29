@@ -10,7 +10,10 @@ import (
 	"dumb-factory/internal/store"
 )
 
-const SignalTimeout = 60 * time.Second
+const (
+	SignalTimeout = 60 * time.Second
+	MaxLimitAge   = 30 * time.Minute
+)
 
 type State string
 
@@ -67,8 +70,17 @@ type Repository struct {
 	Outside        []OutsideWork
 	WaitingPRs     int
 	Pauses         []Pause
+	LimitAlerts    []LimitAlert
 	Today          *store.DaySummary
 	NeedsAttention bool
+}
+
+type LimitAlert struct {
+	Provider    string
+	Group       string
+	Window      string
+	UsedPercent float64
+	LimitAt     *time.Time
 }
 
 type Summary struct {
@@ -143,8 +155,11 @@ func buildRepository(name string, rec *record, now time.Time) Repository {
 	if repo.State != StateStopped {
 		repo.Pauses = pausedProviders(st.Providers)
 	}
+	if repo.State.Live() {
+		repo.LimitAlerts = limitAlerts(rec.limits, repo.Pauses, now)
+	}
 	repo.Today = currentDay(st.Today, repo.State, now)
-	repo.NeedsAttention = repo.State == StateNoSignal || repo.Slots.Waiting > 0 || repo.WaitingPRs > 0 || len(repo.Pauses) > 0
+	repo.NeedsAttention = repo.State == StateNoSignal || repo.Slots.Waiting > 0 || repo.WaitingPRs > 0 || len(repo.Pauses) > 0 || len(repo.LimitAlerts) > 0
 	return repo
 }
 
@@ -223,6 +238,35 @@ func pausedProviders(providers []store.ProviderAvailability) []Pause {
 		}
 	}
 	return pauses
+}
+
+func limitAlerts(limits []store.ProviderLimits, pauses []Pause, now time.Time) []LimitAlert {
+	var alerts []LimitAlert
+	for _, reading := range limits {
+		if age := now.Sub(reading.ObservedAt); age < 0 || age > MaxLimitAge || pausedGroup(pauses, reading) {
+			continue
+		}
+		for _, w := range reading.Windows {
+			pace := w.Pace(reading.ObservedAt, now)
+			if w.UsedPercent == nil || pace.OutOfDate || *w.UsedPercent < 100 && !pace.AheadOfPace {
+				continue
+			}
+			alerts = append(alerts, LimitAlert{Provider: reading.Provider, Group: reading.Group, Window: w.Kind, UsedPercent: *w.UsedPercent, LimitAt: pace.LimitAt})
+		}
+	}
+	slices.SortStableFunc(alerts, func(a, b LimitAlert) int {
+		if a.Provider != b.Provider {
+			return strings.Compare(a.Provider, b.Provider)
+		}
+		return strings.Compare(a.Group, b.Group)
+	})
+	return alerts
+}
+
+func pausedGroup(pauses []Pause, reading store.ProviderLimits) bool {
+	return slices.ContainsFunc(pauses, func(p Pause) bool {
+		return p.Provider == reading.Provider && (len(p.Groups) == 0 || slices.Contains(p.Groups, reading.Group))
+	})
 }
 
 func distinct(values []string) []string {

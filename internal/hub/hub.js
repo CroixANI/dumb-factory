@@ -24,18 +24,14 @@
   });
   window.addEventListener("hashchange",function(){applyFilter(document);});
   applyFilter(document);
-  var narrow=window.matchMedia("(max-width:700px)"),folded=false,opened={};
+  var opened={};
   function rememberFolds(){
-    if(!folded){return;}
     var folds=document.querySelectorAll("[data-fold]");
     for(var i=0;i<folds.length;i++){opened[folds[i].getAttribute("data-fold")]=folds[i].open;}
   }
   function applyFolds(root){
     var folds=root.querySelectorAll("[data-fold]");
-    folded=narrow.matches;
-    for(var i=0;i<folds.length;i++){
-      folds[i].open=!folded||opened[folds[i].getAttribute("data-fold")]===true||folds[i].contains(document.activeElement);
-    }
+    for(var i=0;i<folds.length;i++){folds[i].open=opened[folds[i].getAttribute("data-fold")]===true;}
   }
   function hashTarget(){
     var id=window.location.hash.slice(1);
@@ -47,15 +43,10 @@
     fold.open=true;
     target.scrollIntoView();
   }
-  document.addEventListener("click",function(event){
-    if(!folded&&event.target.closest("[data-fold]>summary")){event.preventDefault();}
-  });
-  narrow.addEventListener("change",function(){
-    rememberFolds();
-    applyFolds(document);
+  document.addEventListener("change",function(event){
+    if(event.target.matches("select[data-navigate]")){window.location.assign(event.target.value);}
   });
   window.addEventListener("hashchange",revealTarget);
-  applyFolds(document);
   revealTarget();
   var live=document.body.dataset;
   if(!window.fetch||!window.DOMParser||!window.AbortController){return;}

@@ -36,7 +36,6 @@ type statisticsSnapshot struct {
 	repositories []fleet.RepositoryStatistics
 	query        stats.Query
 	report       stats.Report
-	signalCount  string
 }
 
 type statisticsStatus struct {
@@ -77,16 +76,7 @@ func (s *Server) PublishStatistics(repositories []fleet.RepositoryStatistics) {
 	schedule := s.statistics.schedule
 	query := stats.Query{Now: s.statistics.now(), Days: defaultPeriod, Location: schedule.timeZone(), QuietStart: schedule.quietStart, QuietEnd: schedule.quietEnd}
 	report := stats.Calculate(repositories, query)
-	next := &statisticsSnapshot{repositories: repositories, query: query, report: report}
-	if report.SignalsAvailable {
-		next.signalCount = count(len(report.Signals), "signal", "signals")
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.statistics.latest.Store(next)
-	if current := s.state.Load(); current != nil && current.signalCount != next.signalCount {
-		s.publishOverview(current.snapshot)
-	}
+	s.statistics.latest.Store(&statisticsSnapshot{repositories: repositories, query: query, report: report})
 }
 
 func (s *Server) serveStatistics(w http.ResponseWriter, r *http.Request) {

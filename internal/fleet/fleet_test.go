@@ -181,6 +181,62 @@ func TestProviderPauses(t *testing.T) {
 	}
 }
 
+func TestLimitAlerts(t *testing.T) {
+	window := func(kind string, used float64, seconds int64, reset time.Duration) store.LimitWindow {
+		return store.LimitWindow{Kind: kind, UsedPercent: &used, DurationSeconds: seconds, ResetsAt: ptr(now.Add(reset))}
+	}
+	five := func(used float64) store.LimitWindow {
+		return window(store.LimitWindow5h, used, store.LimitWindow5hSeconds, 150*time.Minute)
+	}
+	limits := func(age time.Duration, windows ...store.LimitWindow) []store.ProviderLimits {
+		return []store.ProviderLimits{{Provider: "claude", Group: "g", ObservedAt: now.Add(-age), Windows: windows}}
+	}
+	for name, tc := range map[string]struct {
+		limits []store.ProviderLimits
+		change func(*store.FactoryState)
+		want   []float64
+	}{
+		"calm":          {limits(0, five(40)), nil, nil},
+		"ahead of pace": {limits(0, five(80)), nil, []float64{80}},
+		"used up":       {limits(0, five(100)), nil, []float64{100}},
+		"both windows":  {limits(0, five(80), window(store.LimitWindowWeekly, 90, store.LimitWindowWeeklySeconds, 84*time.Hour)), nil, []float64{80, 90}},
+		"window ended":  {limits(0, window(store.LimitWindow5h, 100, store.LimitWindow5hSeconds, -time.Minute)), nil, nil},
+		"oldest":        {limits(MaxLimitAge, window(store.LimitWindow5h, 100, store.LimitWindow5hSeconds, time.Hour)), nil, []float64{100}},
+		"too old":       {limits(MaxLimitAge+1, five(100)), nil, nil},
+		"future":        {limits(-time.Minute, five(100)), nil, nil},
+		"unknown use":   {limits(0, store.LimitWindow{Kind: store.LimitWindow5h}), nil, nil},
+		"paused group": {limits(0, five(100)), func(st *store.FactoryState) {
+			st.Providers = []store.ProviderAvailability{{Provider: "claude", Status: store.ProviderPaused, Groups: []string{"g"}}}
+		}, nil},
+		"other group paused": {limits(0, five(100)), func(st *store.FactoryState) {
+			st.Providers = []store.ProviderAvailability{{Provider: "claude", Status: store.ProviderPaused, Groups: []string{"x"}}}
+		}, []float64{100}},
+		"stopped":   {limits(0, five(100)), func(st *store.FactoryState) { st.Status = store.ProcessStopped }, nil},
+		"no signal": {limits(0, five(100)), func(st *store.FactoryState) { st.HeartbeatAt = now.Add(-time.Hour) }, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st := runningState("o/r")
+			if tc.change != nil {
+				tc.change(&st)
+			}
+			repo := buildRepository("o/r", &record{readable: true, state: st, limits: tc.limits}, now)
+			var got []float64
+			for _, alert := range repo.LimitAlerts {
+				got = append(got, alert.UsedPercent)
+				if (alert.LimitAt != nil) != (alert.UsedPercent < 100) || alert.Provider != "claude" || alert.Group != "g" {
+					t.Errorf("alert = %+v", alert)
+				}
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("alerts = %v, want %v", got, tc.want)
+			}
+			if len(tc.want) > 0 && !repo.NeedsAttention {
+				t.Error("a limit alert does not need attention")
+			}
+		})
+	}
+}
+
 func TestDaySummary(t *testing.T) {
 	recorded := func(day string) *store.DaySummary {
 		return &store.DaySummary{Day: day, Runs: store.RunCounts{Total: 3, Succeeded: 3}, CostUSD: store.Metric[float64]{Total: ptr(2.5), Measured: 1, Eligible: 2}}

@@ -12,16 +12,16 @@ import (
 )
 
 const (
-	minSignalTasks   = 10
-	minCostFactor    = 1.3
-	minPhaseFactor   = 1.5
-	minPhaseIncrease = 5 * time.Minute
-	approvalFloor    = 0.75
-	minRoundIncrease = 0.5
-	maxReadingAge    = 30 * time.Minute
-	minRunning       = 24 * time.Hour
-	minNoTasks       = 0.30
-	minBlocked       = 0.20
+	MinSignalTasks   = 10
+	MinCostFactor    = 1.3
+	MinPhaseFactor   = 1.5
+	MinPhaseIncrease = 5 * time.Minute
+	ApprovalFloor    = 0.75
+	MinRoundIncrease = 0.5
+	maxReadingAge    = fleet.MaxLimitAge
+	MinRunning       = 24 * time.Hour
+	MinNoTasks       = 0.30
+	MinBlocked       = 0.20
 	minOutcomeShare  = 0.10
 	minTestShare     = 0.40
 	minCompleteShare = 0.50
@@ -52,11 +52,20 @@ type Signal struct {
 	Repository        string
 	Slots             SlotTime
 	Forecast          *LimitForecast
+	State             SignalState
 }
+
+type SignalState string
+
+const (
+	SignalFired        SignalState = "fired"
+	SignalWithin       SignalState = "within"
+	SignalInsufficient SignalState = "insufficient"
+)
 
 type LimitForecast struct {
 	Provider, Group               string
-	UsedPercent                   float64
+	UsedPercent, ElapsedPercent   float64
 	ObservedAt, LimitAt, ResetsAt time.Time
 }
 
@@ -71,17 +80,30 @@ func (r *Report) findSignals(repos []fleet.RepositoryStatistics, now time.Time) 
 	r.weeklySignals(repos, now)
 	for _, row := range r.Repositories {
 		s := row.Current.Slots
-		r.slotSignal(NoEligibleTasks, row.Name, s.FreeByReason["no_tasks"], s.Elapsed, minNoTasks)
-		r.slotSignal(BlockedByMerges, row.Name, s.BlockedOutside, s.Outside, minBlocked)
+		r.slotSignal(NoEligibleTasks, row.Name, s.FreeByReason["no_tasks"], s.Elapsed, MinNoTasks)
+		r.slotSignal(BlockedByMerges, row.Name, s.BlockedOutside, s.Outside, MinBlocked)
 	}
-	r.taskShare(Conflicts, c.Conflicts, minOutcomeShare, Coverage{})
-	r.taskShare(FailedCI, c.FailedCI, minOutcomeShare, Coverage{})
-	r.taskShare(Escalations, c.Escalations, minOutcomeShare, Coverage{})
-	if float64(c.TestTime.Counted) >= minCompleteShare*float64(c.TestTime.Total) {
-		tests := c.TestTime
-		tests.Coverage = c.TestTasks
-		r.taskShare(TestTime, tests, minTestShare, c.TestTime.Coverage)
+	r.taskShare(Signal{Kind: Conflicts, Current: c.Conflicts, Threshold: minOutcomeShare}, true)
+	r.taskShare(Signal{Kind: FailedCI, Current: c.FailedCI, Threshold: minOutcomeShare}, true)
+	r.taskShare(Signal{Kind: Escalations, Current: c.Escalations, Threshold: minOutcomeShare}, true)
+	tests := c.TestTime
+	tests.Coverage = c.TestTasks
+	complete := float64(c.TestTime.Counted) >= minCompleteShare*float64(c.TestTime.Total)
+	r.taskShare(Signal{Kind: TestTime, Current: tests, Threshold: minTestShare, Steps: c.TestTime.Coverage}, complete)
+}
+
+func (r *Report) check(s Signal, enough, fired bool) {
+	switch {
+	case !enough:
+		s.State = SignalInsufficient
+	case fired:
+		s.State = SignalFired
+		r.Signals = append(r.Signals, s)
+	default:
+		s.State = SignalWithin
 	}
+	r.SignalsAvailable = r.SignalsAvailable || enough
+	r.Checks = append(r.Checks, s)
 }
 
 func decimal(value float64) *big.Rat {
@@ -90,47 +112,52 @@ func decimal(value float64) *big.Rat {
 }
 
 func (r *Report) comparison(kind SignalKind, phase Phase, current, previous Figure) {
-	if current.Change == nil || current.Counted < minSignalTasks || previous.Counted < minSignalTasks {
-		return
+	s := Signal{Kind: kind, Phase: phase, Current: current, Previous: previous}
+	enough := current.Change != nil && current.Counted >= MinSignalTasks && previous.Counted >= MinSignalTasks
+	fired := false
+	if previous.exact != nil {
+		threshold := comparisonThreshold(kind, previous.exact)
+		s.Threshold, _ = threshold.Float64()
+		if enough {
+			order := current.exact.Cmp(threshold)
+			fired = order >= 0
+			if kind == FirstRoundApprovals {
+				fired = order < 0
+			}
+		}
 	}
-	r.SignalsAvailable = true
-	value, before := current.exact, previous.exact
-	var threshold big.Rat
-	var show bool
+	r.check(s, enough, fired)
+}
+
+func comparisonThreshold(kind SignalKind, before *big.Rat) *big.Rat {
+	threshold := new(big.Rat)
 	switch kind {
 	case CostPerTask:
-		show = value.Cmp(threshold.Mul(before, decimal(minCostFactor))) >= 0
-	case PhaseTime:
-		show = value.Cmp(threshold.Mul(before, decimal(minPhaseFactor))) >= 0 &&
-			value.Cmp(threshold.Add(before, decimal(minPhaseIncrease.Seconds()))) >= 0
+		return threshold.Mul(before, decimal(MinCostFactor))
 	case FirstRoundApprovals:
-		show = value.Cmp(decimal(approvalFloor)) < 0 && value.Cmp(before) < 0
+		if floor := decimal(ApprovalFloor); before.Cmp(floor) > 0 {
+			return floor
+		}
+		return threshold.Set(before)
 	case ReviewRounds:
-		show = value.Cmp(threshold.Add(before, decimal(minRoundIncrease))) >= 0
-	}
-	if show {
-		r.Signals = append(r.Signals, Signal{Kind: kind, Phase: phase, Current: current, Previous: previous})
+		return threshold.Add(before, decimal(MinRoundIncrease))
+	default:
+		threshold.Mul(before, decimal(MinPhaseFactor))
+		if raised := new(big.Rat).Add(before, decimal(MinPhaseIncrease.Seconds())); raised.Cmp(threshold) > 0 {
+			return raised
+		}
+		return threshold
 	}
 }
 
-func (r *Report) taskShare(kind SignalKind, current Figure, threshold float64, steps Coverage) {
-	if current.Counted < minSignalTasks || current.Value == nil {
-		return
-	}
-	r.SignalsAvailable = true
-	if current.exact.Cmp(decimal(threshold)) >= 0 {
-		r.Signals = append(r.Signals, Signal{Kind: kind, Current: current, Threshold: threshold, Steps: steps})
-	}
+func (r *Report) taskShare(s Signal, complete bool) {
+	enough := complete && s.Current.Counted >= MinSignalTasks && s.Current.Value != nil
+	r.check(s, enough, enough && s.Current.exact.Cmp(decimal(s.Threshold)) >= 0)
 }
 
 func (r *Report) slotSignal(kind SignalKind, name string, share Figure, slots SlotTime, threshold float64) {
-	if slots.Running == nil || *slots.Running < minRunning || share.Value == nil {
-		return
-	}
-	r.SignalsAvailable = true
-	if share.exact.Cmp(decimal(threshold)) >= 0 {
-		r.Signals = append(r.Signals, Signal{Kind: kind, Repository: name, Current: share, Threshold: threshold, Slots: slots})
-	}
+	enough := slots.Running != nil && *slots.Running >= MinRunning && share.Value != nil
+	r.check(Signal{Kind: kind, Repository: name, Current: share, Threshold: threshold, Slots: slots}, enough, enough && share.exact.Cmp(decimal(threshold)) >= 0)
 }
 
 func (r *Report) weeklySignals(repos []fleet.RepositoryStatistics, now time.Time) {
@@ -144,32 +171,35 @@ func (r *Report) weeklySignals(repos []fleet.RepositoryStatistics, now time.Time
 			}
 		}
 	}
-	var forecasts []LimitForecast
-	for _, reading := range newest {
-		if now.Sub(reading.ObservedAt) > maxReadingAge {
-			continue
+	groups := make([]group, 0, len(newest))
+	for key := range newest {
+		groups = append(groups, key)
+	}
+	slices.SortFunc(groups, func(a, b group) int {
+		if a.provider != b.provider {
+			return cmp.Compare(a.provider, b.provider)
 		}
+		return cmp.Compare(a.name, b.name)
+	})
+	for _, key := range groups {
+		reading := newest[key]
 		for _, w := range reading.Windows {
 			if w.Kind != store.LimitWindowWeekly || w.UsedPercent == nil {
 				continue
 			}
+			forecast := &LimitForecast{Provider: reading.Provider, Group: reading.Group, UsedPercent: *w.UsedPercent, ObservedAt: reading.ObservedAt}
 			pace := w.Pace(reading.ObservedAt, now)
-			if pace.ElapsedPercent == nil || pace.OutOfDate {
-				continue
+			enough := now.Sub(reading.ObservedAt) <= maxReadingAge && pace.ElapsedPercent != nil && !pace.OutOfDate
+			if w.ResetsAt != nil {
+				forecast.ResetsAt = *w.ResetsAt
 			}
-			r.SignalsAvailable = true
-			if pace.AheadOfPace && pace.LimitAt != nil {
-				forecasts = append(forecasts, LimitForecast{reading.Provider, reading.Group, *w.UsedPercent, reading.ObservedAt, *pace.LimitAt, *w.ResetsAt})
+			if pace.ElapsedPercent != nil {
+				forecast.ElapsedPercent = *pace.ElapsedPercent
 			}
+			if pace.LimitAt != nil {
+				forecast.LimitAt = *pace.LimitAt
+			}
+			r.check(Signal{Kind: WeeklyPace, Forecast: forecast}, enough, pace.AheadOfPace && pace.LimitAt != nil)
 		}
-	}
-	slices.SortFunc(forecasts, func(a, b LimitForecast) int {
-		if a.Provider != b.Provider {
-			return cmp.Compare(a.Provider, b.Provider)
-		}
-		return cmp.Compare(a.Group, b.Group)
-	})
-	for i := range forecasts {
-		r.Signals = append(r.Signals, Signal{Kind: WeeklyPace, Forecast: &forecasts[i]})
 	}
 }

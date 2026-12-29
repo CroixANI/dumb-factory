@@ -44,7 +44,7 @@ The hub SHALL list every repository whose state is stored in the user's state di
 - **THEN** its repository stays listed with unknown values and the other repositories are unaffected
 
 ### Requirement: Factory state
-The overview SHALL show each factory as `active`, `stopping`, `stopped` or `no signal`, each with a glyph and a word. A factory SHALL count as active only while its last heartbeat is at most 60 seconds old. A stopping factory SHALL count as active in totals and filters. An `active` factory SHALL show how long its process has run, with minute precision, and an open page SHALL keep that time current. A missing start time or one in the future SHALL show no such time.
+The overview SHALL show each factory as `active`, `stopping`, `stopped` or `no signal`, each with a glyph and a word. A factory SHALL count as active only while its last heartbeat is at most 60 seconds old. A stopping factory SHALL count as active in totals and filters. The header of the overview and of the Statistics page SHALL link both pages and mark the open one. An `active` factory SHALL show how long its process has run, with minute precision, and an open page SHALL keep that time current. A missing start time or one in the future SHALL show no such time.
 
 #### Scenario: Uptime
 - **WHEN** an active factory started 6 hours and 12 minutes ago
@@ -52,7 +52,7 @@ The overview SHALL show each factory as `active`, `stopping`, `stopped` or `no s
 
 #### Scenario: Orderly stop
 - **WHEN** a factory shuts down normally
-- **THEN** the overview shows `stopped` and the time of the stop
+- **THEN** the overview shows `stopped` and how long ago it stopped, or the date after the first day
 
 #### Scenario: Agents finish before the stop
 - **WHEN** a factory received its first shutdown signal and agents are still running
@@ -60,7 +60,7 @@ The overview SHALL show each factory as `active`, `stopping`, `stopped` or `no s
 
 #### Scenario: Crash
 - **WHEN** a factory is killed and sends no heartbeat for more than 60 seconds
-- **THEN** the overview shows `no signal`, the age of the last report and the slots as last known
+- **THEN** the overview shows `no signal`, the age and the time of the last report and the slots as last known
 
 ### Requirement: Slot overview
 Each row SHALL show configured slots as `working`, `waiting` or `free` with exact counts in text. A slot SHALL be waiting while its provider is paused or while it waits for a merge. A PR that released its slot SHALL be counted separately from slots. Work without a slot, such as a release archive, SHALL NOT change the slot counts. The row SHALL name it and state when it waits for a merge.
@@ -97,7 +97,7 @@ Each row SHALL show the runs started, how many of them succeeded and the cost me
 - **THEN** its row shows today's values as unknown
 
 ### Requirement: Fleet summary and filters
-The overview SHALL show active and all factories, busy slots and capacity of active factories, split into working and waiting, with their work outside slots, repositories that need attention and today's cost. Filters SHALL offer all, active, needing attention and stopped repositories without changing the totals. A repository needs attention when it has no signal, a waiting slot, a waiting PR or a paused provider. The last pause of a stopped factory SHALL NOT count.
+The overview SHALL show active and all factories, busy slots and capacity of active factories, split into working and waiting, with their work outside slots, repositories that need attention and today's cost. Filters SHALL offer all, active, needing attention and stopped repositories without changing the totals. A repository needs attention when it has no signal, a waiting slot, a waiting PR, a paused provider or a limit warning. The last pause of a stopped factory SHALL NOT count.
 
 #### Scenario: Provider pause
 - **WHEN** a provider of an active factory is paused
@@ -107,16 +107,16 @@ The overview SHALL show active and all factories, busy slots and capacity of act
 - **WHEN** the overview opens on a screen 360 CSS pixels wide
 - **THEN** every row stays readable, its state stands to the right of the name, also beside a long name, and the page does not scroll sideways
 
-### Requirement: Provider limits block
-The overview SHALL show the provider limits once in a block above the repositories, not in each row. For each provider it SHALL use the newest reading of all listed repositories. Screens wider than 700 CSS pixels SHALL show its time, and narrower ones SHALL show the short row of the repository dashboard. A reading older than 30 minutes SHALL be marked as stale.
+### Requirement: Provider limit warnings
+The overview SHALL NOT show the usage of every provider. The row of an active or stopping factory SHALL name each limit window that is used up or that runs out before its reset at the current pace, with the used share and the projected time. It SHALL use only readings of that factory that are at most 30 minutes old and SHALL leave out paused providers and windows that ended.
 
-#### Scenario: Two factories with the same provider
-- **WHEN** two factories have stored limits of the same provider
-- **THEN** the block shows that provider once with the newer reading
+#### Scenario: Limit ahead of pace
+- **WHEN** an active factory read 80% of a 5-hour limit halfway through its window
+- **THEN** its row names the provider, `5h`, 80% and the projected time, and the repository counts as needing attention
 
-#### Scenario: No readings
-- **WHEN** no repository has stored a provider limit
-- **THEN** the block says that there is no data and does not show zero usage
+#### Scenario: Old reading
+- **WHEN** the newest reading of a factory is older than 30 minutes
+- **THEN** its row shows no limit warning
 
 ### Requirement: Live overview
 An open overview SHALL update itself and keep the filter, focus and scroll position. When the hub is unreachable, it SHALL keep the last data, say that the connection is lost and show the last successful check. The overview SHALL carry a fingerprint of its embedded styles, scripts and templates. When a refreshed page carries another fingerprint, the tab SHALL reload as a whole instead of replacing the content.

@@ -21,7 +21,7 @@ type Report struct {
 	Coverage
 	Results
 	Repositories     []Repository
-	Signals          []Signal
+	Checks, Signals  []Signal
 	SignalsAvailable bool
 }
 

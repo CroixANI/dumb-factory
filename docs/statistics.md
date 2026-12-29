@@ -2,7 +2,7 @@
 
 Open `/statistics` from the [hub overview](hub.md#statistics). Select all repositories or one repository and the last 7 or 30 UTC days, including today. The address keeps the selection, for example `/statistics?days=30&repository=owner/repo`. An unknown period selects 7 days. An unknown repository or a malformed address leaves the figures blank. The page explains each case.
 
-The page refreshes like the overview. The hub reads statistics separately so the overview can update independently. On screens up to 700 CSS pixels wide, sections below Repositories start collapsed.
+The page refreshes like the overview. The hub reads statistics separately so the overview can update independently. The sections under Details start collapsed. Each shows a one-line summary.
 
 ## Schedule
 
@@ -17,7 +17,7 @@ dumb-factory hub --ui 127.0.0.1:8090 --time-zone Europe/Warsaw --quiet-hours 22:
 | `--time-zone <IANA name>` | Server's local time zone | A name from the time zone database included in the binary. An empty value and `Local` are invalid. |
 | `--quiet-hours <HH:MM-HH:MM>` | Off | Two different 24-hour clock times. The daily range includes the start and excludes the end. An earlier end falls on the next day. |
 
-The page shows the zone name or `server time`, the current UTC offset and the range or `off`. Quiet hours follow the local clock through daylight saving changes. An invalid value makes the hub print the flag and value and exit with code `2` before listening.
+The page shows `quiet hours off`, or the range with the zone name or `server time` and the current UTC offset. Quiet hours follow the local clock through daylight saving changes. An invalid value makes the hub print the flag and value and exit with code `2` before listening.
 
 ## Reading the figures
 
@@ -80,7 +80,7 @@ A cancelled workflow or `action_required` gives the factory neither a pass nor a
 
 With quiet hours on, the hub subtracts only human wait inside the range. CI and agent work still count. Delivery and human wait use all such intervals. After Ready uses merge waits across repairs. Merge uses only the last wait. The headline and each repository row show adjusted delivery time when at least half of their current deliveries have a known adjustment. This threshold does not apply to individual tasks in either ranked list. The phase table shows coverage even below that threshold.
 
-An unknown wait stays unknown. If its outer bounds lie entirely outside quiet hours, it leaves the adjustment unchanged. Missing bounds or any overlap make the affected adjusted time unknown. The page shows a fixed list of possible reasons beside coverage. It cannot identify the cause for a particular task.
+An unknown wait stays unknown. If its outer bounds lie entirely outside quiet hours, it leaves the adjustment unchanged. Missing bounds or any overlap make the affected adjusted time unknown. The page has a fixed list of possible reasons below the phases. It cannot identify the cause for a particular task.
 
 | Possible reason | What is missing |
 | --- | --- |
@@ -117,7 +117,7 @@ Weekly use assumes **one account per provider**. Readings identify the provider 
 
 ## Signals
 
-Signals describe the selection and leave **Needs attention** unchanged. Each condition that meets its threshold adds one signal. The page distinguishes insufficient data from a sample that meets no threshold. Thresholds use values before display rounding.
+Signals describe the selection and leave **Needs attention** unchanged. Each condition that meets its threshold adds one signal. The page counts the checks that fired, stayed within their threshold or lack data. **All checks with thresholds** lists each one with its value, threshold and sample. The number of checks grows with the repositories and the limits of the selection. A weekly limit that is already used up gives no signal and reads `limit already reached`. Thresholds use values before display rounding.
 
 | Comparison signal | Minimum in **each** period | Threshold against the previous period |
 | --- | --- | --- |

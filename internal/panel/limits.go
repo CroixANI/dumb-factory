@@ -177,7 +177,7 @@ func findWindow(windows []store.LimitWindow, kind string) store.LimitWindow {
 }
 
 func newLimitWindow(w store.LimitWindow, pace store.LimitPace, at time.Time) LimitWindow {
-	v := LimitWindow{Percent: usedPercent(0), NoData: w.UsedPercent == nil, Reported: w.UsedPercent != nil || w.ResetsAt != nil}
+	v := LimitWindow{Percent: UsedPercent(0), NoData: w.UsedPercent == nil, Reported: w.UsedPercent != nil || w.ResetsAt != nil}
 	if w.ResetsAt != nil {
 		v.ResetsAt = NewClock(*w.ResetsAt, at)
 		v.Ended = !at.Before(*w.ResetsAt)
@@ -186,12 +186,21 @@ func newLimitWindow(w store.LimitWindow, pace store.LimitPace, at time.Time) Lim
 	if v.NoData {
 		return v
 	}
-	v.Percent = usedPercent(*w.UsedPercent)
+	v.Percent = UsedPercent(*w.UsedPercent)
 	v.Full = !v.OutOfDate && *w.UsedPercent >= 100
 	if pace.AheadOfPace && pace.LimitAt != nil {
 		v.Ahead, v.LimitAt = true, NewClock(*pace.LimitAt, at)
 	}
 	return v
+}
+
+func LimitLabel(kind string) string {
+	for _, window := range limitWindows {
+		if window.kind == kind {
+			return window.label
+		}
+	}
+	return kind
 }
 
 func newLimitBar(name string, v LimitWindow, w store.LimitWindow, pace store.LimitPace, stale bool) LimitBar {
@@ -209,12 +218,12 @@ func newLimitBar(name string, v LimitWindow, w store.LimitWindow, pace store.Lim
 		bar.Text += ", stale"
 	case pace.ElapsedPercent != nil:
 		bar.Tick = strconv.FormatFloat(*pace.ElapsedPercent, 'f', 2, 64) + "%"
-		bar.Text += ", " + usedPercent(*pace.ElapsedPercent) + " of the window elapsed"
+		bar.Text += ", " + UsedPercent(*pace.ElapsedPercent) + " of the window elapsed"
 	}
 	return bar
 }
 
-func usedPercent(percent float64) string {
+func UsedPercent(percent float64) string {
 	rounded := math.Round(percent)
 	switch {
 	case percent > 0 && rounded == 0:

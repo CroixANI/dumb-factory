@@ -18,12 +18,37 @@ type figureView struct {
 	State    string
 	Notes    []string
 	Coverage string
+	Short    string
+	Before   string
 	Change   *changeView
+	Compact  bool
 }
 
 type changeView struct {
-	Kind string
-	Text string
+	Kind  string
+	Text  string
+	Short string
+	Tone  string
+}
+
+func (c *changeView) toned(lowerIsBetter bool) *changeView {
+	if c != nil && (c.Kind == "up" || c.Kind == "down") {
+		c.Tone = "bad"
+		if (c.Kind == "down") == lowerIsBetter {
+			c.Tone = "good"
+		}
+	}
+	return c
+}
+
+func (v figureView) toned(lowerIsBetter bool) figureView {
+	v.Change.toned(lowerIsBetter)
+	return v
+}
+
+func (v figureView) noted(notes ...string) figureView {
+	v.Notes = append(v.Notes, notes...)
+	return v
 }
 
 type sample struct {
@@ -46,6 +71,13 @@ func (s sample) coverage(c stats.Coverage) string {
 		return s.count(c.Total)
 	}
 	return fmt.Sprintf("%s %d of %s", s.verb, c.Counted, s.count(c.Total))
+}
+
+func shortCoverage(c stats.Coverage) string {
+	if c.Counted == c.Total {
+		return ""
+	}
+	return strconv.Itoa(c.Counted) + "/" + strconv.Itoa(c.Total)
 }
 
 const maxShownPoints = 9999
@@ -89,11 +121,14 @@ func shareText(share float64) string {
 }
 
 func (u unit) figure(current, previous stats.Figure, of sample) figureView {
-	v := figureView{Coverage: of.coverage(current.Coverage)}
+	v := figureView{Coverage: of.coverage(current.Coverage), Short: shortCoverage(current.Coverage)}
 	switch {
 	case current.Value != nil:
 		v.Value, v.State = u(*current.Value), "complete"
-		v.Change = u.change(current, previous, of)
+		v.Change = u.change(current, previous)
+		if v.Change.Kind != "none" {
+			v.Before = strconv.Itoa(previous.Counted) + " before"
+		}
 	case current.Counted == current.Total:
 		v.Value, v.State = "no data", "nodata"
 	default:
@@ -110,16 +145,16 @@ func (u unit) distribution(current, previous stats.Distribution, of sample) figu
 	return v
 }
 
-func (u unit) change(current, previous stats.Figure, of sample) *changeView {
+func (u unit) change(current, previous stats.Figure) *changeView {
 	if current.Change == nil || previous.Value == nil {
 		return &changeView{Kind: "none", Text: "no comparison"}
 	}
-	before := u(*previous.Value) + " in " + of.count(previous.Counted)
+	before := u(*previous.Value)
 	switch change := current.Change; {
 	case change.Percent != nil:
 		return newChange(*change.Percent, "%", before)
 	case change.Points != nil:
-		return newChange(*change.Points, " percentage points", before)
+		return newChange(*change.Points, " points", before)
 	default:
 		return &changeView{Kind: "was", Text: "was " + before}
 	}
@@ -133,7 +168,8 @@ func newChange(delta float64, unitName, before string) *changeView {
 	if delta < 0 {
 		v.Kind, v.Text = "down", "−"
 	}
-	v.Text += deltaText(math.Abs(delta)) + unitName + " from " + before
+	v.Short = deltaText(math.Abs(delta)) + unitName
+	v.Text += v.Short + " from " + before
 	return v
 }
 
@@ -156,12 +192,12 @@ func observedPointsText(points float64) string {
 	if points > 0 && tenths == 0 {
 		return "more than 0 points"
 	}
-	return "at least " + strconv.FormatFloat(tenths/10, 'f', -1, 64) + " points"
+	return "≥ " + strconv.FormatFloat(tenths/10, 'f', -1, 64) + " points"
 }
 
 func metricFigure[T int64 | float64](u unit, m store.Metric[T], of sample) figureView {
 	f := stats.Figure{Coverage: stats.Coverage{Counted: m.Measured, Total: m.Eligible}}
-	v := figureView{Coverage: of.coverage(f.Coverage)}
+	v := figureView{Coverage: of.coverage(f.Coverage), Short: shortCoverage(f.Coverage)}
 	switch {
 	case m.Total != nil:
 		v.Value, v.State = u(float64(*m.Total)), "complete"
@@ -174,5 +210,7 @@ func metricFigure[T int64 | float64](u unit, m store.Metric[T], of sample) figur
 }
 
 func countFigure(n int) figureView { return figureView{Value: strconv.Itoa(n), State: "complete"} }
+
+func coverageFigure(text string) figureView { return figureView{Value: text, State: "coverage"} }
 
 func absentFigure() figureView { return figureView{Value: "—", State: "absent"} }
