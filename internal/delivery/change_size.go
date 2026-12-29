@@ -106,13 +106,13 @@ func accumulateNumstat(raw string, size *store.ChangeSize) error {
 
 func changeSizeGroup(size *store.ChangeSize, name string) *store.LineCounts {
 	lower := strings.ToLower(name)
-	documentation := false
+	documentation := strings.HasPrefix(lower, "openspec/")
 	for _, dir := range strings.Split(path.Dir(lower), "/") {
 		switch dir {
 		case "test", "tests", "testdata", "__tests__", "__fixtures__", "__mocks__",
 			"spec", "e2e", "cypress", "integrationtest", "androidtest":
 			return &size.Tests
-		case "doc", "docs", "documentation", "openspec":
+		case "doc", "docs", "documentation":
 			documentation = true
 		}
 		if strings.HasSuffix(dir, ".tests") || strings.HasSuffix(dir, ".test") {
