@@ -200,7 +200,7 @@ func TestLoadWithoutLifecycleFieldsIsBackwardsCompatible(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load legacy config: %v", err)
 	}
-	if cfg.AutoCloseFeatures || cfg.AutoCloseMilestone || cfg.AutoArchiveOpenSpec {
+	if cfg.AutoCloseFeatures || cfg.AutoCloseMilestone || cfg.AutoArchiveOpenSpec || cfg.CompareArchivePlans {
 		t.Errorf("expected lifecycle flags false when omitted, got %+v", cfg)
 	}
 	if cfg.ArchiveSkill != "" {
@@ -218,10 +218,32 @@ func TestLoadWithoutLifecycleFieldsIsBackwardsCompatible(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read saved config: %v", err)
 	}
-	for _, key := range []string{"auto_close_features", "auto_close_milestone", "auto_archive_openspec", "archive_skill"} {
+	for _, key := range []string{"auto_close_features", "auto_close_milestone", "auto_archive_openspec", "archive_skill", "compare_archive_plans"} {
 		if strings.Contains(string(data), key) {
 			t.Errorf("expected %s to be omitted, got:\n%s", key, data)
 		}
+	}
+}
+
+func TestCompareArchivePlansRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	data := `{"repo":"o/r","coder":"claude","workflow_skill":"s.md","auto_archive_openspec":true,"compare_archive_plans":true}`
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.CompareArchivePlans {
+		t.Fatal("compare_archive_plans was not loaded")
+	}
+	if err := Save(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := os.ReadFile(path)
+	if err != nil || !strings.Contains(string(saved), `"compare_archive_plans": true`) {
+		t.Fatalf("compare_archive_plans was not saved: %s (%v)", saved, err)
 	}
 }
 

@@ -222,12 +222,16 @@ func (e *matrixEnv) publishIssue() (issuePublication, Result, bool) {
 }
 
 func (e *matrixEnv) publishArchive() (github.ArchivePR, string, error) {
+	return e.publishArchiveWith(context.Background(), nil, archiveAttempt{})
+}
+
+func (e *matrixEnv) publishArchiveWith(parent context.Context, comparer *archivePlanComparer, attempt archiveAttempt) (github.ArchivePR, string, error) {
 	logger := discardLogger()
-	a := &archiveRunner{cfg: e.cfg, repoRoot: e.repo, logDir: e.logDir, wm: e.wm, logger: logger, registry: e.registry}
+	a := &archiveRunner{cfg: e.cfg, repoRoot: e.repo, logDir: e.logDir, wm: e.wm, logger: logger, registry: e.registry, comparer: comparer}
 	coder := a.newCoder("archive-milestone-5", logger)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
-	return a.publishArchive(ctx, logger, github.MilestoneInfo{Number: matrixMilestone, Title: "release/1.0.0"}, e.dir, "Archive prompt", e.response(), coder, nil)
+	return a.publishArchive(ctx, logger, github.MilestoneInfo{Number: matrixMilestone, Title: "release/1.0.0"}, e.dir, "Archive prompt", e.response(), attempt, coder, nil)
 }
 
 func matrixCells() []matrixCell {

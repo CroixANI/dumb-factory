@@ -156,6 +156,7 @@ type archiveRunner struct {
 	registry *prRegistry
 	gate     *providerGate
 	now      func() time.Time
+	comparer *archivePlanComparer
 }
 
 func archiveWorktreeName(milestoneNumber int) string {
@@ -239,13 +240,13 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 	if got := strings.TrimSpace(deref(resp.Branch)); got != "" && got != branch {
 		return github.ArchivePR{}, fmt.Errorf("archive coder used branch %q, want %q", got, branch)
 	}
-	pr, watched, err := a.publishArchive(ctx, logger, ms, dir, prompt, resp, coder, resume)
+	pr, watched, err := a.publishArchive(ctx, logger, ms, dir, prompt, resp, res.attempt, coder, resume)
 	watchedPR = watched
 	return pr, err
 }
 
 func (a *archiveRunner) publishArchive(ctx context.Context, logger *slog.Logger, ms github.MilestoneInfo, dir, prompt string,
-	resp *runner.CoderResult, coder *runner.SubprocessCoder, resume ArchiveResumeFunc,
+	resp *runner.CoderResult, attempt archiveAttempt, coder *runner.SubprocessCoder, resume ArchiveResumeFunc,
 ) (_ github.ArchivePR, watched string, _ error) {
 	branch := github.ArchiveBranchName(ms.Number)
 	name := archiveWorktreeName(ms.Number)
@@ -262,6 +263,7 @@ func (a *archiveRunner) publishArchive(ctx context.Context, logger *slog.Logger,
 	if err != nil {
 		return github.ArchivePR{}, "", fmt.Errorf("refusing archive publication: %w", err)
 	}
+	a.observeArchivePlan(ctx, logger, ms.Number, attempt, checkout.HeadSHA)
 	repairer := newHostRepairer(a.wm, a.cfg.Repo, dir, checkout.Branch, "OpenSpec archive for "+ms.Title, prompt, logger,
 		func(attempt int) runner.Coder {
 			return a.gate.gateCoder(a.newCoder(fmt.Sprintf("%s-conflict-%d", name, attempt), logger), roleConflict)

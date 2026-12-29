@@ -238,6 +238,7 @@ func run() int {
 		"auto_close_milestone", cfg.AutoCloseMilestone,
 		"auto_archive_openspec", cfg.AutoArchiveOpenSpec,
 		"archive_skill", cfg.EffectiveArchiveSkill(),
+		"compare_archive_plans", cfg.CompareArchivePlans,
 		"debug", *debugFlag,
 	)
 	if cfg.Reviewer.Enabled() {

@@ -932,6 +932,7 @@ func (w *Writer) identify(prev, next *RunSummary, ev *Event) {
 	}
 	next.Delivery = w.mergeDelivery(prev.Delivery, next)
 	next.PRClosure = cloneDelivery(prev.PRClosure)
+	next.ArchiveComparison = keepArchiveComparison(prev.ArchiveComparison, next.ArchiveComparison)
 }
 
 func (w *Writer) mergeDelivery(prev *DeliveryEvidence, next *RunSummary) *DeliveryEvidence {
@@ -1320,6 +1321,7 @@ func cloneSummary(r RunSummary) RunSummary {
 	r.FinishedAt = clonePtr(r.FinishedAt)
 	r.Delivery = clonePtr(r.Delivery)
 	r.PRClosure = clonePtr(r.PRClosure)
+	r.ArchiveComparison = cloneArchiveComparison(r.ArchiveComparison)
 	if r.Steps != nil {
 		steps := make([]Step, len(r.Steps))
 		for i := range r.Steps {
