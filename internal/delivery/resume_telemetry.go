@@ -92,6 +92,7 @@ func (tr *runTrace) resumeOutcome(event store.ResumeEvent, result ResumeResult, 
 	ev := store.Event{Type: store.EventResumeOutcome, Resume: &event}
 	switch reason {
 	case "ready":
+		tr.phaseLocked(tr.t.w.Now(), store.ReadyObserved, result.Target.Head)
 		if !waitMerge {
 			tr.finishLocked(store.StatusSucceeded, store.StageCompleted, store.SummaryReady, ev)
 			return

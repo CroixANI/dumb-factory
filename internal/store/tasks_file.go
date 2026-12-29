@@ -23,6 +23,7 @@ type TasksFile struct {
 	FirstRunAt           *time.Time   `json:"first_run_at,omitempty"`
 	CommandTimeStartedAt time.Time    `json:"command_time_started_at"`
 	ChangeSizeStartedAt  time.Time    `json:"change_size_started_at"`
+	PhasesStartedAt      *time.Time   `json:"phases_started_at,omitempty"`
 	Tasks                []TaskRecord `json:"tasks"`
 }
 
@@ -73,6 +74,7 @@ type taskHistory struct {
 	firstRun     *time.Time
 	commandStart time.Time
 	sizeStart    time.Time
+	phaseStart   time.Time
 	day          time.Time
 	dirty        bool
 	loaded       bool
@@ -107,10 +109,16 @@ func (w *Writer) loadTasks() error {
 			w.warn(fmt.Errorf("telemetry tasks.json: %w", err))
 		} else {
 			h.commandStart, h.sizeStart = file.CommandTimeStartedAt, file.ChangeSizeStartedAt
+			if file.PhasesStartedAt != nil {
+				h.phaseStart = file.PhasesStartedAt.UTC()
+			}
 		}
 	}
 	if h.commandStart.IsZero() {
 		h.commandStart = w.startedAt
+	}
+	if h.phaseStart.IsZero() {
+		h.phaseStart = w.startedAt
 	}
 	if h.sizeStart.IsZero() {
 		h.sizeStart = w.startedAt
@@ -119,6 +127,9 @@ func (w *Writer) loadTasks() error {
 		r := &rs.sum
 		if r.StartedAt.IsZero() {
 			continue
+		}
+		if r.Phases != nil && r.StartedAt.Before(h.phaseStart) {
+			h.phaseStart = r.StartedAt.UTC()
 		}
 		if len(r.ChangeSizes) > 0 && r.StartedAt.Before(h.sizeStart) {
 			h.sizeStart = r.StartedAt.UTC()
@@ -139,7 +150,8 @@ func (w *Writer) buildTasks(day time.Time) TasksFile {
 	file := TasksFile{
 		SchemaVersion: TasksSchemaVersion, FirstRunAt: h.firstRun,
 		CommandTimeStartedAt: h.commandStart, ChangeSizeStartedAt: h.sizeStart,
-		Tasks: make([]TaskRecord, 0, min(len(h.history), 1024)),
+		PhasesStartedAt: &h.phaseStart,
+		Tasks:           make([]TaskRecord, 0, min(len(h.history), 1024)),
 	}
 	start := day.AddDate(0, 0, 1-dailyDays)
 	end := day.AddDate(0, 0, 1)

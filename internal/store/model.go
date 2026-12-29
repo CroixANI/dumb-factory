@@ -163,6 +163,7 @@ type RunSummary struct {
 	RetryCause         string              `json:"retry_cause,omitempty"`
 	RetryStage         Stage               `json:"retry_stage,omitempty"`
 	DeliveryMilestones []DeliveryMilestone `json:"delivery_milestones,omitempty"`
+	Phases             *RunPhases          `json:"phases,omitempty"`
 
 	StageTransitions []StageTransition `json:"stage_transitions,omitempty"`
 	CIObservations   []CIObservation   `json:"ci_observations,omitempty"`

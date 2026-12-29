@@ -105,6 +105,7 @@ func (t *Telemetry) begin(blueprint string, r store.RunSummary) *runTrace {
 		return nil
 	}
 	r.BlueprintID = blueprint
+	r.Phases = &store.RunPhases{}
 	if r.Stage == "" {
 		r.Stage = store.StagePreparingWorktree
 	}
@@ -220,6 +221,9 @@ func (t *Telemetry) beginRepair(snap github.PRSnapshot) *runTrace {
 	tr := t.begin(blueprint, r)
 	if tr != nil {
 		tr.mu.Lock()
+		if snap.DraftKnown && !snap.IsDraft && strings.EqualFold(snap.State, "OPEN") && !snap.IsMerged() {
+			tr.phaseLocked(tr.sum.StartedAt, store.ReadyObserved, snap.HeadSHA)
+		}
 		tr.milestoneLocked(tr.sum.StartedAt, store.MilestoneRepairStarted, snap.URL, snap.HeadSHA)
 		tr.mu.Unlock()
 	}
@@ -425,13 +429,21 @@ func (tr *runTrace) publishedArchive(pr github.ArchivePR) {
 }
 
 func (tr *runTrace) milestone(kind, prURL, head string) {
+	tr.phaseMilestone(kind, prURL, head, "")
+}
+
+func (tr *runTrace) phaseMilestone(kind, prURL, head, phase string) {
 	if tr == nil {
 		return
 	}
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
 	if !tr.finished {
-		tr.milestoneLocked(tr.t.w.Now(), kind, prURL, head)
+		now := tr.t.w.Now()
+		if phase != "" {
+			tr.phaseLocked(now, phase, head)
+		}
+		tr.milestoneLocked(now, kind, prURL, head)
 	}
 }
 

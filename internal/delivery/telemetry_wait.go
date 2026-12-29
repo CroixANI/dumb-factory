@@ -124,6 +124,7 @@ func (t *Telemetry) beginRecovered(claim github.PRIssueClaim) *runTrace {
 	if tr != nil {
 		tr.mu.Lock()
 		tr.beginMergeWaitLocked(now)
+		tr.phaseLocked(now, store.ReadyObserved, claim.HeadSHA)
 		tr.milestoneLocked(now, store.MilestoneReady, claim.PRURL, claim.HeadSHA)
 		tr.mu.Unlock()
 	}
@@ -131,11 +132,15 @@ func (t *Telemetry) beginRecovered(claim github.PRIssueClaim) *runTrace {
 }
 
 func (tr *runTrace) repairStarted(slot int, prURL, head, reason string) {
-	tr.milestone(store.MilestoneRepairStarted, prURL, head)
+	kind := store.RepairCI
+	if reason == store.RetryCauseConflict {
+		kind = store.RepairConflict
+	}
+	tr.phaseMilestone(store.MilestoneRepairStarted, prURL, head, kind)
 	tr.assignRepairSlotFor(slot, reason)
 }
 
 func (tr *runTrace) readyAgain(prURL, head string) {
-	tr.milestone(store.MilestoneReady, prURL, head)
+	tr.phaseMilestone(store.MilestoneReady, prURL, head, store.ReadyConfirmed)
 	tr.releaseSlot()
 }

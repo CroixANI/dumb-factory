@@ -1237,13 +1237,13 @@ func (w *Writer) publish() {
 	}
 	for _, rs := range w.active {
 		if rs.sum.SlotReleased() {
-			snap.Waiting = append(snap.Waiting, cloneSummary(rs.sum))
+			snap.Waiting = append(snap.Waiting, snapshotSummary(rs.sum))
 		} else {
-			snap.Active = append(snap.Active, cloneSummary(rs.sum))
+			snap.Active = append(snap.Active, snapshotSummary(rs.sum))
 		}
 	}
 	for i, rs := range w.recent {
-		snap.Recent[i] = cloneSummary(rs.sum)
+		snap.Recent[i] = snapshotSummary(rs.sum)
 	}
 	snap.Availability = buildAvailability(w.opts.Providers, w.transitions, w.confirmed, snap.Active)
 	unresolved := slices.Clone(w.unresolved)
@@ -1303,7 +1303,13 @@ func activeRunLess(a, b *RunSummary) bool {
 	return a.RunID < b.RunID
 }
 
+func snapshotSummary(r RunSummary) RunSummary {
+	r.Phases = nil
+	return cloneSummary(r)
+}
+
 func cloneSummary(r RunSummary) RunSummary {
+	r.Phases = cloneRunPhases(r.Phases)
 	r.SlotTransitions = slices.Clone(r.SlotTransitions)
 	r.ArchiveChanges = slices.Clone(r.ArchiveChanges)
 	r.DeliveryMilestones = slices.Clone(r.DeliveryMilestones)

@@ -23,7 +23,7 @@ type PendingReadyPR struct {
 }
 
 func (p *PendingReadyPR) Observe(ctx context.Context) readypr.Observation {
-	o := p.observer.observe(ctx)
+	o := p.observer.observe(withTrace(ctx, p.trace))
 	result := readypr.Observation{Terminal: o.terminal, After: o.after, Err: o.err}
 	if o.terminal == PRMerged {
 		p.trace.observeMerge(o.snapshot)

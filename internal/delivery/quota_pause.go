@@ -222,6 +222,8 @@ func (g *providerGate) waitAvailable(ctx context.Context, provider string) error
 		}
 		if waitStart.IsZero() {
 			waitStart = g.clock.Now()
+			endPause := tr.beginLimitPause(provider, waitStart)
+			defer func() { endPause(g.clock.Now()) }()
 			tr.noteProvider(provider)
 			tr.progress(describePause(provider), 0)
 		}

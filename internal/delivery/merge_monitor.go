@@ -171,6 +171,7 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 				if action.head != "" {
 					m.state.recordPush(snap.HeadSHA, action.head)
 				}
+				traceFrom(ctx).waitAfterRepair(m.state.currentHead())
 			}
 			logger.Info("waiting for PR merge", "state", snap.State, "mergeable", snap.Mergeable,
 				"merge_state", snap.MergeStateStatus, "poll", wait.String())
@@ -254,6 +255,9 @@ func (m *mergeMonitor) conflict(ctx context.Context, logger *slog.Logger, snap g
 	}
 	if action.head != "" {
 		m.state.recordPush(snap.HeadSHA, action.head)
+	}
+	if !action.stop {
+		traceFrom(ctx).waitAfterRepair(m.state.currentHead())
 	}
 	return action, action.stop
 }

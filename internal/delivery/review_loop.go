@@ -220,7 +220,7 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 				}
 			}
 			l.checkpoint.readyConfirmed()
-			traceFrom(ctx).milestone(store.MilestoneReady, l.prURL, headSHA)
+			traceFrom(ctx).phaseMilestone(store.MilestoneReady, l.prURL, headSHA, store.ReadyConfirmed)
 			if l.conflicts != nil {
 				l.conflicts.draft = false
 			}
