@@ -128,24 +128,34 @@ func TestArchiveCoderLoopBindsNoAttemptWithoutCoderCompletion(t *testing.T) {
 }
 
 func TestArchiveCoderLoopKeepsMissingCommitEvidenceExplicit(t *testing.T) {
-	for name, evidence := range map[string]archiveCommitEvidence{
-		"no edit session":   nil,
-		"no host commit":    fakeArchiveEvidence{base: publishedSHA(1)},
-		"no verified base":  fakeArchiveEvidence{committed: publishedSHA(2)},
-		"abbreviated heads": fakeArchiveEvidence{base: publishedSHA(1)[:12], committed: publishedSHA(2)[:12]},
-		"unchanged head":    fakeArchiveEvidence{base: publishedSHA(1), committed: publishedSHA(1)},
+	for name, tc := range map[string]struct {
+		evidence                archiveCommitEvidence
+		wantBase, wantCommitted string
+	}{
+		"no edit session":   {},
+		"no host commit":    {evidence: fakeArchiveEvidence{base: strings.ToUpper(publishedSHA(1))}, wantBase: publishedSHA(1)},
+		"no verified base":  {evidence: fakeArchiveEvidence{committed: publishedSHA(2)}, wantCommitted: publishedSHA(2)},
+		"abbreviated base":  {evidence: fakeArchiveEvidence{base: publishedSHA(1)[:12], committed: publishedSHA(2)}, wantCommitted: publishedSHA(2)},
+		"abbreviated heads": {evidence: fakeArchiveEvidence{base: publishedSHA(1)[:12], committed: publishedSHA(2)[:12]}},
+		"unchanged head": {
+			evidence: fakeArchiveEvidence{base: publishedSHA(1), committed: publishedSHA(1)},
+			wantBase: publishedSHA(1), wantCommitted: publishedSHA(1),
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			gate := newProviderGate(nil, nil, false, "claude", discardLogger())
 			coder := &scriptedCoder{step: func(int, string, string) (*runner.CoderResult, error) { return success() }}
 			loop := archiveLoop(gate, coder, t.TempDir(), nil)
-			loop.evidence = evidence
+			loop.evidence = tc.evidence
 			res, err := loop.run(context.Background(), []string{"a"})
 			if err != nil || res.resp == nil {
 				t.Fatalf("run = %+v, %v", res, err)
 			}
 			if res.attempt.hasCommit() {
 				t.Errorf("attempt %+v claims commit evidence", res.attempt)
+			}
+			if res.attempt.baseSHA != tc.wantBase || res.attempt.committedSHA != tc.wantCommitted {
+				t.Errorf("heads = %q, %q; want %q, %q", res.attempt.baseSHA, res.attempt.committedSHA, tc.wantBase, tc.wantCommitted)
 			}
 			if res.attempt.assignment.date != "test-date" || len(res.attempt.assignment.changes) != 1 {
 				t.Errorf("assignment = %+v, want the rendered assignment", res.attempt.assignment)

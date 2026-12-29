@@ -394,8 +394,11 @@ func (l archiveCoderLoop) bindAttempt(assignment archiveAssignment, resumed bool
 		return attempt
 	}
 	base, committed := l.evidence.BaseHead(), l.evidence.CommittedHead()
-	if git.IsFullCommitSHA(base) && git.IsFullCommitSHA(committed) {
-		attempt.baseSHA, attempt.committedSHA = strings.ToLower(base), strings.ToLower(committed)
+	if git.IsFullCommitSHA(base) {
+		attempt.baseSHA = strings.ToLower(base)
+	}
+	if git.IsFullCommitSHA(committed) {
+		attempt.committedSHA = strings.ToLower(committed)
 	}
 	return attempt
 }
