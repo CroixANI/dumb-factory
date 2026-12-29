@@ -136,6 +136,7 @@ The archive run stores the result as `archive_comparison` in `runs/<run-id>/run.
 |---|---|
 | `outcome` | `match`, `mismatch`, `unsupported`, `invalid`, `unavailable` or `skipped`. |
 | `milestone_number` | The release Milestone. |
+| `feature_number` | The Feature of an explicit Feature archive. Planned: no command produces it yet. A record has either `milestone_number` or `feature_number`. |
 | `base_sha`, `archive_sha` | The base commit and the host commit, when known. |
 | `resumed` | `true` when a quota pause interrupted an earlier coder attempt and the coder continued in the retained worktree. |
 | `differences` | Paths that differ. Each path counts once. Only `mismatch` has counts. |

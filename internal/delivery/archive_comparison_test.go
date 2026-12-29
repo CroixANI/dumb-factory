@@ -60,7 +60,7 @@ func fakeComparer(calls *comparisonCalls, result openspec.Result, comparison git
 }
 
 func comparisonInput(attempt archiveAttempt) archiveComparisonInput {
-	return archiveComparisonInput{repository: "repo", milestone: 5, attempt: attempt, checkoutHead: strings.ToUpper(attempt.committedSHA)}
+	return archiveComparisonInput{repository: "repo", target: comparisonTarget{milestone: 5}, attempt: attempt, checkoutHead: strings.ToUpper(attempt.committedSHA)}
 }
 
 func wantComparison(outcome string, reasons ...string) store.ArchiveComparison {
@@ -140,8 +140,8 @@ func TestArchiveComparisonSkipsUnboundAttempts(t *testing.T) {
 	}{
 		{"missing commit", comparisonInput(noCommit), comparisonMissingCommit},
 		{"no new commit", comparisonInput(sameHead), comparisonMissingCommit},
-		{"checkout mismatch", archiveComparisonInput{milestone: 5, attempt: comparedAttempt(), checkoutHead: publishedSHA(3)}, comparisonCheckoutMismatch},
-		{"unknown checkout head", archiveComparisonInput{milestone: 5, attempt: comparedAttempt()}, comparisonCheckoutMismatch},
+		{"checkout mismatch", archiveComparisonInput{target: comparisonTarget{milestone: 5}, attempt: comparedAttempt(), checkoutHead: publishedSHA(3)}, comparisonCheckoutMismatch},
+		{"unknown checkout head", archiveComparisonInput{target: comparisonTarget{milestone: 5}, attempt: comparedAttempt()}, comparisonCheckoutMismatch},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls comparisonCalls
@@ -258,7 +258,7 @@ func TestArchiveComparisonDisabledReadsNothing(t *testing.T) {
 	a := &archiveRunner{cfg: &config.Config{Repo: "o/r", AutoArchiveOpenSpec: true}, repoRoot: "repo",
 		comparer: fakeComparer(&calls, plannedResult(), gitobject.ArchiveComparison{}, nil)}
 	attempt := comparedAttempt()
-	a.observeArchivePlan(tr.Context(context.Background()), discardLogger(), 5, attempt, attempt.committedSHA)
+	a.observeArchivePlan(tr.Context(context.Background()), discardLogger(), comparisonTarget{milestone: 5}, attempt, attempt.committedSHA)
 	tr.Finish(PRMerged, nil)
 	if calls.reads() != 0 || calls.plans.Load() != 0 {
 		t.Fatalf("disabled comparison read %d objects and planned %d times", calls.reads(), calls.plans.Load())
@@ -282,9 +282,9 @@ func TestArchiveComparisonPersistsOneRedactedOutcome(t *testing.T) {
 	logs := &syncBuffer{}
 	logger := slog.New(slog.NewTextHandler(logs, nil))
 	ctx := tr.Context(context.Background())
-	a.observeArchivePlan(ctx, logger, 5, attempt, attempt.committedSHA)
+	a.observeArchivePlan(ctx, logger, comparisonTarget{milestone: 5}, attempt, attempt.committedSHA)
 	a.comparer = fakeComparer(&calls, plannedResult(), gitobject.ArchiveComparison{}, nil)
-	a.observeArchivePlan(ctx, logger, 5, attempt, attempt.committedSHA)
+	a.observeArchivePlan(ctx, logger, comparisonTarget{milestone: 5}, attempt, attempt.committedSHA)
 	tr.Finish(PRMerged, nil)
 
 	runs := env.runs()

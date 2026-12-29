@@ -64,9 +64,14 @@ func productionArchivePlanComparer() *archivePlanComparer {
 	}
 }
 
+type comparisonTarget struct {
+	milestone int
+	feature   int
+}
+
 type archiveComparisonInput struct {
 	repository   string
-	milestone    int
+	target       comparisonTarget
 	attempt      archiveAttempt
 	checkoutHead string
 }
@@ -74,7 +79,8 @@ type archiveComparisonInput struct {
 func (in archiveComparisonInput) outcome(outcome string, reasons ...string) store.ArchiveComparison {
 	return store.ArchiveComparison{
 		Outcome:         outcome,
-		MilestoneNumber: in.milestone,
+		MilestoneNumber: in.target.milestone,
+		FeatureNumber:   in.target.feature,
 		BaseSHA:         in.attempt.baseSHA,
 		ArchiveSHA:      in.attempt.committedSHA,
 		Resumed:         in.attempt.resumed,
@@ -82,7 +88,7 @@ func (in archiveComparisonInput) outcome(outcome string, reasons ...string) stor
 	}
 }
 
-func (a *archiveRunner) observeArchivePlan(ctx context.Context, logger *slog.Logger, milestone int, attempt archiveAttempt, checkoutHead string) {
+func (a *archiveRunner) observeArchivePlan(ctx context.Context, logger *slog.Logger, target comparisonTarget, attempt archiveAttempt, checkoutHead string) {
 	if a.cfg == nil || !a.cfg.CompareArchivePlans {
 		return
 	}
@@ -91,7 +97,7 @@ func (a *archiveRunner) observeArchivePlan(ctx context.Context, logger *slog.Log
 		comparer = productionArchivePlanComparer()
 	}
 	result := comparer.observe(ctx, archiveComparisonInput{
-		repository: a.repoRoot, milestone: milestone, attempt: attempt, checkoutHead: checkoutHead,
+		repository: a.repoRoot, target: target, attempt: attempt, checkoutHead: checkoutHead,
 	})
 	logger.Info("archive plan comparison",
 		"outcome", result.Outcome,

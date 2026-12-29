@@ -32,6 +32,8 @@ type featureArchiveHarness struct {
 	publishHead string
 	gate        gateResult
 	failure     escalationReason
+	ctx         context.Context
+	observe     func(ctx context.Context, attempt archiveAttempt, checkoutHead string)
 }
 
 func newFeatureArchiveHarness() *featureArchiveHarness {
@@ -68,6 +70,7 @@ func (h *featureArchiveHarness) run(t *testing.T) (FeatureArchivePublication, er
 		render:   archiveRender{prompt: "feature archive", assignment: archiveAssignment{date: "2026-12-29", changes: []string{"alpha", "beta"}}},
 		evidence: fakeArchiveEvidence{base: publishedSHA(1), committed: publishedSHA(2)},
 		verify:   func(context.Context) (git.VerifiedCheckout, error) { return h.checkout, nil },
+		observe:  h.observe,
 		scope: func(_ context.Context, request gitobject.ArchiveScopeRequest) (gitobject.ArchiveScope, error) {
 			h.scoped = append(h.scoped, request)
 			return h.scope, h.scopeErr
@@ -92,7 +95,11 @@ func (h *featureArchiveHarness) run(t *testing.T) (FeatureArchivePublication, er
 	if err != nil {
 		t.Fatal(err)
 	}
-	pub, _, err := run.run(context.Background(), assignment, changes)
+	ctx := h.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	pub, _, err := run.run(ctx, assignment, changes)
 	return pub, err
 }
 

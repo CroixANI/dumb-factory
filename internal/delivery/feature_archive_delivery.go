@@ -126,6 +126,7 @@ func (a *archiveRunner) runFeature(ctx context.Context, assignment FeatureArchiv
 			checkout, _, err := productionPublisher().verifyPublication(ctx, publicationRequest{Repo: a.cfg.Repo, WorkDir: dir, Branch: branch})
 			return checkout, err
 		},
+		observe: a.featureArchiveObserver(assignment.Feature, logger),
 		scope: func(ctx context.Context, request gitobject.ArchiveScopeRequest) (gitobject.ArchiveScope, error) {
 			return gitobject.CheckArchiveScope(ctx, a.repoRoot, request)
 		},
@@ -148,6 +149,12 @@ func (a *archiveRunner) runFeature(ctx context.Context, assignment FeatureArchiv
 	return pub, err
 }
 
+func (a *archiveRunner) featureArchiveObserver(feature int, logger *slog.Logger) func(context.Context, archiveAttempt, string) {
+	return func(ctx context.Context, attempt archiveAttempt, checkoutHead string) {
+		a.observeArchivePlan(ctx, logger, comparisonTarget{feature: feature}, attempt, checkoutHead)
+	}
+}
+
 func refuseFeatureArchiveRepair(context.Context) escalationReason {
 	return featureArchiveNoRepair
 }
@@ -160,6 +167,7 @@ type featureArchiveRun struct {
 	render   archiveRender
 	evidence archiveCommitEvidence
 	verify   func(ctx context.Context) (git.VerifiedCheckout, error)
+	observe  func(ctx context.Context, attempt archiveAttempt, checkoutHead string)
 	scope    func(ctx context.Context, request gitobject.ArchiveScopeRequest) (gitobject.ArchiveScope, error)
 	publish  func(ctx context.Context, checkout git.VerifiedCheckout, resp *runner.CoderResult, beforeCreate func(context.Context, string) error) (publication, escalationReason)
 }
@@ -210,6 +218,9 @@ func (r featureArchiveRun) run(ctx context.Context, assignment FeatureArchiveAss
 	if !strings.EqualFold(checkout.HeadSHA, attempt.committedSHA) || checkout.Branch != r.branch {
 		return FeatureArchivePublication{}, "", fmt.Errorf("refusing feature archive publication: checkout %s at %s is not the host commit %s",
 			checkout.Branch, checkout.HeadSHA, attempt.committedSHA)
+	}
+	if r.observe != nil {
+		r.observe(ctx, attempt, checkout.HeadSHA)
 	}
 	scope, err := r.scope(ctx, gitobject.ArchiveScopeRequest{
 		Base: attempt.baseSHA, Commit: attempt.committedSHA, Date: attempt.assignment.date, Changes: attempt.assignment.changes,

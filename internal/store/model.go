@@ -156,6 +156,7 @@ type RunSummary struct {
 	RunSequence     int      `json:"run_sequence,omitempty"`
 	Revision        uint64   `json:"revision,omitempty"`
 	MilestoneNumber int      `json:"milestone_number,omitempty"`
+	FeatureNumber   int      `json:"feature_number,omitempty"`
 	ArchiveChanges  []string `json:"archive_changes,omitempty"`
 
 	FailureCause       string              `json:"failure_cause,omitempty"`

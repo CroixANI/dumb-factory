@@ -27,6 +27,7 @@ const maxArchiveComparisonReasonBytes = 40
 type ArchiveComparison struct {
 	Outcome         string   `json:"outcome"`
 	MilestoneNumber int      `json:"milestone_number,omitempty"`
+	FeatureNumber   int      `json:"feature_number,omitempty"`
 	BaseSHA         string   `json:"base_sha,omitempty"`
 	ArchiveSHA      string   `json:"archive_sha,omitempty"`
 	Resumed         bool     `json:"resumed,omitempty"`
@@ -48,7 +49,8 @@ func validArchiveComparisonOutcome(outcome string) bool {
 }
 
 func NormalizeArchiveComparison(c ArchiveComparison) (ArchiveComparison, bool) {
-	if !validArchiveComparisonOutcome(c.Outcome) || c.MilestoneNumber < 0 {
+	if !validArchiveComparisonOutcome(c.Outcome) || c.MilestoneNumber < 0 || c.FeatureNumber < 0 ||
+		c.MilestoneNumber > 0 && c.FeatureNumber > 0 {
 		return ArchiveComparison{}, false
 	}
 	for _, count := range []int{c.Differences, c.Missing, c.Unexpected, c.Content, c.Mode} {
