@@ -68,11 +68,15 @@ func checkSnapshotInputs(snapshot Snapshot) []Diagnostic {
 		diagnostics = append(diagnostics, invalid(CodeDate, "", 0, date))
 	}
 	for _, name := range snapshot.Changes() {
-		if !changeNamePattern.MatchString(name) || name == archiveName {
+		if !ValidChangeName(name) {
 			diagnostics = append(diagnostics, invalid(CodeChangeName, changesPath, 0, name))
 		}
 	}
 	return diagnostics
+}
+
+func ValidChangeName(name string) bool {
+	return changeNamePattern.MatchString(name) && name != archiveName
 }
 
 func checkDuplicateRecords(snapshot Snapshot) []Diagnostic {

@@ -11,6 +11,26 @@ const (
 	maxSnapshotBytes    = 8 << 20
 )
 
+type WorkLimits struct {
+	EditPaths        int
+	SelectedChanges  int
+	SnapshotRecords  int
+	DirectoryEntries int
+	FileBytes        int
+	SnapshotBytes    int
+}
+
+func PlannerWorkLimits() WorkLimits {
+	return WorkLimits{
+		EditPaths:        maxEditPaths,
+		SelectedChanges:  maxSelectedChanges,
+		SnapshotRecords:  maxSnapshotRecords,
+		DirectoryEntries: maxDirectoryEntries,
+		FileBytes:        maxFileBytes,
+		SnapshotBytes:    maxSnapshotBytes,
+	}
+}
+
 func checkWorkLimits(snapshot Snapshot) []Diagnostic {
 	var diagnostics []Diagnostic
 	if count := len(snapshot.changes); count > maxSelectedChanges {

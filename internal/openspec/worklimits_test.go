@@ -186,6 +186,30 @@ func TestPlanArchiveWorkLimits(t *testing.T) {
 	}
 }
 
+func TestPlannerWorkLimits(t *testing.T) {
+	want := WorkLimits{EditPaths: 512, SelectedChanges: 64, SnapshotRecords: 16384, DirectoryEntries: 4096, FileBytes: 1 << 20, SnapshotBytes: 8 << 20}
+	if got := PlannerWorkLimits(); got != want {
+		t.Fatalf("limits %+v, want %+v", got, want)
+	}
+}
+
+func TestValidChangeName(t *testing.T) {
+	for name, want := range map[string]bool{
+		"demo":        true,
+		"add-2-items": true,
+		"archive":     false,
+		"":            false,
+		"Demo":        false,
+		"-demo":       false,
+		"demo/x":      false,
+		"demo.md":     false,
+	} {
+		if got := ValidChangeName(name); got != want {
+			t.Errorf("ValidChangeName(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
 func addAbsentRecords(input *SnapshotInput, total int) {
 	for i := len(input.Directories) + len(input.Files); i < total; i++ {
 		input.Files = append(input.Files, File{Path: fmt.Sprintf("openspec/specs/absent-%05d/spec.md", i), Presence: PresenceAbsent})
