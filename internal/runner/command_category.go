@@ -1,6 +1,11 @@
 package runner
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
+
+const commandSeparators = "&|;\n()`"
 
 func classifyCommand(command string, depth int) commandCategory {
 	if depth > 4 {
@@ -22,8 +27,14 @@ func classifyCommand(command string, depth int) commandCategory {
 }
 
 type commandWords struct {
-	rest    string
-	invalid bool
+	rest     string
+	heredocs []heredoc
+	invalid  bool
+}
+
+type heredoc struct {
+	delimiter string
+	stripTabs bool
 }
 
 func (w *commandWords) segment() []string {
@@ -32,20 +43,68 @@ func (w *commandWords) segment() []string {
 		switch w.rest[0] {
 		case ' ', '\t', '\r':
 			w.rest = w.rest[1:]
-		case '&', '|', ';', '\n':
+		case '&', '|', ';', '(', ')', '`':
 			w.rest = w.rest[1:]
 			return words
+		case '\n':
+			w.rest = w.rest[1:]
+			w.skipHeredocs()
+			return words
 		case '#':
-			_, w.rest, _ = strings.Cut(w.rest, "\n")
+			if i := strings.IndexByte(w.rest, '\n'); i >= 0 {
+				w.rest = w.rest[i:]
+			} else {
+				w.rest = ""
+			}
 			return words
 		default:
-			words = append(words, w.word())
+			if startsHeredoc(w.rest) {
+				w.readHeredoc()
+			} else {
+				words = append(words, w.word(false))
+			}
+			if w.invalid {
+				return words
+			}
 		}
 	}
 	return words
 }
 
-func (w *commandWords) word() string {
+func startsHeredoc(text string) bool {
+	return strings.HasPrefix(text, "<<") && !strings.HasPrefix(text, "<<<")
+}
+
+func (w *commandWords) readHeredoc() {
+	w.rest = w.rest[2:]
+	stripTabs := strings.HasPrefix(w.rest, "-")
+	if stripTabs {
+		w.rest = w.rest[1:]
+	}
+	w.rest = strings.TrimLeft(w.rest, " \t")
+	before := len(w.rest)
+	delimiter := w.word(true)
+	w.invalid = w.invalid || len(w.rest) == before
+	w.heredocs = append(w.heredocs, heredoc{delimiter: delimiter, stripTabs: stripTabs})
+}
+
+func (w *commandWords) skipHeredocs() {
+	for _, doc := range w.heredocs {
+		for w.rest != "" {
+			var line string
+			line, w.rest, _ = strings.Cut(w.rest, "\n")
+			if doc.stripTabs {
+				line = strings.TrimLeft(line, "\t")
+			}
+			if line == doc.delimiter {
+				break
+			}
+		}
+	}
+	w.heredocs = w.heredocs[:0]
+}
+
+func (w *commandWords) word(heredocDelimiter bool) string {
 	var word strings.Builder
 	var quote byte
 	for i := 0; i < len(w.rest); i++ {
@@ -53,22 +112,25 @@ func (w *commandWords) word() string {
 		switch {
 		case c == quote:
 			quote = 0
-		case c == '\\' && quote != '\'' && i+1 < len(w.rest) && strings.ContainsRune(" \\;&|\"'\n", rune(w.rest[i+1])):
-			i++
-			word.WriteByte(w.rest[i])
+		case c == '\\' && quote != '\'' && i+1 < len(w.rest):
+			next := rune(w.rest[i+1])
+			if strings.ContainsRune(" \\;&|\"'\n`", next) || quote == 0 && (heredocDelimiter || strings.ContainsRune("()<", next)) {
+				i++
+				c = w.rest[i]
+			}
+			word.WriteByte(c)
 		case quote != 0:
 			word.WriteByte(c)
 		case c == '\'' || c == '"':
 			quote = c
 		case c == '&' && (i > 0 && strings.ContainsRune("><", rune(w.rest[i-1])) || i+1 < len(w.rest) && w.rest[i+1] == '>'):
 			word.WriteByte(c)
-		case strings.ContainsRune(" \t\r\n&|;", rune(c)):
+		case c == '<' && strings.HasPrefix(w.rest[i:], "<<<"):
+			word.WriteString("<<<")
+			i += 2
+		case strings.ContainsRune(" \t\r"+commandSeparators, rune(c)) || c == '<' && startsHeredoc(w.rest[i:]):
 			w.rest = w.rest[i:]
 			return word.String()
-		case c == '(' || c == ')' || c == '`':
-			w.invalid = true
-			w.rest = ""
-			return ""
 		default:
 			word.WriteByte(c)
 		}
@@ -85,11 +147,46 @@ func classifyProgram(words []string, depth int) commandCategory {
 			words = args
 			continue
 		}
+		switch words[0] {
+		case "if", "then", "elif", "else", "do", "while", "until", "!", "{":
+			words = args
+			continue
+		}
 		switch program := commandProgram(words[0]); program {
 		case "env":
 			words = skipCommandFlags(args, "-i", "--ignore-environment")
 		case "npx", "bunx":
 			words = skipCommandFlags(args, "-y", "--yes", "--no-install")
+		case "time":
+			words = skipOptions(args, "-f", "--format", "-o", "--output")
+		case "timeout":
+			words = skipOptions(args, "-k", "--kill-after", "-s", "--signal")
+			if len(words) != 0 {
+				words = words[1:]
+			}
+		case "command":
+			words = skipCommandFlags(args, "-p")
+		case "exec":
+			words = skipOptions(args, "-a")
+		case "nice":
+			words = skipOptions(args, "-n", "--adjustment")
+		case "nohup":
+			words = skipCommandFlags(args)
+		case "npm", "pnpm", "yarn", "bun":
+			switch {
+			case len(args) == 0:
+				return commandOther
+			case args[0] == "exec", args[0] == "dlx", program == "bun" && args[0] == "x":
+				words = skipCommandFlags(args[1:], "-y", "--yes")
+			default:
+				if args[0] == "run" || args[0] == "run-script" {
+					args = args[1:]
+				}
+				if category := packageScriptCategory(args); category != commandOther || program == "npm" {
+					return category
+				}
+				words = args
+			}
 		case "uv", "poetry":
 			if len(args) == 0 || args[0] != "run" {
 				return commandOther
@@ -105,6 +202,20 @@ func classifyProgram(words []string, depth int) commandCategory {
 		}
 	}
 	return commandOther
+}
+
+func skipOptions(words []string, valueFlags ...string) []string {
+	for len(words) > 0 && strings.HasPrefix(words[0], "-") {
+		flag := words[0]
+		words = words[1:]
+		if flag == "--" {
+			break
+		}
+		if len(words) > 0 && slices.Contains(valueFlags, flag) {
+			words = words[1:]
+		}
+	}
+	return words
 }
 
 func commandProgram(word string) string {
@@ -153,12 +264,18 @@ func programCategory(program string, args []string) commandCategory {
 		return commandTest
 	case "golangci-lint", "staticcheck", "goimports", "gofmt", "eslint", "stylelint", "tsc", "prettier", "mypy", "pyright", "pylint", "flake8", "black", "shellcheck", "shfmt", "rubocop", "clippy", "rustfmt", "checkstyle", "ktlint", "swiftlint", "phpstan":
 		return commandCheck
+	case "go":
+		if len(args) >= 2 && args[0] == "-C" {
+			args = args[2:]
+		} else if len(args) > 0 && strings.HasPrefix(args[0], "-C=") {
+			args = args[1:]
+		}
 	}
 	if len(args) == 0 {
 		return commandOther
 	}
 	switch program + " " + args[0] {
-	case "go test", "cargo test", "dotnet test", "swift test", "playwright test":
+	case "go test", "cargo test", "dotnet test", "swift test", "playwright test", "node --test":
 		return commandTest
 	case "go vet", "go fmt", "cargo check", "cargo clippy", "cargo fmt", "dotnet format", "ruff check", "ruff format", "biome check", "biome lint", "biome format":
 		return commandCheck
@@ -173,19 +290,12 @@ func programCategory(program string, args []string) commandCategory {
 				return programCategory(args[1], args[2:])
 			}
 		}
-	case "npm", "pnpm", "yarn", "bun":
-		if args[0] == "run" || args[0] == "run-script" {
-			args = args[1:]
-		}
-		if len(args) != 0 {
-			script, _, _ := strings.Cut(args[0], ":")
-			switch script {
-			case "test":
-				return commandTest
-			case "lint", "check", "typecheck", "format":
-				return commandCheck
-			}
-		}
+	case "make":
+		return taskTargetCategory(args, "-C", "--directory", "-f", "--file", "--makefile")
+	case "just":
+		return taskTargetCategory(args, "-f", "--justfile", "-d", "--working-directory")
+	case "task":
+		return taskTargetCategory(args, "-d", "--dir", "-t", "--taskfile")
 	case "mvn", "mvnw", "gradle", "gradlew":
 		category := commandOther
 		for _, arg := range args {
@@ -199,4 +309,41 @@ func programCategory(program string, args []string) commandCategory {
 		return category
 	}
 	return commandOther
+}
+
+func packageScriptCategory(args []string) commandCategory {
+	if len(args) == 0 {
+		return commandOther
+	}
+	script, _, _ := strings.Cut(args[0], ":")
+	switch script {
+	case "test":
+		return commandTest
+	case "lint", "check", "typecheck", "format":
+		return commandCheck
+	}
+	return commandOther
+}
+
+func taskTargetCategory(args []string, valueFlags ...string) commandCategory {
+	category := commandOther
+	for len(args) > 0 {
+		args = skipOptions(args, valueFlags...)
+		if len(args) == 0 {
+			break
+		}
+		target := args[0]
+		args = args[1:]
+		if strings.Contains(target, "=") {
+			continue
+		}
+		if strings.HasPrefix(target, "test") {
+			return commandTest
+		}
+		switch target {
+		case "lint", "check", "fmt", "vet":
+			category = commandCheck
+		}
+	}
+	return category
 }

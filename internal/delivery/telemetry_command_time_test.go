@@ -15,10 +15,12 @@ import (
 
 func TestCommandTimeTelemetryKeepsCommandTextInPrivateTranscript(t *testing.T) {
 	const command = "go test ./private-command-marker"
+	const diagnostic = "provider authentication failed"
+	prefix := `{"type":"error","message":"` + diagnostic + `","padding":"` + strings.Repeat("x", 400) + `"}` + "\n"
 	start := `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"c1","name":"Bash","input":{"command":"` + command + `"}}]}}`
 	end := `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"c1"}]}}`
 	dir := t.TempDir()
-	binary := testcmd.Install(t, filepath.Join(dir, "claude"), "failed-agent", start+"\n"+end+"\n")
+	binary := testcmd.Install(t, filepath.Join(dir, "claude"), "failed-agent", prefix+start+"\n"+end+"\n")
 	env := startTeleEnv(t, 1, nil)
 	tr := env.tele.beginIssue(1, &github.Issue{Number: 52})
 	ctx := withTrace(context.Background(), tr)
@@ -64,7 +66,7 @@ func TestCommandTimeTelemetryKeepsCommandTextInPrivateTranscript(t *testing.T) {
 			t.Errorf("%s should contain the measurement and omit the command", file)
 		}
 	}
-	if strings.Contains(logText(env.logs), command) {
-		t.Error("structured logs contain command text")
+	if logs := logText(env.logs); !strings.Contains(logs, diagnostic) || strings.Contains(logs, command) {
+		t.Error("structured logs should contain the error from the stdout snippet and omit the command beyond it")
 	}
 }

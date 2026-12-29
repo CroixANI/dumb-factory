@@ -188,14 +188,6 @@ func (r *harnessRun) finish(parseErr error) string {
 	return path
 }
 
-func (r *harnessRun) exitError(label, logPath string) error {
-	if r.streamMetrics.CommandTime != nil {
-		return fmt.Errorf("%s exited after %s (log=%s): %w", label, r.elapsed.Round(time.Millisecond), logPath, r.runErr)
-	}
-	snippet := truncate(strings.TrimSpace(string(r.stdout)), 400)
-	return fmt.Errorf("%s exited after %s (log=%s, stdout=%q): %w", label, r.elapsed.Round(time.Millisecond), logPath, snippet, r.runErr)
-}
-
 const claudeSessionSettings = `{"crossSessionInbound":"refuse"}`
 
 const deniedSchedulingTools = "ScheduleWakeup,CronCreate"
@@ -428,12 +420,12 @@ func decodeAgentOutput(raw []byte, role, payloadKey string, edits bool) (*decode
 	}
 	idx := strings.Index(trimmed, "{")
 	if idx < 0 {
-		return nil, fmt.Errorf("no JSON object in %s output", role)
+		return nil, fmt.Errorf("no JSON object in %s output: %s", role, truncate(trimmed, 400))
 	}
 
 	var top map[string]json.RawMessage
 	if err := json.NewDecoder(strings.NewReader(trimmed[idx:])).Decode(&top); err != nil {
-		return nil, fmt.Errorf("decode %s JSON: %w", role, err)
+		return nil, fmt.Errorf("decode %s JSON: %w (raw: %s)", role, err, truncate(trimmed, 400))
 	}
 
 	out := &decodedOutput{}

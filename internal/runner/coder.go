@@ -215,7 +215,8 @@ func (s *SubprocessCoder) Run(ctx context.Context, prompt string, workDir string
 		if run.notStarted {
 			return nil, &NotStartedError{Err: fmt.Errorf("%s could not be started (log=%s): %w", inv.binary, logPath, run.runErr)}
 		}
-		return failed(run.exitError(inv.binary, logPath))
+		snippet := truncate(strings.TrimSpace(string(run.stdout)), 400)
+		return failed(fmt.Errorf("%s exited after %s (log=%s, stdout=%q): %w", inv.binary, run.elapsed.Round(time.Millisecond), logPath, snippet, run.runErr))
 	}
 
 	if parseErr != nil {

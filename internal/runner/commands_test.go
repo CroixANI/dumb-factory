@@ -56,6 +56,9 @@ func retainPipes(c testcmd.Command) {
 	}
 	child := exec.Command(c.Path, "retain-pipes")
 	child.Stdout, child.Stderr = os.Stdout, os.Stderr
+	if testcmd.Read(c.File("with-child")) == "stderr" {
+		child.Stdout = nil
+	}
 	testcmd.Must(child.Start())
 	testcmd.Write(c.File("child.pid"), strconv.Itoa(child.Process.Pid))
 	testcmd.Must(child.Process.Release())
