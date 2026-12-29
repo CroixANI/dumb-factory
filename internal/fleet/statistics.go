@@ -131,18 +131,22 @@ func (r *statisticsRecord) checkPair(dir string) {
 	case !r.daily.unchanged(filepath.Join(dir, store.DailyFileName)):
 		r.failed(store.DailyFileName, StatisticsUnreadable)
 	case !daily.TasksWritten:
-		r.exclude("", StatisticsTasksFailed)
+		r.setResult(RepositoryStatistics{Excluded: StatisticsTasksFailed})
 	case r.state.value.HeartbeatAt.Sub(daily.WrittenAt) > store.DailyStaleAfter:
-		r.exclude("", StatisticsOutdated)
-		r.result.RecordedUntil = daily.WrittenAt.UTC()
+		r.setResult(RepositoryStatistics{Excluded: StatisticsOutdated, RecordedUntil: daily.WrittenAt.UTC()})
 	case r.tasks.problem != "":
 		r.failed(store.TasksFileName, r.tasks.problem)
 	case !r.tasks.unchanged(filepath.Join(dir, store.TasksFileName)):
 		r.failed(store.TasksFileName, StatisticsUnreadable)
 	default:
-		r.result = RepositoryStatistics{Name: r.result.Name, Daily: daily, Tasks: r.tasks.value}
-		r.canRetain = true
+		r.setResult(RepositoryStatistics{Daily: daily, Tasks: r.tasks.value})
 	}
+}
+
+func (r *statisticsRecord) setResult(result RepositoryStatistics) {
+	result.Name = r.result.Name
+	r.result = result
+	r.canRetain = true
 }
 
 func (r *statisticsRecord) failed(file string, reason StatisticsExclusion) {
@@ -150,11 +154,6 @@ func (r *statisticsRecord) failed(file string, reason StatisticsExclusion) {
 		r.canRetain = false
 		return
 	}
-	r.exclude(file, reason)
-}
-
-func (r *statisticsRecord) exclude(file string, reason StatisticsExclusion) {
-	r.canRetain = false
 	r.result = RepositoryStatistics{Name: r.result.Name, Excluded: reason, File: file}
 }
 

@@ -43,6 +43,22 @@ func (d *stateDir) writeStatistics(name string) {
 	d.writeDaily(name, now, true)
 }
 
+func blockStatisticsFile(t *testing.T, path string) func() {
+	t.Helper()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, store.DirPerm); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		t.Helper()
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func scanStatistics(t *testing.T, r *StatisticsReader) []RepositoryStatistics {
 	t.Helper()
 	got, err := r.Scan()
@@ -101,6 +117,30 @@ func TestStatisticsCoverage(t *testing.T) {
 	if rows := scanStatistics(t, r); !reflect.DeepEqual(rows, got[:2]) {
 		t.Fatalf("after removal: %+v", rows)
 	}
+}
+
+func TestStatisticsForeignDirectoryWithUnreadableState(t *testing.T) {
+	d := newStateDir(t)
+	d.writeStatistics("o/r")
+	d.writeState("o/r", runningState("other/repo"))
+	r := NewStatisticsReader(d.root, Options{})
+	expectHidden := func() {
+		t.Helper()
+		if got := scanStatistics(t, r); len(got) != 0 {
+			t.Fatalf("included foreign directory: %+v", got)
+		}
+	}
+	expectHidden()
+	path := d.path("o", "r", store.StateFileName)
+	if err := os.Truncate(path, store.MaxSharedFileSize+1); err != nil {
+		t.Fatal(err)
+	}
+	expectHidden()
+	unblock := blockStatisticsFile(t, path)
+	expectHidden()
+	unblock()
+	d.writeState("o/r", runningState("o/r"))
+	expectStatistics(t, r, "", "")
 }
 
 func TestStatisticsRollbackAndStop(t *testing.T) {
@@ -312,6 +352,70 @@ func TestStatisticsRunIndependentOfOverview(t *testing.T) {
 	}
 }
 
+func TestStatisticsListingFailure(t *testing.T) {
+	d := newStateDir(t)
+	d.writeStatistics("o/r")
+	r := NewStatisticsReader(d.root, Options{})
+	before := expectStatistics(t, r, "", "")
+	dir := d.path()
+	if err := os.Rename(dir, dir+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir, nil, store.FilePerm); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []RepositoryStatistics{before, {Name: "o/r", Excluded: StatisticsUnreadable}} {
+		got, err := r.Scan()
+		if err == nil || len(got) != 1 || !reflect.DeepEqual(got[0], want) {
+			t.Fatalf("failed listing %d: got %+v, error %v, want %+v and an error", i+1, got, err, want)
+		}
+	}
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(dir+".saved", dir); err != nil {
+		t.Fatal(err)
+	}
+	if got := expectStatistics(t, r, "", ""); !reflect.DeepEqual(got, before) {
+		t.Fatalf("did not recover after listing failure: %+v", got)
+	}
+}
+
+func TestStatisticsConsecutiveFailuresInDifferentFiles(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		written time.Time
+		reason  StatisticsExclusion
+	}{
+		{"counted", now, ""},
+		{"outdated", now.Add(-time.Hour), StatisticsOutdated},
+		{"failed task write", now, StatisticsTasksFailed},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			d := newStateDir(t)
+			d.writeStatistics("o/r")
+			d.writeDaily("o/r", test.written, test.reason != StatisticsTasksFailed)
+			r := NewStatisticsReader(d.root, Options{})
+			before := expectStatistics(t, r, test.reason, "")
+			if test.reason == StatisticsOutdated && before.RecordedUntil != test.written {
+				t.Fatalf("recorded until %v, want %v", before.RecordedUntil, test.written)
+			}
+			unblock := blockStatisticsFile(t, d.path("o", "r", store.StateFileName))
+			if got := expectStatistics(t, r, test.reason, ""); !reflect.DeepEqual(got, before) {
+				t.Fatalf("changed after first failure: %+v", got)
+			}
+			unblock()
+			d.writeState("o/r", runningState("o/r"))
+			d.write("o/r/daily.json", "{")
+			if got := expectStatistics(t, r, StatisticsDamaged, store.DailyFileName); !got.RecordedUntil.IsZero() {
+				t.Fatalf("kept cutoff after second failure: %+v", got)
+			}
+			d.writeDaily("o/r", now, true)
+			expectStatistics(t, r, "", "")
+		})
+	}
+}
+
 func TestStatisticsTransientReadFailure(t *testing.T) {
 	d := newStateDir(t)
 	d.writeStatistics("o/r")
@@ -319,18 +423,11 @@ func TestStatisticsTransientReadFailure(t *testing.T) {
 	before := expectStatistics(t, r, "", "")
 	path := d.path("o", "r", store.TasksFileName)
 	for _, id := range []string{"second", "third"} {
-		if err := os.Remove(path); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Mkdir(path, store.DirPerm); err != nil {
-			t.Fatal(err)
-		}
+		unblock := blockStatisticsFile(t, path)
 		if got := expectStatistics(t, r, "", ""); !reflect.DeepEqual(got, before) {
 			t.Fatalf("changed during a single failed read: %+v", got)
 		}
-		if err := os.Remove(path); err != nil {
-			t.Fatal(err)
-		}
+		unblock()
 		d.writeTasks("o/r", id)
 		before = expectStatistics(t, r, "", "")
 		if before.Tasks.Tasks[0].CycleID != id {
