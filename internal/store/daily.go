@@ -18,6 +18,7 @@ const (
 	dailyDays          = 90
 	dailyInterval      = time.Minute
 	dailyStaleAfter    = 5 * time.Minute
+	maxDailyPending    = 4096
 )
 
 var errNewerDailyFile = errors.New("unsupported daily records schema version")
@@ -97,49 +98,82 @@ func decodeDaily(data []byte) (DailyFile, error) {
 }
 
 type dailyHistory struct {
-	startedAt time.Time
-	writtenAt time.Time
-	days      map[string]*DailyRecord
-	windows   map[LimitKey]dailyLimitWindow
-	disabled  bool
-	failed    bool
+	startedAt         time.Time
+	writtenAt         time.Time
+	previousHeartbeat time.Time
+	days              map[string]*DailyRecord
+	windows           map[LimitKey]dailyLimitWindow
+	pending           []pendingLimitReading
+	skippedFrom       time.Time
+	skippedThrough    time.Time
+	loaded            bool
+	readFailed        bool
+	disabled          bool
+	failed            bool
 }
 
-func (w *Writer) loadDaily() {
+func (w *Writer) initDaily() {
 	w.daily = dailyHistory{
 		startedAt: w.startedAt,
 		days:      map[string]*DailyRecord{},
 		windows:   map[LimitKey]dailyLimitWindow{},
 	}
+	if prev, err := w.st.ReadState(); err == nil {
+		w.daily.previousHeartbeat = prev.HeartbeatAt
+	}
+}
+
+func (w *Writer) loadDaily() {
 	data, err := ReadSharedFileUpTo(w.st.DailyPath(), MaxDailyFileSize)
 	switch {
-	case errors.Is(err, os.ErrNotExist):
-		return
-	case err != nil:
-		w.daily.disabled = true
-		w.warn(fmt.Errorf("telemetry daily.json is unreadable, keeping it: %w", err))
-		return
-	}
-	file, err := decodeDaily(data)
-	if err != nil {
-		w.daily.disabled = errors.Is(err, errNewerDailyFile)
+	case errors.Is(err, errSharedFileTooLarge):
 		w.warn(fmt.Errorf("telemetry daily.json: %w", err))
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
+		if !w.daily.readFailed {
+			w.warn(fmt.Errorf("telemetry daily.json read failed, will retry: %w", err))
+		}
+		w.daily.readFailed = true
 		return
+	default:
+		file, decodeErr := decodeDaily(data)
+		if decodeErr == nil {
+			w.daily.restore(file)
+		} else {
+			w.daily.disabled = errors.Is(decodeErr, errNewerDailyFile)
+			w.warn(fmt.Errorf("telemetry daily.json: %w", decodeErr))
+		}
 	}
+	w.daily.loaded = true
+	for _, reading := range w.daily.pending {
+		w.daily.recordLimits(reading)
+	}
+	w.daily.pending = nil
+	if !w.daily.disabled && !w.daily.skippedFrom.IsZero() {
+		w.daily.markIncomplete(w.daily.skippedFrom, w.daily.skippedThrough)
+		for key, window := range w.daily.windows {
+			window.ResetSeenOn = ""
+			w.daily.windows[key] = window
+		}
+	}
+}
+
+func (h *dailyHistory) restore(file DailyFile) {
 	if !file.LimitUseStartedAt.IsZero() {
-		w.daily.startedAt = file.LimitUseStartedAt
+		h.startedAt = file.LimitUseStartedAt
 	}
-	for _, day := range file.Days {
-		if day.Incomplete || len(day.LimitUse) > 0 {
+	for _, record := range file.Days {
+		if record.Incomplete || len(record.LimitUse) > 0 {
+			day := record
 			day.AgentUsage = nil
-			w.daily.days[day.Day] = &day
+			h.days[day.Day] = &day
 		}
 	}
 	for _, window := range file.LimitWindows {
-		w.daily.windows[window.LimitKey] = window
+		h.windows[window.LimitKey] = window
 	}
-	if prev, err := w.st.ReadState(); err == nil && prev.HeartbeatAt.Sub(file.WrittenAt) > dailyStaleAfter {
-		w.daily.markIncomplete(file.WrittenAt, prev.HeartbeatAt)
+	if h.previousHeartbeat.Sub(file.WrittenAt) > dailyStaleAfter {
+		h.markIncomplete(file.WrittenAt, h.previousHeartbeat)
 	}
 }
 
@@ -166,12 +200,19 @@ func utcMidnight(t time.Time) time.Time {
 }
 
 func (h *dailyHistory) due(now time.Time) bool {
+	now = now.Round(0)
 	return !h.disabled && (h.failed || now.Sub(h.writtenAt) >= dailyInterval || now.Before(h.writtenAt))
 }
 
 func (w *Writer) writeDaily(now time.Time, force bool) {
 	if w.daily.disabled || !force && !w.daily.due(now) {
 		return
+	}
+	if !w.daily.loaded {
+		w.loadDaily()
+		if !w.daily.loaded || w.daily.disabled {
+			return
+		}
 	}
 	file := w.daily.build(now, w.runs)
 	if err := w.be.WriteDaily(file); err != nil {
@@ -188,7 +229,7 @@ func (w *Writer) writeDaily(now time.Time, force bool) {
 		w.warn(errors.New("telemetry daily.json writes recovered"))
 	}
 	w.daily.failed = false
-	w.daily.writtenAt = now
+	w.daily.writtenAt = file.WrittenAt
 }
 
 func (h *dailyHistory) build(now time.Time, runs map[string]*runState) DailyFile {

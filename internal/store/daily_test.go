@@ -81,6 +81,24 @@ func TestDailyHeartbeatWritesAndRetries(t *testing.T) {
 	}
 }
 
+func TestDailyWriteAgeUsesWallTime(t *testing.T) {
+	w := &Writer{be: newFakeBackend(), daily: dailyHistory{loaded: true}}
+	now := time.Now()
+	w.writeDaily(now, true)
+	if w.daily.writtenAt != now.UTC() {
+		t.Fatalf("daily write time = %v, want the persisted wall time %v", w.daily.writtenAt, now.UTC())
+	}
+	if w.daily.due(now.Add(59*time.Second)) || !w.daily.due(now.Add(time.Minute)) {
+		t.Fatal("expected the next write at one minute")
+	}
+	if !w.daily.due(now.Round(0).Add(8 * time.Hour)) {
+		t.Fatal("expected a write after an eight-hour wall clock gap")
+	}
+	if !w.daily.due(now.Add(-time.Second)) {
+		t.Fatal("expected a write after a backward clock correction")
+	}
+}
+
 func TestDailyAgentUsageRebuiltFromRuns(t *testing.T) {
 	s, _ := openTest(t)
 	start := utcMidnight(t0).Add(-time.Hour)
@@ -210,6 +228,7 @@ func TestDailyDamagedAndNewerFiles(t *testing.T) {
 	}{
 		{"damaged", `{"schema_version":1,"days":[`, "decode daily records"},
 		{"invalid fields", `{"schema_version":1,"days":[]}`, "invalid daily records"},
+		{"oversized", strings.Repeat(" ", MaxDailyFileSize+1), "file exceeds size limit"},
 		{"newer", `{"schema_version":2,"days":{"different":"shape"}}`, "unsupported daily records schema version 2"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -245,6 +264,126 @@ func TestDailyDamagedAndNewerFiles(t *testing.T) {
 				t.Fatalf("stopped state = %+v, %v", st, err)
 			}
 		})
+	}
+}
+
+func TestDailyRetryReadReplaysLimitsAndUsesPreviousHeartbeat(t *testing.T) {
+	s, _ := openTest(t)
+	key := LimitKey{Provider: "claude", Window: LimitWindowWeekly}
+	reset := t0.AddDate(0, 0, 6)
+	recorded := DailyRecord{Day: t0.Format(DayLayout), LimitUse: []DailyLimitUse{{key, 2, ptr(10.0)}}}
+	if err := s.WriteDaily(DailyFile{
+		SchemaVersion: DailySchemaVersion, WrittenAt: t0, LimitUseStartedAt: t0.Add(-time.Hour),
+		Days:         []DailyRecord{recorded},
+		LimitWindows: []dailyLimitWindow{{key, t0, &reset, 40, recorded.Day}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	previousHeartbeat := t0.AddDate(0, 0, 1)
+	if err := s.WriteState(FactoryState{SchemaVersion: StateSchemaVersion, HeartbeatAt: previousHeartbeat}); err != nil {
+		t.Fatal(err)
+	}
+	path, backup := s.DailyPath(), s.DailyPath()+".saved"
+	if err := os.Rename(path, backup); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, DirPerm); err != nil {
+		t.Fatal(err)
+	}
+
+	start := t0.AddDate(0, 0, 2)
+	clock := &fakeClock{now: start}
+	ticker := &fakeTicker{c: make(chan time.Time)}
+	ws := &warnings{}
+	w, err := NewWriter(s, Recovery{}, WriterOptions{
+		Now: clock.Now, NewTicker: func(time.Duration) Ticker { return ticker }, Warn: ws.add,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { closeWriter(t, w) })
+	ticker.tick(t, start)
+	if st, err := s.ReadState(); err != nil || !st.HeartbeatAt.Equal(start) || st.Status != ProcessRunning {
+		t.Fatalf("state while daily file is unreadable = %+v, %v", st, err)
+	}
+	for _, used := range []float64{35, 48, 44, 55} {
+		at := clock.Advance(time.Minute)
+		if !w.RecordLimits("claude", at, []ProviderLimits{usedLimits("", LimitWindow{
+			Kind: key.Window, UsedPercent: ptr(used), ResetsAt: &reset,
+		})}) {
+			t.Fatal("limit reading was dropped")
+		}
+		waitFor(t, w, "latest provider limits", func(s *Snapshot) bool {
+			return len(s.ProviderLimits) == 1 && s.ProviderLimits[0].ObservedAt.Equal(at)
+		})
+	}
+	beforeRecovery := clock.Advance(time.Second)
+	ticker.tick(t, beforeRecovery)
+	waitFor(t, w, "heartbeat while daily records are unreadable", func(*Snapshot) bool {
+		st, err := s.ReadState()
+		return err == nil && st.HeartbeatAt.Equal(beforeRecovery)
+	})
+	if ws.matching("daily.json read failed, will retry") != 1 || ws.matching("daily.json write failed") != 0 {
+		t.Fatal("expected one read warning and no attempt to overwrite unreadable daily records")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(backup, path); err != nil {
+		t.Fatal(err)
+	}
+	at := clock.Advance(time.Second)
+	ticker.tick(t, at)
+	ticker.tick(t, at)
+
+	f := mustReadDaily(t, s)
+	recorded.Incomplete = true
+	want := []DailyRecord{
+		recorded,
+		{Day: previousHeartbeat.Format(DayLayout), Incomplete: true},
+		{Day: start.Format(DayLayout), LimitUse: []DailyLimitUse{{key, 4, ptr(15.0)}}},
+	}
+	if !reflect.DeepEqual(f.Days, want) || !f.WrittenAt.Equal(at) || !f.LimitUseStartedAt.Equal(t0.Add(-time.Hour)) {
+		t.Fatalf("after retry, days = %+v (%v), want %+v (%v); written at %v, limit use started at %v",
+			f.Days, describeDailyLimits(f.Days), want, describeDailyLimits(want), f.WrittenAt, f.LimitUseStartedAt)
+	}
+	if st, err := s.ReadState(); err != nil || !st.HeartbeatAt.Equal(at) {
+		t.Fatalf("state after daily file recovery = %+v, %v", st, err)
+	}
+}
+
+func TestDailyPendingLimitReadingsStayBounded(t *testing.T) {
+	s, _ := openTest(t)
+	ws := &warnings{}
+	w := &Writer{st: s, opts: WriterOptions{Warn: ws.add}, startedAt: t0}
+	w.initDaily()
+	key := LimitKey{Provider: "claude", Window: LimitWindowWeekly}
+	start := utcMidnight(t0)
+	for i := 0; i < maxDailyPending+2; i++ {
+		at := start.Add(time.Duration(i) * time.Second)
+		used := 10.0
+		if i >= maxDailyPending {
+			at = at.AddDate(0, 0, 1)
+			used = 90
+		}
+		w.recordDailyLimits(pendingLimitReading{
+			entries: []ProviderLimits{{Provider: key.Provider, ObservedAt: at, Windows: []LimitWindow{
+				{Kind: key.Window, UsedPercent: ptr(used)},
+			}}},
+			completedAt: at,
+		})
+	}
+	if len(w.daily.pending) != maxDailyPending || ws.matching("pending limit readings full") != 1 {
+		t.Fatalf("buffered readings = %d, want %d with one warning", len(w.daily.pending), maxDailyPending)
+	}
+	w.loadDaily()
+	f := w.daily.build(start.AddDate(0, 0, 1), nil)
+	want := []DailyRecord{
+		{Day: start.Format(DayLayout), LimitUse: []DailyLimitUse{{key, maxDailyPending, ptr(0.0)}}},
+		{Day: start.AddDate(0, 0, 1).Format(DayLayout), Incomplete: true},
+	}
+	if len(w.daily.pending) != 0 || !reflect.DeepEqual(f.Days, want) {
+		t.Fatalf("after replay, buffered readings = %d, days = %+v, want %+v", len(w.daily.pending), f.Days, want)
 	}
 }
 

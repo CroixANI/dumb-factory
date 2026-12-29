@@ -23,6 +23,8 @@ const (
 	maxReportedText   = 120
 )
 
+var errSharedFileTooLarge = errors.New("file exceeds size limit")
+
 type ContentionStatus int
 
 const (
@@ -119,7 +121,7 @@ func ReadSharedFileUpTo(path string, limit int64) ([]byte, error) {
 		return nil, err
 	}
 	if int64(len(data)) > limit {
-		return nil, fmt.Errorf("%s: file exceeds size limit", path)
+		return nil, fmt.Errorf("%s: %w", path, errSharedFileTooLarge)
 	}
 	return data, nil
 }

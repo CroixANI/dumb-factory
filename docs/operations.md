@@ -151,7 +151,11 @@ Agent usage includes all completed agent steps from the run records, including r
 
 Limit use is the observed increase in percentage points for each provider, model group and window. The first reading of a day sets the starting share. A fall adds nothing. A reset counts from zero only when a reading that day identified the previous window. A request spanning UTC midnight adds nothing to either day. With fewer than two readings that report a used share, that day's use is unknown.
 
-On startup, if the previous heartbeat is more than five minutes newer than the daily file, the writer marks the dates from that file's last write through the previous heartbeat as incomplete. The writer rebuilds agent usage from the run records even when it replaces a damaged daily file. Observations from a damaged file are lost. A file from a newer version stays untouched.
+After a backward clock correction, the first reading adds no points. It keeps the highest share seen and the stored reset time.
+
+On startup, if the previous heartbeat is more than five minutes newer than the daily file, the writer marks the dates from that file's last write through the previous heartbeat as incomplete. After a temporary read error, the writer keeps the file and retries before the next write. It saves up to 4,096 limit readings in memory and applies them in order after the read succeeds. If the buffer fills, the writer logs a warning and marks the affected dates as incomplete.
+
+The writer replaces a damaged file, including a file larger than 4 MiB, and rebuilds agent usage from the run records. Observations from a damaged file are lost. A file from a newer version stays untouched.
 
 ### State snapshot
 

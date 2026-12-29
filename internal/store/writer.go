@@ -277,7 +277,6 @@ func newWriter(st *Store, be backend, ids []string, runs []RunSummary, opts Writ
 		process:   ProcessRunning,
 	}
 	w.startedAt = opts.Now().UTC()
-	w.loadDaily()
 	for _, e := range tailProviderEvents(opts.ProviderHistory, opts.ProviderHistoryLimit) {
 		w.providers = append(w.providers, cloneProviderEvent(e))
 	}
@@ -470,7 +469,7 @@ func (w *Writer) RecordReviews(o ReviewObservation) bool {
 }
 
 func (w *Writer) RecordLimits(provider string, observedAt time.Time, entries []ProviderLimits) bool {
-	completedAt := w.opts.Now()
+	completedAt := w.opts.Now().UTC()
 	if observedAt.IsZero() {
 		observedAt = completedAt
 	}
@@ -635,6 +634,7 @@ func (w *Writer) stopTicker() { w.stopOnce.Do(w.ticker.Stop) }
 func (w *Writer) loop() {
 	defer close(w.done)
 	defer w.stopTicker()
+	w.initDaily()
 	w.notify()
 	w.writeState(w.opts.Now(), true)
 	for {
@@ -996,7 +996,7 @@ func (w *Writer) applyLimits(pending []pendingLimitReading) {
 		return
 	}
 	latest := map[string][]ProviderLimits{}
-	now := w.opts.Now()
+	now := w.opts.Now().UTC()
 	for _, reading := range pending {
 		entry := reading.entries[0]
 		if olderLimitReading(latest[entry.Provider], entry, reading.completedAt) {
@@ -1004,7 +1004,7 @@ func (w *Writer) applyLimits(pending []pendingLimitReading) {
 		}
 		latest[entry.Provider] = reading.entries
 		if !olderLimitReading(w.limits, entry, now) {
-			w.daily.recordLimits(reading)
+			w.recordDailyLimits(reading)
 		}
 	}
 	limits, replaced := w.limits, false
