@@ -1,0 +1,4 @@
+query FeatureArchiveAccess($owner:String!, $repo:String!) {
+ viewer { login }
+ repository(owner:$owner,name:$repo) { nameWithOwner visibility viewerPermission }
+}
