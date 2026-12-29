@@ -93,11 +93,21 @@ func HostCommit(branch, prompt string) string {
 	return render("host-commit", struct{ Branch, Prompt string }{branch, prompt})
 }
 
-func AGYStart(prompt string) string   { return render("agy-start", prompt) }
-func AGYEnd() string                  { return render("agy-end", nil) }
-func ResumeArchive() string           { return render("resume-archive", nil) }
-func ResumeImplementation() string    { return render("resume-implementation", nil) }
-func ResumeReview(head string) string { return render("resume-review", struct{ Head string }{head}) }
+func AGYStart(prompt string) string { return render("agy-start", prompt) }
+func AGYEnd() string                { return render("agy-end", nil) }
+func ResumeArchive(snapshot ImplementationRetry) string {
+	return render("resume-archive", snapshot)
+}
+func ResumeImplementation() string { return render("resume-implementation", nil) }
+func ResumeReview(head string) string {
+	return ResumeReviewWithSnapshot(head, nil)
+}
+func ResumeReviewWithSnapshot(head string, snapshot *ImplementationRetry) string {
+	return render("resume-review", struct {
+		Head     string
+		Snapshot *ImplementationRetry
+	}{head, snapshot})
+}
 func ResumeConflict(head, base string) string {
 	return render("resume-conflict", struct{ Head, Base string }{head, base})
 }

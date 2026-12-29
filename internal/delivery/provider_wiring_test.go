@@ -121,6 +121,9 @@ func TestAgentSubprocessWiring(t *testing.T) {
 				{publishedRepair.newCoder(1), "conflict-spec-archive-milestone-5-1", roleConflict, true},
 			} {
 				coder := run.coder
+				if fix, ok := coder.(reviewFixCoder); ok {
+					coder = fix.Coder
+				}
 				if run.gateRole != "" {
 					gated, ok := coder.(gatedCoder)
 					if !ok || gated.provider != c.coderProvider || gated.role != run.gateRole {

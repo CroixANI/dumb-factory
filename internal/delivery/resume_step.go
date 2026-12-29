@@ -322,7 +322,7 @@ func (s *ResumeStep) verifyRef(ctx context.Context, ref, sha string) error {
 
 func (s *ResumeStep) harness(ctx context.Context, logger *slog.Logger, in ResumeStepInput,
 	res *ResumeStepResult, provider, role string, call func(ctx context.Context, interrupted bool) error,
-	verify func(ctx context.Context) error,
+	verify func(ctx context.Context, interrupted bool) error,
 ) bool {
 	if err := s.authorize(ctx, logger, in, 1); err != nil {
 		res.stopFor(ctx, err)
@@ -376,7 +376,10 @@ func (s *ResumeStep) harness(ctx context.Context, logger *slog.Logger, in Resume
 			res.stopFor(ctx, err)
 			return false
 		}
-		if err := verify(ctx); err != nil {
+		if err := verify(ctx, interrupted); shutdown.IsStopped(err) {
+			res.stop(ResumeStepCanceled, ResumeStepStopRequested, err)
+			return false
+		} else if err != nil {
 			res.stop(ResumeStepRefused, ResumeStepCheckout, err)
 			return false
 		}
@@ -411,15 +414,21 @@ func (s *ResumeStep) fix(ctx context.Context, logger *slog.Logger, in ResumeStep
 	} else {
 		coder = s.NewCoder(d.Round)
 	}
-	verify := func(ctx context.Context) error {
+	var retryNote string
+	verify := func(ctx context.Context, interrupted bool) error {
 		if session != nil {
 			return s.strict(ctx, in, wt, d.HeadSHA)
 		}
-		return s.checker().VerifyRepairCheckout(ctx, wt.Path(), s.Config.Repo, in.Branch, d.HeadSHA)
+		if err := s.checker().VerifyRepairCheckout(ctx, wt.Path(), s.Config.Repo, in.Branch, d.HeadSHA); err != nil || !interrupted {
+			return err
+		}
+		var err error
+		retryNote, err = reviewFixRetryPrompt(ctx, coder, wt.Path(), in.Branch, d.HeadSHA)
+		return err
 	}
 	ok := s.harness(ctx, logger, in, res, s.CoderProvider, roleFix, func(ctx context.Context, interrupted bool) error {
 		p := prompt
-		if interrupted {
+		if interrupted && session != nil {
 			p += reviewFixResume(d.HeadSHA)
 		}
 		var err error
@@ -427,7 +436,7 @@ func (s *ResumeStep) fix(ctx context.Context, logger *slog.Logger, in ResumeStep
 			resp, err = session.run(ctx, stepFix, in.Issue.Number, wt.Path(), in.Branch, d.HeadSHA, p, verifyIntent)
 			return errors.Join(err, session.close())
 		}
-		resp, err = coder.Run(ctx, p, wt.Path())
+		resp, err = coder.Run(ctx, p+retryNote, wt.Path())
 		return err
 	}, verify)
 	if !ok {
@@ -510,7 +519,7 @@ func (s *ResumeStep) review(ctx context.Context, logger *slog.Logger, in ResumeS
 		var err error
 		verdict, err = prepared.run(ctx, assignment, s.snapshot, s.reviewACP, s.NewReviewer)
 		return err
-	}, func(ctx context.Context) error {
+	}, func(ctx context.Context, _ bool) error {
 		return s.strict(ctx, in, wt, d.HeadSHA)
 	})
 	if !ok {
@@ -604,9 +613,7 @@ func (w *issueWorker) resumeStep(logger *slog.Logger) *ResumeStep {
 		RetryDelay:    w.poll,
 		Logger:        logger,
 		NewCoder: func(round int) runner.Coder {
-			coder := w.newCoder(fmt.Sprintf("resume-review-fix-%d", round), logger)
-			configureEdits(coder, w.cfg, w.wm, "")
-			return w.gate.gateCoder(coder, roleFix)
+			return w.newReviewFixCoder(fmt.Sprintf("resume-review-fix-%d", round), logger)
 		},
 	}
 	if w.coderACP != nil {

@@ -36,7 +36,11 @@ func TestPromptBytes(t *testing.T) {
 	}
 	checkPrompt(t, "implementation", workflow)
 	checkPrompt(t, "resume-implementation", prompts.ResumeImplementation())
-	checkPrompt(t, "resume-archive", prompts.ResumeArchive())
+	snapshot := prompts.ImplementationRetry{
+		Branch: "spec/archive-milestone-2", StartSHA: "head", HeadSHA: "head", AheadOf: "starting commit",
+		Paths: []prompts.ImplementationPath{{Status: "??", Name: "path with spaces.md"}}, Overflow: true, ProtectedOmitted: true,
+	}
+	checkPrompt(t, "resume-archive", prompts.ResumeArchive(snapshot))
 	issue.Milestone = nil
 	review, err := buildReviewPrompt(dir, cfg.WorkflowSkill, issue, "pr", "topic", 1, 2)
 	if err != nil {
@@ -48,7 +52,10 @@ func TestPromptBytes(t *testing.T) {
 	}}
 	checkPrompt(t, "review-fix", buildReviewFixPrompt("work", "topic", "pr", 1, 2, result))
 	checkPrompt(t, "review-empty", buildReviewFixPrompt("work", "topic", "pr", 2, 3, nil))
-	checkPrompt(t, "resume-review", reviewFixResume("head"))
+	snapshot.Branch, snapshot.AheadOf = "topic", "published PR head"
+	snapshot.Overflow, snapshot.ProtectedOmitted = false, false
+	checkPrompt(t, "resume-review", prompts.ResumeReviewWithSnapshot("head", &snapshot))
+	checkPrompt(t, "resume-review-fallback", reviewFixResume("head"))
 	mc := git.MergeCheck{HeadSHA: "head", BaseSHA: "base"}
 	checkPrompt(t, "conflict", buildConflictPrompt("work", " subject ", "topic", "pr", mc, 1, 3))
 	checkPrompt(t, "conflict-bare", buildConflictPrompt(" ", "", "topic", "", mc, 2, 3))

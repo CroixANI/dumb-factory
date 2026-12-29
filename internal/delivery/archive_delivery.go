@@ -194,7 +194,7 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 	logger.Info("prepared archive worktree", "worktree", dir)
 
 	coder := a.newCoder(name, logger)
-	configureEdits(coder, a.cfg, a.wm, branch)
+	edits := configureEdits(coder, a.cfg, a.wm, branch)
 	loop := archiveCoderLoop{
 		gate:     a.gate,
 		coder:    a.gate.gateCoder(coder, roleArchive),
@@ -203,6 +203,7 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 		logger:   logger,
 		build:    build,
 		resume:   resume,
+		collect:  edits.ImplementationSnapshot,
 	}
 	res, err := loop.run(context.WithValue(ctx, launchArchiveKey{}, ms), changes)
 	if err != nil {
@@ -337,6 +338,7 @@ type archiveCoderLoop struct {
 	logger   *slog.Logger
 	build    func(changes []string) (string, error)
 	resume   ArchiveResumeFunc
+	collect  implementationSnapshot
 }
 
 type archiveCoderResult struct {
@@ -393,7 +395,11 @@ func (l archiveCoderLoop) run(ctx context.Context, changes []string) (archiveCod
 		resumed = resumed || interrupted
 		attemptPrompt = prompt
 		if resumed {
-			attemptPrompt += prompts.ResumeArchive()
+			snapshot, err := collectEditSnapshot(ctx, l.dir, l.collect, "archive")
+			if err != nil {
+				return archiveCoderResult{}, err
+			}
+			attemptPrompt += prompts.ResumeArchive(snapshot)
 		}
 		logger.Info("resuming archive after quota pause", "provider", l.provider, "attempt", attempt+1, "changes", plan.Changes)
 	}
