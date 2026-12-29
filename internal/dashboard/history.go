@@ -115,18 +115,18 @@ func taskStage(c store.CycleOutcome) string {
 
 func attemptStage(a store.RunAttempt) string {
 	if a.Active != nil && a.Active.StageID != "" {
-		return stepLabel(a.Active.StageID, "")
+		return store.StepLabel(a.Active.StageID, "")
 	}
 	for i := len(a.Steps) - 1; i >= 0; i-- {
 		if id := a.Steps[i].StageID; id != "" {
-			return stepLabel(id, "")
+			return store.StepLabel(id, "")
 		}
 	}
 	switch a.Stage {
 	case "", store.StageCompleted, store.StageEscalated, store.StageFailed:
 		return ""
 	}
-	return stepLabel("", a.Stage)
+	return store.StepLabel("", a.Stage)
 }
 
 func taskProviders(c store.CycleOutcome) []string {

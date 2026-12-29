@@ -81,6 +81,7 @@ type CycleOutcome struct {
 	Transitions   []CycleTransition  `json:"transitions"`
 	ReviewRounds  []CycleReviewRound `json:"review_rounds"`
 
+	mergedHead string
 	prChecked  bool
 	measuredAt time.Time
 }
@@ -214,10 +215,14 @@ func SummarizeTasks(outcomes []CycleOutcome, historyLimit int) TaskSummary {
 		}
 		return a.CycleID < b.CycleID
 	})
-	if historyLimit > 0 && len(sum.History) > historyLimit {
-		sum.History = sum.History[:historyLimit]
-	}
+	sum.limitHistory(historyLimit)
 	return sum
+}
+
+func (s *TaskSummary) limitHistory(limit int) {
+	if limit > 0 && len(s.History) > limit {
+		s.History = s.History[:limit]
+	}
 }
 
 func sortByStart(cycles []CycleOutcome) {
@@ -369,6 +374,9 @@ func (c *CycleOutcome) settle(runs []*RunSummary, evidence *DeliveryEvidence, le
 	if evidence != nil {
 		c.Status, c.Reason, c.Inferred = TaskSucceeded, evidence.Kind, legacyEvidence
 		c.EffectiveAt = evidence.At.UTC()
+		if evidence.Kind == DeliveryMerged {
+			c.mergedHead = evidence.HeadSHA
+		}
 		if evidence.PRURL != "" {
 			c.PRURL = evidence.PRURL
 		}

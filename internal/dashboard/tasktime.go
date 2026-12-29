@@ -9,9 +9,9 @@ import (
 )
 
 const (
-	timeCode   = "code"
-	timeReview = "review"
-	timeOther  = "other"
+	timeCode   = store.StepPhaseCode
+	timeReview = store.StepPhaseReview
+	timeOther  = store.StepPhaseOther
 	timeReady  = "ready"
 	timeQuota  = "quota"
 
@@ -109,22 +109,11 @@ func durationKnown(s store.StepAttempt) bool {
 }
 
 func stepPhase(s store.StepAttempt) string {
-	return labelPhase(stepLabel(s.StageID, store.Stage(s.Role)))
-}
-
-func labelPhase(label string) string {
-	switch label {
-	case "Code", "Archive", "Fix", "Conflict repair":
-		return timeCode
-	case "Review":
-		return timeReview
-	default:
-		return timeOther
-	}
+	return store.StepPhase(s.StageID, store.Stage(s.Role))
 }
 
 func firstPass(s store.StepAttempt) bool {
-	label := stepLabel(s.StageID, store.Stage(s.Role))
+	label := store.StepLabel(s.StageID, store.Stage(s.Role))
 	return label == "Code" || label == "Archive"
 }
 
@@ -161,7 +150,7 @@ func newTimeSpent(c store.CycleOutcome) timeSpentView {
 	if recorded {
 		entered := map[string]bool{timeReview: len(c.ReviewRounds) > 0}
 		for _, t := range c.Transitions {
-			entered[labelPhase(stepLabel(t.StageID, t.Stage))] = true
+			entered[store.StepPhase(t.StageID, t.Stage)] = true
 		}
 		repairedOnly := !coded && (code.steps > 0 || code.pending)
 		code.checkEvidence(c.Rail, codeKey, entered[timeCode], true)

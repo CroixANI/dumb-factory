@@ -31,6 +31,7 @@ type backend interface {
 	WriteReleases(o ReleaseObservation) error
 	WriteReviews(o ReviewObservation) error
 	WriteLimits(limits []ProviderLimits) error
+	writeTaskData(data []byte) error
 	WriteDaily(file DailyFile) error
 }
 
@@ -189,6 +190,7 @@ type Writer struct {
 	releaseOutcomes *ReleaseOutcomes
 	limits          []ProviderLimits
 	daily           dailyHistory
+	taskRecords     taskHistory
 	unresolved      []UnresolvedDelivery
 	targets         []ReviewTarget
 	runDirty        bool
@@ -779,6 +781,7 @@ func (w *Writer) writeState(now time.Time, forceDaily bool) {
 			w.advanceSlotTime(now)
 		}
 	}
+	w.writeTasks(now)
 	w.writeDaily(now, forceDaily)
 	snap := w.snap.Load()
 	since := make(map[string]time.Time, len(snap.Active))
@@ -882,6 +885,9 @@ func (w *Writer) apply(u update) {
 		rs.stageSince = u.sum.UpdatedAt
 	}
 	w.identify(&rs.sum, &u.sum, u.ev)
+	if u.sum.Finished() {
+		w.taskRecords.dirty = true
+	}
 	u.sum.Revision = nextRevision(rs.sum.Revision, u.sum.Revision)
 	rs.sum = u.sum
 	if slotsChanged {
@@ -964,6 +970,7 @@ func (w *Writer) applyDelivery(d deliveryUpdate) {
 		w.cycles.delivered(&rs.sum)
 	}
 	rs.sum.Revision = nextRevision(rs.sum.Revision, 0)
+	w.taskRecords.dirty = true
 	w.runDirty = true
 	w.stateDirty = true
 	w.changed = true
@@ -1252,6 +1259,7 @@ func (w *Writer) rebuildRuns(now time.Time) {
 	var recent []*runState
 	for _, rs := range w.runs {
 		all = append(all, rs.sum)
+		w.taskRecords.observeStart(rs.sum.StartedAt)
 		if rs.sum.Status == StatusRunning {
 			w.active = append(w.active, rs)
 		} else {
@@ -1262,7 +1270,12 @@ func (w *Writer) rebuildRuns(now time.Time) {
 	outcomes := ReduceCycles(all, w.cycles.cycleOf, now)
 	w.unresolved = UnresolvedDeliveries(outcomes)
 	w.targets = reviewTargets(w.runs, normalizedRepo(w.opts.Repository))
-	w.tasks = SummarizeTasks(outcomes, w.opts.RecentLimit)
+	w.tasks = SummarizeTasks(outcomes, 0)
+	if len(w.taskRecords.history) != len(w.tasks.History) {
+		w.taskRecords.dirty = true
+	}
+	w.taskRecords.history = w.tasks.History
+	w.tasks.limitHistory(w.opts.RecentLimit)
 	sort.Slice(w.active, func(i, j int) bool {
 		return activeRunLess(&w.active[i].sum, &w.active[j].sum)
 	})

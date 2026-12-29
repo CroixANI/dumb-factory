@@ -64,7 +64,7 @@ func TestDailyHeartbeatWritesAndRetries(t *testing.T) {
 	closeWriter(t, h.w)
 	got := h.ops()
 	want := []string{
-		"daily:written", "state:running", "state:running", "daily:failed", "state:running",
+		"tasks:written", "daily:written", "state:running", "state:running", "daily:failed", "state:running",
 		"daily:written", "state:running", "daily:written", "state:running", "ticker:stop", "daily:written", "state:stopped",
 	}
 	if !slices.Equal(got, want) {
