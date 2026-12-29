@@ -84,6 +84,7 @@ func run() int {
 		_, _ = fmt.Fprintf(flag.CommandLine.Output(), "Usage of %s:\n", os.Args[0])
 		flag.PrintDefaults()
 		_, _ = fmt.Fprintln(flag.CommandLine.Output(), "  resume --pr <number> [--config <path>] [--debug]")
+		_, _ = fmt.Fprintln(flag.CommandLine.Output(), "  "+archiveUsage)
 		_, _ = fmt.Fprintln(flag.CommandLine.Output(), "  "+hubUsage)
 	}
 	flag.Parse()
@@ -91,6 +92,8 @@ func run() int {
 		switch args[0] {
 		case "resume":
 			return runResumeCLI(args[1:], *configFlag, *debugFlag)
+		case "archive":
+			return runArchiveCLI(args[1:], *configFlag, *debugFlag)
 		case "hub":
 			return runHubCLI(args[1:])
 		}
