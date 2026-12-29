@@ -64,7 +64,7 @@ The command SHALL take tokens and cost only from the session files of the harnes
 - **THEN** the command fails, names the harness and stores nothing
 
 ### Requirement: Incomplete usage is marked
-The record SHALL be marked as partial if a total falls, if the harness wrote no total or if an entry with usage fails its check. After a fall the highest total SHALL stay. The record SHALL say `approximate days` if a part of the usage may belong to an earlier day.
+The record SHALL be marked as partial if a total falls, if a Claude Code log has no total, or if usage is left out because its values, day or origin are unclear. After a fall the highest total SHALL stay. The record SHALL say `approximate days` if a part of the usage may belong to an earlier day.
 
 #### Scenario: Total that falls
 - **WHEN** the totals of a session are 100, 80 and 110
@@ -74,8 +74,16 @@ The record SHALL be marked as partial if a total falls, if the harness wrote no 
 - **WHEN** a Claude Code total covers messages before and after midnight UTC
 - **THEN** its usage counts on the second day and the record says `approximate days`
 
+#### Scenario: Call without a time
+- **WHEN** an Antigravity call has no time and the calls before and after it are on two days
+- **THEN** the record leaves it out and is partial
+
+#### Scenario: Harness without totals
+- **WHEN** all calls of an Antigravity session have verified values and times
+- **THEN** the record is not partial
+
 ### Requirement: Consistent reading of a running Antigravity session
-The command SHALL use one committed state of the conversation file and its write-ahead log. If the files keep changing, it SHALL fail after a few attempts and keep an earlier record. It SHALL NOT read columns with prompts, answers or tool results. An entry whose token counts cannot be verified SHALL NOT count as zero.
+The command SHALL use one committed state of the conversation file and its write-ahead log. If the files keep changing or the log is damaged, it SHALL fail after a few attempts and keep an earlier record. It SHALL NOT read columns with prompts, answers or tool results. An entry whose token counts cannot be verified SHALL NOT count as zero.
 
 #### Scenario: Usage in the write-ahead log
 - **WHEN** the latest usage is still in the write-ahead log
@@ -85,8 +93,12 @@ The command SHALL use one committed state of the conversation file and its write
 - **WHEN** Antigravity moves the log into the main file and writes new frames of the same size while the command reads
 - **THEN** the command does not mix the two states: it reads again or fails
 
+#### Scenario: Damaged log
+- **WHEN** a commit is already in the main file and its frames in the log are damaged
+- **THEN** the command fails and does not combine earlier frames with the newer file
+
 #### Scenario: Missing token fields
-- **WHEN** a new version stores the token counts in other fields
+- **WHEN** a new version stores the input or the output tokens of all calls in other fields
 - **THEN** the command fails and stores nothing, instead of recording zero tokens
 
 ### Requirement: No double counting
@@ -105,8 +117,12 @@ Recording a session again SHALL replace its record. A repetition without a categ
 - **THEN** there is one record, for the root session, and it holds the usage of both
 
 #### Scenario: Forked session
-- **WHEN** a fork starts with a total of 500 inherited tokens, uses 40 and is recorded, with or without a record of the original
+- **WHEN** the first total of a fork repeats 500 inherited tokens, the next one is 540, and it is recorded with or without a record of the original
 - **THEN** its record holds 40 tokens
+
+#### Scenario: Subagent that repeats a total
+- **WHEN** a root session ends at 100 tokens, and its subagent first repeats this total and then reports 140
+- **THEN** the record of the root session holds 140 tokens
 
 #### Scenario: Factory agent
 - **WHEN** the session belongs to a coder that a factory started
@@ -139,7 +155,7 @@ The Statistics page SHALL show `Sessions outside factories` for the selected per
 - **THEN** the section shows the sessions, and the repositories and their count stay as without sessions
 
 ### Requirement: Coverage of recorded sessions
-The section SHALL say that only recorded sessions count and that the turn that runs the skill can be missing. A sum with unknown costs SHALL show how many sessions it covers, and a sum with partial records SHALL read as a lower bound. An unreadable record SHALL be left out and counted in a note.
+The section SHALL say that only recorded sessions count and that the turn that runs the skill can be missing. A sum with unknown costs SHALL show how many sessions it covers, and a sum with partial records SHALL read as a lower bound. A sum with `approximate days` SHALL read as approximate instead. An unreadable record SHALL be left out and counted in a note.
 
 #### Scenario: Known and unknown cost
 - **WHEN** a category has a Claude Code session with $4 and a Codex session
@@ -148,6 +164,10 @@ The section SHALL say that only recorded sessions count and that the turn that r
 #### Scenario: Session longer than the period
 - **WHEN** a session used two models on two days and only the second day is in the period
 - **THEN** it counts as one session of its category with the usage of the second day only
+
+#### Scenario: Approximate and partial records in one row
+- **WHEN** a row holds a record with `approximate days` and a partial one
+- **THEN** its sum reads as approximate, not as a lower bound, and the row says that usage can be missing
 
 #### Scenario: Nothing recorded
 - **WHEN** no session is recorded in the period
