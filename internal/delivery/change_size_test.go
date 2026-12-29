@@ -3,6 +3,7 @@ package delivery
 import (
 	"context"
 	"errors"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
@@ -23,6 +25,13 @@ func TestChangeSizePathGroups(t *testing.T) {
 		"api/foo.spec.ts": "tests", "ruby/item_spec.rb": "tests", "java/ParserTest.java": "tests",
 		"dotnet/ParserTests.cs": "tests", "ios/ParserSpec.swift": "tests", "src/test/scala/Helper.scala": "tests",
 		"pkg/TESTDATA/input.json": "tests", "web/__tests__/README.md": "tests", "docs/tests/setup.json": "tests",
+		"polls/tests.py": "tests", "src/parser/tests.rs": "tests", "test.js": "tests", "test.cjs": "tests",
+		"conftest.py": "tests", "spec/spec_helper.rb": "tests", "spec/factories/users.rb": "tests",
+		"spec/support/login.rb": "tests", "spec/fixtures/a.json": "tests", "e2e/login.ts": "tests",
+		"cypress/e2e/a.cy.ts": "tests", "cypress/support/setup.ts": "tests", "App.Tests/AppFactory.cs": "tests",
+		"App.Tests/App.Tests.csproj": "tests", "App.Test/data.json": "tests", "src/integrationTest/java/Base.java": "tests",
+		"src/androidTest/kotlin/Helper.kt": "tests", "test.json": "other", "contest.py": "code",
+		"openspec/changes/demo/tasks.md": "documentation", "openspec/config.yaml": "documentation",
 		"docs/examples/setup.py": "documentation", "docs/example.test.js": "tests",
 		"openspec/specs/transport/spec.md": "documentation", "guide.MDX": "documentation", "LICENSE": "documentation",
 		"Readme.TXT": "documentation", ".github/actions.yml": "other", "data.csv": "other", "feature.txt": "other",
@@ -123,6 +132,58 @@ func TestChangeSizeFromCommitsAfterSlotReuse(t *testing.T) {
 		}
 	}
 	t.Fatal("change size event missing")
+}
+
+func TestChangeSizeWithoutGitAttrSourceOption(t *testing.T) {
+	dir, head, _ := newTaskRoot(t, "feat/size")
+	base := gitFixture(t, dir, "rev-parse", head+"^")
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	testcmd.Install(t, filepath.Join(bin, "git"), "git-without-attr-source", realGit)
+	t.Setenv("PATH", bin)
+	got, err := measureChangeSize(context.Background(), dir, head)
+	want := store.ChangeSize{BaseSHA: base, HeadSHA: head,
+		Documentation: store.LineCounts{Added: 1, Deleted: 1}, Other: store.LineCounts{Added: 1}}
+	if err != nil || got != want {
+		t.Fatalf("size = %+v, %v, want %+v", got, err, want)
+	}
+}
+
+func TestPublishRecordsChangeSize(t *testing.T) {
+	e := newMatrixEnv(t, matrixCell{}, "resolve", false)
+	head := e.headLocal()
+	base := gitFixture(t, e.repo, "rev-parse", head+"^")
+	env := startTeleEnv(t, 1, nil)
+	tr := env.tele.beginIssue(1, e.issue())
+	r := newHostRepairer(e.wm, e.cfg.Repo, e.dir, e.cell.branch(), "test", "", discardLogger(), nil)
+	pub := publish(withTrace(context.Background(), tr), publishRequest{
+		repo: e.cfg.Repo, workDir: e.dir, registry: e.registry,
+		checkout: git.VerifiedCheckout{Branch: e.cell.branch(), HeadSHA: head},
+		create:   publishOptions{IssueNumber: matrixIssue, IssueTitle: e.issue().Title, Milestone: "m1"},
+	}, r)
+	if pub.err != nil || pub.gateStopped() || pub.url != testPRURL || e.headRemote() != head {
+		t.Fatalf("publication = %+v, want head %s", pub, head)
+	}
+	tr.published(pub.url, e.cell.branch())
+	tr.finishIssue(ResultMerged)
+	want := store.ChangeSize{BaseSHA: base, HeadSHA: head, Other: store.LineCounts{Added: 1}}
+	if sizes := runForIssue(t, env.runs(), matrixIssue).ChangeSizes; !slices.Equal(sizes, []store.ChangeSize{want}) {
+		t.Errorf("published sizes = %+v, want %+v", sizes, want)
+	}
+}
+
+func TestArchiveOmitsChangeSize(t *testing.T) {
+	dir, head, _ := newTaskRoot(t, github.ArchiveBranchName(5))
+	env := startTeleEnv(t, 1, nil)
+	tr := env.tele.beginArchive(github.MilestoneInfo{Number: 5, Title: "release/1"}, []string{"demo"})
+	tr.recordChangeSize(context.Background(), dir, head)
+	tr.finishArchive(PRMerged, nil)
+	if sizes := runForIssue(t, env.runs(), 0).ChangeSizes; len(sizes) != 0 {
+		t.Errorf("archive sizes = %+v", sizes)
+	}
 }
 
 func TestPublicationRecordsChangeSizeAndIgnoresGitFailure(t *testing.T) {

@@ -107,6 +107,26 @@ func (k *resumePushFixture) reportLanded() {
 	k.e.gh.set(func(g *authGH) { g.head = k.result.FixSHA })
 }
 
+func (k *resumePushFixture) beginPushTrace() (*runTrace, func(bool)) {
+	k.t.Helper()
+	base := gitFixture(k.t, k.f.clone, "rev-parse", "origin/main")
+	env := startTeleEnv(k.t, 1, nil)
+	tr := env.tele.begin(store.BlueprintIssue, store.RunSummary{
+		Kind: store.KindResume, Slot: 1, IssueNumber: k.az.Issue.Number, PRURL: k.az.PRURL, Branch: rsBranch,
+	})
+	return tr, func(recorded bool) {
+		k.t.Helper()
+		var want []store.ChangeSize
+		if recorded {
+			want = []store.ChangeSize{{BaseSHA: base, HeadSHA: k.result.FixSHA,
+				Documentation: store.LineCounts{Added: 1, Deleted: 1}, Other: store.LineCounts{Added: 3}}}
+		}
+		if sizes := runForIssue(k.t, env.runs(), k.az.Issue.Number).ChangeSizes; !slices.Equal(sizes, want) {
+			k.t.Errorf("preserved fix sizes = %+v, want %+v", sizes, want)
+		}
+	}
+}
+
 func (k *resumePushFixture) assertKept() {
 	k.t.Helper()
 	if got := gitFixture(k.t, k.f.clone, "rev-parse", k.result.PreservedRef); got != k.result.FixSHA {
@@ -144,12 +164,8 @@ func TestResumePushPublishesOnePreservedFix(t *testing.T) {
 		name, row := name, row
 		t.Run(name, func(t *testing.T) {
 			k := newResumePushFixture(t, row)
-			env := startTeleEnv(t, 1, nil)
-			tr := env.tele.begin(store.BlueprintIssue, store.RunSummary{
-				Kind: store.KindResume, Slot: 1, IssueNumber: k.az.Issue.Number, PRURL: k.az.PRURL, Branch: rsBranch,
-			})
+			tr, checkSize := k.beginPushTrace()
 			ctx := withTrace(context.Background(), tr)
-			base := gitFixture(t, k.f.clone, "rev-parse", "origin/main")
 			gitFixture(t, k.f.clone, "tag", "-a", "fixture-tag", "-m", "tag", k.result.FixSHA)
 			gitFixture(t, k.f.clone, "config", "push.followTags", "true")
 			gitFixture(t, k.f.clone, "config", "remote.origin.mirror", "true")
@@ -191,21 +207,31 @@ func TestResumePushPublishesOnePreservedFix(t *testing.T) {
 			}
 			k.assertKept()
 			tr.finishIssue(ResultMerged)
-			want := store.ChangeSize{BaseSHA: base, HeadSHA: k.result.FixSHA,
-				Documentation: store.LineCounts{Added: 1, Deleted: 1}, Other: store.LineCounts{Added: 3}}
-			if sizes := runForIssue(t, env.runs(), k.az.Issue.Number).ChangeSizes; !slices.Equal(sizes, []store.ChangeSize{want}) {
-				t.Errorf("preserved fix sizes = %+v, want %+v", sizes, want)
-			}
+			checkSize(true)
 		})
 	}
 }
 
+func TestResumeOmitsSizeForPreservedFixPushedOutsideFactory(t *testing.T) {
+	k := newResumePushFixture(t, fixRow)
+	gitFixture(t, k.f.clone, "push", k.f.remote, k.result.FixSHA+":refs/heads/"+rsBranch)
+	k.reportLanded()
+	a, landed := resumePushAuthorization(t, k.e, handoffPR, k.result.FixSHA)
+	tr, checkSize := k.beginPushTrace()
+	if _, err := k.push.Run(withTrace(context.Background(), tr), a, landed); err != nil {
+		t.Fatal(err)
+	}
+	tr.finishIssue(ResultMerged)
+	checkSize(false)
+}
+
 func TestResumePushReconcilesUncertainDispatch(t *testing.T) {
 	requireFullSuite(t)
-	for _, name := range []string{"failed before send", "lost reply", "canceled after send", "GitHub lag", "post-push hold", "confirm save failed"} {
+	for _, name := range []string{"failed before send", "lost reply", "lost reply with GitHub lag", "canceled after send", "GitHub lag", "post-push hold", "confirm save failed"} {
 		t.Run(name, func(t *testing.T) {
 			k := newResumePushFixture(t, fixRow)
-			ctx, cancel := context.WithCancel(context.Background())
+			tr, checkSize := k.beginPushTrace()
+			ctx, cancel := context.WithCancel(withTrace(context.Background(), tr))
 			defer cancel()
 			flaky := &resumePushTestStore{ReviewRecords: k.e.recs}
 			k.a.records = flaky
@@ -230,7 +256,7 @@ func TestResumePushReconcilesUncertainDispatch(t *testing.T) {
 				if err != nil {
 					t.Fatalf("real push: %v", err)
 				}
-				if name != "GitHub lag" {
+				if name != "GitHub lag" && name != "lost reply with GitHub lag" {
 					k.reportLanded()
 				}
 				switch name {
@@ -238,7 +264,7 @@ func TestResumePushReconcilesUncertainDispatch(t *testing.T) {
 					cancel()
 				case "post-push hold":
 					k.e.gh.set(func(g *authGH) { g.labels = append(g.labels, needsHumanReviewLabel) })
-				case "lost reply":
+				case "lost reply", "lost reply with GitHub lag":
 					return "", errors.New("fixture lost the response")
 				}
 				return out, nil
@@ -261,6 +287,8 @@ func TestResumePushReconcilesUncertainDispatch(t *testing.T) {
 					t.Fatalf("the store allowed the dispatched fix to become absent: %v", err)
 				}
 			}
+			tr.finishIssue(ResultCanceled)
+			checkSize(name != "failed before send" && name != "canceled after send" && name != "lost reply with GitHub lag")
 			if _, err := k.push.Run(context.Background(), k.a, k.az); err == nil {
 				t.Fatal("duplicate stale request succeeded")
 			}
@@ -276,9 +304,12 @@ func TestResumePushReconcilesUncertainDispatch(t *testing.T) {
 						t.Fatalf("unconfirmed push admitted the reviewer: %v", err)
 					}
 				}
-				if next, err := k.push.Run(context.Background(), a, landed); err != nil || next.Decision.Action != ResumeActionReview {
+				retry, checkRetrySize := k.beginPushTrace()
+				if next, err := k.push.Run(withTrace(context.Background(), retry), a, landed); err != nil || next.Decision.Action != ResumeActionReview {
 					t.Fatalf("restart = %+v, %v", next, err)
 				}
+				retry.finishIssue(ResultMerged)
+				checkRetrySize(name != "lost reply")
 			} else {
 				a, err := NewResumeEvidenceAuthorizer(k.e.cfg, k.e.gh.client(), k.e.recs, k.a.target)
 				if err != nil {

@@ -371,6 +371,21 @@ func TestMergeEvidenceWhenPRClosesBeforeWrite(t *testing.T) {
 	}
 }
 
+func TestMergeEvidenceBeforeConflictRepair(t *testing.T) {
+	env := startTeleEnv(t, 1, nil)
+	snap := mergedSnapshot(testPRURL, time.Now().Add(-time.Minute).UTC())
+	snap.URLVerified, snap.Number, snap.HeadRefName = true, 9, "feat/issue-7-x"
+	repair := publishedRepair{repo: "o/r", tele: env.tele, logger: env.logger}
+	action, err := repair.repair(context.Background(), snap, &prRepairState{})
+	if err != nil || !action.stop || action.outcome != monitorMerged {
+		t.Fatalf("repair = %+v, %v", action, err)
+	}
+	ev := runForIssue(t, env.runs(), 7).Delivery
+	if ev == nil || ev.Kind != store.DeliveryMerged || ev.HeadSHA != snap.HeadSHA || !ev.At.Equal(snap.MergedAt) {
+		t.Fatalf("merge evidence = %+v, want head %s at %s", ev, snap.HeadSHA, snap.MergedAt)
+	}
+}
+
 func TestNonMergeResultsCarryNoDeliveryEvidence(t *testing.T) {
 	env := startTeleEnv(t, 2, nil)
 	for i, res := range []Result{ResultHandoff, ResultEscalated, ResultFailed, ResultCanceled} {

@@ -34,8 +34,8 @@ func (b *changeSizeOutput) Write(p []byte) (int, error) {
 	return b.data.Write(p)
 }
 
-func (b *changeSizeOutput) read(ctx context.Context, repoDir string, args ...string) error {
-	err := readLocalGit(ctx, repoDir, b, args...)
+func (b *changeSizeOutput) read(ctx context.Context, repoDir string, env []string, args ...string) error {
+	err := readLocalGitWithEnv(ctx, repoDir, b, env, args...)
 	if b.overflow {
 		return errChangeSizeOutput
 	}
@@ -53,14 +53,14 @@ func measureChangeSize(ctx context.Context, repoDir, head string) (store.ChangeS
 	defer cancel()
 	head = strings.ToLower(head)
 	var baseOutput, numstat changeSizeOutput
-	if err := baseOutput.read(ctx, repoDir, "merge-base", "refs/remotes/origin/main", head+"^{commit}"); err != nil {
+	if err := baseOutput.read(ctx, repoDir, nil, "merge-base", "refs/remotes/origin/main", head+"^{commit}"); err != nil {
 		return store.ChangeSize{}, fmt.Errorf("find merge base: %w", err)
 	}
 	base := strings.TrimSpace(baseOutput.data.String())
 	if !git.IsCommitID(base) {
 		return store.ChangeSize{}, errors.New("invalid merge base")
 	}
-	if err := numstat.read(ctx, repoDir, "--attr-source="+head, "diff", "--numstat", "-z",
+	if err := numstat.read(ctx, repoDir, []string{"GIT_ATTR_SOURCE=" + head}, "diff", "--numstat", "-z",
 		"--no-color", "--no-ext-diff", "--no-textconv", "--no-relative", "--ignore-submodules=all",
 		"--find-renames=50%", "--rename-empty", "-l0", base, head, "--"); err != nil {
 		return store.ChangeSize{}, fmt.Errorf("count changed lines: %w", err)
@@ -109,10 +109,14 @@ func changeSizeGroup(size *store.ChangeSize, name string) *store.LineCounts {
 	documentation := false
 	for _, dir := range strings.Split(path.Dir(lower), "/") {
 		switch dir {
-		case "test", "tests", "testdata", "__tests__", "__fixtures__", "__mocks__":
+		case "test", "tests", "testdata", "__tests__", "__fixtures__", "__mocks__",
+			"spec", "e2e", "cypress", "integrationtest", "androidtest":
 			return &size.Tests
 		case "doc", "docs", "documentation", "openspec":
 			documentation = true
+		}
+		if strings.HasSuffix(dir, ".tests") || strings.HasSuffix(dir, ".test") {
+			return &size.Tests
 		}
 	}
 	file := path.Base(lower)
@@ -132,6 +136,10 @@ func changeSizeGroup(size *store.ChangeSize, name string) *store.LineCounts {
 }
 
 func testSource(stem, originalStem string) bool {
+	switch stem {
+	case "test", "tests", "conftest":
+		return true
+	}
 	return strings.HasPrefix(stem, "test_") || strings.HasSuffix(stem, "_test") ||
 		strings.HasSuffix(stem, ".test") || strings.HasSuffix(stem, ".spec") ||
 		strings.HasSuffix(stem, "_spec") || strings.HasSuffix(originalStem, "Test") ||
