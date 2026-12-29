@@ -1,0 +1,116 @@
+{
+  "batch": "synthetic-removed",
+  "source": {"kind": "synthetic", "description": "A REMOVED delta drops the middle requirement of an existing capability. The audited history has no REMOVED-only batch without manual edits."},
+  "date": "2026-12-29",
+  "changes": [
+    "drop-export"
+  ],
+  "trees": [
+    {
+      "path": "openspec",
+      "entries": [
+        {"name": "changes", "mode": "040000"},
+        {"name": "config.yaml", "mode": "100644"},
+        {"name": "specs", "mode": "040000"}
+      ]
+    },
+    {
+      "path": "openspec/changes",
+      "entries": [
+        {"name": "archive", "mode": "040000"},
+        {"name": "drop-export", "mode": "040000"}
+      ]
+    },
+    {
+      "path": "openspec/changes/archive",
+      "entries": [
+        {"name": ".gitkeep", "mode": "100644"}
+      ]
+    },
+    {
+      "path": "openspec/changes/drop-export",
+      "entries": [
+        {"name": ".openspec.yaml", "mode": "100644"},
+        {"name": "proposal.md", "mode": "100644"},
+        {"name": "specs", "mode": "040000"},
+        {"name": "tasks.md", "mode": "100644"}
+      ]
+    },
+    {
+      "path": "openspec/changes/drop-export/specs",
+      "entries": [
+        {"name": "ledger", "mode": "040000"}
+      ]
+    },
+    {
+      "path": "openspec/changes/drop-export/specs/ledger",
+      "entries": [
+        {"name": "spec.md", "mode": "100644"}
+      ]
+    },
+    {
+      "path": "openspec/specs",
+      "entries": [
+        {"name": "ledger", "mode": "040000"}
+      ]
+    },
+    {
+      "path": "openspec/specs/ledger",
+      "entries": [
+        {"name": "spec.md", "mode": "100644"}
+      ]
+    }
+  ],
+  "parentFiles": [
+    {"path": "openspec/changes/drop-export/.openspec.yaml", "mode": "100644", "blob": "088302712f36fe5debb4aedc173e67d33addd242"},
+    {"path": "openspec/changes/drop-export/proposal.md", "mode": "100644", "blob": "6f81f2348fdbf6f591c8048c205849b3dcb8326b"},
+    {"path": "openspec/changes/drop-export/specs/ledger/spec.md", "mode": "100644", "blob": "dcaa2ca7c5c1e3acc8d4d573500978ec233e446c"},
+    {"path": "openspec/changes/drop-export/tasks.md", "mode": "100644", "blob": "5c5ed330e63368dabe62fc4b71a11e1e1baef230"},
+    {"path": "openspec/specs/ledger/spec.md", "mode": "100644", "blob": "9315f8cd74826c27d46035e9f8fc52bb9187cb0d"}
+  ],
+  "archiveEdits": [
+    {
+      "path": "openspec/changes/archive/2026-12-29-drop-export/.openspec.yaml",
+      "after": {"mode": "100644", "blob": "088302712f36fe5debb4aedc173e67d33addd242"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-29-drop-export/proposal.md",
+      "after": {"mode": "100644", "blob": "6f81f2348fdbf6f591c8048c205849b3dcb8326b"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-29-drop-export/specs/ledger/spec.md",
+      "after": {"mode": "100644", "blob": "dcaa2ca7c5c1e3acc8d4d573500978ec233e446c"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-29-drop-export/tasks.md",
+      "after": {"mode": "100644", "blob": "5c5ed330e63368dabe62fc4b71a11e1e1baef230"}
+    },
+    {
+      "path": "openspec/changes/drop-export/.openspec.yaml",
+      "before": {"mode": "100644", "blob": "088302712f36fe5debb4aedc173e67d33addd242"}
+    },
+    {
+      "path": "openspec/changes/drop-export/proposal.md",
+      "before": {"mode": "100644", "blob": "6f81f2348fdbf6f591c8048c205849b3dcb8326b"}
+    },
+    {
+      "path": "openspec/changes/drop-export/specs/ledger/spec.md",
+      "before": {"mode": "100644", "blob": "dcaa2ca7c5c1e3acc8d4d573500978ec233e446c"}
+    },
+    {
+      "path": "openspec/changes/drop-export/tasks.md",
+      "before": {"mode": "100644", "blob": "5c5ed330e63368dabe62fc4b71a11e1e1baef230"}
+    },
+    {
+      "path": "openspec/specs/ledger/spec.md",
+      "before": {"mode": "100644", "blob": "9315f8cd74826c27d46035e9f8fc52bb9187cb0d"},
+      "after": {"mode": "100644", "blob": "99f362ca0c4c0390d9f49034cd398842f655051b"}
+    }
+  ],
+  "externalEdits": [],
+  "expected": {
+    "result": "exact",
+    "outcome": "planned",
+    "reason": "The REMOVED block drops Export entries with its separator line and keeps the neighbouring requirements byte for byte."
+  }
+}

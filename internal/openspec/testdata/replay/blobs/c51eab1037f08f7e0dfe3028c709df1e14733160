@@ -1,0 +1,28 @@
+# ledger Specification
+
+## Purpose
+
+Record ledger entries for the synthetic replay.
+
+## Requirements
+
+### Requirement: Record entries
+The ledger SHALL record each entry once.
+
+#### Scenario: New entry
+- **WHEN** an entry arrives
+- **THEN** the ledger stores it
+
+### Requirement: Export entries
+The ledger SHALL export entries as signed CSV or JSON.
+
+#### Scenario: Export
+- **WHEN** the user exports the ledger as CSV or JSON
+- **THEN** the ledger writes a signed file in that format
+
+### Requirement: Close periods
+The ledger SHALL close a period at month end.
+
+#### Scenario: Month end
+- **WHEN** a month ends
+- **THEN** the ledger closes the period

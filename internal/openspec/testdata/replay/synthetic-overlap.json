@@ -1,0 +1,178 @@
+{
+  "batch": "synthetic-overlap",
+  "source": {"kind": "synthetic", "description": "Two changes modify the same requirement. A person merged both texts by hand, so the planner must reject the batch."},
+  "date": "2026-12-29",
+  "changes": [
+    "export-json",
+    "export-signed"
+  ],
+  "trees": [
+    {
+      "path": "openspec",
+      "entries": [
+        {"name": "changes", "mode": "040000"},
+        {"name": "config.yaml", "mode": "100644"},
+        {"name": "specs", "mode": "040000"}
+      ]
+    },
+    {
+      "path": "openspec/changes",
+      "entries": [
+        {"name": "archive", "mode": "040000"},
+        {"name": "export-json", "mode": "040000"},
+        {"name": "export-signed", "mode": "040000"}
+      ]
+    },
+    {
+      "path": "openspec/changes/archive",
+      "entries": [
+        {"name": ".gitkeep", "mode": "100644"}
+      ]
+    },
+    {
+      "path": "openspec/changes/export-json",
+      "entries": [
+        {"name": ".openspec.yaml", "mode": "100644"},
+        {"name": "proposal.md", "mode": "100644"},
+        {"name": "specs", "mode": "040000"},
+        {"name": "tasks.md", "mode": "100644"}
+      ]
+    },
+    {
+      "path": "openspec/changes/export-json/specs",
+      "entries": [
+        {"name": "ledger", "mode": "040000"}
+      ]
+    },
+    {
+      "path": "openspec/changes/export-json/specs/ledger",
+      "entries": [
+        {"name": "spec.md", "mode": "100644"}
+      ]
+    },
+    {
+      "path": "openspec/changes/export-signed",
+      "entries": [
+        {"name": ".openspec.yaml", "mode": "100644"},
+        {"name": "proposal.md", "mode": "100644"},
+        {"name": "specs", "mode": "040000"},
+        {"name": "tasks.md", "mode": "100644"}
+      ]
+    },
+    {
+      "path": "openspec/changes/export-signed/specs",
+      "entries": [
+        {"name": "ledger", "mode": "040000"}
+      ]
+    },
+    {
+      "path": "openspec/changes/export-signed/specs/ledger",
+      "entries": [
+        {"name": "spec.md", "mode": "100644"}
+      ]
+    },
+    {
+      "path": "openspec/specs",
+      "entries": [
+        {"name": "ledger", "mode": "040000"}
+      ]
+    },
+    {
+      "path": "openspec/specs/ledger",
+      "entries": [
+        {"name": "spec.md", "mode": "100644"}
+      ]
+    }
+  ],
+  "parentFiles": [
+    {"path": "openspec/changes/export-json/.openspec.yaml", "mode": "100644", "blob": "088302712f36fe5debb4aedc173e67d33addd242"},
+    {"path": "openspec/changes/export-json/proposal.md", "mode": "100644", "blob": "033b93535c0b99b2e460b148c7e577fac94ea0b9"},
+    {"path": "openspec/changes/export-json/specs/ledger/spec.md", "mode": "100644", "blob": "5915e4fa9d720f22b184a4e6d11d5e5ce64a5bbd"},
+    {"path": "openspec/changes/export-json/tasks.md", "mode": "100644", "blob": "c6c20e528e8f594a749e136713b495ff32452e14"},
+    {"path": "openspec/changes/export-signed/.openspec.yaml", "mode": "100644", "blob": "088302712f36fe5debb4aedc173e67d33addd242"},
+    {"path": "openspec/changes/export-signed/proposal.md", "mode": "100644", "blob": "556f35b14acd2ab8b002bea76f8dfb4350f98b4e"},
+    {"path": "openspec/changes/export-signed/specs/ledger/spec.md", "mode": "100644", "blob": "e2c27828a56f2530dcac7ea95a1715423b36c1c9"},
+    {"path": "openspec/changes/export-signed/tasks.md", "mode": "100644", "blob": "c60edb4a9ab4a34211fd4e157f11f1e37db4cb57"},
+    {"path": "openspec/specs/ledger/spec.md", "mode": "100644", "blob": "9315f8cd74826c27d46035e9f8fc52bb9187cb0d"}
+  ],
+  "archiveEdits": [
+    {
+      "path": "openspec/changes/archive/2026-12-29-export-json/.openspec.yaml",
+      "after": {"mode": "100644", "blob": "088302712f36fe5debb4aedc173e67d33addd242"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-29-export-json/proposal.md",
+      "after": {"mode": "100644", "blob": "033b93535c0b99b2e460b148c7e577fac94ea0b9"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-29-export-json/specs/ledger/spec.md",
+      "after": {"mode": "100644", "blob": "5915e4fa9d720f22b184a4e6d11d5e5ce64a5bbd"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-29-export-json/tasks.md",
+      "after": {"mode": "100644", "blob": "c6c20e528e8f594a749e136713b495ff32452e14"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-29-export-signed/.openspec.yaml",
+      "after": {"mode": "100644", "blob": "088302712f36fe5debb4aedc173e67d33addd242"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-29-export-signed/proposal.md",
+      "after": {"mode": "100644", "blob": "556f35b14acd2ab8b002bea76f8dfb4350f98b4e"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-29-export-signed/specs/ledger/spec.md",
+      "after": {"mode": "100644", "blob": "e2c27828a56f2530dcac7ea95a1715423b36c1c9"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-29-export-signed/tasks.md",
+      "after": {"mode": "100644", "blob": "c60edb4a9ab4a34211fd4e157f11f1e37db4cb57"}
+    },
+    {
+      "path": "openspec/changes/export-json/.openspec.yaml",
+      "before": {"mode": "100644", "blob": "088302712f36fe5debb4aedc173e67d33addd242"}
+    },
+    {
+      "path": "openspec/changes/export-json/proposal.md",
+      "before": {"mode": "100644", "blob": "033b93535c0b99b2e460b148c7e577fac94ea0b9"}
+    },
+    {
+      "path": "openspec/changes/export-json/specs/ledger/spec.md",
+      "before": {"mode": "100644", "blob": "5915e4fa9d720f22b184a4e6d11d5e5ce64a5bbd"}
+    },
+    {
+      "path": "openspec/changes/export-json/tasks.md",
+      "before": {"mode": "100644", "blob": "c6c20e528e8f594a749e136713b495ff32452e14"}
+    },
+    {
+      "path": "openspec/changes/export-signed/.openspec.yaml",
+      "before": {"mode": "100644", "blob": "088302712f36fe5debb4aedc173e67d33addd242"}
+    },
+    {
+      "path": "openspec/changes/export-signed/proposal.md",
+      "before": {"mode": "100644", "blob": "556f35b14acd2ab8b002bea76f8dfb4350f98b4e"}
+    },
+    {
+      "path": "openspec/changes/export-signed/specs/ledger/spec.md",
+      "before": {"mode": "100644", "blob": "e2c27828a56f2530dcac7ea95a1715423b36c1c9"}
+    },
+    {
+      "path": "openspec/changes/export-signed/tasks.md",
+      "before": {"mode": "100644", "blob": "c60edb4a9ab4a34211fd4e157f11f1e37db4cb57"}
+    },
+    {
+      "path": "openspec/specs/ledger/spec.md",
+      "before": {"mode": "100644", "blob": "9315f8cd74826c27d46035e9f8fc52bb9187cb0d"},
+      "after": {"mode": "100644", "blob": "c51eab1037f08f7e0dfe3028c709df1e14733160"}
+    }
+  ],
+  "externalEdits": [],
+  "expected": {
+    "result": "rejected",
+    "outcome": "unsupported",
+    "reason": "Both changes modify Export entries. The recorded result merges the two texts by hand, which needs interpretation.",
+    "diagnostics": [
+      {"class": "unsupported", "code": "overlapping-changes", "path": "openspec/changes/export-signed/specs/ledger/spec.md", "line": 3}
+    ]
+  }
+}

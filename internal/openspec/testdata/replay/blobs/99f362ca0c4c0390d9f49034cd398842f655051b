@@ -1,0 +1,21 @@
+# ledger Specification
+
+## Purpose
+
+Record ledger entries for the synthetic replay.
+
+## Requirements
+
+### Requirement: Record entries
+The ledger SHALL record each entry once.
+
+#### Scenario: New entry
+- **WHEN** an entry arrives
+- **THEN** the ledger stores it
+
+### Requirement: Close periods
+The ledger SHALL close a period at month end.
+
+#### Scenario: Month end
+- **WHEN** a month ends
+- **THEN** the ledger closes the period

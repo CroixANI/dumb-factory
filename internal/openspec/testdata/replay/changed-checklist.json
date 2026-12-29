@@ -1,0 +1,221 @@
+{
+  "batch": "changed-checklist",
+  "source": {"kind": "history", "pullRequest": 510, "parent": "64f0028010a728de532bff0abdd4b65b0b85e070", "archive": "089dcc3124e75dce46974587872fa37ada438ed1"},
+  "date": "2026-12-27",
+  "changes": [
+    "fleet-hub"
+  ],
+  "trees": [
+    {
+      "path": "openspec",
+      "entries": [
+        {"name": "changes", "mode": "040000"},
+        {"name": "config.yaml", "mode": "100644"},
+        {"name": "specs", "mode": "040000"}
+      ]
+    },
+    {
+      "path": "openspec/changes",
+      "entries": [
+        {"name": "archive", "mode": "040000"},
+        {"name": "cloud-publishing", "mode": "040000"},
+        {"name": "declarative-blueprints", "mode": "040000"},
+        {"name": "fleet-hub", "mode": "040000"},
+        {"name": "graceful-agent-shutdown", "mode": "040000"},
+        {"name": "persistent-slot-worktrees", "mode": "040000"},
+        {"name": "repo-init-and-embedded-skills", "mode": "040000"},
+        {"name": "self-update-soaking", "mode": "040000"}
+      ]
+    },
+    {
+      "path": "openspec/changes/archive",
+      "entries": [
+        {"name": ".gitkeep", "mode": "100644"},
+        {"name": "2026-12-16-milestone-lifecycle-automation", "mode": "040000"},
+        {"name": "2026-12-16-multi-harness-pr-review", "mode": "040000"},
+        {"name": "2026-12-16-parallel-worker-slots", "mode": "040000"},
+        {"name": "2026-12-18-harness-rate-limit-pause", "mode": "040000"},
+        {"name": "2026-12-18-progress-and-cost-dashboard", "mode": "040000"},
+        {"name": "2026-12-18-symmetric-coder-and-attribution", "mode": "040000"},
+        {"name": "2026-12-21-resume-pr-review", "mode": "040000"},
+        {"name": "2026-12-22-antigravity-acp", "mode": "040000"},
+        {"name": "2026-12-22-atomic-config-writes", "mode": "040000"},
+        {"name": "2026-12-22-bound-poll-interval", "mode": "040000"},
+        {"name": "2026-12-22-embed-agent-prompts", "mode": "040000"},
+        {"name": "2026-12-22-embed-agent-schemas", "mode": "040000"},
+        {"name": "2026-12-22-embed-graphql-queries", "mode": "040000"},
+        {"name": "2026-12-22-embed-pr-comments", "mode": "040000"},
+        {"name": "2026-12-22-enforce-stdlib-only", "mode": "040000"},
+        {"name": "2026-12-22-ephemeral-stdio-mcp", "mode": "040000"},
+        {"name": "2026-12-22-extract-large-test-fixtures", "mode": "040000"},
+        {"name": "2026-12-22-extract-test-scripts", "mode": "040000"},
+        {"name": "2026-12-22-guard-package-boundaries", "mode": "040000"},
+        {"name": "2026-12-22-guard-source-assets", "mode": "040000"},
+        {"name": "2026-12-22-reconnect-live-dashboard", "mode": "040000"},
+        {"name": "2026-12-22-recover-release-publication", "mode": "040000"},
+        {"name": "2026-12-22-share-dependency-checks", "mode": "040000"},
+        {"name": "2026-12-22-share-release-targets", "mode": "040000"},
+        {"name": "2026-12-22-share-repository-identity", "mode": "040000"},
+        {"name": "2026-12-22-split-branch-worktree", "mode": "040000"},
+        {"name": "2026-12-22-split-dashboard-assets", "mode": "040000"},
+        {"name": "2026-12-22-split-resume-decisions", "mode": "040000"},
+        {"name": "2026-12-22-split-review-records", "mode": "040000"},
+        {"name": "2026-12-22-validate-archive-pr-repositories", "mode": "040000"},
+        {"name": "2026-12-22-validate-first-run-input", "mode": "040000"},
+        {"name": "2026-12-22-verify-minimum-go", "mode": "040000"},
+        {"name": "2026-12-23-antigravity-acp-coder", "mode": "040000"},
+        {"name": "2026-12-24-release-slots-for-ready-prs", "mode": "040000"},
+        {"name": "2026-12-27-accept-follow-up-results", "mode": "040000"},
+        {"name": "2026-12-27-dashboard-sections", "mode": "040000"},
+        {"name": "2026-12-27-group-dashboard-attempts", "mode": "040000"},
+        {"name": "2026-12-27-milestone-retry-backoff", "mode": "040000"},
+        {"name": "2026-12-27-provider-limit-collection", "mode": "040000"},
+        {"name": "2026-12-27-repair-semantic-merge-breakage", "mode": "040000"}
+      ]
+    },
+    {
+      "path": "openspec/changes/fleet-hub",
+      "entries": [
+        {"name": ".openspec.yaml", "mode": "100644"},
+        {"name": "design.md", "mode": "100644"},
+        {"name": "proposal.md", "mode": "100644"},
+        {"name": "specs", "mode": "040000"},
+        {"name": "tasks.md", "mode": "100644"}
+      ]
+    },
+    {
+      "path": "openspec/changes/fleet-hub/specs",
+      "entries": [
+        {"name": "fleet-hub", "mode": "040000"},
+        {"name": "run-telemetry-store", "mode": "040000"}
+      ]
+    },
+    {
+      "path": "openspec/changes/fleet-hub/specs/fleet-hub",
+      "entries": [
+        {"name": "spec.md", "mode": "100644"}
+      ]
+    },
+    {
+      "path": "openspec/changes/fleet-hub/specs/run-telemetry-store",
+      "entries": [
+        {"name": "spec.md", "mode": "100644"}
+      ]
+    },
+    {
+      "path": "openspec/specs",
+      "entries": [
+        {"name": ".gitkeep", "mode": "100644"},
+        {"name": "agent-harness-config", "mode": "040000"},
+        {"name": "antigravity-acp-coder", "mode": "040000"},
+        {"name": "antigravity-acp-review", "mode": "040000"},
+        {"name": "automated-pr-review", "mode": "040000"},
+        {"name": "config-persistence", "mode": "040000"},
+        {"name": "feature-auto-close", "mode": "040000"},
+        {"name": "first-run-setup", "mode": "040000"},
+        {"name": "harness-rate-limit-pause", "mode": "040000"},
+        {"name": "issue-claim-tracking", "mode": "040000"},
+        {"name": "milestone-auto-release", "mode": "040000"},
+        {"name": "multi-harness-coder", "mode": "040000"},
+        {"name": "pr-attribution", "mode": "040000"},
+        {"name": "pr-review-resume", "mode": "040000"},
+        {"name": "progress-dashboard", "mode": "040000"},
+        {"name": "provider-limits", "mode": "040000"},
+        {"name": "public-issue-approval", "mode": "040000"},
+        {"name": "release-publication", "mode": "040000"},
+        {"name": "run-telemetry-store", "mode": "040000"},
+        {"name": "runtime-workspace", "mode": "040000"},
+        {"name": "stdio-result-handoff", "mode": "040000"},
+        {"name": "worker-pool", "mode": "040000"}
+      ]
+    },
+    {
+      "path": "openspec/specs/run-telemetry-store",
+      "entries": [
+        {"name": "spec.md", "mode": "100644"}
+      ]
+    }
+  ],
+  "parentFiles": [
+    {"path": "openspec/changes/fleet-hub/.openspec.yaml", "mode": "100644", "blob": "353ed8dca0ce680e1ee48f98e5c02e8f5cf8f885"},
+    {"path": "openspec/changes/fleet-hub/design.md", "mode": "100644", "blob": "0d822ec79e428a61090691fe2c52bc54a2310c6e"},
+    {"path": "openspec/changes/fleet-hub/proposal.md", "mode": "100644", "blob": "1f690257d5100b3fde6d94a55500462cd6afff5f"},
+    {"path": "openspec/changes/fleet-hub/specs/fleet-hub/spec.md", "mode": "100644", "blob": "aeaf5ab72e8c9eca7c05e400cd36fac51949fc11"},
+    {"path": "openspec/changes/fleet-hub/specs/run-telemetry-store/spec.md", "mode": "100644", "blob": "4ba7556184037b57cffa3b23c9d033e3aa61da1c"},
+    {"path": "openspec/changes/fleet-hub/tasks.md", "mode": "100644", "blob": "efee5d32e7dc9a51863a616117e614ca6af99831"},
+    {"path": "openspec/specs/run-telemetry-store/spec.md", "mode": "100644", "blob": "4c79efa3c18837a55ffe1029e6ea6679e448a803"}
+  ],
+  "archiveEdits": [
+    {
+      "path": "openspec/changes/archive/2026-12-27-fleet-hub/.openspec.yaml",
+      "after": {"mode": "100644", "blob": "353ed8dca0ce680e1ee48f98e5c02e8f5cf8f885"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-27-fleet-hub/design.md",
+      "after": {"mode": "100644", "blob": "0d822ec79e428a61090691fe2c52bc54a2310c6e"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-27-fleet-hub/proposal.md",
+      "after": {"mode": "100644", "blob": "1f690257d5100b3fde6d94a55500462cd6afff5f"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-27-fleet-hub/specs/fleet-hub/spec.md",
+      "after": {"mode": "100644", "blob": "aeaf5ab72e8c9eca7c05e400cd36fac51949fc11"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-27-fleet-hub/specs/run-telemetry-store/spec.md",
+      "after": {"mode": "100644", "blob": "4ba7556184037b57cffa3b23c9d033e3aa61da1c"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-27-fleet-hub/tasks.md",
+      "after": {"mode": "100644", "blob": "3137c6d4dd94e0695eb20a945d351a9dbfb22cc4"}
+    },
+    {
+      "path": "openspec/changes/fleet-hub/.openspec.yaml",
+      "before": {"mode": "100644", "blob": "353ed8dca0ce680e1ee48f98e5c02e8f5cf8f885"}
+    },
+    {
+      "path": "openspec/changes/fleet-hub/design.md",
+      "before": {"mode": "100644", "blob": "0d822ec79e428a61090691fe2c52bc54a2310c6e"}
+    },
+    {
+      "path": "openspec/changes/fleet-hub/proposal.md",
+      "before": {"mode": "100644", "blob": "1f690257d5100b3fde6d94a55500462cd6afff5f"}
+    },
+    {
+      "path": "openspec/changes/fleet-hub/specs/fleet-hub/spec.md",
+      "before": {"mode": "100644", "blob": "aeaf5ab72e8c9eca7c05e400cd36fac51949fc11"}
+    },
+    {
+      "path": "openspec/changes/fleet-hub/specs/run-telemetry-store/spec.md",
+      "before": {"mode": "100644", "blob": "4ba7556184037b57cffa3b23c9d033e3aa61da1c"}
+    },
+    {
+      "path": "openspec/changes/fleet-hub/tasks.md",
+      "before": {"mode": "100644", "blob": "efee5d32e7dc9a51863a616117e614ca6af99831"}
+    },
+    {
+      "path": "openspec/specs/fleet-hub/spec.md",
+      "after": {"mode": "100644", "blob": "c5190e41dbce64a6a11770e969997794d0f406ae"}
+    },
+    {
+      "path": "openspec/specs/run-telemetry-store/spec.md",
+      "before": {"mode": "100644", "blob": "4c79efa3c18837a55ffe1029e6ea6679e448a803"},
+      "after": {"mode": "100644", "blob": "5d40be55c8d7ad270b46edc8d81f2dd5e46a9230"}
+    }
+  ],
+  "externalEdits": [
+    "docs/roadmap.md"
+  ],
+  "expected": {
+    "result": "differences",
+    "outcome": "planned",
+    "reason": "The change creates fleet-hub and adds requirements to run-telemetry-store. Both main specs match the archive commit. The only difference is the checklist that the maintainer edited while archiving.",
+    "differences": [
+      {"path": "openspec/changes/archive/2026-12-27-fleet-hub/tasks.md", "kind": "content", "reason": "The archive commit checks task 4.2 to record maintainer acceptance. The planner moves the checklist unchanged and reports the unchecked task."}
+    ],
+    "notices": [
+      {"class": "notice", "code": "unchecked-task", "path": "openspec/changes/fleet-hub/tasks.md", "line": 21}
+    ]
+  }
+}

@@ -1,0 +1,282 @@
+{
+  "batch": "rewritten-requirements",
+  "source": {"kind": "history", "pullRequest": 503, "parent": "7f79fa384ea3f5a722a0cd642e7d4920964785ce", "archive": "0fb38b5c0f2e710782abbe62cb294b23e9bad4d5"},
+  "date": "2026-12-27",
+  "changes": [
+    "dashboard-sections",
+    "provider-limit-collection"
+  ],
+  "trees": [
+    {
+      "path": "openspec",
+      "entries": [
+        {"name": "changes", "mode": "040000"},
+        {"name": "config.yaml", "mode": "100644"},
+        {"name": "specs", "mode": "040000"}
+      ]
+    },
+    {
+      "path": "openspec/changes",
+      "entries": [
+        {"name": "archive", "mode": "040000"},
+        {"name": "cloud-publishing", "mode": "040000"},
+        {"name": "dashboard-sections", "mode": "040000"},
+        {"name": "declarative-blueprints", "mode": "040000"},
+        {"name": "fleet-hub", "mode": "040000"},
+        {"name": "graceful-agent-shutdown", "mode": "040000"},
+        {"name": "persistent-slot-worktrees", "mode": "040000"},
+        {"name": "provider-limit-collection", "mode": "040000"},
+        {"name": "repo-init-and-embedded-skills", "mode": "040000"},
+        {"name": "self-update-soaking", "mode": "040000"}
+      ]
+    },
+    {
+      "path": "openspec/changes/archive",
+      "entries": [
+        {"name": ".gitkeep", "mode": "100644"},
+        {"name": "2026-12-16-milestone-lifecycle-automation", "mode": "040000"},
+        {"name": "2026-12-16-multi-harness-pr-review", "mode": "040000"},
+        {"name": "2026-12-16-parallel-worker-slots", "mode": "040000"},
+        {"name": "2026-12-18-harness-rate-limit-pause", "mode": "040000"},
+        {"name": "2026-12-18-progress-and-cost-dashboard", "mode": "040000"},
+        {"name": "2026-12-18-symmetric-coder-and-attribution", "mode": "040000"},
+        {"name": "2026-12-21-resume-pr-review", "mode": "040000"},
+        {"name": "2026-12-22-antigravity-acp", "mode": "040000"},
+        {"name": "2026-12-22-atomic-config-writes", "mode": "040000"},
+        {"name": "2026-12-22-bound-poll-interval", "mode": "040000"},
+        {"name": "2026-12-22-embed-agent-prompts", "mode": "040000"},
+        {"name": "2026-12-22-embed-agent-schemas", "mode": "040000"},
+        {"name": "2026-12-22-embed-graphql-queries", "mode": "040000"},
+        {"name": "2026-12-22-embed-pr-comments", "mode": "040000"},
+        {"name": "2026-12-22-enforce-stdlib-only", "mode": "040000"},
+        {"name": "2026-12-22-ephemeral-stdio-mcp", "mode": "040000"},
+        {"name": "2026-12-22-extract-large-test-fixtures", "mode": "040000"},
+        {"name": "2026-12-22-extract-test-scripts", "mode": "040000"},
+        {"name": "2026-12-22-guard-package-boundaries", "mode": "040000"},
+        {"name": "2026-12-22-guard-source-assets", "mode": "040000"},
+        {"name": "2026-12-22-reconnect-live-dashboard", "mode": "040000"},
+        {"name": "2026-12-22-recover-release-publication", "mode": "040000"},
+        {"name": "2026-12-22-share-dependency-checks", "mode": "040000"},
+        {"name": "2026-12-22-share-release-targets", "mode": "040000"},
+        {"name": "2026-12-22-share-repository-identity", "mode": "040000"},
+        {"name": "2026-12-22-split-branch-worktree", "mode": "040000"},
+        {"name": "2026-12-22-split-dashboard-assets", "mode": "040000"},
+        {"name": "2026-12-22-split-resume-decisions", "mode": "040000"},
+        {"name": "2026-12-22-split-review-records", "mode": "040000"},
+        {"name": "2026-12-22-validate-archive-pr-repositories", "mode": "040000"},
+        {"name": "2026-12-22-validate-first-run-input", "mode": "040000"},
+        {"name": "2026-12-22-verify-minimum-go", "mode": "040000"},
+        {"name": "2026-12-23-antigravity-acp-coder", "mode": "040000"},
+        {"name": "2026-12-24-release-slots-for-ready-prs", "mode": "040000"},
+        {"name": "2026-12-27-accept-follow-up-results", "mode": "040000"},
+        {"name": "2026-12-27-group-dashboard-attempts", "mode": "040000"},
+        {"name": "2026-12-27-milestone-retry-backoff", "mode": "040000"},
+        {"name": "2026-12-27-repair-semantic-merge-breakage", "mode": "040000"}
+      ]
+    },
+    {
+      "path": "openspec/changes/dashboard-sections",
+      "entries": [
+        {"name": ".openspec.yaml", "mode": "100644"},
+        {"name": "design.md", "mode": "100644"},
+        {"name": "proposal.md", "mode": "100644"},
+        {"name": "specs", "mode": "040000"},
+        {"name": "tasks.md", "mode": "100644"}
+      ]
+    },
+    {
+      "path": "openspec/changes/dashboard-sections/specs",
+      "entries": [
+        {"name": "progress-dashboard", "mode": "040000"}
+      ]
+    },
+    {
+      "path": "openspec/changes/dashboard-sections/specs/progress-dashboard",
+      "entries": [
+        {"name": "spec.md", "mode": "100644"}
+      ]
+    },
+    {
+      "path": "openspec/changes/provider-limit-collection",
+      "entries": [
+        {"name": ".openspec.yaml", "mode": "100644"},
+        {"name": "design.md", "mode": "100644"},
+        {"name": "proposal.md", "mode": "100644"},
+        {"name": "specs", "mode": "040000"},
+        {"name": "tasks.md", "mode": "100644"}
+      ]
+    },
+    {
+      "path": "openspec/changes/provider-limit-collection/specs",
+      "entries": [
+        {"name": "provider-limits", "mode": "040000"}
+      ]
+    },
+    {
+      "path": "openspec/changes/provider-limit-collection/specs/provider-limits",
+      "entries": [
+        {"name": "spec.md", "mode": "100644"}
+      ]
+    },
+    {
+      "path": "openspec/specs",
+      "entries": [
+        {"name": ".gitkeep", "mode": "100644"},
+        {"name": "agent-harness-config", "mode": "040000"},
+        {"name": "antigravity-acp-coder", "mode": "040000"},
+        {"name": "antigravity-acp-review", "mode": "040000"},
+        {"name": "automated-pr-review", "mode": "040000"},
+        {"name": "config-persistence", "mode": "040000"},
+        {"name": "feature-auto-close", "mode": "040000"},
+        {"name": "first-run-setup", "mode": "040000"},
+        {"name": "harness-rate-limit-pause", "mode": "040000"},
+        {"name": "issue-claim-tracking", "mode": "040000"},
+        {"name": "milestone-auto-release", "mode": "040000"},
+        {"name": "multi-harness-coder", "mode": "040000"},
+        {"name": "pr-attribution", "mode": "040000"},
+        {"name": "pr-review-resume", "mode": "040000"},
+        {"name": "progress-dashboard", "mode": "040000"},
+        {"name": "public-issue-approval", "mode": "040000"},
+        {"name": "release-publication", "mode": "040000"},
+        {"name": "run-telemetry-store", "mode": "040000"},
+        {"name": "runtime-workspace", "mode": "040000"},
+        {"name": "stdio-result-handoff", "mode": "040000"},
+        {"name": "worker-pool", "mode": "040000"}
+      ]
+    },
+    {
+      "path": "openspec/specs/progress-dashboard",
+      "entries": [
+        {"name": "spec.md", "mode": "100644"}
+      ]
+    }
+  ],
+  "parentFiles": [
+    {"path": "openspec/changes/dashboard-sections/.openspec.yaml", "mode": "100644", "blob": "353ed8dca0ce680e1ee48f98e5c02e8f5cf8f885"},
+    {"path": "openspec/changes/dashboard-sections/design.md", "mode": "100644", "blob": "a1963809f0125104d50d03505d260d9aa2fc2b70"},
+    {"path": "openspec/changes/dashboard-sections/proposal.md", "mode": "100644", "blob": "880e7bf205d3cc3dcb81f8bf9ccb697b47958f50"},
+    {"path": "openspec/changes/dashboard-sections/specs/progress-dashboard/spec.md", "mode": "100644", "blob": "211f5c9461d3964e4d775ddd850c5547503acd46"},
+    {"path": "openspec/changes/dashboard-sections/tasks.md", "mode": "100644", "blob": "5d49e4785b6179871d946da5cf0682b26a4f76a8"},
+    {"path": "openspec/changes/provider-limit-collection/.openspec.yaml", "mode": "100644", "blob": "353ed8dca0ce680e1ee48f98e5c02e8f5cf8f885"},
+    {"path": "openspec/changes/provider-limit-collection/design.md", "mode": "100644", "blob": "c0214b13fee63fd5ccca05a6ceee1b3c3dc67278"},
+    {"path": "openspec/changes/provider-limit-collection/proposal.md", "mode": "100644", "blob": "d56dead7dc17451778a6b0e74a8cd7f68d58a7a9"},
+    {"path": "openspec/changes/provider-limit-collection/specs/provider-limits/spec.md", "mode": "100644", "blob": "0ac0d4807241e5325f7964beed5c5b9a00233058"},
+    {"path": "openspec/changes/provider-limit-collection/tasks.md", "mode": "100644", "blob": "08b3d79d5599d26c0bd96317c7c79f9bfe7dd005"},
+    {"path": "openspec/specs/progress-dashboard/spec.md", "mode": "100644", "blob": "aab5252123dc688a2761ffdb476684ab68909c20"}
+  ],
+  "archiveEdits": [
+    {
+      "path": "openspec/changes/archive/2026-12-27-dashboard-sections/.openspec.yaml",
+      "after": {"mode": "100644", "blob": "353ed8dca0ce680e1ee48f98e5c02e8f5cf8f885"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-27-dashboard-sections/design.md",
+      "after": {"mode": "100644", "blob": "a1963809f0125104d50d03505d260d9aa2fc2b70"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-27-dashboard-sections/proposal.md",
+      "after": {"mode": "100644", "blob": "880e7bf205d3cc3dcb81f8bf9ccb697b47958f50"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-27-dashboard-sections/specs/progress-dashboard/spec.md",
+      "after": {"mode": "100644", "blob": "6cea26f1f0067515d5b01aec0a6cce0b7d49c187"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-27-dashboard-sections/tasks.md",
+      "after": {"mode": "100644", "blob": "ab45d0123712e33e77ed6a052e82afec5a5b0ccd"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-27-provider-limit-collection/.openspec.yaml",
+      "after": {"mode": "100644", "blob": "353ed8dca0ce680e1ee48f98e5c02e8f5cf8f885"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-27-provider-limit-collection/design.md",
+      "after": {"mode": "100644", "blob": "c0214b13fee63fd5ccca05a6ceee1b3c3dc67278"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-27-provider-limit-collection/proposal.md",
+      "after": {"mode": "100644", "blob": "d56dead7dc17451778a6b0e74a8cd7f68d58a7a9"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-27-provider-limit-collection/specs/provider-limits/spec.md",
+      "after": {"mode": "100644", "blob": "0ac0d4807241e5325f7964beed5c5b9a00233058"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-27-provider-limit-collection/tasks.md",
+      "after": {"mode": "100644", "blob": "08b3d79d5599d26c0bd96317c7c79f9bfe7dd005"}
+    },
+    {
+      "path": "openspec/changes/dashboard-sections/.openspec.yaml",
+      "before": {"mode": "100644", "blob": "353ed8dca0ce680e1ee48f98e5c02e8f5cf8f885"}
+    },
+    {
+      "path": "openspec/changes/dashboard-sections/design.md",
+      "before": {"mode": "100644", "blob": "a1963809f0125104d50d03505d260d9aa2fc2b70"}
+    },
+    {
+      "path": "openspec/changes/dashboard-sections/proposal.md",
+      "before": {"mode": "100644", "blob": "880e7bf205d3cc3dcb81f8bf9ccb697b47958f50"}
+    },
+    {
+      "path": "openspec/changes/dashboard-sections/specs/progress-dashboard/spec.md",
+      "before": {"mode": "100644", "blob": "211f5c9461d3964e4d775ddd850c5547503acd46"}
+    },
+    {
+      "path": "openspec/changes/dashboard-sections/tasks.md",
+      "before": {"mode": "100644", "blob": "5d49e4785b6179871d946da5cf0682b26a4f76a8"}
+    },
+    {
+      "path": "openspec/changes/provider-limit-collection/.openspec.yaml",
+      "before": {"mode": "100644", "blob": "353ed8dca0ce680e1ee48f98e5c02e8f5cf8f885"}
+    },
+    {
+      "path": "openspec/changes/provider-limit-collection/design.md",
+      "before": {"mode": "100644", "blob": "c0214b13fee63fd5ccca05a6ceee1b3c3dc67278"}
+    },
+    {
+      "path": "openspec/changes/provider-limit-collection/proposal.md",
+      "before": {"mode": "100644", "blob": "d56dead7dc17451778a6b0e74a8cd7f68d58a7a9"}
+    },
+    {
+      "path": "openspec/changes/provider-limit-collection/specs/provider-limits/spec.md",
+      "before": {"mode": "100644", "blob": "0ac0d4807241e5325f7964beed5c5b9a00233058"}
+    },
+    {
+      "path": "openspec/changes/provider-limit-collection/tasks.md",
+      "before": {"mode": "100644", "blob": "08b3d79d5599d26c0bd96317c7c79f9bfe7dd005"}
+    },
+    {
+      "path": "openspec/specs/progress-dashboard/spec.md",
+      "before": {"mode": "100644", "blob": "aab5252123dc688a2761ffdb476684ab68909c20"},
+      "after": {"mode": "100644", "blob": "7d019409ca4a7f9f19c098861fab782393b9049c"}
+    },
+    {
+      "path": "openspec/specs/provider-limits/spec.md",
+      "after": {"mode": "100644", "blob": "efc43eca4d29ab8828d89b3f4c969eb176dfeeb7"}
+    }
+  ],
+  "externalEdits": [
+    "docs/design/missing-data.md",
+    "docs/design/sections-and-navigation.md",
+    "docs/roadmap.md"
+  ],
+  "expected": {
+    "result": "differences",
+    "outcome": "planned",
+    "reason": "The maintainer rewrote the dashboard-sections delta while archiving and checked its last task. The planner applies the delta from the parent commit, including its REMOVED block, so progress-dashboard differs. provider-limits matches the archive commit.",
+    "differences": [
+      {"path": "openspec/changes/archive/2026-12-27-dashboard-sections/specs/progress-dashboard/spec.md", "kind": "content", "reason": "The archive commit splits four long requirements of the delta so that strict OpenSpec validation passes. The planner moves the delta unchanged."},
+      {"path": "openspec/changes/archive/2026-12-27-dashboard-sections/tasks.md", "kind": "content", "reason": "The archive commit checks task 6.5. The planner moves the checklist unchanged and reports the unchecked task."},
+      {"path": "openspec/specs/progress-dashboard/spec.md", "kind": "content", "reason": "The main spec follows the rewritten delta. The revised replay shows that the rewritten delta reproduces it exactly."}
+    ],
+    "notices": [
+      {"class": "notice", "code": "unchecked-task", "path": "openspec/changes/dashboard-sections/tasks.md", "line": 44}
+    ],
+    "revisions": [
+      {"path": "openspec/changes/dashboard-sections/specs/progress-dashboard/spec.md", "blob": "6cea26f1f0067515d5b01aec0a6cce0b7d49c187", "reason": "Use the delta as rewritten in the archive commit."}
+    ],
+    "revisedDifferences": [
+      {"path": "openspec/changes/archive/2026-12-27-dashboard-sections/tasks.md", "kind": "content", "reason": "The archive commit checks task 6.5."}
+    ]
+  }
+}

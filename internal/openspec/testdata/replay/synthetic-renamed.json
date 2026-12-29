@@ -1,0 +1,117 @@
+{
+  "batch": "synthetic-renamed",
+  "source": {"kind": "synthetic", "description": "A RENAMED delta renames two requirements and modifies one of them by its new name. The change also carries an executable file. The audited history has no RENAMED example."},
+  "date": "2026-12-29",
+  "changes": [
+    "rename-ledger-requirements"
+  ],
+  "trees": [
+    {
+      "path": "openspec",
+      "entries": [
+        {"name": "changes", "mode": "040000"},
+        {"name": "config.yaml", "mode": "100644"},
+        {"name": "specs", "mode": "040000"}
+      ]
+    },
+    {
+      "path": "openspec/changes",
+      "entries": [
+        {"name": "archive", "mode": "040000"},
+        {"name": "rename-ledger-requirements", "mode": "040000"}
+      ]
+    },
+    {
+      "path": "openspec/changes/archive",
+      "entries": [
+        {"name": ".gitkeep", "mode": "100644"},
+        {"name": "2026-12-29-drop-export", "mode": "040000"}
+      ]
+    },
+    {
+      "path": "openspec/changes/rename-ledger-requirements",
+      "entries": [
+        {"name": "check-ledger", "mode": "100755"},
+        {"name": "proposal.md", "mode": "100644"},
+        {"name": "specs", "mode": "040000"},
+        {"name": "tasks.md", "mode": "100644"}
+      ]
+    },
+    {
+      "path": "openspec/changes/rename-ledger-requirements/specs",
+      "entries": [
+        {"name": "ledger", "mode": "040000"}
+      ]
+    },
+    {
+      "path": "openspec/changes/rename-ledger-requirements/specs/ledger",
+      "entries": [
+        {"name": "spec.md", "mode": "100644"}
+      ]
+    },
+    {
+      "path": "openspec/specs",
+      "entries": [
+        {"name": "ledger", "mode": "040000"}
+      ]
+    },
+    {
+      "path": "openspec/specs/ledger",
+      "entries": [
+        {"name": "spec.md", "mode": "100644"}
+      ]
+    }
+  ],
+  "parentFiles": [
+    {"path": "openspec/changes/rename-ledger-requirements/check-ledger", "mode": "100755", "blob": "e044440cc7f7f02c5d583c9bcb5c13981f2b9b0e"},
+    {"path": "openspec/changes/rename-ledger-requirements/proposal.md", "mode": "100644", "blob": "25b74a4eb8d88fb1616fbfe311c75d380f48fd46"},
+    {"path": "openspec/changes/rename-ledger-requirements/specs/ledger/spec.md", "mode": "100644", "blob": "6b23d188e322148bd105827f6927384be6b213ef"},
+    {"path": "openspec/changes/rename-ledger-requirements/tasks.md", "mode": "100644", "blob": "71b4e1f6f7707347b392f237dfae56419751848e"},
+    {"path": "openspec/specs/ledger/spec.md", "mode": "100644", "blob": "99f362ca0c4c0390d9f49034cd398842f655051b"}
+  ],
+  "archiveEdits": [
+    {
+      "path": "openspec/changes/archive/2026-12-29-rename-ledger-requirements/check-ledger",
+      "after": {"mode": "100755", "blob": "e044440cc7f7f02c5d583c9bcb5c13981f2b9b0e"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-29-rename-ledger-requirements/proposal.md",
+      "after": {"mode": "100644", "blob": "25b74a4eb8d88fb1616fbfe311c75d380f48fd46"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-29-rename-ledger-requirements/specs/ledger/spec.md",
+      "after": {"mode": "100644", "blob": "6b23d188e322148bd105827f6927384be6b213ef"}
+    },
+    {
+      "path": "openspec/changes/archive/2026-12-29-rename-ledger-requirements/tasks.md",
+      "after": {"mode": "100644", "blob": "71b4e1f6f7707347b392f237dfae56419751848e"}
+    },
+    {
+      "path": "openspec/changes/rename-ledger-requirements/check-ledger",
+      "before": {"mode": "100755", "blob": "e044440cc7f7f02c5d583c9bcb5c13981f2b9b0e"}
+    },
+    {
+      "path": "openspec/changes/rename-ledger-requirements/proposal.md",
+      "before": {"mode": "100644", "blob": "25b74a4eb8d88fb1616fbfe311c75d380f48fd46"}
+    },
+    {
+      "path": "openspec/changes/rename-ledger-requirements/specs/ledger/spec.md",
+      "before": {"mode": "100644", "blob": "6b23d188e322148bd105827f6927384be6b213ef"}
+    },
+    {
+      "path": "openspec/changes/rename-ledger-requirements/tasks.md",
+      "before": {"mode": "100644", "blob": "71b4e1f6f7707347b392f237dfae56419751848e"}
+    },
+    {
+      "path": "openspec/specs/ledger/spec.md",
+      "before": {"mode": "100644", "blob": "99f362ca0c4c0390d9f49034cd398842f655051b"},
+      "after": {"mode": "100644", "blob": "2b5571cdf68b5a6ee573c9708226a10484c25a5b"}
+    }
+  ],
+  "externalEdits": [],
+  "expected": {
+    "result": "exact",
+    "outcome": "planned",
+    "reason": "Both requirements keep their positions under the new names. The modified block replaces the renamed one, and the executable file keeps mode 100755 in the archive."
+  }
+}
