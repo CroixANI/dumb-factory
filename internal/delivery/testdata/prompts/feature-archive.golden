@@ -1,0 +1,23 @@
+ARCHIVE SKILL {{.Title}}
+
+
+---
+
+## Feature archive assignment
+
+This assignment archives the OpenSpec changes of completed Feature #7. The Feature has no release Milestone. Use the Feature number wherever the skill refers to the Milestone number.
+
+**Feature:** #7
+
+**Archive branch:** spec/archive-feature-7
+
+**Date:** 2026-12-29
+
+Use the supplied date for archive paths and native file reads to check the specs.
+
+Change only the listed change directories, their archive destinations and the main specs of the capabilities in their delta specs. The host refuses any other edit.
+
+**Active OpenSpec changes to archive:**
+
+- `openspec/changes/alpha/`
+- `openspec/changes/zeta/`

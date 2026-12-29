@@ -21,6 +21,8 @@ type publishRequest struct {
 	supplied      *github.PRInfo
 	draft         bool
 	create        publishOptions
+	beforeRepair  func(ctx context.Context) escalationReason
+	beforeCreate  func(ctx context.Context, head string) error
 }
 
 type publication struct {
@@ -58,13 +60,19 @@ func publish(ctx context.Context, req publishRequest, r *conflictRepairer) publi
 			return pub
 		}
 	}
-	pub.gate = r.ensureClean(ctx, nil)
+	pub.gate = r.ensureClean(ctx, req.beforeRepair)
 	if pub.gateStopped() {
 		return pub
 	}
 	pub.head = r.head
 	if req.supplied != nil {
 		return pub
+	}
+	if req.beforeCreate != nil {
+		if err := req.beforeCreate(ctx, r.head); err != nil {
+			pub.err = err
+			return pub
+		}
 	}
 
 	opts := req.create

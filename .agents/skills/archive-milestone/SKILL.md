@@ -1,25 +1,35 @@
 ---
 name: archive-milestone
-description: Archive the active OpenSpec changes of a completed release Milestone in dumb-factory — sync delta specs into openspec/specs/, move each change to openspec/changes/archive/YYYY-MM-DD-<name>/, run the required Go verification checks, report unstaged edits on spec/archive-milestone-<M>, and return structured JSON. Invoked explicitly by dumb-factory via archive_skill.
+description: Archive the active OpenSpec changes of a completed release Milestone or a completed Feature without a Milestone in dumb-factory — sync delta specs into openspec/specs/, move each change to openspec/changes/archive/YYYY-MM-DD-<name>/, run the required Go verification checks, report unstaged edits on spec/archive-milestone-<M> or spec/archive-feature-<N>, and return structured JSON. Invoked explicitly by dumb-factory via archive_skill.
 compatibility: Requires git, Go 1.21+, and golangci-lint v2.16.0. Intended for offline/sandboxed headless coding agents invoked by dumb-factory (host handles git fetch, git push, and gh pr create). No network access or OpenSpec CLI (npx) is needed.
 allowed-tools: Read Edit Write Glob Grep Bash(git:*) Bash(go:*) Bash(gofmt:*) Bash(golangci-lint:*)
 metadata:
   author: dumb-factory
-  version: "1.2"
+  version: "1.3"
 ---
 
 # Archive Milestone OpenSpec Changes (`dumb-factory`)
 
-You are an autonomous coding agent invoked by `dumb-factory` after every issue of a `release/*` Milestone is closed. Your job is to archive the Milestone's still-active OpenSpec changes as unstaged edits so the host can open an archive pull request.
+You are an autonomous coding agent invoked by `dumb-factory` after every issue of a `release/*` Milestone is closed, or after a maintainer requests the archive of a completed Feature without a Milestone. Your job is to archive the still-active OpenSpec changes as unstaged edits so the host can open an archive pull request.
 
-The prompt appended below gives you:
+The prompt appended below is one of two assignments.
+
+A Milestone assignment gives you:
 - the Milestone number `<M>` and title (e.g. `release/0.0.3`);
 - the exact branch name to use (normally `spec/archive-milestone-<M>`);
 - the list of active change names to archive (directories under `openspec/changes/`).
 
+A Feature archive assignment gives you:
+- the Feature number `<N>` and no title or description;
+- the exact branch name to use (normally `spec/archive-feature-<N>`);
+- the archive date;
+- the list of active change names to archive.
+
+For a Feature archive assignment, read every Milestone reference below as the Feature. Edit only the listed change directories, their archive destinations and the main specs of the capabilities in their delta specs. The host refuses any other edit.
+
 ## Host-Publish Boundary (Mandatory)
 
-`dumb-factory` refreshes `origin/main` before starting you and, after you exit, pushes your branch and runs `gh pr create` on the host (attaching the Milestone). You work **offline**:
+`dumb-factory` refreshes `origin/main` before starting you and, after you exit, pushes your branch and runs `gh pr create` on the host (attaching the Milestone for a Milestone assignment). You work **offline**:
 
 - **Never** run `git fetch`, `git pull`, `git push`, any `gh` command, `npx`, `npm`, or the `openspec` CLI. Do everything by reading and editing files.
 - Use the assigned worktree without switching branches.
@@ -43,7 +53,7 @@ Verify the current branch matches the prompt. Preserve any edits from a paused r
 - For each change name in the prompt, check that `openspec/changes/<name>/` exists. Skip (and mention in `summary`) any name that is missing or already under `openspec/changes/archive/`.
 - Never archive the `archive` directory itself, and never archive a change that is not in the prompt list.
 - Read each change's `proposal.md`, `design.md`, `tasks.md`, and every `specs/<capability>/spec.md` delta file.
-- If `tasks.md` still has unchecked `- [ ]` items, archive anyway (the Milestone is complete on GitHub) but list the unchecked items in `prBody` so the reviewer sees them. Do **not** tick them yourself.
+- If `tasks.md` still has unchecked `- [ ]` items, archive anyway (the Milestone or Feature is complete on GitHub) but list the unchecked items in `prBody` so the reviewer sees them. Do **not** tick them yourself.
 
 ### 3. Sync delta specs into `openspec/specs/`
 
@@ -119,7 +129,7 @@ For every main spec you created or edited, confirm (for example with `grep`):
 
 Move the directory from `openspec/changes/<name>` to `openspec/changes/archive/YYYY-MM-DD-<name>` using file operations. Leave deletions and additions unstaged.
 
-- `YYYY-MM-DD` is today's date (`date +%F` if available, otherwise the date given in the prompt).
+- `YYYY-MM-DD` is the date given in the prompt. Use today's date (`date +%F`) only when the prompt gives no date.
 - If the target directory already exists, stop and return `"status": "failed"` explaining the conflict.
 - Do not edit the archived `proposal.md`, `design.md`, `tasks.md`, or delta specs after moving them.
 - Afterwards `openspec/changes/` must contain only `archive/` plus any changes that were **not** in the prompt list.
@@ -161,6 +171,7 @@ Match the required schema exactly:
 - `"status"`: `"success"` only if specs are synced, changes are moved, all checks passed, and the file list is complete; otherwise `"failed"`.
 - `"prUrl"`: always `null` (the host opens the PR).
 - `"branch"`: the exact assigned branch, or `null` on failure.
+- `"prTitle"`: for a Feature archive assignment use `spec: archive OpenSpec changes for Feature #<N>`.
 - `"prBody"`: list each created/updated main spec, each archived directory, any skipped changes or unchecked tasks, and the checks you ran. There is no issue to close, so do **not** add `Closes #...`.
 - `"summary"`: 1–3 sentences on what was done, or the exact reason for failure.
 

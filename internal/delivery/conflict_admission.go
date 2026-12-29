@@ -41,7 +41,7 @@ func (c *conflictReconciler) tracked(pr github.PullRequest) bool {
 	if !pr.DraftKnown || pr.Draft || !strings.EqualFold(pr.HeadRepo, c.repo) ||
 		pr.BaseRef != "main" || !git.IsFullCommitSHA(pr.HeadSHA) ||
 		git.ValidateBranchName(pr.HeadRef) != nil || AutomationHeld(pr) ||
-		!idleArchiveMatchesMilestone(pr.HeadRef, pr.MilestoneNumber) {
+		!automationAdmitsBranch(pr.HeadRef, pr.MilestoneNumber) {
 		return false
 	}
 	_, attributed := idleRepairLabels(pr.Labels)
@@ -63,7 +63,7 @@ func eligibleForIdleRepair(pr github.PullRequest, snap github.PRSnapshot) bool {
 func readyRepairLabels(snap github.PRSnapshot) (map[string]struct{}, bool) {
 	if !snap.DraftKnown || snap.IsDraft || snap.BaseRefName != "main" ||
 		!snap.LabelsComplete ||
-		!idleArchiveMatchesMilestone(snap.HeadRefName, snap.MilestoneNumber) {
+		!automationAdmitsBranch(snap.HeadRefName, snap.MilestoneNumber) {
 		return nil, false
 	}
 	return idleRepairLabels(snap.Labels)
@@ -111,7 +111,10 @@ func idleRepairLabels(labels []string) (map[string]struct{}, bool) {
 	return names, attributed
 }
 
-func idleArchiveMatchesMilestone(branch string, milestone int) bool {
+func automationAdmitsBranch(branch string, milestone int) bool {
+	if strings.HasPrefix(branch, strings.TrimSuffix(github.FeatureArchiveBranchName(0), "0")) {
+		return false
+	}
 	if number := github.ParseArchiveBranch(branch); number > 0 {
 		return number == milestone
 	}

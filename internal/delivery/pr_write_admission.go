@@ -58,8 +58,8 @@ func (p publishedPR) admit(s github.PRSnapshot, head string) error {
 			return fmt.Errorf("%w: unnamed label", errPRWriteBlocked)
 		}
 	}
-	if !idleArchiveMatchesMilestone(s.HeadRefName, s.MilestoneNumber) {
-		return fmt.Errorf("%w: archive branch and milestone do not match", errPRWriteBlocked)
+	if !automationAdmitsBranch(s.HeadRefName, s.MilestoneNumber) {
+		return fmt.Errorf("%w: archive branch does not admit automated writes", errPRWriteBlocked)
 	}
 	if p.recoveredLabels != nil {
 		labels, attributed := idleRepairLabels(s.Labels)
