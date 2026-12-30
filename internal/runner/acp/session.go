@@ -91,12 +91,11 @@ func openSession(ctx context.Context, a Attempt, policy sessionPolicy, launch La
 	}
 	cmd.Stderr = nil
 	tree := hostcmd.NewProcessTree(cmd)
-	if err := tree.Start(); err != nil {
+	if err := agentlaunch.Start(ctx, tree); err != nil {
 		_ = input.Close()
 		_ = output.Close()
 		return nil, fmt.Errorf("start ACP: %w", err)
 	}
-	agentlaunch.Started(ctx)
 	a.Assignment = ""
 	s := &session{
 		cmd: cmd, tree: tree, input: input, output: output,

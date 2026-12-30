@@ -477,12 +477,14 @@ func TestFreeSlotPauseBetweenDiscoveries(t *testing.T) {
 
 func TestPoolStopsDispatchOnMissingWorkflowSkill(t *testing.T) {
 	gh := &fakeGitHub{issues: []int{1, 2, 3}}
+	buf := &syncBuffer{}
+	logger := slog.New(slog.NewTextHandler(buf, nil))
 	d := delivery.New(delivery.Options{
 		Config:   &config.Config{Repo: "o/r", WorkflowSkill: "missing.md"},
 		Owner:    "o",
 		Repo:     "r",
 		RepoRoot: t.TempDir(),
-		Logger:   discardLogger(),
+		Logger:   logger,
 	})
 	p := newTestPool(gh, 1, false, func(ctx context.Context, slot int, issue github.Issue, published func(string)) factory.WorkResult {
 		if got := d.RunIssue(ctx, slot, issue, published); got != delivery.ResultFailed {
@@ -492,7 +494,7 @@ func TestPoolStopsDispatchOnMissingWorkflowSkill(t *testing.T) {
 	})
 	p.Poll = time.Hour
 	p.HoldFailedIssues = true
-	buf, _ := capturePool(p)
+	p.Logger = logger
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	p.OnIdle = func(context.Context) factory.IdleResult {
@@ -503,6 +505,9 @@ func TestPoolStopsDispatchOnMissingWorkflowSkill(t *testing.T) {
 	out := logText(buf)
 	if strings.Contains(out, "issue held") || strings.Count(out, "issue placed on cooldown") != 3 {
 		t.Errorf("missing skill must not hold issues:\n%s", out)
+	}
+	if strings.Count(out, `level=WARN msg="failed to build prompt"`) != 3 {
+		t.Errorf("each early failure must log one warning:\n%s", out)
 	}
 	if strings.Count(out, "level=ERROR") != 1 || !strings.Contains(out, "dispatch stopped until restart") || !strings.Contains(out, "read skill file") {
 		t.Errorf("want one stop error with its cause:\n%s", out)

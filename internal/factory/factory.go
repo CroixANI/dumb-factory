@@ -129,6 +129,7 @@ type claimCompletion struct {
 	result  WorkResult
 
 	launchFailure error
+	stopsDispatch bool
 }
 
 type poolRun struct {
@@ -136,8 +137,6 @@ type poolRun struct {
 	claims    *slotClaims
 	cooldowns map[int]time.Time
 	report    Report
-
-	launchFailures launchFailures
 }
 
 type Pool struct {
@@ -225,7 +224,7 @@ func (p *Pool) Run(ctx context.Context) Result {
 	defer p.startOutcomeSettlement(sched)()
 	run := poolRun{claims: claims, cooldowns: make(map[int]time.Time)}
 	run.watchers.claims = claims
-	ctx, _ = launch.Track(ctx, run.launchFailures.reset)
+	ctx = p.trackLaunches(ctx, claims)
 	doneCh := make(chan claimCompletion, slots)
 	var resumeDone <-chan struct{}
 	var recovered map[readypr.Identity]bool
@@ -346,7 +345,7 @@ func (p *Pool) Run(ctx context.Context) Result {
 			canDispatch = claims.active() < slots
 			nextDiscovery = time.Now().Add(p.Poll)
 			if dispatched == 0 && ok {
-				if !run.launchFailures.stopped {
+				if !claims.launchFailures.dispatchStopped() {
 					logger.Info("no workable open issues", "active", claims.active(), "wait", p.Poll.String())
 				}
 				if p.idle(ctx, sched, claims).Changed {
@@ -416,7 +415,7 @@ func (p *Pool) finish(run *poolRun, d claimCompletion, logger *slog.Logger, now 
 		run.cooldowns[d.owner.issue] = until
 		logger.Warn("issue placed on cooldown after failure",
 			"slot", claim.slot, "issue", d.owner.issue, "until", until.Format(time.RFC3339))
-		if d.launchFailure != nil && run.launchFailures.record() {
+		if d.stopsDispatch {
 			logger.Error("dispatch stopped until restart: consecutive workers failed before starting an agent",
 				"failures", maxLaunchFailures, "last_issue", d.owner.issue, "err", d.launchFailure)
 		}
@@ -502,7 +501,7 @@ func (p *Pool) dispatch(
 	if free <= 0 {
 		return 0, true
 	}
-	if run.launchFailures.stopped {
+	if slots.launchFailures.dispatchStopped() {
 		slots.discovered(nil)
 		return 0, true
 	}
@@ -631,6 +630,7 @@ func (s *slotClaims) runWorker(ctx context.Context, owner claimOwner, doneCh cha
 	}
 	if event.result == WorkFailed {
 		event.launchFailure = attempt.FailureBeforeStart()
+		event.stopsDispatch = event.launchFailure != nil && s.launchFailures.record()
 	}
 	doneCh <- event
 }

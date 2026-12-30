@@ -323,7 +323,12 @@ func runHarnessWith(ctx context.Context, inv *harnessInvocation, prompt, workDir
 	return res
 }
 
-func runHarnessCommand(ctx context.Context, tree *hostcmd.ProcessTree) error {
+type harnessProcess interface {
+	launch.Process
+	Close()
+}
+
+func runHarnessCommand(ctx context.Context, tree harnessProcess) error {
 	cmd := tree.Command()
 	var stopErr error
 	kill := cmd.Cancel
@@ -334,12 +339,11 @@ func runHarnessCommand(ctx context.Context, tree *hostcmd.ProcessTree) error {
 		}
 		return err
 	}
-	if err := tree.Start(); err != nil {
-		return err
+	err := launch.Start(ctx, tree)
+	if err == nil {
+		defer tree.Close()
+		err = cmd.Wait()
 	}
-	defer tree.Close()
-	launch.Started(ctx)
-	err := cmd.Wait()
 	if err == nil || stopErr == nil {
 		return err
 	}

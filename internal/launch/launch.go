@@ -2,6 +2,7 @@ package launch
 
 import (
 	"context"
+	"os/exec"
 	"sync"
 )
 
@@ -20,6 +21,19 @@ func Track(ctx context.Context, onStart func()) (context.Context, *Attempt) {
 	return context.WithValue(ctx, attemptKey{}, attempt), attempt
 }
 
+type Process interface {
+	Command() *exec.Cmd
+	Start() error
+}
+
+func Start(ctx context.Context, process Process) error {
+	err := process.Start()
+	if process.Command().Process != nil {
+		Started(ctx)
+	}
+	return err
+}
+
 func Started(ctx context.Context) {
 	for attempt := fromContext(ctx); attempt != nil; attempt = attempt.parent {
 		attempt.mu.Lock()
@@ -31,16 +45,18 @@ func Started(ctx context.Context) {
 	}
 }
 
-func Failed(ctx context.Context, err error) {
+func Failed(ctx context.Context, err error) (beforeStart bool) {
 	attempt := fromContext(ctx)
 	if attempt == nil {
-		return
+		return false
 	}
 	attempt.mu.Lock()
 	defer attempt.mu.Unlock()
-	if !attempt.started {
-		attempt.failure = err
+	if attempt.started {
+		return false
 	}
+	attempt.failure = err
+	return true
 }
 
 func (a *Attempt) FailureBeforeStart() error {

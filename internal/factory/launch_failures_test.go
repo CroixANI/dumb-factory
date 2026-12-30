@@ -209,3 +209,121 @@ func TestReadyRepairRunsAfterDispatchStops(t *testing.T) {
 		t.Fatalf("repairs = %d, worker failures = %d", repairs.Load(), failures.Load())
 	}
 }
+
+func startLaunchRun(t *testing.T, p *Pool) (run *poolRun, done chan claimCompletion, dispatch func() int) {
+	t.Helper()
+	run = &poolRun{claims: newSlotClaims(p.Slots), cooldowns: make(map[int]time.Time)}
+	ctx := p.trackLaunches(context.Background(), run.claims)
+	done = make(chan claimCompletion, p.Slots)
+	return run, done, func() int {
+		t.Helper()
+		count, ok := p.dispatch(ctx, ctx, p.Logger, time.Unix(100, 0), run, done)
+		if !ok {
+			t.Fatal("discovery failed")
+		}
+		return count
+	}
+}
+
+func TestAgentLaunchResetsQueuedLaunchFailure(t *testing.T) {
+	gh := &fakeGitHub{issues: []int{1, 2}}
+	start := make(chan struct{})
+	p := newTestPool(gh, 2, false, func(ctx context.Context, _ int, issue github.Issue, _ func(string)) WorkResult {
+		if issue.Number == 2 {
+			<-start
+			launch.Started(ctx)
+			return WorkMerged
+		}
+		return failBeforeLaunch(ctx)
+	})
+	p.Poll = time.Hour
+	logs, _ := capturePool(p)
+	run, done, dispatch := startLaunchRun(t, p)
+	now := func() time.Time { return time.Unix(100, 0) }
+	if dispatch() != 2 {
+		t.Fatal("issues were not dispatched")
+	}
+	failed := <-done
+	close(start)
+	launched := <-done
+	if failed.launchFailure == nil || launched.owner.issue != 2 {
+		t.Fatalf("completions = %+v, %+v", failed, launched)
+	}
+	p.finish(run, failed, p.Logger, now)
+	p.finish(run, launched, p.Logger, now)
+
+	gh.closeIssue(2)
+	for n := 3; n <= 5; n++ {
+		if out := logText(logs); strings.Contains(out, dispatchStoppedMessage) {
+			t.Fatalf("dispatch stopped before issue %d:\n%s", n, out)
+		}
+		gh.issues = append(gh.issues, n)
+		if dispatch() != 1 {
+			t.Fatalf("issue %d was not dispatched", n)
+		}
+		p.finish(run, <-done, p.Logger, now)
+	}
+	gh.issues = append(gh.issues, 6)
+	if out := logText(logs); dispatch() != 0 || strings.Count(out, dispatchStoppedMessage) != 1 {
+		t.Fatalf("three failures after the launch must stop dispatch:\n%s", out)
+	}
+}
+
+func TestLaunchFailuresDuringDiscoveryStopAdmission(t *testing.T) {
+	fail := make(chan struct{})
+	p := newTestPool(&fakeGitHub{issues: []int{1, 2, 3}}, 4, false, func(ctx context.Context, _ int, issue github.Issue, _ func(string)) WorkResult {
+		if issue.Number == 4 {
+			t.Error("issue 4 started after the third early failure")
+		}
+		<-fail
+		return failBeforeLaunch(ctx)
+	})
+	p.Poll = time.Hour
+	logs, _ := capturePool(p)
+	run, done, dispatch := startLaunchRun(t, p)
+	now := func() time.Time { return time.Unix(100, 0) }
+	if dispatch() != 3 {
+		t.Fatal("issues were not dispatched")
+	}
+	var completions []claimCompletion
+	p.FetchIssues = func(context.Context, map[int]bool, int) ([]github.Issue, error) {
+		close(fail)
+		for len(completions) < maxLaunchFailures {
+			completions = append(completions, <-done)
+		}
+		return []github.Issue{{Number: 4}}, nil
+	}
+	if count := dispatch(); count != 0 {
+		t.Fatalf("slow discovery dispatched %d issues after the third failure", count)
+	}
+
+	repaired := false
+	pr := readypr.Identify("o/r", 116)
+	monitor := &testReadyMonitor{
+		observe: func(context.Context) readypr.Observation {
+			return readypr.Observation{Repair: readypr.Repair{Head: "head"}}
+		},
+		repair: func(context.Context, int, readypr.Repair) readypr.Outcome {
+			repaired = true
+			return ""
+		},
+		finish: func(readypr.Outcome) {},
+	}
+	owner := run.claims.reserve(9, 4, 0, false, pr)
+	p.finish(run, claimCompletion{pr: pr, owner: owner, monitor: monitor}, p.Logger, now)
+	run.watchers.poll(context.Background(), p.Logger, now)
+	if !p.admitRepair(context.Background(), context.Background(), run, p.Logger, now, done) {
+		t.Fatal("repair was not admitted")
+	}
+	if <-done; !repaired {
+		t.Fatal("repair did not run")
+	}
+
+	for _, completion := range completions {
+		p.finish(run, completion, p.Logger, now)
+	}
+	out := logText(logs)
+	if strings.Count(out, "issue placed on cooldown") != 3 || strings.Count(out, "level=ERROR") != 1 || strings.Count(out, dispatchStoppedMessage) != 1 {
+		t.Fatalf("want three cooldowns and one stop error:\n%s", out)
+	}
+}

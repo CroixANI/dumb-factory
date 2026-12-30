@@ -3,6 +3,10 @@ package launch
 import (
 	"context"
 	"errors"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"testing"
 )
 
@@ -43,4 +47,43 @@ func TestStartReachesEnclosingObserverOnly(t *testing.T) {
 func TestUntrackedContextIsIgnored(*testing.T) {
 	Started(context.Background())
 	Failed(context.Background(), errors.New("ignored"))
+}
+
+type fakeProcess struct {
+	cmd    *exec.Cmd
+	attach error
+}
+
+func (p fakeProcess) Command() *exec.Cmd { return p.cmd }
+
+func (p fakeProcess) Start() error {
+	if err := p.cmd.Start(); err != nil {
+		return err
+	}
+	return errors.Join(p.attach, p.cmd.Wait())
+}
+
+func TestStartReportsEverySpawnedProcess(t *testing.T) {
+	attach := errors.New("assign process to job object")
+	missing := filepath.Join(t.TempDir(), "missing")
+	for _, tc := range []struct {
+		name    string
+		process fakeProcess
+		starts  int
+		want    error
+	}{
+		{"started", fakeProcess{cmd: exec.Command(os.Args[0], "-test.run=^$")}, 1, nil},
+		{"attachment failed", fakeProcess{cmd: exec.Command(os.Args[0], "-test.run=^$"), attach: attach}, 1, attach},
+		{"not spawned", fakeProcess{cmd: exec.Command(missing)}, 0, fs.ErrNotExist},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			starts := 0
+			ctx, attempt := Track(context.Background(), func() { starts++ })
+			err := Start(ctx, tc.process)
+			early := Failed(ctx, err)
+			if starts != tc.starts || !errors.Is(err, tc.want) || early != (tc.starts == 0) || (attempt.FailureBeforeStart() == nil) != (tc.starts == 1) {
+				t.Fatalf("starts = %d, err = %v, before start = %v", starts, err, early)
+			}
+		})
+	}
 }

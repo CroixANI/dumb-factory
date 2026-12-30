@@ -90,10 +90,12 @@ In continuous mode, a failure before the worker's first agent launch SHALL cause
 #### Scenario: Worker fails before an agent launch
 - **WHEN** a continuous worker cannot build its prompt, prepare its worktree or start its agent, in any repository and with any `hold_failed_issues` value
 - **THEN** its issue is placed on cooldown for `poll_interval` and is not held until restart
+- **AND** the failure is logged as a warning
 
 #### Scenario: Repeated failures before an agent launch
 - **WHEN** three issues are queued and the workflow skill file is missing
 - **THEN** dispatch of new issues stops after the third failure until restart, with one error that names the last cause
+- **AND** a discovery already in progress dispatches no new issue
 - **AND** active workers, Ready PR observation, repairs and idle reconciliation continue
 
 #### Scenario: Agent launch between early failures

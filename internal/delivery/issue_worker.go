@@ -64,15 +64,12 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 
 	prompt, err := buildPrompt(w.cfg, w.repoRoot, &issue)
 	if err != nil {
-		launch.Failed(ctx, err)
-		logger.Error("failed to build prompt", "err", err)
-		return ResultFailed
+		return w.launchError(ctx, logger, "failed to build prompt", err)
 	}
 
 	dir, err := w.wm.Prepare(ctx, issue.Number)
 	if err != nil {
-		launch.Failed(ctx, err)
-		res := workError(logger, "failed to prepare worktree", err)
+		res := w.launchError(ctx, logger, "failed to prepare worktree", err)
 		if cerr := w.wm.Cleanup(issue.Number); cerr != nil {
 			logger.Warn("failed to clean up worktree", "err", cerr)
 		}
@@ -111,8 +108,7 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 		resp, err = w.implement(ctx, logger, &issue, prompt, dir, coder, provider, edits.ImplementationSnapshot)
 	}
 	if err != nil {
-		launch.Failed(ctx, err)
-		res := workError(logger, "coder run failed", err)
+		res := w.launchError(ctx, logger, "coder run failed", err)
 		if !shutdown.IsStopped(err) {
 			undelivered(ctx, logger, dir, reportedBranch(resp))
 		}
@@ -337,6 +333,16 @@ func reportedBranch(resp *runner.CoderResult) string {
 		return ""
 	}
 	return deref(resp.Branch)
+}
+
+func (w *issueWorker) launchError(ctx context.Context, logger *slog.Logger, message string, err error) Result {
+	beforeStart := launch.Failed(ctx, err)
+	once := w.gate != nil && w.gate.once
+	if !beforeStart || once || errors.Is(err, context.Canceled) {
+		return workError(logger, message, err)
+	}
+	logger.Warn(message, "err", err)
+	return ResultFailed
 }
 
 func workError(logger *slog.Logger, message string, err error, attrs ...any) Result {

@@ -25,13 +25,14 @@ type issueClaim struct {
 }
 
 type slotClaims struct {
-	freeSlots    freeSlots
-	stopDispatch func(error)
-	nextRunID    uint64
-	mu           sync.Mutex
-	issues       map[int]issueClaim
-	busy         []bool
-	idle         bool
+	freeSlots      freeSlots
+	launchFailures launchFailures
+	stopDispatch   func(error)
+	nextRunID      uint64
+	mu             sync.Mutex
+	issues         map[int]issueClaim
+	busy           []bool
+	idle           bool
 }
 
 func newSlotClaims(slots int) *slotClaims {
@@ -88,7 +89,7 @@ func (s *slotClaims) reserveNew(ctx context.Context, issue github.Issue, capacit
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	slot := s.available(issue.Number)
-	if slot == 0 || ctx.Err() != nil {
+	if slot == 0 || ctx.Err() != nil || s.launchFailures.dispatchStopped() {
 		return 0, claimOwner{}
 	}
 	if capacity.limit > 0 {
