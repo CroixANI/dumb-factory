@@ -57,3 +57,64 @@ func TestWorkflowRunsEveryShardAndRequiresAllJobs(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkflowReusesResultsFromMainInPullRequests(t *testing.T) {
+	jobs := workflowJobs(t)
+	for name, prefix := range map[string]string{
+		"test-delivery": "go-test-delivery-${{ matrix.shard }}",
+		"test-rest":     "go-test-rest",
+	} {
+		job := jobs[name]
+		if !strings.Contains(job, "      GO_CACHE_JOB: "+prefix+"\n") {
+			t.Errorf("CI job %s lost its cache name %q", name, prefix)
+		}
+		if !strings.Contains(job, "          cache: false\n") {
+			t.Errorf("CI job %s lets setup-go restore a cache in every run", name)
+		}
+		last := -1
+		for _, step := range []string{"go-cache-prefix\n", "restore-go-cache\n", "set-content-times\n", "scripts/testshard", "save-go-cache\n"} {
+			at := strings.Index(job, step)
+			if at <= last {
+				t.Errorf("CI job %s has %q at %d, want it after %d", name, step, at, last)
+			}
+			last = at
+		}
+	}
+	for _, step := range []string{
+		"      - &go-cache-prefix\n" +
+			"        name: Name the Go cache after the workflow and Git versions\n" +
+			"        id: go-cache\n" +
+			"        env:\n" +
+			"          WORKFLOW_DIGEST: ${{ hashFiles('.github/workflows/ci.yml') }}\n" +
+			"        run: |\n" +
+			"          git_version=$(git --version)\n" +
+			`          echo "prefix=$GO_CACHE_JOB-$WORKFLOW_DIGEST-${git_version// /-}-" >> "$GITHUB_OUTPUT"` + "\n",
+		"      - &restore-go-cache\n" +
+			"        name: Restore the newest Go cache from main\n" +
+			"        if: github.event_name == 'pull_request'\n",
+		"          key: ${{ steps.go-cache.outputs.prefix }}${{ github.run_id }}\n" +
+			"          restore-keys: ${{ steps.go-cache.outputs.prefix }}\n",
+		"        run: go run ./scripts/contenttimes\n",
+		"      - &save-go-cache\n" +
+			"        name: Save the Go cache for pull requests\n" +
+			"        if: github.event_name == 'push' && github.ref == 'refs/heads/main'\n" +
+			"        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0\n" +
+			"        with:\n" +
+			"          path: ~/.cache/go-build\n" +
+			"          key: ${{ steps.go-cache.outputs.prefix }}${{ github.run_id }}\n",
+	} {
+		if !strings.Contains(jobs["test-delivery"], step) {
+			t.Errorf("CI job test-delivery lost %q", step)
+		}
+	}
+	for _, name := range []string{"test-delivery", "test-rest"} {
+		for _, line := range strings.Split(jobs[name], "\n") {
+			field := strings.TrimSpace(line)
+			if strings.HasPrefix(field, "key: ") || strings.HasPrefix(field, "restore-keys: ") {
+				if _, value, _ := strings.Cut(field, ": "); !strings.HasPrefix(value, "${{ steps.go-cache.outputs.prefix }}") {
+					t.Errorf("CI job %s names a Go cache outside the shared prefix: %q", name, field)
+				}
+			}
+		}
+	}
+}

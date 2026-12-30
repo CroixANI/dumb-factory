@@ -64,6 +64,23 @@ split the tests of `internal/delivery`. `test other packages` runs `go vet ./...
 and the tests of every other package. The split is computed from `go test -list`.
 Run `go run ./scripts/testshard 1/4 -short -race` to run one part locally or
 `go run ./scripts/testshard rest -short -race` to run the other packages.
+
+In a pull request, the `test ...` jobs restore the newest Go cache saved on
+`main`. The cache holds build outputs and test results. A package whose inputs
+did not change reports `(cached)`. Each push to `main` starts with an empty
+cache, runs all tests and saves one cache per job. The cache key contains the
+job, a digest of `.github/workflows/ci.yml` and the output of `git --version`.
+A pull request that changes the workflow, or a runner with another Git version,
+restores no cache. The nightly, manual and release runs use `-count=1` and reuse
+no test results.
+
+Go compares the modification times of the files that a test opens, and a
+checkout sets new times. Before the tests, `go run ./scripts/contenttimes` sets
+the time of every tracked file and directory to a value derived from its
+content. It skips symlinks. The root package lists the whole repository,
+including `.git`, so its tests always run. Go does not record a file that only a
+child process reads. Avoid tests that depend on such a file.
+
 Windows and macOS also run the restricted PATH test on native runners.
 Trigger **CI** manually for all checks with the full suite. Tag and milestone
 releases require that same full workflow before publishing.
