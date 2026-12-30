@@ -266,7 +266,7 @@ func TestTaskDetailsExplainDeliveryAndWaits(t *testing.T) {
 	for _, want := range []string{
 		"<th>Elapsed Ready wait</th>",
 		"elapsed 2h · ", "worker time ", "host time 30s", "<td>20m</td><td>0s</td><td>1h</td>",
-		`<tr class="pr-merged"><td><a href="` + taskPR + `">`,
+		`<tr class="pr-merged"><td><a href="` + taskPR + `" target="_blank" rel="noopener">`,
 		"<td>confirmed merged</td>",
 		"Retry causes: worker_failure at coding, worker_failure at implementation",
 		"failure worker_failure at coding",

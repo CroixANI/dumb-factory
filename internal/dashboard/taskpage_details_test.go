@@ -76,8 +76,8 @@ func TestTaskPageRendersTotalsLoopsReviewsAndTimeline(t *testing.T) {
 		summary := taskBlock(t, article, "summary")
 		requireAll(t, mode+" summary", summary,
 			backLink+`<span class="chip is-running"><span aria-hidden="true">●</span>running</span>`,
-			`<a class="mono" href="https://github.com/o/r/issues/7">#7</a>`,
-			`<p class="task-facts"><a class="mono" href="`+slotPR+`">PR #42 <span aria-hidden="true">↗</span></a> · issue workflow · started <time datetime="2026-12-18T09:00:00Z" title="2026-12-18 09:00:00 UTC" data-short>Dec 18, 2026, 09:00 UTC</time> · 24m so far</p>`)
+			`<a class="mono" href="https://github.com/o/r/issues/7" target="_blank" rel="noopener">#7</a>`,
+			`<p class="task-facts"><a class="mono" href="`+slotPR+`" target="_blank" rel="noopener">PR #42 <span aria-hidden="true">↗</span></a> · issue workflow · started <time datetime="2026-12-18T09:00:00Z" title="2026-12-18 09:00:00 UTC" data-short>Dec 18, 2026, 09:00 UTC</time> · 24m so far</p>`)
 
 		totals := taskBlock(t, article, "totals")
 		requireAll(t, mode+" totals", totals,
@@ -120,8 +120,8 @@ func TestTaskPageRendersTotalsLoopsReviewsAndTimeline(t *testing.T) {
 		requireAll(t, mode+" round 1", first,
 			`<strong class="mono" title="Round 1 of 3">Round 1</strong><span class="chip is-waiting"><span aria-hidden="true">↺</span>changes requested</span>`,
 			`<p class="task-facts">claude / opus · head <span title="`+slotHead+`">1111111</span> · 3m · <span class="complete" title="$0.5000, 1 of 1 step measured">$0.50</span></p>`,
-			`<p><span data-findings="3" data-files="2">3 findings (2 major, 1 minor) in 2 files</span> · <a href="`+reviewLink+`">review <span aria-hidden="true">↗</span></a></p>`,
-			`<p class="task-facts" data-fix><a href="`+fixLink+`">fix 2222222 <span aria-hidden="true">↗</span></a> · 4m · <span class="complete" title="$0.5000, 1 of 1 step measured">$0.50</span></p>`)
+			`<p><span data-findings="3" data-files="2">3 findings (2 major, 1 minor) in 2 files</span> · <a href="`+reviewLink+`" target="_blank" rel="noopener">review <span aria-hidden="true">↗</span></a></p>`,
+			`<p class="task-facts" data-fix><a href="`+fixLink+`" target="_blank" rel="noopener">fix 2222222 <span aria-hidden="true">↗</span></a> · 4m · <span class="complete" title="$0.5000, 1 of 1 step measured">$0.50</span></p>`)
 		second := between(t, reviews, `<li class="task-tile" data-review-round="2" data-outcome="pending">`, "</li>")
 		requireAll(t, mode+" round 2", second,
 			`<span class="chip is-running"><span aria-hidden="true">●</span>in review</span>`,

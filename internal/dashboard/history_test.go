@@ -397,13 +397,13 @@ func TestHistoryRowsUseFactoryPanelCells(t *testing.T) {
 		"c-pr": {
 			`<span class="history-cell"><a class="history-name" href="#task=c-pr" data-task-link="history:c-pr"><span class="history-number">#7</span> <span class="history-title">Fix &lt;script&gt;`,
 			`<span class="sr-only"> task page</span></a></span><span class="history-status"><span class="chip is-succeeded"><span aria-hidden="true">✓</span>succeeded</span></span>`,
-			`<span class="history-pr mono"><a href="` + taskPR + `"><span class="history-pr-word">PR </span>#42</a></span>`,
+			`<span class="history-pr mono"><a href="` + taskPR + `" target="_blank" rel="noopener"><span class="history-pr-word">PR </span>#42</a></span>`,
 			`<span class="history-started mono"><time datetime="2026-12-18T10:30:00Z" title="2026-12-18 10:30:00 UTC" data-short>Dec 18, 2026, 10:30 UTC</time></span>`,
 			`<span class="history-cost mono num"><span class="complete" title="$0.2500, 1/1 measured">$0.25</span></span>`,
 		},
 		"c-url": {
 			`<span class="chip is-failed"><span aria-hidden="true">✕</span>failed</span>`,
-			`<a href="https://github.com/o/r/pull/9"><span class="history-pr-word">PR </span>#9</a>`,
+			`<a href="https://github.com/o/r/pull/9" target="_blank" rel="noopener"><span class="history-pr-word">PR </span>#9</a>`,
 		},
 		"c-bare": {
 			`<span class="chip is-escalated"><span aria-hidden="true">↑</span>escalated</span>`,
@@ -472,10 +472,10 @@ func TestPRLabelsIgnoreTheCaseOfTheRepositoryName(t *testing.T) {
 	if len(cycle.PRs) != 1 || cycle.PRs[0].URL != url || cycle.PRs[0].Repository != "octo-org/widget-app" {
 		t.Fatalf("PRs = %+v, want the recorded address %q", cycle.PRs, url)
 	}
-	link := `<a href="` + url + `"><span class="history-pr-word">PR </span>#480</a>`
+	link := `<a href="` + url + `" target="_blank" rel="noopener"><span class="history-pr-word">PR </span>#480</a>`
 	for mode, page := range historyPages(t, snap) {
 		requireAll(t, mode+" history row", taskRow(t, taskBlocks(t, dashboardSection(t, page, "history"))["cycle-1"]), link)
-		requireAll(t, mode+" task page", taskPage(t, page, "cycle-1"), `<a class="mono" href="`+url+`">PR #480 <span aria-hidden="true">↗</span></a>`)
+		requireAll(t, mode+" task page", taskPage(t, page, "cycle-1"), `<a class="mono" href="`+url+`" target="_blank" rel="noopener">PR #480 <span aria-hidden="true">↗</span></a>`)
 		if strings.Contains(page, "octo-org/widget-app/pull/") {
 			t.Errorf("%s: the page changes the case of a pull request address", mode)
 		}
