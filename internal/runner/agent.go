@@ -11,6 +11,7 @@ type SubprocessOptions struct {
 	RunLabel       string
 	Logger         *slog.Logger
 	SuppressStderr bool
+	CheckPrograms  []string
 }
 
 func NewSubprocessCoder(agent config.AgentConfig, opts SubprocessOptions) *SubprocessCoder {
@@ -18,6 +19,7 @@ func NewSubprocessCoder(agent config.AgentConfig, opts SubprocessOptions) *Subpr
 	return &SubprocessCoder{
 		Provider:       agent.Provider,
 		Binary:         agent.Binary,
+		CheckPrograms:  opts.CheckPrograms,
 		Model:          agent.Model,
 		Effort:         agent.Effort,
 		LogDir:         opts.LogDir,

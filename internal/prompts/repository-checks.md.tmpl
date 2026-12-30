@@ -1,0 +1,9 @@
+{{if .}}## Repository checks
+
+The factory configuration declares these checks. Each command is an argument array. Run every check in the working tree. Fix failures caused by your changes, and make sure every check passes on the final state. If a check cannot run or pass, return failed and name the check.
+
+{{range .}}- `{{.Name}}`: `{{.Command}}`
+{{end}}
+---
+
+{{end -}}

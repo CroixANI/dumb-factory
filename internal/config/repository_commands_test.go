@@ -281,3 +281,25 @@ func TestCheckCommandSource(t *testing.T) {
 		t.Errorf("CheckCommandSource for a missing file = %v, want a resolution error", err)
 	}
 }
+
+func TestCheckPrograms(t *testing.T) {
+	repo, err := loadRepository(t, `{"setup_commands":[["pnpm","install"]],"checks":[
+		{"name":"test","run":["npm","test"]},
+		{"name":"env","run":["env","A=1","make"]},
+		{"name":"lint","run":["npm","run","lint"]},
+		{"name":"tool","run":["./bin/check.exe"]}]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := repo.CheckPrograms(), []string{"npm", "env", "./bin/check.exe"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("check programs = %v, want %v", got, want)
+	}
+	if got := len(repo.DeclaredChecks()); got != 4 {
+		t.Errorf("declared checks = %d, want 4", got)
+	}
+	for _, empty := range []*RepositoryConfig{nil, {}, {SetupCommands: [][]string{{"npm", "ci"}}}} {
+		if empty.CheckPrograms() != nil || empty.DeclaredChecks() != nil {
+			t.Errorf("repository %+v: programs = %v, checks = %v", empty, empty.CheckPrograms(), empty.DeclaredChecks())
+		}
+	}
+}

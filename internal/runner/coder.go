@@ -16,9 +16,9 @@ import (
 
 const HeartbeatInterval = 30 * time.Second
 
-const DefaultAllowedTools = "Read,Edit,Write,Glob,Grep,Bash(git *),Bash(gh *),Bash(go *),Bash(gofmt *),Bash(golangci-lint *)"
+const DefaultAllowedTools = "Read,Edit,Write,Glob,Grep,Bash(git *),Bash(gh *)"
 
-const editTools = "Read,Edit,Write,Glob,Grep,Bash(git status *),Bash(git diff *),Bash(git log *),Bash(git show *),Bash(git rev-parse *),Bash(git branch --show-current),Bash(go *),Bash(gofmt *),Bash(golangci-lint *)"
+const editTools = "Read,Edit,Write,Glob,Grep,Bash(git status *),Bash(git diff *),Bash(git log *),Bash(git show *),Bash(git rev-parse *),Bash(git branch --show-current)"
 
 const deniedEditTools = deniedSchedulingTools + ",Bash(git add *),Bash(git mv *),Bash(git rm *),Bash(git commit *),Bash(git push *),Bash(git checkout *),Bash(git switch *),Bash(git reset *),Bash(git merge *)"
 
@@ -51,6 +51,7 @@ type SubprocessCoder struct {
 	Provider       string
 	Binary         string
 	AllowedTools   string
+	CheckPrograms  []string
 	Model          string
 	Effort         string
 	LogDir         string
@@ -266,10 +267,11 @@ func (s *SubprocessCoder) buildArgs() []string {
 	editOnly := s.BeginEdits != nil || s.EditOnly
 	allowedTools := s.AllowedTools
 	if allowedTools == "" {
-		allowedTools = DefaultAllowedTools
+		builtIn := DefaultAllowedTools
 		if editOnly {
-			allowedTools = editTools
+			builtIn = editTools
 		}
+		allowedTools = withCheckPrograms(builtIn, s.CheckPrograms)
 	}
 	deniedTools := deniedSchedulingTools
 	if editOnly {
@@ -287,6 +289,14 @@ func (s *SubprocessCoder) buildArgs() []string {
 		"--settings", claudeSessionSettings,
 	}
 	return appendModelEffort(args, s.Model, s.Effort)
+}
+
+func withCheckPrograms(builtIn string, programs []string) string {
+	rules := []string{builtIn}
+	for _, program := range programs {
+		rules = append(rules, fmt.Sprintf("Bash(%s *)", program))
+	}
+	return strings.Join(rules, ",")
 }
 
 func appendModelEffort(args []string, model, effort string) []string {

@@ -48,3 +48,26 @@ func TestArchiveOptionalDescription(t *testing.T) {
 		t.Fatal(withDescription)
 	}
 }
+
+func TestIssueChecksListing(t *testing.T) {
+	issue := Issue{Skill: "skill", Number: 3, Title: "title", Body: "body"}
+	plain := issue.Render()
+	if strings.Contains(plain, "Repository checks") {
+		t.Errorf("prompt without checks lists checks:\n%s", plain)
+	}
+	issue.Checks = []Check{{Name: "test", Run: []string{"npm", "test"}}, {Name: "quoted", Run: []string{"env", `A="<b> & c"`}}}
+	got := issue.Render()
+	for _, want := range []string{"## Repository checks", "- `test`: `[\"npm\",\"test\"]`\n", "- `quoted`: `[\"env\",\"A=\\\"<b> & c\\\"\"]`\n"} {
+		if strings.Count(got, want) != 1 {
+			t.Errorf("prompt missing %q once:\n%s", want, got)
+		}
+	}
+	issueText := plain[strings.Index(plain, "## GitHub Issue"):]
+	if !strings.HasPrefix(got, "skill\n\n---\n\n## Repository checks") || !strings.HasSuffix(got, "\n---\n\n"+issueText) {
+		t.Errorf("checks are not between the skill and the issue:\n%s", got)
+	}
+	review := Review{Issue: issue, PR: "pr", Branch: "topic", Round: 1, MaxRounds: 2}.Render()
+	if strings.Contains(review, "Repository checks") {
+		t.Errorf("review prompt lists checks:\n%s", review)
+	}
+}

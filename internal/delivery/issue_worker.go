@@ -453,6 +453,7 @@ func (w *issueWorker) newCoder(runLabel string, logger *slog.Logger) *runner.Sub
 		RunLabel:       runLabel,
 		Logger:         logger,
 		SuppressStderr: w.slots > 1,
+		CheckPrograms:  w.cfg.Repository.CheckPrograms(),
 	})
 	coder.Timeout = w.cfg.EffectiveCoderTimeout()
 	return coder
@@ -522,7 +523,17 @@ func buildPrompt(cfg *config.Config, repoRoot string, issue *github.Issue) (stri
 		return "", fmt.Errorf("read skill file %s: %w", skillPath, err)
 	}
 
-	return promptIssue(string(skill), issue).Render(), nil
+	data := promptIssue(string(skill), issue)
+	data.Checks = promptChecks(cfg.Repository)
+	return data.Render(), nil
+}
+
+func promptChecks(repository *config.RepositoryConfig) []prompts.Check {
+	var checks []prompts.Check
+	for _, check := range repository.DeclaredChecks() {
+		checks = append(checks, prompts.Check{Name: check.Name, Run: check.Run})
+	}
+	return checks
 }
 
 func promptIssue(skill string, issue *github.Issue) prompts.Issue {

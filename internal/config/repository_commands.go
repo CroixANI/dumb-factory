@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -70,6 +71,23 @@ func (r *RepositoryConfig) EffectiveCheckTimeout() time.Duration {
 
 func (r *RepositoryConfig) DeclaresCommands() bool {
 	return r != nil && (len(r.SetupCommands) > 0 || len(r.Checks) > 0)
+}
+
+func (r *RepositoryConfig) DeclaredChecks() []Check {
+	if r == nil {
+		return nil
+	}
+	return r.Checks
+}
+
+func (r *RepositoryConfig) CheckPrograms() []string {
+	var programs []string
+	for _, check := range r.DeclaredChecks() {
+		if len(check.Run) > 0 && !slices.Contains(programs, check.Run[0]) {
+			programs = append(programs, check.Run[0])
+		}
+	}
+	return programs
 }
 
 func (r *RepositoryConfig) validate() error {

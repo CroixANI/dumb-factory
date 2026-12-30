@@ -1,0 +1,21 @@
+SKILL
+
+---
+
+## Repository checks
+
+The factory configuration declares these checks. Each command is an argument array. Run every check in the working tree. Fix failures caused by your changes, and make sure every check passes on the final state. If a check cannot run or pass, return failed and name the check.
+
+- `test`: `["npm","test"]`
+- `lint`: `["npm","run","lint"]`
+- `env check`: `["env","A=<b>","make","check"]`
+
+---
+
+## GitHub Issue #9
+
+**Title:** title
+
+**Body:**
+
+body
