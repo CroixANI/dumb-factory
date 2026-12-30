@@ -58,6 +58,59 @@ func TestWorkflowRunsEveryShardAndRequiresAllJobs(t *testing.T) {
 	}
 }
 
+func TestWorkflowRunsLintJobsInParallelAndRequiresAll(t *testing.T) {
+	jobs := workflowJobs(t)
+	buildTargets := "        run: &build-release-targets |\n" +
+		"          targets=$(go run ./scripts/release targets)\n" +
+		"          while read -r os arch; do\n" +
+		`            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build ./...` + "\n" +
+		`          done <<< "$targets"` + "\n"
+	for name, checks := range map[string][]string{
+		"lint-source": {
+			"          go-version: '1.27'\n",
+			"          unformatted=$(gofmt -l .)\n",
+			"        uses: golangci/golangci-lint-action@",
+			"          version: v2.16.0\n",
+		},
+		"build-minimum-go": {
+			"          go-version: '1.21.0'\n",
+			"          GOTOOLCHAIN: local\n",
+			buildTargets,
+		},
+		"build": {
+			"          go-version: '1.27'\n",
+			"        run: *build-release-targets\n",
+			"          CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go vet ./...\n",
+			"          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go vet ./...\n",
+		},
+		"lint": {
+			"    name: lint\n",
+			"    needs: [lint-source, build-minimum-go, build]\n",
+			"    if: always()\n",
+			"          SOURCE: ${{ needs.lint-source.result }}\n",
+			"          MINIMUM_GO: ${{ needs.build-minimum-go.result }}\n",
+			"          BUILD: ${{ needs.build.result }}\n",
+			`          [[ "$SOURCE" == success && "$MINIMUM_GO" == success && "$BUILD" == success ]]` + "\n",
+		},
+	} {
+		for _, check := range checks {
+			if !strings.Contains(jobs[name], check) {
+				t.Errorf("CI job %s lost %q", name, check)
+			}
+		}
+	}
+	if strings.Contains(jobs["lint"], "actions/checkout") {
+		t.Error("CI job lint runs checks itself instead of requiring the parallel jobs")
+	}
+	for name, job := range jobs {
+		for _, required := range []string{"lint", "test"} {
+			if name != required && strings.Contains(job, "    name: "+required+"\n") {
+				t.Errorf("CI job %s reuses the required check name %q", name, required)
+			}
+		}
+	}
+}
+
 func TestWorkflowReusesResultsFromMainInPullRequests(t *testing.T) {
 	jobs := workflowJobs(t)
 	for name, prefix := range map[string]string{

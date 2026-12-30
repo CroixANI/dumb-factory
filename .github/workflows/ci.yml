@@ -19,26 +19,13 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  lint:
-    name: lint
+  lint-source:
+    name: lint source
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
-        with:
-          go-version: '1.21.0'
-          cache: false
-      - name: Verify release targets build with minimum Go (CGO disabled)
-        env:
-          GOTOOLCHAIN: local
-          GOCACHE: ${{ runner.temp }}/go-build-minimum
-        run: &build-release-targets |
-          targets=$(go run ./scripts/release targets)
-          while read -r os arch; do
-            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build ./...
-          done <<< "$targets"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version: '1.27'
@@ -59,13 +46,59 @@ jobs:
         with:
           version: v2.16.0
 
-      # Keep builds in a required check while the race suite runs in parallel.
+  build-minimum-go:
+    name: build release targets (Go 1.21.0)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: '1.21.0'
+          cache: false
+      - name: Verify release targets build with minimum Go (CGO disabled)
+        env:
+          GOTOOLCHAIN: local
+        run: &build-release-targets |
+          targets=$(go run ./scripts/release targets)
+          while read -r os arch; do
+            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build ./...
+          done <<< "$targets"
+
+  build:
+    name: build release targets (Go 1.27)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: '1.27'
+          cache: false
       - name: Verify release targets build (CGO disabled)
         run: *build-release-targets
       - name: Vet release targets (CGO disabled)
         run: |
           CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go vet ./...
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go vet ./...
+
+  # Branch protection requires this check by name. A skipped required check counts as passed, so always run it.
+  lint:
+    name: lint
+    needs: [lint-source, build-minimum-go, build]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every lint and build job to succeed
+        env:
+          SOURCE: ${{ needs.lint-source.result }}
+          MINIMUM_GO: ${{ needs.build-minimum-go.result }}
+          BUILD: ${{ needs.build.result }}
+        run: |
+          echo "lint-source: $SOURCE, build-minimum-go: $MINIMUM_GO, build: $BUILD"
+          [[ "$SOURCE" == success && "$MINIMUM_GO" == success && "$BUILD" == success ]]
 
   test-delivery:
     name: test delivery (${{ matrix.shard }}/${{ strategy.job-total }})
