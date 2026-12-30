@@ -144,6 +144,29 @@ func TestFeatureArchiveCLITelemetryEdges(t *testing.T) {
 		f.assertFeatureArchiveStopped()
 		f.assertFeatureArchiveRecord(f.assertFeatureArchiveBranch())
 	})
+	t.Run("no work", func(t *testing.T) {
+		f := newFeatureArchiveE2E(t)
+		if err := os.RemoveAll(filepath.Join(f.checkout, "openspec", "changes", featureArchiveE2EChange)); err != nil {
+			t.Fatal(err)
+		}
+		f.main = gittest.CommitAll(t, f.checkout, "Archive the change by hand")
+		gittest.Git(t, f.remote, false, "fetch", "--quiet", f.checkout, "main:main")
+		output := f.runFeatureArchive("no-work", "archive", "--feature", "7")
+		requireResumeE2EText(t, output, "Feature archive has no work", "result=\"no work\"")
+		f.assertFeatureArchiveStopped()
+		f.assertNoFeatureArchiveRun()
+	})
+	t.Run("handoff", func(t *testing.T) {
+		f := newFeatureArchiveE2E(t)
+		gittest.Git(t, f.remote, false, "update-ref", "refs/heads/"+featureArchiveE2EBranch, f.main)
+		output := f.start("handoff", publish...).result(t, exitFailure)
+		requireResumeE2EText(t, output, "Feature archive needs a maintainer", "is occupied with unknown provenance")
+		if unexpected := f.operations("gh-unexpected"); len(unexpected) != 0 {
+			t.Fatalf("unexpected gh calls: %v\n%s", unexpected, output)
+		}
+		f.assertFeatureArchiveStopped()
+		f.assertNoFeatureArchiveRun()
+	})
 	t.Run("lock contention", func(t *testing.T) {
 		f := newFeatureArchiveE2E(t)
 		lock, err := store.AcquireRepoLock(f.dir, "o", "r")
@@ -155,10 +178,18 @@ func TestFeatureArchiveCLITelemetryEdges(t *testing.T) {
 			t.Fatal(err)
 		}
 		requireResumeE2EText(t, output, "another dumb-factory process already owns this repository")
-		if runs := f.featureArchiveRuns(""); len(runs) != 0 || len(f.operations("coder-calls")) != 0 {
-			t.Fatalf("runs = %+v, want none", runs)
-		}
+		f.assertNoFeatureArchiveRun()
 	})
+}
+
+func (f *resumeE2E) assertNoFeatureArchiveRun() {
+	f.t.Helper()
+	if runs := f.featureArchiveRuns(""); len(runs) != 0 {
+		f.t.Fatalf("runs = %+v, want none", runs)
+	}
+	if calls := f.operations("coder-calls"); len(calls) != 0 {
+		f.t.Fatalf("coder launches = %v, want none", calls)
+	}
 }
 
 func (f *resumeE2E) setFeatureArchiveConfig(key string, value any) {
