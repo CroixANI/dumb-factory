@@ -171,21 +171,84 @@ func TestSetTimesRejectsUnusableLists(t *testing.T) {
 	}
 }
 
-func TestTrackedFiles(t *testing.T) {
+func runGit(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %q: %v\n%s", args, err, out)
+	}
+}
+
+func isolateGit(t *testing.T) {
+	t.Helper()
+	out, err := exec.Command("git", "rev-parse", "--local-env-vars").Output()
+	if err != nil {
+		t.Fatalf("git rev-parse --local-env-vars: %v", err)
+	}
+	for _, name := range strings.Fields(string(out)) {
+		t.Setenv(name, "")
+		if err := os.Unsetenv(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	config := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(config, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", config)
+	t.Setenv("GIT_CONFIG_SYSTEM", config)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+}
+
+func checkTrackedFiles(t *testing.T) {
+	isolateGit(t)
 	root := t.TempDir()
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(root))
 	if _, err := trackedFiles(root); err == nil {
 		t.Error("a directory without a Git repository was accepted")
 	}
 	root = writeTree(t, map[string]string{"dir/é name": "x", "plain": "y", "untracked": "z"})
-	for _, args := range [][]string{{"init", "-q"}, {"add", "plain", "dir"}} {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = root
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %q: %v\n%s", args, err, out)
-		}
-	}
+	runGit(t, root, "init", "-q")
+	runGit(t, root, "add", "plain", "dir")
 	got, err := trackedFiles(root)
 	if want := []string{"dir/é name", "plain"}; err != nil || !slices.Equal(got, want) {
 		t.Errorf("trackedFiles = %q, %v, want %q", got, err, want)
+	}
+}
+
+func TestTrackedFiles(t *testing.T) {
+	checkTrackedFiles(t)
+}
+
+func TestTrackedFilesIgnoresTheCallerGitEnvironment(t *testing.T) {
+	isolateGit(t)
+	sentinel := writeTree(t, map[string]string{"plain": "sentinel", "excludes": "plain\n"})
+	runGit(t, sentinel, "init", "-q")
+	runGit(t, sentinel, "add", "plain")
+	gitDir := filepath.Join(sentinel, ".git")
+	index := filepath.Join(gitDir, "index")
+	before, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range map[string]string{
+		"GIT_DIR":              gitDir,
+		"GIT_WORK_TREE":        sentinel,
+		"GIT_INDEX_FILE":       index,
+		"GIT_OBJECT_DIRECTORY": filepath.Join(gitDir, "objects"),
+		"GIT_CONFIG_COUNT":     "1",
+		"GIT_CONFIG_KEY_0":     "core.excludesFile",
+		"GIT_CONFIG_VALUE_0":   filepath.Join(sentinel, "excludes"),
+	} {
+		t.Setenv(name, value)
+	}
+	t.Run("fixture", checkTrackedFiles)
+	after, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(before, after) {
+		t.Error("the fixture changed the index named by GIT_INDEX_FILE")
 	}
 }

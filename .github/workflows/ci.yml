@@ -75,7 +75,7 @@ jobs:
         shard: [1, 2, 3, 4]
     runs-on: ubuntu-latest
     env:
-      GO_CACHE_PREFIX: go-test-delivery-${{ matrix.shard }}-
+      GO_CACHE_JOB: go-test-delivery-${{ matrix.shard }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -84,6 +84,15 @@ jobs:
         with:
           go-version: '1.27'
           cache: false
+      # Go does not hash the workflow environment or the Git binary that tests run, so a change to either starts a new cache.
+      - &go-cache-prefix
+        name: Name the Go cache after the workflow and Git versions
+        id: go-cache
+        env:
+          WORKFLOW_DIGEST: ${{ hashFiles('.github/workflows/ci.yml') }}
+        run: |
+          git_version=$(git --version)
+          echo "prefix=$GO_CACHE_JOB-$WORKFLOW_DIGEST-${git_version// /-}-" >> "$GITHUB_OUTPUT"
       # Only pull requests reuse results. Every run on main starts empty, runs all tests and saves a new cache.
       - &restore-go-cache
         name: Restore the newest Go cache from main
@@ -91,8 +100,8 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/go-build
-          key: ${{ env.GO_CACHE_PREFIX }}${{ github.run_id }}
-          restore-keys: ${{ env.GO_CACHE_PREFIX }}
+          key: ${{ steps.go-cache.outputs.prefix }}${{ github.run_id }}
+          restore-keys: ${{ steps.go-cache.outputs.prefix }}
       # Go compares the modification times of the files that a test opens. A checkout sets new ones.
       - &set-content-times
         name: Derive modification times from content
@@ -107,13 +116,13 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/go-build
-          key: ${{ env.GO_CACHE_PREFIX }}${{ github.run_id }}
+          key: ${{ steps.go-cache.outputs.prefix }}${{ github.run_id }}
 
   test-rest:
     name: test other packages
     runs-on: ubuntu-latest
     env:
-      GO_CACHE_PREFIX: go-test-rest-
+      GO_CACHE_JOB: go-test-rest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -122,6 +131,7 @@ jobs:
         with:
           go-version: '1.27'
           cache: false
+      - *go-cache-prefix
       - *restore-go-cache
       - *set-content-times
       - name: Vet
