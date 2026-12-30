@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"reflect"
 
+	"dumb-factory/internal/config"
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/hostcmd"
 	"dumb-factory/internal/store"
@@ -16,6 +18,9 @@ var ErrResumeFixPushUnconfirmed = errors.New("the preserved fix push is unconfir
 type ResumeFixPush struct {
 	Worktrees *git.WorktreeManager
 	Git       git.Runner
+	Config    *config.Config
+	Logger    *slog.Logger
+	approve   func(ctx context.Context) error
 }
 
 type resumeFixPushStore interface {
@@ -52,6 +57,9 @@ func (p ResumeFixPush) Run(ctx context.Context, a *ResumeEvidenceAuthorizer, az 
 	}
 	var pushErr error
 	if push {
+		if az, err = p.requireCheckResult(ctx, az, records); err != nil {
+			return ResumeAuthorization{}, err
+		}
 		rec, pushErr, err = dispatchResumeFix(ctx, a, az, records, plan)
 		if err != nil {
 			return ResumeAuthorization{}, err
