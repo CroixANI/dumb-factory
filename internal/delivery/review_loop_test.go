@@ -546,7 +546,7 @@ func TestDisabledReviewerSkipsDraftAndReview(t *testing.T) {
 		if reviewEnabled(cfg) {
 			t.Errorf("reviewEnabled(%+v) = true, want false (non-draft PR)", cfg.Reviewer)
 		}
-		if l := w.newReviewLoop(issue, "p", "dir", "b", "url", discardLogger()); l != nil {
+		if l := w.newReviewLoop(issue, testTask("p"), "dir", "b", "url", discardLogger()); l != nil {
 			t.Errorf("newReviewLoop returned a loop for disabled reviewer %+v", cfg.Reviewer)
 		}
 	}
@@ -563,7 +563,7 @@ func TestEnabledReviewerBuildsLoop(t *testing.T) {
 		t.Fatal("reviewEnabled = false, want true (draft PR)")
 	}
 	issue := &github.Issue{Number: 5}
-	l := w.newReviewLoop(issue, "p", "dir", "b", "url", discardLogger())
+	l := w.newReviewLoop(issue, testTask("p"), "dir", "b", "url", discardLogger())
 	if l == nil {
 		t.Fatal("expected a review loop")
 	}

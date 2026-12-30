@@ -96,7 +96,7 @@ type conflictRepairer struct {
 	draft           bool
 	recoveredLabels map[string]struct{}
 	subject         string
-	workflowPrompt  string
+	task            taskPrompts
 	maxRepairs      int
 	retryDelay      time.Duration
 	logger          *slog.Logger
@@ -341,7 +341,7 @@ func (r *conflictRepairer) publishedCheckResult(ctx context.Context, head string
 func (r *conflictRepairer) repair(ctx context.Context, mc git.MergeCheck) gateResult {
 	attempt := r.repairs + 1
 	logger := r.log().With("repair_attempt", attempt, "max_repairs", r.budget())
-	prompt := buildConflictPrompt(r.workflowPrompt, r.subject, r.branch, r.prURL, mc, attempt, r.budget())
+	prompt := buildConflictPrompt(r.task.conflict, r.subject, r.branch, r.prURL, mc, attempt, r.budget())
 	logger.Info("running coder to integrate origin/main", "branch", r.branch, "base", mc.BaseSHA)
 	resp, merge, res := r.runCoder(ctx, logger, mc, prompt, attempt)
 	if res != gateRepaired {
@@ -668,20 +668,20 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 	}
 }
 
-func newHostRepairer(wm *git.WorktreeManager, repo, workDir, branch, subject, workflowPrompt string, logger *slog.Logger, newCoder func(attempt int) runner.Coder) *conflictRepairer {
+func newHostRepairer(wm *git.WorktreeManager, repo, workDir, branch, subject string, task taskPrompts, logger *slog.Logger, newCoder func(attempt int) runner.Coder) *conflictRepairer {
 	var repoDir string
 	if wm != nil {
 		repoDir = wm.RepositoryDir()
 	}
 	return &conflictRepairer{
-		prRepairState:  &prRepairState{},
-		repo:           repo,
-		repoDir:        repoDir,
-		workDir:        workDir,
-		branch:         branch,
-		subject:        subject,
-		workflowPrompt: workflowPrompt,
-		logger:         logger,
+		prRepairState: &prRepairState{},
+		repo:          repo,
+		repoDir:       repoDir,
+		workDir:       workDir,
+		branch:        branch,
+		subject:       subject,
+		task:          task,
+		logger:        logger,
 		beginMerge: func(ctx context.Context, provider string, mc git.MergeCheck) (conflictMerge, error) {
 			merge, err := wm.BeginConflict(ctx, workDir, repo, branch, provider, mc)
 			if err != nil {

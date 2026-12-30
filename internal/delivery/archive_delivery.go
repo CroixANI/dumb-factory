@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -177,7 +176,7 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 		now = time.Now
 	}
 	build := func(changes []string) (archiveRender, error) {
-		return buildArchivePrompt(a.cfg, a.repoRoot, ms, changes, now())
+		return buildArchivePrompt(logger, a.cfg, a.repoRoot, ms, changes, now())
 	}
 	if _, err := build(changes); err != nil {
 		return github.ArchivePR{}, err
@@ -264,7 +263,7 @@ func (a *archiveRunner) publishArchive(ctx context.Context, logger *slog.Logger,
 		return github.ArchivePR{}, "", fmt.Errorf("refusing archive publication: %w", err)
 	}
 	a.observeArchivePlan(ctx, logger, comparisonTarget{milestone: ms.Number}, attempt, checkout.HeadSHA)
-	repairer := newHostRepairer(a.wm, a.cfg.Repo, dir, checkout.Branch, "OpenSpec archive for "+ms.Title, prompt, logger,
+	repairer := newHostRepairer(a.wm, a.cfg.Repo, dir, checkout.Branch, "OpenSpec archive for "+ms.Title, archiveTaskPrompts(prompt), logger,
 		func(attempt int) runner.Coder {
 			return a.gate.gateCoder(a.newCoder(fmt.Sprintf("%s-conflict-%d", name, attempt), logger), roleConflict)
 		}).resumeAfterPause(a.gate, archiveRepairRevalidator(resume))
@@ -490,18 +489,17 @@ func archiveRepairRevalidator(resume ArchiveResumeFunc) func(ctx context.Context
 	}
 }
 
-func buildArchivePrompt(cfg *config.Config, repoRoot string, ms github.MilestoneInfo, changes []string, now time.Time) (archiveRender, error) {
+func buildArchivePrompt(logger *slog.Logger, cfg *config.Config, repoRoot string, ms github.MilestoneInfo, changes []string, now time.Time) (archiveRender, error) {
 	if cfg == nil {
 		return archiveRender{}, errors.New("build archive prompt: nil config")
 	}
-	skillPath := filepath.Join(repoRoot, cfg.EffectiveArchiveSkill())
-	skill, err := os.ReadFile(skillPath)
+	skill, err := resolveProcedure(logger, cfg, repoRoot, config.RoleArchive)
 	if err != nil {
-		return archiveRender{}, fmt.Errorf("read archive skill file %s: %w", skillPath, err)
+		return archiveRender{}, fmt.Errorf("read archive skill file: %w", err)
 	}
 	assignment := archiveAssignment{date: now.Format("2006-01-02"), changes: slices.Clone(changes)}
 	slices.Sort(assignment.changes)
-	prompt := prompts.Archive{Skill: string(skill), Number: ms.Number, Title: ms.Title, Branch: github.ArchiveBranchName(ms.Number),
+	prompt := prompts.Archive{Skill: skill, Number: ms.Number, Title: ms.Title, Branch: github.ArchiveBranchName(ms.Number),
 		Date: assignment.date, Changes: assignment.changes, Description: strings.TrimSpace(ms.Description)}.Render()
 	return archiveRender{prompt: prompt, assignment: assignment}, nil
 }

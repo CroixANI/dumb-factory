@@ -219,13 +219,16 @@ func TestResumeStepFixLegacyRound1(t *testing.T) {
 	var dirs []string
 	f.coderDoes(func(_ int, prompt, dir string) (*runner.CoderResult, error) {
 		dirs = append(dirs, dir)
-		for _, want := range []string{"WORKFLOW SKILL", "## GitHub Issue #97", "Review fix (after review round 1/3)", "add a test for X", rsBranch, rsPR} {
+		for _, want := range []string{"# Fix review findings", "## GitHub Issue #97", "Review fix (after review round 1/3)", "add a test for X", rsBranch, rsPR} {
 			if !strings.Contains(prompt, want) {
 				t.Errorf("fix prompt lacks %q", want)
 			}
 		}
 		if strings.Contains(prompt, "Resuming after a provider quota pause") {
 			t.Error("a first fix call carries the continuation")
+		}
+		if strings.Contains(prompt, "WORKFLOW SKILL") {
+			t.Error("the fix prompt carries the implementation procedure")
 		}
 		commitFix(t, dir, "fix.txt")
 		return fixSuccess()

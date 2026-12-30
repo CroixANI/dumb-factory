@@ -123,6 +123,7 @@ func TestContinuousResumeSharesTraceThroughReviewAndMergeConflict(t *testing.T) 
 	d.repair.issue = func(context.Context, int) (*github.Issue, error) {
 		return &github.Issue{Number: 97}, nil
 	}
+	d.repair.buildTask = func(*github.Issue) (taskPrompts, error) { return testTask("WORKFLOW PROMPT"), nil }
 	d.repair.prepare = func(ctx context.Context, _ int, branch string) (string, string, func(), error) {
 		repairs++
 		tr := traceFrom(ctx)

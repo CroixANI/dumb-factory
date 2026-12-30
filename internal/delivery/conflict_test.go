@@ -74,16 +74,16 @@ func (e *repairEnv) Commit(context.Context) (string, error) {
 
 func (e *repairEnv) repairer(prURL string) *conflictRepairer {
 	r := &conflictRepairer{
-		prRepairState:  &prRepairState{},
-		beginMerge:     func(context.Context, string, git.MergeCheck) (conflictMerge, error) { return e, nil },
-		repo:           "o/r",
-		workDir:        "/w",
-		branch:         "feat/issue-7-x",
-		prURL:          prURL,
-		subject:        "issue #7: Do X",
-		workflowPrompt: "WORKFLOW PROMPT",
-		retryDelay:     time.Millisecond,
-		logger:         discardLogger(),
+		prRepairState: &prRepairState{},
+		beginMerge:    func(context.Context, string, git.MergeCheck) (conflictMerge, error) { return e, nil },
+		repo:          "o/r",
+		workDir:       "/w",
+		branch:        "feat/issue-7-x",
+		prURL:         prURL,
+		subject:       "issue #7: Do X",
+		task:          testTask("WORKFLOW PROMPT"),
+		retryDelay:    time.Millisecond,
+		logger:        discardLogger(),
 		refreshMain: func(context.Context) (string, error) {
 			e.syncs++
 			e.log("sync")

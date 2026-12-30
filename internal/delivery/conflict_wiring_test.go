@@ -24,7 +24,7 @@ func TestIssueWorkerRepairerResumesAfterPause(t *testing.T) {
 			return stale
 		},
 	}
-	r := w.newRepairer(issue, "prompt", t.TempDir(), "feat/issue-7-x", discardLogger())
+	r := w.newRepairer(issue, testTask("prompt"), t.TempDir(), "feat/issue-7-x", discardLogger())
 	if r.waitProvider == nil || r.provider != "claude" || r.revalidate == nil {
 		t.Fatalf("continuous worker repairer does not resume after a pause: %+v", r)
 	}
@@ -36,12 +36,12 @@ func TestIssueWorkerRepairerResumesAfterPause(t *testing.T) {
 	}
 
 	w.gate = newProviderGate(nil, nil, true, "claude", discardLogger())
-	if once := w.newRepairer(issue, "prompt", t.TempDir(), "feat/issue-7-x", discardLogger()); once.waitProvider != nil {
+	if once := w.newRepairer(issue, testTask("prompt"), t.TempDir(), "feat/issue-7-x", discardLogger()); once.waitProvider != nil {
 		t.Fatal("--once repairer waits for a provider pause")
 	}
 
 	w.gate, w.revalidate = nil, nil
-	if bare := w.newRepairer(issue, "prompt", t.TempDir(), "feat/issue-7-x", discardLogger()); bare.waitProvider != nil || bare.revalidate != nil {
+	if bare := w.newRepairer(issue, testTask("prompt"), t.TempDir(), "feat/issue-7-x", discardLogger()); bare.waitProvider != nil || bare.revalidate != nil {
 		t.Fatal("a worker without a gate waits for a provider pause")
 	}
 }
@@ -51,7 +51,7 @@ func TestPublishedRepairerResumesAfterPause(t *testing.T) {
 	build := func(once bool) *conflictRepairer {
 		gate := newProviderGate(nil, nil, once, "claude", discardLogger())
 		p := newPublishedRepair(cfg, "o", "r", t.TempDir(), t.TempDir(), 1, nil, discardLogger(), gate, nil)
-		return p.newRepairer(t.TempDir(), "spec/archive-milestone-5", "https://github.com/o/r/pull/5", "archive", "", discardLogger())
+		return p.newRepairer(t.TempDir(), "spec/archive-milestone-5", "https://github.com/o/r/pull/5", "archive", taskPrompts{}, discardLogger())
 	}
 	if r := build(false); r.waitProvider == nil || r.provider != "claude" || r.revalidate != nil || r.snapshot == nil {
 		t.Fatalf("continuous published repairer: %+v", r)

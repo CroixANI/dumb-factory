@@ -3,9 +3,11 @@ package delivery
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"path/filepath"
 	"strings"
 
+	"dumb-factory/internal/config"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/runner/acp"
@@ -13,10 +15,12 @@ import (
 )
 
 type reviewAssignment struct {
-	repoRoot, skill, workDir string
-	issue                    *github.Issue
-	prURL, branch, head      string
-	round, maxRounds         int
+	repoRoot, workDir   string
+	skill               config.SkillRef
+	logger              *slog.Logger
+	issue               *github.Issue
+	prURL, branch, head string
+	round, maxRounds    int
 }
 
 type preparedReview struct {
@@ -40,7 +44,7 @@ func (a reviewAssignment) prepare(ctx context.Context, provider, transport strin
 	if transport != "headless" {
 		return preparedReview{}, errors.New("unsupported reviewer transport")
 	}
-	prompt, err := buildReviewPrompt(a.repoRoot, a.skill, a.issue, a.prURL, a.branch, a.round, a.maxRounds)
+	prompt, err := buildReviewPrompt(a.logger, a.repoRoot, a.skill, a.issue, a.prURL, a.branch, a.round, a.maxRounds)
 	if err != nil {
 		return preparedReview{}, err
 	}

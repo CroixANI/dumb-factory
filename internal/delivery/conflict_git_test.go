@@ -149,7 +149,7 @@ func realRepairer(t *testing.T, dir, branch, prURL string, coder runner.Coder, p
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := newHostRepairer(wm, "o/r", dir, branch, "test", "", discardLogger(), func(int) runner.Coder { return coder })
+	r := newHostRepairer(wm, "o/r", dir, branch, "test", taskPrompts{}, discardLogger(), func(int) runner.Coder { return coder })
 	r.provider = "codex"
 	r.prURL = prURL
 	r.refreshMain = func(ctx context.Context) (string, error) {
@@ -359,7 +359,7 @@ func TestCleanBehindBranchNeedsNoRepair(t *testing.T) {
 }
 
 func TestHostRepairerWithMissingManagerFailsBeforeCheckingMerge(t *testing.T) {
-	r := newHostRepairer(nil, "o/r", "/work", gittest.Branch, "test", "", discardLogger(), nil)
+	r := newHostRepairer(nil, "o/r", "/work", gittest.Branch, "test", taskPrompts{}, discardLogger(), nil)
 	r.verifyCheckout = func(context.Context, string, string, string) (git.VerifiedCheckout, error) {
 		return git.VerifiedCheckout{Branch: gittest.Branch, HeadSHA: testBaseSHA}, nil
 	}
@@ -396,7 +396,7 @@ func TestHostRepairerChecksPinnedMain(t *testing.T) {
 	gitFixture(t, dir, "config", "--worktree", "remote.origin.url", remote)
 	gitFixture(t, f.Dir, "update-ref", gittest.OriginMainRef, f.Base)
 
-	r := newHostRepairer(wm, "o/r", dir, gittest.Branch, "test", "", discardLogger(), nil)
+	r := newHostRepairer(wm, "o/r", dir, gittest.Branch, "test", taskPrompts{}, discardLogger(), nil)
 	r.verifyCheckout = git.NewChecker(func(ctx context.Context, dir string, args ...string) (string, error) {
 		if args[0] == "remote" && args[1] == "get-url" {
 			return "https://github.com/o/r.git", nil

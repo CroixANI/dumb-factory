@@ -129,12 +129,13 @@ type publishedRepair struct {
 	snapshot      func(ctx context.Context, repo, prURL string) (github.PRSnapshot, error)
 	report        conflictReporter
 
-	prepare        func(ctx context.Context, prNumber int, branch string) (dir, head string, release func(), err error)
-	issue          func(ctx context.Context, number int) (*github.Issue, error)
-	workflowPrompt func(issue *github.Issue) (string, error)
-	newRepairer    func(dir, branch, prURL, subject, workflowPrompt string, logger *slog.Logger) *conflictRepairer
-	draft          func(ctx context.Context, repo, prURL string) error
-	newReviewLoop  func(issue *github.Issue, workflowPrompt, dir, branch, prURL string, logger *slog.Logger) *reviewLoop
+	prepare       func(ctx context.Context, prNumber int, branch string) (dir, head string, release func(), err error)
+	issue         func(ctx context.Context, number int) (*github.Issue, error)
+	buildTask     func(issue *github.Issue) (taskPrompts, error)
+	archiveTask   func() (taskPrompts, error)
+	newRepairer   func(dir, branch, prURL, subject string, task taskPrompts, logger *slog.Logger) *conflictRepairer
+	draft         func(ctx context.Context, repo, prURL string) error
+	newReviewLoop func(issue *github.Issue, task taskPrompts, dir, branch, prURL string, logger *slog.Logger) *reviewLoop
 
 	tele *Telemetry
 }
@@ -223,6 +224,10 @@ func (p *publishedRepair) repair(ctx context.Context, snap github.PRSnapshot, st
 	} else {
 		ctx = context.WithValue(ctx, launchIssueKey{}, github.Issue{})
 	}
+	task, err := p.task(issue)
+	if err != nil {
+		return conflictAction{}, fmt.Errorf("resolve repair procedure: %w", err)
+	}
 
 	dir, head, release, err := p.prepare(ctx, snap.Number, snap.HeadRefName)
 	if err != nil {
@@ -247,19 +252,12 @@ func (p *publishedRepair) repair(ctx context.Context, snap github.PRSnapshot, st
 		state.expectedHead = head
 	}
 
-	wp := ""
-	if issue != nil && p.workflowPrompt != nil {
-		if wp, err = p.workflowPrompt(issue); err != nil {
-			logger.Warn("could not build the workflow prompt; repairing without it", "err", err)
-			wp = ""
-		}
-	}
-	r := p.newRepairer(dir, snap.HeadRefName, snap.URL, subject, wp, logger)
+	r := p.newRepairer(dir, snap.HeadRefName, snap.URL, subject, task, logger)
 	r.prURL = snap.URL
 	r.prRepairState = state
 	r.recoveredLabels = pr.recoveredLabels
 	newLoop := func() *reviewLoop {
-		return p.newReviewLoop(issue, wp, dir, snap.HeadRefName, snap.URL, logger)
+		return p.newReviewLoop(issue, task, dir, snap.HeadRefName, snap.URL, logger)
 	}
 	if p.ci != nil {
 		action, err = r.recoverCI(ctx, snap, p.ci, review, p.draft, newLoop)
@@ -274,6 +272,16 @@ func (p *publishedRepair) repair(ctx context.Context, snap github.PRSnapshot, st
 		return conflictAction{}, errRepairSkipped
 	}
 	return action, err
+}
+
+func (p *publishedRepair) task(issue *github.Issue) (taskPrompts, error) {
+	switch {
+	case issue != nil && p.buildTask != nil:
+		return p.buildTask(issue)
+	case issue == nil && p.archiveTask != nil:
+		return p.archiveTask()
+	}
+	return taskPrompts{}, nil
 }
 
 func (p *publishedRepair) reportWorkspaceChange(ctx context.Context, logger *slog.Logger, pr publishedPR, reason escalationReason) (conflictAction, error) {
@@ -527,11 +535,18 @@ func newPublishedRepair(cfg *config.Config, owner, repo, repoRoot, logDir string
 			}
 			return &iss, nil
 		},
-		workflowPrompt: func(issue *github.Issue) (string, error) {
-			return buildPrompt(cfg, repoRoot, issue)
+		buildTask: func(issue *github.Issue) (taskPrompts, error) {
+			return buildTaskPrompts(logger, cfg, repoRoot, issue)
 		},
-		newRepairer: func(dir, branch, prURL, subject, workflowPrompt string, logger *slog.Logger) *conflictRepairer {
-			r := newHostRepairer(wm, cfg.Repo, dir, branch, subject, workflowPrompt, logger, func(attempt int) runner.Coder {
+		archiveTask: func() (taskPrompts, error) {
+			skill, err := resolveProcedure(logger, cfg, repoRoot, config.RoleArchive)
+			if err != nil {
+				return taskPrompts{}, err
+			}
+			return archiveTaskPrompts(skill), nil
+		},
+		newRepairer: func(dir, branch, prURL, subject string, task taskPrompts, logger *slog.Logger) *conflictRepairer {
+			r := newHostRepairer(wm, cfg.Repo, dir, branch, subject, task, logger, func(attempt int) runner.Coder {
 				return gate.gateCoder(w.newCoder(fmt.Sprintf("conflict-%s-%d", strings.ReplaceAll(branch, "/", "-"), attempt), logger), roleConflict)
 			})
 			r.provider = cfg.Coder.ResolvedCoder().Provider
@@ -540,8 +555,8 @@ func newPublishedRepair(cfg *config.Config, owner, repo, repoRoot, logDir string
 			return r.resumeAfterPause(gate, nil)
 		},
 		draft: github.DraftPR,
-		newReviewLoop: func(issue *github.Issue, workflowPrompt, dir, branch, prURL string, logger *slog.Logger) *reviewLoop {
-			return w.newReviewLoop(issue, workflowPrompt, dir, branch, prURL, logger)
+		newReviewLoop: func(issue *github.Issue, task taskPrompts, dir, branch, prURL string, logger *slog.Logger) *reviewLoop {
+			return w.newReviewLoop(issue, task, dir, branch, prURL, logger)
 		},
 	}
 }

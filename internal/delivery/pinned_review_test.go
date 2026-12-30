@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"dumb-factory/internal/config"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/testcmd"
 )
@@ -19,7 +20,7 @@ func prepareSimulatedReview(ctx context.Context, a reviewAssignment, provider, t
 	if transport != "headless" || provider == runner.ProviderAntigravity {
 		return a.prepare(ctx, provider, transport)
 	}
-	prompt, err := buildReviewPrompt(a.repoRoot, a.skill, a.issue, a.prURL, a.branch, a.round, a.maxRounds)
+	prompt, err := buildReviewPrompt(discardLogger(), a.repoRoot, a.skill, a.issue, a.prURL, a.branch, a.round, a.maxRounds)
 	return preparedReview{prompt: prompt}, err
 }
 
@@ -31,9 +32,9 @@ func pinnedReviewFixture(t *testing.T) reviewAssignment {
 	a.branch = "feat/issue-7-x"
 	reviewGit(t, dir, "branch", "-m", a.branch)
 	a.repoRoot = t.TempDir()
-	a.skill = "custom-review.md"
+	a.skill = config.SkillRef{Name: config.SkillReviewPR, Path: "custom-review.md"}
 	a.issue.Body = "Review behavior against openspec/changes/example/design.md."
-	writeFixture(t, a.repoRoot, a.skill, "CUSTOM REVIEW SKILL\nInspect related code.")
+	writeFixture(t, a.repoRoot, a.skill.Path, "CUSTOM REVIEW SKILL\nInspect related code.")
 	return a
 }
 

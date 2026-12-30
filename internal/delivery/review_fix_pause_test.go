@@ -197,7 +197,7 @@ func TestReviewLoopWiringFollowsPauseMode(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := &issueWorker{cfg: cfg, logDir: "logs", logger: discardLogger(), gate: tc.gate}
-			l := w.newReviewLoop(&github.Issue{Number: 5}, "p", "dir", "b", "url", discardLogger())
+			l := w.newReviewLoop(&github.Issue{Number: 5}, testTask("p"), "dir", "b", "url", discardLogger())
 			if (l.waitProvider != nil) != tc.waits {
 				t.Fatalf("waitProvider set = %v, want %v", l.waitProvider != nil, tc.waits)
 			}

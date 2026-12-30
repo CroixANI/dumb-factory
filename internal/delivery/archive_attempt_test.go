@@ -70,7 +70,7 @@ func TestArchiveCoderLoopBindsRefreshedAssignmentAcrossMidnight(t *testing.T) {
 	loop.build = func(changes []string) (archiveRender, error) {
 		now := clock[min(renders, len(clock)-1)]
 		renders++
-		return buildArchivePrompt(&config.Config{}, repoRoot, completeMilestone(), changes, now)
+		return buildArchivePrompt(discardLogger(), &config.Config{}, repoRoot, completeMilestone(), changes, now)
 	}
 	loop.evidence = fakeArchiveEvidence{base: publishedSHA(1), committed: publishedSHA(3)}
 	res, err := loop.run(context.Background(), []string{"alpha"})

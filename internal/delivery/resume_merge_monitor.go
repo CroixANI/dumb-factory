@@ -81,7 +81,7 @@ func (p *PreparedResume) mergeMonitor(result ResumeResult, logger *slog.Logger, 
 			}
 			action, err := repair.repair(ctx, snap, p.state)
 			if err != nil && ctx.Err() == nil {
-				logger.Warn("resumed PR conflict repair deferred")
+				logger.Warn("resumed PR conflict repair deferred", "err", err)
 			}
 			if !action.stop && ctx.Err() == nil {
 				traceFrom(ctx).stage(store.StageWaitingMerge)

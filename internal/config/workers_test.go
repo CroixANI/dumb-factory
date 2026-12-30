@@ -44,9 +44,6 @@ func TestWorkersLegacyStringConfig(t *testing.T) {
 	if got := cfg.Workers(); !reflect.DeepEqual(got, want) {
 		t.Errorf("Workers() = %+v, want %+v", got, want)
 	}
-	if got := cfg.EffectiveWorkflowSkill(); got != DefaultWorkflowSkill {
-		t.Errorf("EffectiveWorkflowSkill() = %q, want %q", got, DefaultWorkflowSkill)
-	}
 }
 
 func TestWorkersLegacyNestedConfig(t *testing.T) {
@@ -260,22 +257,5 @@ func TestSkillPathsSurviveSave(t *testing.T) {
 				t.Errorf("Workers() after reload = %+v, want %+v", loaded.Workers(), tc.cfg.Workers())
 			}
 		})
-	}
-}
-
-func TestSkillRefLegacyPath(t *testing.T) {
-	for _, tc := range []struct {
-		ref  SkillRef
-		want string
-	}{
-		{SkillRef{Name: SkillImplementIssue}, DefaultWorkflowSkill},
-		{SkillRef{Name: SkillReviewPR}, DefaultReviewSkill},
-		{SkillRef{Name: SkillArchiveMilestone}, DefaultArchiveSkill},
-		{SkillRef{Name: SkillFixReview}, ".agents/skills/fix-review/SKILL.md"},
-		{SkillRef{Name: SkillImplementIssue, Path: "custom.md"}, "custom.md"},
-	} {
-		if got := tc.ref.LegacyPath(); got != tc.want {
-			t.Errorf("%+v.LegacyPath() = %q, want %q", tc.ref, got, tc.want)
-		}
 	}
 }

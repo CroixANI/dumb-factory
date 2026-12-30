@@ -342,7 +342,7 @@ func TestFeatureArchivePromptBytes(t *testing.T) {
 	if err := os.WriteFile(skill, []byte("ARCHIVE SKILL {{.Title}}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	render, err := buildFeatureArchivePrompt(&config.Config{}, dir, 7, []string{"zeta", "alpha"}, time.Date(2026, time.December, 29, 23, 0, 0, 0, time.Local))
+	render, err := buildFeatureArchivePrompt(discardLogger(), &config.Config{}, dir, 7, []string{"zeta", "alpha"}, time.Date(2026, time.December, 29, 23, 0, 0, 0, time.Local))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,7 +350,11 @@ func TestFeatureArchivePromptBytes(t *testing.T) {
 		t.Errorf("assignment = %+v", render.assignment)
 	}
 	checkPrompt(t, "feature-archive", render.prompt)
-	if _, err := buildFeatureArchivePrompt(&config.Config{}, t.TempDir(), 7, []string{"alpha"}, time.Now()); err == nil {
-		t.Error("missing skill accepted")
+	embedded, err := buildFeatureArchivePrompt(discardLogger(), &config.Config{}, t.TempDir(), 7, []string{"alpha"}, time.Now())
+	if err != nil || !strings.HasPrefix(embedded.prompt, "# Archive OpenSpec changes\n") {
+		t.Errorf("embedded archive procedure = %q, %v", embedded.prompt, err)
+	}
+	if _, err := buildFeatureArchivePrompt(discardLogger(), &config.Config{ArchiveSkill: "missing.md"}, t.TempDir(), 7, []string{"alpha"}, time.Now()); err == nil {
+		t.Error("missing explicit skill accepted")
 	}
 }

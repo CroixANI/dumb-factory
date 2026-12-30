@@ -199,11 +199,17 @@ func cliGit(c testcmd.Command) int {
 }
 
 func onceClaude(c testcmd.Command) int {
-	c.Input()
+	prompt := c.Input()
 	if c.Mode == "approval-claude" {
 		testcmd.Append(os.Getenv("EVENTS"), "launched\n")
 	} else {
 		switch os.Getenv("BATCH") {
+		case "bundled":
+			testcmd.Append(os.Getenv("EVENTS")+".prompts", prompt+"\x00")
+		case "bundled-invalid":
+			testcmd.Write("edit.txt", "change")
+			fmt.Printf(`{"type":"result","subtype":"success","is_error":false,"structured_output":{"status":"success","prUrl":null,"branch":%q,"files":["edit.txt"],"summary":""}}`+"\n", testcmd.Read("branch"))
+			return 0
 		case "quota":
 			fmt.Println(claudeRejectedLimitEvent)
 			fmt.Println(`{"type":"result","subtype":"success","is_error":true,"result":"You have hit your usage limit"}`)
@@ -286,6 +292,9 @@ func fakeRepository() string {
 func onceGitHub(c testcmd.Command) int {
 	events, batch := os.Getenv("EVENTS"), os.Getenv("BATCH")
 	args := strings.Join(c.Args, " ")
+	if strings.HasPrefix(batch, "bundled") {
+		testcmd.Append(events+".gh", args+"\n")
+	}
 	if c.Mode == "approval-gh" {
 		switch {
 		case strings.Contains(args, "LaunchVisibility"):

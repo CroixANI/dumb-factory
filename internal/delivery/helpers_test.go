@@ -16,6 +16,10 @@ func discardLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
 
+func testTask(prompt string) taskPrompts {
+	return taskPrompts{implement: prompt, fix: prompt, conflict: prompt}
+}
+
 type syncBuffer struct {
 	mu  sync.Mutex
 	buf bytes.Buffer

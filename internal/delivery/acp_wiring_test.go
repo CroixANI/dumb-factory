@@ -155,7 +155,7 @@ func TestIndependentDeliveryTransports(t *testing.T) {
 			if (session != nil) != tc.wantCoderACP || (resume.openIssueCoder != nil) != tc.wantCoderACP {
 				t.Fatalf("issue or resumed fix selected the wrong coder for %+v", tc)
 			}
-			loop := d.worker.newReviewLoop(&github.Issue{Number: 1}, "", dir, rsBranch, rsPR, d.logger)
+			loop := d.worker.newReviewLoop(&github.Issue{Number: 1}, taskPrompts{}, dir, rsBranch, rsPR, d.logger)
 			if loop.reviewerCfg.EffectiveTransport() != tc.reviewer || resume.Config.Reviewer.EffectiveTransport() != tc.reviewer {
 				t.Fatalf("issue or resumed review selected the wrong reviewer for %+v", tc)
 			}

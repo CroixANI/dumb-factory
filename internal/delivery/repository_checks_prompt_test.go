@@ -34,7 +34,7 @@ func configWithChecks(t *testing.T) (string, *config.Config) {
 
 func TestImplementationPromptListsDeclaredChecks(t *testing.T) {
 	dir, cfg := configWithChecks(t)
-	workflow, err := buildPrompt(cfg, dir, &github.Issue{Number: 9, Title: "title", Body: "body"})
+	workflow, err := buildPrompt(discardLogger(), cfg, dir, &github.Issue{Number: 9, Title: "title", Body: "body"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestImplementationPromptListsDeclaredChecks(t *testing.T) {
 func TestIssueWorkPromptsListChecksAndArchivePromptsDoNot(t *testing.T) {
 	dir, cfg := configWithChecks(t)
 	issue := &github.Issue{Number: 9, Title: "title", Body: "body"}
-	workflow, err := buildPrompt(cfg, dir, issue)
+	workflow, err := buildPrompt(discardLogger(), cfg, dir, issue)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,15 +66,15 @@ func TestIssueWorkPromptsListChecksAndArchivePromptsDoNot(t *testing.T) {
 	}
 
 	now := time.Date(2026, time.December, 30, 12, 0, 0, 0, time.Local)
-	milestone, err := buildArchivePrompt(cfg, dir, completeMilestone(), []string{"a"}, now)
+	milestone, err := buildArchivePrompt(discardLogger(), cfg, dir, completeMilestone(), []string{"a"}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	feature, err := buildFeatureArchivePrompt(cfg, dir, 7, []string{"a"}, now)
+	feature, err := buildFeatureArchivePrompt(discardLogger(), cfg, dir, 7, []string{"a"}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	review, err := buildReviewPrompt(dir, cfg.WorkflowSkill, issue, "pr", "topic", 1, 2)
+	review, err := buildReviewPrompt(discardLogger(), dir, config.SkillRef{Name: config.SkillReviewPR, Path: cfg.WorkflowSkill}, issue, "pr", "topic", 1, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestPromptWithoutChecksHasNoListing(t *testing.T) {
 	dir, cfg := writeSkill(t)
 	for _, repository := range []*config.RepositoryConfig{nil, {SetupCommands: [][]string{{"npm", "ci"}}}} {
 		cfg.Repository = repository
-		got, err := buildPrompt(cfg, dir, &github.Issue{Number: 1, Title: "t", Body: "b"})
+		got, err := buildPrompt(discardLogger(), cfg, dir, &github.Issue{Number: 1, Title: "t", Body: "b"})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -16,6 +14,7 @@ import (
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/runner/acp"
 	"dumb-factory/internal/shutdown"
+	"dumb-factory/internal/skills"
 	"dumb-factory/internal/store"
 )
 
@@ -142,7 +141,7 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 		previousSHA = headSHA
 		rlog = rlog.With("head_sha", headSHA)
 
-		assignment := reviewAssignment{repoRoot: l.repoRoot, skill: l.reviewerCfg.EffectiveSkill(), workDir: l.workDir,
+		assignment := reviewAssignment{repoRoot: l.repoRoot, skill: l.reviewerCfg.ReviewSkill(), logger: rlog, workDir: l.workDir,
 			issue: l.issue, prURL: l.prURL, branch: l.branch, head: headSHA, round: round, maxRounds: maxRounds}
 		prepared, err := l.prepareAssignment(ctx, assignment, provider)
 		if ctx.Err() != nil {
@@ -712,17 +711,16 @@ func (l *reviewLoop) handedOff() bool {
 	return l.escalation == roundsExhausted && !l.writeFailed
 }
 
-func buildReviewPrompt(repoRoot, skillRel string, issue *github.Issue, prURL, branch string, round, maxRounds int) (string, error) {
+func buildReviewPrompt(logger *slog.Logger, repoRoot string, ref config.SkillRef, issue *github.Issue, prURL, branch string, round, maxRounds int) (string, error) {
 	if issue == nil {
 		return "", errors.New("build review prompt: nil issue")
 	}
-	skillPath := filepath.Join(repoRoot, skillRel)
-	skill, err := os.ReadFile(skillPath)
+	skill, err := skills.Resolve(logger, repoRoot, skills.Name(ref.Name), ref.Path)
 	if err != nil {
-		return "", fmt.Errorf("read review skill file %s: %w", skillPath, err)
+		return "", fmt.Errorf("read review skill file: %w", err)
 	}
 
-	return prompts.Review{Issue: promptIssue(string(skill), issue), PR: prURL, Branch: branch, Round: round, MaxRounds: maxRounds}.Render(), nil
+	return prompts.Review{Issue: promptIssue(skill.Content, issue), PR: prURL, Branch: branch, Round: round, MaxRounds: maxRounds}.Render(), nil
 }
 
 func buildReviewFixPrompt(workflowPrompt, branch, prURL string, round, maxRounds int, res *runner.ReviewResult) string {

@@ -101,7 +101,7 @@ Leave the label blank to skip the filter, or a numeric answer blank to use its d
 | `repo` | Yes | — | Target GitHub repository in `owner/repo` format. |
 | `coder` | Yes | — | Coder harness. Either a legacy string with the executable name or path (e.g. `"claude"`), or a nested object — see [Nested `coder` and `reviewer` configuration](#nested-coder-and-reviewer-configuration). |
 | `reviewer` | No | omitted (disabled) | Optional automated PR reviewer harness (nested object, same fields as `coder` plus `max_rounds`). Omitted, or with empty `provider` and `binary`, means automated review is disabled. |
-| `workflow_skill` | No | `.agents/skills/implement-issue/SKILL.md` | Relative path inside the target repo to the workflow skill file. Empty or whitespace falls back to the default. Setup accepts an empty answer and leaves the field out of the saved file. |
+| `workflow_skill` | No | omitted | Relative path inside the target repo to the `implement-issue` skill. Empty or whitespace means no configured path. See [Skill resolution](#skill-resolution). Setup accepts an empty answer and leaves the field out of the saved file. |
 | `hold_failed_issues` | No | `false` | Exclude issues that failed after an agent launch from automatic discovery until process restart. Always enforced for public and internal tasks. See [failed issues](#failed-issues). |
 | `poll_interval` | No | `30` | Whole seconds between issue polls, PR state checks and failure backoffs. Omitted or nonpositive values use the default. The maximum is 9,223,372,036. Startup, `resume` and setup reject larger values. |
 | `issue_label` | No | `""` | If set, only open issues carrying this label (case-insensitive) are picked. Issues labeled `type:feature` are always skipped. Public and internal repositories additionally require [explicit approval](first-run.md#public-issue-approval). |
@@ -115,7 +115,7 @@ Leave the label blank to skip the filter, or a numeric answer blank to use its d
 | `compare_archive_plans` | No | `false` | Opt-in. With archiving enabled, compares each new archive commit with a plan computed in Go and records the outcome. It does not change delivery. See [Archive plan comparison](operations.md#archive-plan-comparison). |
 | `human_review_logins` | No | `[]` | GitHub logins of people who review PRs by hand. Only their submitted reviews count as [human review times](operations.md#human-review-times). Matching ignores case. Up to 100 logins. A value that is not a GitHub user login, including a `[bot]` account, stops startup and `resume`. Empty or omitted collects no review times. |
 | `provider_limits` | No | omitted | Background reads of provider limit windows for the dashboard. See [Provider limit reads](#provider-limit-reads). |
-| `archive_skill` | No | `.agents/skills/archive-milestone/SKILL.md` | Relative path inside the target repo to the skill file used to archive OpenSpec changes for a completed Milestone. Empty or whitespace falls back to the default. |
+| `archive_skill` | No | omitted | Relative path inside the target repo to the `archive-milestone` skill, used for Milestone and Feature archives. Empty or whitespace means no configured path. See [Skill resolution](#skill-resolution). |
 
 All lifecycle flags default to `false`, so existing `config.json` files keep working unchanged. Example enabling them:
 
@@ -127,6 +127,17 @@ All lifecycle flags default to `false`, so existing `config.json` files keep wor
   "archive_skill": ".agents/skills/archive-milestone/SKILL.md"
 }
 ```
+
+### Skill resolution
+
+Each coder and reviewer prompt starts with the skill of its role: `implement-issue` for issue work and CI repairs, `fix-review` for review fixes, `resolve-conflict` for conflict repairs of issue work, `review-pr` for reviews and `archive-milestone` for Milestone and Feature archives. A conflict or CI repair of an archive pull request starts with `archive-milestone`. The host reads the skill from the main checkout and takes the first match:
+
+1. The configured path: `workflow_skill`, `reviewer.skill` or `archive_skill`.
+2. `.dumb-factory/skills/<name>.md`.
+3. `.agents/skills/<name>/SKILL.md`.
+4. The skill built into the binary.
+
+A configured path that is missing, a selected file that is empty or unreadable, and a path outside the repository stop that step before its harness starts. The error names the path. The log line `skill resolved` names the skill and its source (`explicit`, `override`, `legacy` or `embedded`). The factory writes no skill files. Issue work resolves `implement-issue`, `resolve-conflict` and, with a reviewer, `fix-review` before the coder starts. A repair of a published pull request resolves its skills again before it prepares a worktree. Reviews and archives resolve their skill only when they run.
 
 ### Provider limit reads
 
@@ -222,7 +233,7 @@ Existing configs with `"coder": "claude"` keep working without migration: the st
 | `model` | `coder`, `reviewer` | `""` | Optional model passed to the harness CLI. |
 | `effort` | `coder`, `reviewer` | `""` | Optional reasoning effort passed to the harness CLI. |
 | `transport` | `coder`, `reviewer` | `headless` | Each role selects its own transport. Only Antigravity accepts `acp`. Unsupported selections fail configuration validation before dispatch. |
-| `skill` | headless `reviewer` | `.agents/skills/review-pr/SKILL.md` | Relative path inside the target repo to the review skill file. Empty falls back to the default. The coder uses the top-level `workflow_skill` (implementation and review fixes) and `archive_skill` (Milestone archive) instead. |
+| `skill` | headless `reviewer` | omitted | Relative path inside the target repo to the `review-pr` skill. Empty means no configured path. See [Skill resolution](#skill-resolution). |
 | `max_rounds` | `reviewer` | `3` | Maximum review/fix rounds before escalating to a human. Values `<= 0` fall back to `3`. |
 
 The `coder` provider is used for issue implementation, review fixes, conflict fixes and Milestone archive runs. An unknown provider fails before any process starts. See the [coder adapters](./architecture.md#coder-harness-adapters) and [reviewer adapters](./architecture.md#reviewer-interface--harness-adapters) for headless invocations and output handling.
@@ -390,7 +401,7 @@ Events and logs contain only the fields above. Raw harness output, prompts and t
 ### Common issues
 
 - **`403 Resource not accessible by personal access token` on `gh issue list`**: add `Issues: Read and write` to your GitHub PAT.
-- **`read skill file ...: no such file or directory`**: check `workflow_skill` in `config.json` matches the repo path (e.g. `.agents/skills/implement-issue/SKILL.md`) and that `dumb-factory` is launched inside the target git repository.
+- **`resolve skill <name> from <path>: ...`**: the error names the skill and the path. Check that the configured `workflow_skill`, `reviewer.skill` or `archive_skill` exists inside the target repository, and that an override in `.dumb-factory/skills/` or `.agents/skills/` is not empty. See [Skill resolution](#skill-resolution).
 - **`no workable open issues`**: run with `--debug` to see why each open issue was skipped (`type:feature`, missing `issue_label`, or `Blocked by #NNN`).
 - **`returned several results, the last one was accepted`**: Claude finished background work after its first answer and answered again. This is informational. The transcript contains every result.
 - **`returned several results and none was accepted`**: one of the results failed, a turn stayed unfinished, or a result did not belong to the run. The run error names the reason, or the provider pauses if the failure was a usage limit.

@@ -51,8 +51,8 @@ func TestLoadNestedCoderAndReviewer(t *testing.T) {
 	if !cfg.Reviewer.Enabled() {
 		t.Error("Reviewer.Enabled() = false, want true")
 	}
-	if got := cfg.Reviewer.EffectiveSkill(); got != "r.md" {
-		t.Errorf("Reviewer.EffectiveSkill() = %q, want r.md", got)
+	if got := cfg.Reviewer.ReviewSkill(); got != (SkillRef{Name: SkillReviewPR, Path: "r.md"}) {
+		t.Errorf("Reviewer.ReviewSkill() = %+v, want r.md", got)
 	}
 }
 
@@ -151,8 +151,8 @@ func TestReviewerDefaultsAndDisabled(t *testing.T) {
 	if nilReviewer.Enabled() {
 		t.Error("nil reviewer Enabled() = true, want false")
 	}
-	if got := nilReviewer.EffectiveSkill(); got != DefaultReviewSkill {
-		t.Errorf("nil EffectiveSkill() = %q, want %q", got, DefaultReviewSkill)
+	if got := nilReviewer.ReviewSkill(); got != (SkillRef{Name: SkillReviewPR}) {
+		t.Errorf("nil ReviewSkill() = %+v, want the omitted review-pr skill", got)
 	}
 	if got := nilReviewer.EffectiveMaxRounds(); got != DefaultMaxReviewRounds {
 		t.Errorf("nil EffectiveMaxRounds() = %d, want %d", got, DefaultMaxReviewRounds)
@@ -167,8 +167,8 @@ func TestReviewerDefaultsAndDisabled(t *testing.T) {
 	if !r.Enabled() {
 		t.Error("Enabled() = false, want true")
 	}
-	if got := r.EffectiveSkill(); got != DefaultReviewSkill {
-		t.Errorf("EffectiveSkill() = %q, want %q", got, DefaultReviewSkill)
+	if got := r.ReviewSkill(); got != (SkillRef{Name: SkillReviewPR}) {
+		t.Errorf("ReviewSkill() = %+v, want the omitted review-pr skill", got)
 	}
 	for _, rounds := range []int{0, -1} {
 		r.MaxRounds = rounds

@@ -70,7 +70,7 @@ func (w readyRepairWorker) repairReady(ctx context.Context, logger *slog.Logger,
 		}
 		return "", err
 	}
-	prompt, err := w.workflowPrompt(issue)
+	task, err := w.buildTask(issue)
 	if err != nil {
 		return "", err
 	}
@@ -103,7 +103,7 @@ func (w readyRepairWorker) repairReady(ctx context.Context, logger *slog.Logger,
 	}()
 
 	ctx = context.WithValue(ctx, launchIssueKey{}, *issue)
-	r := w.newRepairer(wt.Path(), pr.branch, pr.url, fmt.Sprintf("issue #%d: %s", issue.Number, issue.Title), prompt, logger)
+	r := w.newRepairer(wt.Path(), pr.branch, pr.url, fmt.Sprintf("issue #%d: %s", issue.Number, issue.Title), task, logger)
 	r.prRepairState, r.recoveredLabels = state, pr.recoveredLabels
 	r.snapshot = w.checkedSnapshot(o, *issue, s.Number)
 	fresh, outcome, err := o.readRepairRequest(ctx, request, r.snapshot)
@@ -111,7 +111,7 @@ func (w readyRepairWorker) repairReady(ctx context.Context, logger *slog.Logger,
 		return outcome, err
 	}
 	newLoop := func() *reviewLoop {
-		loop := w.newReviewLoop(issue, prompt, wt.Path(), pr.branch, pr.url, logger)
+		loop := w.newReviewLoop(issue, task, wt.Path(), pr.branch, pr.url, logger)
 		loop.snapshot = r.snapshot
 		return loop
 	}
