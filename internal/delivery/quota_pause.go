@@ -21,6 +21,7 @@ const (
 	roleImplementation = "implementation"
 	roleFix            = "fix"
 	roleConflict       = "conflict"
+	roleCheckRepair    = "check-repair"
 	roleArchive        = "archive"
 	roleFeatureArchive = "feature-archive"
 	roleReview         = "review"

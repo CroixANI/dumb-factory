@@ -53,14 +53,20 @@ func (s *issueCoderSession) run(ctx context.Context, kind stepKind, issue int, d
 	w := s.worker
 	role := roleImplementation
 	newBranch := fmt.Sprintf("work/issue-%d-", issue)
-	if kind == stepFix {
-		role = roleFix
-		newBranch = ""
+	continued := kind != stepImplement
+	switch kind {
+	case stepFix:
+		role, newBranch = roleFix, ""
+	case stepCheckRepair:
+		role, newBranch = roleCheckRepair, ""
+	case stepImplement:
+	default:
+		return nil, fmt.Errorf("unsupported retained coder step %s", kind.stageID)
 	}
 	var result *runner.CoderResult
 	err := w.gate.invoke(ctx, s.agent.Provider, role, func(ctx context.Context) error {
 		if w.coderScope(ctx, issue) != s.scope || w.cfg.Coder.ResolvedCoder() != s.agent || s.agent.Provider != runner.ProviderAntigravity || dir != s.dir ||
-			branch != s.branch || head != s.head || (kind == stepFix && (!git.IsCommitID(head) || branch == "" || verify == nil)) {
+			branch != s.branch || head != s.head || (continued && (!git.IsCommitID(head) || branch == "" || verify == nil)) {
 			return errors.New("retained coder identity changed")
 		}
 		if verify != nil {
@@ -74,7 +80,7 @@ func (s *issueCoderSession) run(ctx context.Context, kind stepKind, issue int, d
 			if err != nil {
 				return "", nil, err
 			}
-			if kind == stepFix && (actual != branch || edits.BaseHead() != head) {
+			if continued && (actual != branch || edits.BaseHead() != head) {
 				return "", nil, errors.New("retained coder checkout changed")
 			}
 			return actual, commit, nil

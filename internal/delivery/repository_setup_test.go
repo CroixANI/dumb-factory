@@ -346,11 +346,12 @@ func TestSetupStopsOnShutdownSignals(t *testing.T) {
 	}
 }
 
-func TestArchivesRunNoSetup(t *testing.T) {
+func TestArchivesRunNoSetupOrChecks(t *testing.T) {
 	for _, feature := range []bool{false, true} {
 		t.Run(fmt.Sprintf("feature %t", feature), func(t *testing.T) {
 			s := newSetupEnv(t, "plain")
 			s.setup(s.command("first", "pass"))
+			s.cfg.Repository.Checks = []config.Check{{Name: "test", Run: s.command("check", "pass")}}
 			gate := newProviderGate(nil, nil, true, "claude", discardLogger())
 			a := archiveRunner{cfg: s.cfg, repoRoot: s.repo, logDir: s.logDir, wm: s.wm, logger: s.w.logger, registry: s.registry, gate: gate}
 			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)

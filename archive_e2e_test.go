@@ -92,6 +92,29 @@ func TestFeatureArchiveCLIEndToEnd(t *testing.T) {
 	f.settleFeatureArchiveMerge(runs[0].CycleID, head)
 }
 
+func TestFeatureArchiveCLIRunsNoRepositoryCommands(t *testing.T) {
+	if testing.Short() {
+		t.Skip("full CLI Feature archive runs nightly and before release")
+	}
+	if runtime.GOOS != "linux" {
+		t.Skip("requires Linux isolated XDG state")
+	}
+	f := newFeatureArchiveE2E(t)
+	command := testcmd.Install(t, filepath.Join(f.dir, "bin", "fake-check"), "resume-peer", "repository-command")
+	f.setFeatureArchiveConfig("repository", map[string]any{
+		"setup_commands": [][]string{{command, "setup"}},
+		"checks":         []map[string]any{{"name": "test", "run": []string{command, "check"}}},
+	})
+	published := f.runFeatureArchive("publish", "archive", "--feature", "7", "--change", featureArchiveE2EChange)
+	requireResumeE2EText(t, published, "Feature archive PR published; the owner merges it", "pr_url="+featureArchiveE2EURL)
+	if calls := f.operations("repository-commands"); len(calls) != 0 {
+		t.Fatalf("repository commands ran for a Feature archive: %v", calls)
+	}
+	if strings.Contains(readResumeE2E(t, filepath.Join(f.dir, "coder-prompt.md")), "Repository checks") {
+		t.Fatal("the Feature archive prompt lists the checks")
+	}
+}
+
 func TestFeatureArchiveCLITelemetryEdges(t *testing.T) {
 	if testing.Short() {
 		t.Skip("full CLI Feature archive runs nightly and before release")

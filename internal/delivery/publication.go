@@ -23,6 +23,7 @@ type publishRequest struct {
 	create        publishOptions
 	beforeRepair  func(ctx context.Context) escalationReason
 	beforeCreate  func(ctx context.Context, head string) error
+	checkHead     func(ctx context.Context, head, noRepair string) (bool, error)
 }
 
 type publication struct {
@@ -61,6 +62,17 @@ func publish(ctx context.Context, req publishRequest, r *conflictRepairer) publi
 		}
 	}
 	pub.gate = r.ensureClean(ctx, req.beforeRepair)
+	for req.checkHead != nil && !pub.gateStopped() {
+		repaired, err := req.checkHead(ctx, r.head, checkRepairRefusal(req.supplied != nil, pub.gate))
+		if err != nil {
+			pub.err = err
+			return pub
+		}
+		if !repaired {
+			break
+		}
+		pub.gate = r.ensureClean(ctx, req.beforeRepair)
+	}
 	if pub.gateStopped() {
 		return pub
 	}

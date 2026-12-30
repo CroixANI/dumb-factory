@@ -540,7 +540,7 @@ func stepSignal(workflow, stageID string) (railSignal, bool) {
 			return railSignal{kind: railRepair, key: RailArchive}, true
 		}
 		return railSignal{kind: railFix, key: RailReview}, true
-	case StageIDConflictRepair:
+	case StageIDConflictRepair, StageIDCheckRepair:
 		return railSignal{kind: railRepair, key: workKey(workflow)}, true
 	case reviewStageID:
 		return railSignal{kind: railEnter, key: RailReview}, true

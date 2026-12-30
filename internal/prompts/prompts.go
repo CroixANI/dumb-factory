@@ -86,6 +86,15 @@ type CIRepair struct {
 
 func (c CIRepair) Render() string { return render("ci-repair", c) }
 
+type CheckRepair struct {
+	Workflow, Branch, Head, Failure, Output string
+	Check                                   Check
+	Attempt, MaxAttempts                    int
+	OmittedBytes                            int64
+}
+
+func (c CheckRepair) Render() string { return render("check-repair", c) }
+
 type Archive struct {
 	Skill, Title, Branch, Date, Description string
 	Number                                  int

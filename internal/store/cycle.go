@@ -17,6 +17,7 @@ const (
 	StageIDMergeWait      = "merge-wait"
 	StageIDSetup          = "setup"
 	StageIDCheck          = "check"
+	StageIDCheckRepair    = "check-repair"
 )
 
 const (
@@ -427,7 +428,7 @@ func executionID(runID string, index int, s Step) string {
 
 func occurrenceID(r *RunSummary, s Step, entry int) string {
 	switch s.StageID {
-	case StageIDConflictRepair, StageIDMergeWait, StageIDSetup, StageIDCheck:
+	case StageIDConflictRepair, StageIDMergeWait, StageIDSetup, StageIDCheck, StageIDCheckRepair:
 		return r.CycleID + "/" + s.StageID + "/" + r.RunID + "/" + strconv.Itoa(entry)
 	}
 	return r.CycleID + "/" + s.StageID + "/round-" + strconv.Itoa(s.Round)
