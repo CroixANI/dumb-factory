@@ -99,17 +99,21 @@ The factory SHALL accept an optional `repository` block in its configuration. `s
 - **THEN** the factory starts, runs no setup and no host checks, and logs that no checks are declared
 
 ### Requirement: Operator-selected command source
-The factory SHALL take repository commands only from the configuration file selected at launch and SHALL read it once per process. It SHALL NOT read commands from a task worktree or a pull request branch.
+The factory SHALL take repository commands only from the configuration file selected at launch and SHALL read it once per process, as it is on disk at that moment. It SHALL refuse a configuration that declares commands when its path, after links are resolved, is inside a task worktree that the factory manages or any other linked worktree of the repository.
 
 #### Scenario: The configuration changes during a run
 - **WHEN** the configuration file is edited, or a pull request that changes it is under review or merges, while the factory runs
 - **THEN** the current run keeps the commands that it read at startup
 
-#### Scenario: Configuration inside the repository
-- **WHEN** the selected configuration path resolves inside the repository checkout
-- **THEN** the factory accepts it and uses its commands
+#### Scenario: Configuration inside the main checkout
+- **WHEN** the selected configuration path resolves inside the main checkout of the repository and outside every linked worktree
+- **THEN** the factory accepts it and uses its commands as the file stands at startup, whatever branch is checked out
 - **AND** a merged change to its commands takes effect at the next start that reads the updated file
-- **AND** the documentation tells the maintainer to review such a change as code that runs on the host
+- **AND** the documentation tells the maintainer to review such a change as code that runs on the host, and states that a start from a main checkout switched to a pull request branch runs the commands of that branch
+
+#### Scenario: Configuration inside a linked worktree
+- **WHEN** the selected configuration declares a command and its path resolves inside a task worktree or another linked worktree of the repository, including one inside the main checkout
+- **THEN** startup, `resume` and `archive` stop with an error that names the path, before any command runs
 
 ### Requirement: Verified state before host commands
 Immediately before setup and before each run of the checks, the host SHALL confirm the identity of the checkout, the expected commit and, for PUBLIC and INTERNAL repositories, the current approval of the issue that an agent launch requires. If one of them cannot be confirmed, the host SHALL run no command and SHALL NOT publish or push.
@@ -125,6 +129,17 @@ Immediately before setup and before each run of the checks, the host SHALL confi
 #### Scenario: Approval revoked during the coder turn
 - **WHEN** the approval is revoked after the coder started and before the checks run
 - **THEN** the host runs no check, withholds the publication or push and keeps the commits on their local branch
+
+#### Scenario: Detached checkout
+- **WHEN** the HEAD of the registered worktree is detached
+- **THEN** the host accepts it only for a new issue at the expected base commit, or for the recheck of a preserved fix at its exact SHA
+
+### Requirement: Approval before a recovered push
+On recovery paths in PUBLIC and INTERNAL repositories, the host SHALL read the approval of the issue again after the checks pass and before it pushes a conflict repair or a CI fix. Without a current approval it SHALL NOT push.
+
+#### Scenario: Approval revoked during a passing check
+- **WHEN** a Ready PR repair or an idle repair after a restart runs the checks on a conflict repair or a CI fix, the approval is revoked meanwhile and every check passes
+- **THEN** the host pushes nothing and keeps the commits on their local branch
 
 ### Requirement: Files left by repository commands
 When repository commands are declared, ignored files SHALL NOT count as uncommitted work in checkout verification, coder sessions, the abort of an untouched merge or worktree release. Any other change that a setup command or a check leaves SHALL stop the step with an error that names the paths. Other uncommitted edits, unfinished Git operations and unpublished commits SHALL keep their existing protection.
@@ -192,7 +207,8 @@ Before explicit resume pushes a preserved fix, the host SHALL have a passing res
 
 #### Scenario: Record without a usable result
 - **WHEN** a record has no result, or its result names another SHA or other checks
-- **THEN** the host runs setup and the checks in a verified worktree at the exact preserved SHA before dispatch
+- **THEN** the host runs setup and the checks before dispatch in a registered worktree, detached at the exact preserved SHA
+- **AND** that worktree does not hold the local branch, so the branch stays free for dispatch
 - **AND** a failure withholds the push, starts no check repair and keeps the record and the preserved ref
 
 #### Scenario: The push already landed

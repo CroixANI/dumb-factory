@@ -11,12 +11,12 @@ A repository should be able to use the factory without copying instructions or a
 - Separate a worker's role, harness settings and skill. Preserve existing coder and reviewer configuration.
 - In `release/0.0.12`, let maintainers choose a coder model and reasoning effort per GitHub issue using optional `model:<name>` and `effort:<level>` labels. This lets routine tasks use less expensive settings while complex work can use more reasoning. Show the effective settings in the dashboard.
 - Let the operator declare the repository's setup and check commands in the factory configuration. The host reads them once at startup. It runs setup commands in each new worktree for issue work, allows the check programs for the Claude coder and names the checks in the prompt.
-- Run setup and checks only in a verified checkout at the expected commit, with the issue approval that an agent launch needs.
+- Run setup and checks only in a verified checkout at the expected commit, with the issue approval that an agent launch needs. On recovery paths, read the approval again after the checks and before the push of a conflict repair or a CI fix.
 - Run the declared checks on the host before it publishes an issue PR and before each push of a review fix, a CI fix or a conflict repair to it. A failed check returns its output to the coder for at most two repairs. Archive PRs are excluded.
 - Allow ignored files that setup and checks leave in a worktree. Stop on any other change that they leave.
 - **BREAKING** Remove the Go tools from the built-in Claude allowlist. A repository names its own tools.
 
-A configuration file inside the repository stays supported. If it declares commands, a merged change to it runs on the host at the next start that reads the updated file.
+A configuration file inside the main checkout stays supported. If it declares commands, the host runs them as the file stands at startup, whatever branch is checked out there. A configuration with commands inside a linked worktree, such as a task worktree, is refused.
 
 ## Capabilities
 

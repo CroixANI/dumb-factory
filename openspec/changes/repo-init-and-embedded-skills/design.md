@@ -60,9 +60,14 @@ The host starts each program directly and never through a shell. Without declare
 
 #### Command source
 
-The commands come only from the configuration file that the operator selects at launch. The factory reads that file once, at startup. `resume` and `archive` read it once when they start. A resume request that a running factory accepts uses the configuration of that factory. The factory never reads commands from a task worktree or a pull request branch, so a change under review cannot alter the commands of the current run.
+The commands come only from the configuration file that the operator selects at launch. The factory reads that file once, at startup. `resume` and `archive` read it once when they start. A resume request that a running factory accepts uses the configuration of that factory. A later change to the file does not alter the commands of the current run.
 
-The file can still be inside the repository, as [operations](../../../docs/operations.md#runtime-directory-and-worktrees) allows today. A merged change to such a file then runs on the host at the next start that reads the updated file. Review it as code. A configuration without a `repository` block runs no host commands, wherever it is stored.
+The location of the file matters when it declares a command. The host resolves links in its path and compares the result with the worktrees of the repository:
+
+- Inside a linked worktree, the configuration is refused. This covers the task worktrees that the factory manages and every other linked worktree of the repository, even one that lies inside the main checkout. Startup, `resume` and `archive` stop before any command runs.
+- Inside the main checkout, the configuration is accepted, as [operations](../../../docs/operations.md#runtime-directory-and-worktrees) allows today.
+
+The commands come from the file as it is on disk at startup. The factory does not check which branch the main checkout is on. The operator is responsible for that. A factory started from a main checkout that is switched to a pull request branch runs the commands of that branch. A merged change runs on the host at the next start that reads the updated file. Review it as code. A configuration without a `repository` block runs no host commands, wherever it is stored.
 
 #### Coder permissions and prompt
 
@@ -76,7 +81,7 @@ The rule covers the declared program with any arguments. A launcher such as `env
 
 Before setup and before each run of the checks, the host confirms three facts:
 
-1. The checkout is the registered worktree of the configured repository, on the expected branch or detached for a new issue.
+1. The checkout is the registered worktree of the configured repository, on the expected branch. A detached HEAD is allowed in two cases only: for a new issue, and for the recheck of a [preserved fix](#host-check-step) at the exact saved SHA.
 2. Its HEAD is the expected commit.
 3. The issue has the approval that an agent launch needs now, for public and internal repositories.
 
@@ -99,13 +104,15 @@ Modified, staged and untracked edits, unfinished Git operations and unpublished 
 
 The step covers issue work: publication of an issue PR and each push of a review fix, a CI fix or a conflict repair to it. The host commits the coder's edits, then runs every check in order on that commit. Each check has its own process group, the time limit and bounded output. The publication or push names the SHA on which every check passed. The existing rechecks of the PR, the head, mergeability and the failed CI run follow the checks, right before the write.
 
+On recovery paths the host also reads the issue approval again after the checks pass and before it pushes a conflict repair or a CI fix. Idle repair rereads only the PR there today, so it would miss an approval that was revoked during a long check. Without a current approval, the host withholds the push and keeps the commits on their local branch.
+
 Archive PRs are excluded. The host runs neither setup nor checks for a milestone or Feature archive, including later repairs of a milestone archive PR, and archive prompts do not list the checks. An archive changes only OpenSpec documents and has no issue approval, and a Feature archive forbids automatic repair.
 
 A failed check starts a check repair: a coder turn with the check name and the end of its output. All checks then run again on the new commit. Two check repairs are allowed per publication or push. After that the host withholds the write and keeps the commits on their local branch. A repair before publication repeats the mergeability check. If that check leads to a new merge commit, the checks run again on it within the same budget.
 
 - Conflict repair. An ordinary commit on top could leave the accepted paths and would break the rule of one merge with two ordered parents. The host therefore replaces the unpushed merge commit. It starts the same merge again from the same original head and pinned base, restores the contents of the rejected resolution and gives them to the coder. The accepted paths, the parents and the resolution verification apply again in full. The host made the replaced commit and never pushed it, so it does not count as unpublished work when the worktree is released. Check repairs do not use the conflict repair budget.
-- CI fix. Check repairs belong to the CI attempt that produced the fix and do not use another one. When they are spent, that CI attempt fails and stays counted. Recovery then stops with a reason that names the check, as it does today after an unsuccessful CI coder turn.
-- Preserved fix on explicit resume. A resumed fix is saved under a ref, its worktree is released, and the push can happen later. The host therefore saves the passing result in the review record, with the exact fix SHA and the declared checks. Dispatch requires that result. If a record has no result for this SHA and these checks, such as a record of an older version, the host runs setup and the checks in a new verified worktree, detached at the saved SHA. The branch and the preserved ref stay in place. The record pins this SHA, so a failure here starts no check repair. It withholds the push and keeps the record and the ref. A push that may already have landed is settled by readback alone, without checks.
+- CI fix. Check repairs belong to the CI attempt that produced the fix and do not use another one. When they are spent, that CI attempt fails and stays counted. Recovery then stops with a reason that names the check.
+- Preserved fix on explicit resume. A resumed fix is saved under a ref, its worktree is released, and the push can happen later. The host therefore saves the passing result in the review record, with the exact fix SHA and the declared checks. Dispatch requires that result. If a record has no result for this SHA and these checks, such as a record of an older version, the host runs setup and the checks in a new registered worktree, detached at the saved SHA. The branch and the preserved ref stay in place, and no worktree holds the branch, which the push guard requires. The record pins this SHA, so a failure here starts no check repair. It withholds the push and keeps the record and the ref. A push that may already have landed is settled by readback alone, without checks.
 
 #### Shutdown and quota pauses
 
