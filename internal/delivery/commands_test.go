@@ -82,8 +82,10 @@ func runDeliveryCommand(c testcmd.Command) int {
 		fmt.Println(`{"type":"result","subtype":"success","structured_output":{"verdict":"approve","summary":"ok","comments":[]}}`)
 	case "archive-merged", "archive-escalation-gh", "archive-external-head-gh", "conflict-report-gh":
 		return archiveCommand(c)
-	case "conflict-git", "publication-git":
-		return publicationGit(c)
+	case "conflict-git":
+		return conflictGit(c)
+	case "publication-pre-push":
+		return publicationPrePush(c)
 	case "git-without-attr-source":
 		for _, arg := range c.Args {
 			if arg == "--attr-source" || strings.HasPrefix(arg, "--attr-source=") {
@@ -113,8 +115,6 @@ func runDeliveryCommand(c testcmd.Command) int {
 		return runSetupCommand(c)
 	case "setup-coder":
 		return runSetupCoder(c)
-	case "setup-git":
-		return runSetupGit(c)
 	case "check-command":
 		return runCheckCommand(c)
 	case "check-coder":
@@ -252,7 +252,24 @@ func fixtureBranch() string {
 	return os.Getenv("FIXTURE_BRANCH")
 }
 
-func publicationGit(c testcmd.Command) int {
+func publicationPrePush(c testcmd.Command) int {
+	refspecs := "up-to-date\n"
+	if updates := strings.TrimSpace(c.Input()); updates != "" {
+		refspecs = ""
+		for _, update := range strings.Split(updates, "\n") {
+			fields := strings.Fields(update)
+			refspecs += fields[1] + ":" + fields[2] + "\n"
+		}
+	}
+	testcmd.Append(os.Getenv("FIXTURE_PUSHES"), refspecs)
+	if os.Getenv("FIXTURE_PUSH_FAIL") != "" {
+		fmt.Fprintln(os.Stderr, "remote: push declined")
+		return 1
+	}
+	return 0
+}
+
+func conflictGit(c testcmd.Command) int {
 	env := os.Getenv
 	gitPath := env("REAL_GIT")
 	switch c.Arg(2) + " " + c.Arg(3) {
@@ -260,14 +277,6 @@ func publicationGit(c testcmd.Command) int {
 		fmt.Println("https://github.com/o/r.git")
 		return 0
 	case "push origin":
-		if c.Mode == "publication-git" {
-			testcmd.Append(env("FIXTURE_PUSHES"), c.Arg(4)+"\n")
-			if env("FIXTURE_PUSH_FAIL") != "" {
-				fmt.Fprintln(os.Stderr, "remote: push declined")
-				return 1
-			}
-			break
-		}
 		if code := testcmd.Run(gitPath, c.Args...); code != 0 {
 			return code
 		}

@@ -103,6 +103,8 @@ func newMatrixEnv(t *testing.T, cell matrixCell, coder string, reviewer bool) *m
 	gitFixture(t, repo, "add", "-A")
 	gitFixture(t, repo, "commit", "-q", "-m", "main moves")
 	gitFixture(t, repo, "push", "-q", "origin", "main")
+	useLocalGitTransport(t, remote)
+	gitFixture(t, repo, "remote", "set-url", "origin", resumeFixtureURL)
 
 	bin, state := t.TempDir(), t.TempDir()
 	e := &matrixEnv{
@@ -132,7 +134,6 @@ func newMatrixEnv(t *testing.T, cell matrixCell, coder string, reviewer bool) *m
 	t.Setenv("FIXTURE_MILESTONE", milestone)
 	t.Setenv("FIXTURE_CREATE_URL", testPRURL)
 	t.Setenv("FIXTURE_LABELS", `[{"name":"agent:claude"}]`)
-	testcmd.Install(t, filepath.Join(bin, "git"), "publication-git")
 	testcmd.Install(t, filepath.Join(bin, "gh"), "publication-gh")
 	testcmd.Install(t, filepath.Join(bin, "claude"), "publication-claude")
 
@@ -153,6 +154,7 @@ func newMatrixEnv(t *testing.T, cell matrixCell, coder string, reviewer bool) *m
 	if cell.supplied {
 		gitFixture(t, e.dir, "push", "-q", "origin", "HEAD:refs/heads/"+cell.branch())
 	}
+	testcmd.Install(t, filepath.Join(repo, ".git", "hooks", "pre-push"), "publication-pre-push")
 	return e
 }
 
