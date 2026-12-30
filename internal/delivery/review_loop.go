@@ -78,6 +78,7 @@ type reviewLoop struct {
 
 	session   *issueCoderSession
 	conflicts *conflictRepairer
+	newChecks func(session *issueCoderSession, round int) *issueChecks
 
 	coderProvider string
 	waitProvider  func(ctx context.Context, provider string) error
@@ -444,12 +445,25 @@ func (l *reviewLoop) fix(ctx context.Context, logger *slog.Logger, round, maxRou
 	if ctx.Err() != nil {
 		return reviewCanceled, false
 	}
+	checked, outcome, ok := l.checkFix(ctx, logger, round, maxRounds, publishedSHA)
+	if !ok {
+		return outcome, false
+	}
 	if err := l.verifyFixHead(ctx, logger, publishedSHA, res.BaseSHA); err != nil {
 		return l.rejectWrite(ctx, logger, round, maxRounds, headChanged, err), false
 	}
 	pin, pending := l.pushIntent(ctx)
 	if l.session != nil && (pending == nil || pin != l.session.head) {
 		return l.rejectWrite(ctx, logger, round, maxRounds, headChanged, fmt.Errorf("%w: missing push intent for the verified coder commit", errPRWriteBlocked)), false
+	}
+	if checked != "" {
+		if pin == "" {
+			pin = checked
+		}
+		if pin != checked {
+			logger.Error("refusing to push a review fix that differs from the checked head", "checked_sha", checked, "head_sha", pin)
+			return l.rejectWrite(ctx, logger, round, maxRounds, headChanged, fmt.Errorf("%w: the review fix head %s is not the checked head %s", errPRWriteBlocked, pin, checked)), false
+		}
 	}
 	if ctx.Err() != nil {
 		return reviewCanceled, false

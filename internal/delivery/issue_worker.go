@@ -529,6 +529,11 @@ func (w *issueWorker) newReviewLoop(issue *github.Issue, task taskPrompts, dir, 
 	if w.gate != nil && !w.gate.once {
 		loop.waitProvider = w.gate.waitAvailable
 	}
+	if len(w.cfg.Repository.DeclaredChecks()) > 0 {
+		loop.newChecks = func(session *issueCoderSession, round int) *issueChecks {
+			return w.newReviewChecks(logger, issue, task.fix, dir, branch, session, round)
+		}
+	}
 	return loop
 }
 

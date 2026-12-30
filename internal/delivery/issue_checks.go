@@ -26,14 +26,15 @@ var (
 )
 
 type issueChecks struct {
-	w       *issueWorker
-	logger  *slog.Logger
-	issue   *github.Issue
-	task    taskPrompts
-	dir     string
-	branch  string
-	session *issueCoderSession
-	repairs int
+	w           *issueWorker
+	logger      *slog.Logger
+	issue       *github.Issue
+	workflow    string
+	dir         string
+	branch      string
+	session     *issueCoderSession
+	reviewRound int
+	repairs     int
 }
 
 type checkFailure struct {
@@ -45,7 +46,14 @@ func (w *issueWorker) newIssueChecks(logger *slog.Logger, issue *github.Issue, t
 	if len(w.cfg.Repository.DeclaredChecks()) == 0 {
 		return nil
 	}
-	return &issueChecks{w: w, logger: logger, issue: issue, task: task, dir: dir, branch: branch, session: session}
+	return &issueChecks{w: w, logger: logger, issue: issue, workflow: task.implement, dir: dir, branch: branch, session: session}
+}
+
+func (w *issueWorker) newReviewChecks(logger *slog.Logger, issue *github.Issue, workflow, dir, branch string, session *issueCoderSession, round int) *issueChecks {
+	if issue == nil || issue.Number <= 0 || round <= 0 || len(w.cfg.Repository.DeclaredChecks()) == 0 {
+		return nil
+	}
+	return &issueChecks{w: w, logger: logger, issue: issue, workflow: workflow, dir: dir, branch: branch, session: session, reviewRound: round}
 }
 
 func checkRepairRefusal(supplied bool, gate gateResult) string {
@@ -122,16 +130,29 @@ func (c *issueChecks) verify(ctx context.Context, head string) error {
 }
 
 func (c *issueChecks) verifyWorktree(ctx context.Context, head string) error {
-	if _, err := c.w.wm.VerifyIssueBranch(ctx, c.issue.Number, c.w.cfg.Repo, c.branch, head); err != nil {
+	var err error
+	if c.reviewRound > 0 {
+		err = c.w.wm.VerifyBranchWorktree(ctx, c.dir, c.w.cfg.Repo, c.branch, head)
+	} else {
+		_, err = c.w.wm.VerifyIssueBranch(ctx, c.issue.Number, c.w.cfg.Repo, c.branch, head)
+	}
+	if err != nil {
 		return fmt.Errorf("verify the worktree before the checks: %w", err)
 	}
 	return nil
 }
 
+func (c *issueChecks) runLabel() string {
+	if c.reviewRound > 0 {
+		return fmt.Sprintf("issue-%d-review-fix-%d-check-repair-%d", c.issue.Number, c.reviewRound, c.repairs)
+	}
+	return fmt.Sprintf("issue-%d-check-repair-%d", c.issue.Number, c.repairs)
+}
+
 func (c *issueChecks) repair(ctx context.Context, head string, failure checkFailure) error {
 	res := failure.result
 	prompt := prompts.CheckRepair{
-		Workflow: c.task.implement, Branch: c.branch, Head: head,
+		Workflow: c.workflow, Branch: c.branch, Head: head,
 		Check:   prompts.Check{Name: failure.check.Name, Run: failure.check.Run},
 		Failure: res.Err().Error(), Output: res.Output, OmittedBytes: res.OmittedBytes,
 		Attempt: c.repairs, MaxAttempts: maxCheckRepairs,
@@ -139,7 +160,7 @@ func (c *issueChecks) repair(ctx context.Context, head string, failure checkFail
 	c.logger.Info("running coder to repair a failed check", "check", failure.check.Name, "branch", c.branch, "head", head,
 		"check_repair", c.repairs, "max_check_repairs", maxCheckRepairs)
 	resp, err := c.runRepairCoder(ctx, head, prompt)
-	if ctx.Err() == nil {
+	if ctx.Err() == nil && c.reviewRound == 0 {
 		traceFrom(ctx).stage(store.StagePublishingPR)
 	}
 	if err != nil {
@@ -199,7 +220,7 @@ func (c *issueChecks) runRepairTurn(ctx context.Context, head, prompt string) (*
 		resp, err := c.session.run(ctx, stepCheckRepair, c.issue.Number, c.dir, c.branch, head, prompt, verify)
 		return resp, c.session.agent.Provider, err
 	}
-	coder := c.w.newCoder(fmt.Sprintf("issue-%d-check-repair-%d", c.issue.Number, c.repairs), c.logger)
+	coder := c.w.newCoder(c.runLabel(), c.logger)
 	configureEdits(coder, c.w.cfg, c.w.wm, "")
 	provider := canonicalProvider(coder.EffectiveProvider())
 	var resp *runner.CoderResult

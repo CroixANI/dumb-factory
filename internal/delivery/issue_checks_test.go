@@ -81,6 +81,9 @@ func runCheckCoder(c testcmd.Command) int {
 	branch, _, _ := strings.Cut(rest, ". Edit files")
 	testcmd.Write(os.Getenv("FIXTURE_EVENTS")+".branch", branch)
 	turn := "implement"
+	if strings.Contains(prompt, "## Review fix") {
+		turn = "fix"
+	}
 	if _, after, ok := strings.Cut(prompt, "## Check repair "); ok {
 		attempt, _, _ := strings.Cut(after, "/")
 		turn = "repair " + attempt
