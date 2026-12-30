@@ -48,7 +48,7 @@ as third-party material with compatible terms.
 
 Live dashboard tests probe loopback independently. Outside CI, an OS permission denial skips only the tests that need live sockets. Run `CI=true go test -race ./...` on a host with loopback before you merge. CI treats a denied probe as a failure.
 
-Pull requests and pushes to `main` run `go test -short -race ./...`. New tests
+Pull requests and pushes to `main` run all tests with `-short -race`. New tests
 run by default. Keep the publication matrix, preserved push checks, recovery
 smoke tests and CI retry budget in this path. Use `requireFullSuite(t)` in
 individual delivery tests only for expensive integration scenarios. Avoid
@@ -59,6 +59,11 @@ The two required checks are `lint` and `test`. The `lint` job builds all five
 release targets with `CGO_ENABLED=0` on both Go 1.21.0 and Go 1.27. The
 minimum build sets `GOTOOLCHAIN=local` to prevent automatic upgrades.
 Formatting, lint, vet and tests run on Go 1.27.
+The `test` job passes only when all jobs named `test ...` succeed. Four of them
+split the tests of `internal/delivery`. `test other packages` runs `go vet ./...`
+and the tests of every other package. The split is computed from `go test -list`.
+Run `go run ./scripts/testshard 1/4 -short -race` to run one part locally or
+`go run ./scripts/testshard rest -short -race` to run the other packages.
 Windows and macOS also run the restricted PATH test on native runners.
 Trigger **CI** manually for all checks with the full suite. Tag and milestone
 releases require that same full workflow before publishing.
