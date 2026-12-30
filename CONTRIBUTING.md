@@ -55,9 +55,13 @@ individual delivery tests only for expensive integration scenarios. Avoid
 skipping shared fixtures. The full suite includes the legacy CLI recovery
 flow, extended restart and intervention cases, and real process delays.
 
-The two required checks are `lint` and `test`. The `lint` job builds all five
-release targets with `CGO_ENABLED=0` on both Go 1.21.0 and Go 1.27. The
-minimum build sets `GOTOOLCHAIN=local` to prevent automatic upgrades.
+The two required checks are `lint` and `test`. The `lint` job passes only when
+four parallel jobs succeed. `lint source` checks formatting and runs
+golangci-lint. `build release targets (Go 1.21.0)` and
+`build release targets (Go 1.27)` build all five release targets with
+`CGO_ENABLED=0`. The minimum build sets `GOTOOLCHAIN=local` to prevent automatic
+upgrades. `vet release targets` vets `darwin/arm64` and `windows/amd64` with
+`CGO_ENABLED=0`.
 Formatting, lint, vet and tests run on Go 1.27.
 The `test` job passes only when all jobs named `test ...` succeed. Four of them
 split the tests of `internal/delivery`. `test other packages` runs `go vet ./...`
