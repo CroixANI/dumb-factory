@@ -34,6 +34,7 @@ func runCIRunsGH(c testcmd.Command) int {
 type ciCheckFixture struct {
 	*readyRepairFixture
 	log         string
+	fix         string
 	failedRuns  string
 	runs        func() string
 	afterChecks func(*github.PRSnapshot)
@@ -87,9 +88,18 @@ func newCICheckFixture(t *testing.T, checks ...[2]string) *ciCheckFixture {
 	f.coderDoes(func(_ int, _, dir string) (*runner.CoderResult, error) {
 		testcmd.Append(e.log, "agent ci\n")
 		commitFix(t, dir, "ci-fix.txt")
+		e.fix = gitFixture(t, dir, "rev-parse", "HEAD")
 		return fixSuccess()
 	})
 	return e
+}
+
+func (e *ciCheckFixture) fixHead() string {
+	e.t.Helper()
+	if !git.IsFullCommitSHA(e.fix) || e.fix == e.head {
+		e.t.Fatalf("CI fix head = %q, want a new commit on %s", e.fix, e.head)
+	}
+	return e.fix
 }
 
 func (e *ciCheckFixture) request() readypr.Repair {
@@ -297,16 +307,74 @@ func TestCIFixRechecksPRAndFailedRunAfterChecks(t *testing.T) {
 	})
 }
 
-func revokeAfterChecks(e *ciCheckFixture, reads *int) func(context.Context, github.Issue) error {
+func recordApproval(e *ciCheckFixture, refuse func() bool) func(context.Context, github.Issue) error {
 	return func(_ context.Context, issue github.Issue) error {
-		*reads++
+		testcmd.Append(e.log, "approval\n")
 		if issue.Number != 97 {
 			e.t.Errorf("approval read for issue #%d", issue.Number)
 		}
-		if e.checked() {
+		if refuse() {
 			return github.ErrApprovalRefused
 		}
 		return nil
+	}
+}
+
+func (e *ciCheckFixture) afterCIFix() bool { return e.count("agent ci") > 0 }
+
+func (e *ciCheckFixture) requireApprovalAroundChecks(beforeChecks int) {
+	e.t.Helper()
+	lines := e.lines()
+	turn := slices.Index(lines, "agent ci")
+	first := slices.IndexFunc(lines, func(line string) bool { return strings.HasPrefix(line, "check ") })
+	if turn < 0 || first < turn {
+		e.t.Fatalf("order = %q, want the checks after the CI turn", lines)
+	}
+	reads := 0
+	for _, line := range lines[turn:first] {
+		if line == "approval" {
+			reads++
+		}
+	}
+	after := e.afterLastCheck()
+	if lines[first-1] != "approval" || reads != beforeChecks || len(after) == 0 || after[0] != "approval" {
+		e.t.Fatalf("order = %q, want %d approval reads after the CI turn, the last right before the checks, and one right after them",
+			lines, beforeChecks)
+	}
+	if slices.Contains(after, "runs") {
+		e.t.Fatalf("after the checks = %q, want no recheck after the refused approval", after)
+	}
+}
+
+func (e *ciCheckFixture) requireReadyWithheld(got readypr.Outcome, runs int) {
+	e.t.Helper()
+	if got != readypr.Escalated {
+		e.t.Fatalf("outcome %s, want the push withheld", got)
+	}
+	if n := len(e.checkRuns()); n != runs {
+		e.t.Fatalf("check runs = %q, want %d", e.checkRuns(), runs)
+	}
+	e.assertNothingPublished()
+	if got := e.preserved(); got != e.fixHead() {
+		e.t.Fatalf("preserved = %q, want the CI fix %s", got, e.fixHead())
+	}
+}
+
+func (e *ciCheckFixture) requireIdleWithheld(action conflictAction, err error, path string, runs int) {
+	e.t.Helper()
+	if err != nil || !action.stop || action.outcome != monitorEscalated || action.escalate != "" {
+		e.t.Fatalf("action %+v, err %v, want the push withheld", action, err)
+	}
+	if n := len(e.checkRuns()); n != runs {
+		e.t.Fatalf("check runs = %q, want %d", e.checkRuns(), runs)
+	}
+	e.assertNothingPublished()
+	if got := gitFixture(e.t, e.clone, "rev-parse", "refs/heads/"+rsBranch); got != e.fixHead() {
+		e.t.Fatalf("local branch = %s, want the CI fix %s", got, e.fixHead())
+	}
+	e.assertGone(e.wm.NamedWorktreePath("repair-pr-116"))
+	if b, err := loadCI(path, rsPR); err != nil || b.Attempts != 1 || b.Handoff != "" {
+		e.t.Fatalf("CI state = %+v, err %v, want one attempt without a handoff", b, err)
 	}
 }
 
@@ -341,52 +409,50 @@ func TestCIFixApprovalRevokedDuringPassingCheck(t *testing.T) {
 	t.Run("Ready PR repair", func(t *testing.T) {
 		e := newCICheckFixture(t, [2]string{"test", "pass"})
 		writes := recordReadyReportWrites(t)
-		reads := 0
-		e.worker.authorize = revokeAfterChecks(e, &reads)
-		if got := e.repair(e.request()); got != readypr.Escalated {
-			t.Fatalf("outcome %s, want the push withheld", got)
-		}
-		heads := e.checkedHeads()
-		if len(heads) != 1 || len(e.checkRuns()) != 1 {
-			t.Fatalf("check runs = %q, want one passing run", e.checkRuns())
-		}
-		e.assertNothingPublished()
-		if got := e.preserved(); got != heads[0] {
-			t.Fatalf("preserved = %q, want the checked CI fix %s", got, heads[0])
-		}
+		e.worker.authorize = recordApproval(e, e.checked)
+		e.requireReadyWithheld(e.repair(e.request()), 1)
+		e.requireApprovalAroundChecks(2)
 		if b := e.budget(e.path); b.Attempts != 1 || b.Handoff != "" {
 			t.Fatalf("CI state = %+v, want one attempt without a handoff", b)
 		}
 		if testcmd.Exists(writes) {
 			t.Fatalf("report writes = %q, want none", testcmd.Read(writes))
 		}
-		if after := e.afterLastCheck(); slices.Contains(after, "runs") {
-			t.Fatalf("after the checks = %q, want no recheck after the refused approval", after)
+		if heads := e.checkedHeads(); !slices.Equal(heads, []string{e.fixHead()}) {
+			t.Fatalf("checked heads = %q, want the CI fix %s", heads, e.fixHead())
 		}
 	})
 	t.Run("idle repair", func(t *testing.T) {
 		e := newCICheckFixture(t, [2]string{"test", "pass"})
 		p, path := useIdleCI(t, e, rsBranch)
-		reads := 0
-		p.approve = revokeAfterChecks(e, &reads)
+		p.approve = recordApproval(e, e.checked)
 		action, err := p.repair(context.Background(), e.snapshot, &prRepairState{})
-		if err != nil || !action.stop || action.outcome != monitorEscalated || action.escalate != "" {
-			t.Fatalf("action %+v, err %v, want the push withheld", action, err)
+		e.requireIdleWithheld(action, err, path, 1)
+		e.requireApprovalAroundChecks(1)
+		if got := e.count("approval"); got != 2 {
+			t.Fatalf("approval reads = %d in %q, want one before and one after the checks", got, e.lines())
 		}
-		heads := e.checkedHeads()
-		if len(heads) != 1 || len(e.checkRuns()) != 1 || reads != 1 {
-			t.Fatalf("check runs = %q, approval reads %d, want one passing run and one read after it", e.checkRuns(), reads)
+	})
+}
+
+func TestCIFixApprovalRevokedDuringCoderTurn(t *testing.T) {
+	t.Run("Ready PR repair", func(t *testing.T) {
+		e := newCICheckFixture(t, [2]string{"test", "pass"})
+		recordReadyReportWrites(t)
+		e.worker.authorize = recordApproval(e, e.afterCIFix)
+		e.requireReadyWithheld(e.repair(e.request()), 0)
+		if b := e.budget(e.path); b.Attempts != 1 {
+			t.Fatalf("CI state = %+v, want one attempt", b)
 		}
-		if after := e.afterLastCheck(); slices.Contains(after, "runs") {
-			t.Fatalf("after the checks = %q, want no recheck after the refused approval", after)
-		}
-		e.assertNothingPublished()
-		if got := gitFixture(t, e.clone, "rev-parse", "refs/heads/"+rsBranch); got != heads[0] {
-			t.Fatalf("local branch = %s, want the checked CI fix %s", got, heads[0])
-		}
-		e.assertGone(e.wm.NamedWorktreePath("repair-pr-116"))
-		if b, err := loadCI(path, rsPR); err != nil || b.Attempts != 1 || b.Handoff != "" {
-			t.Fatalf("CI state = %+v, err %v, want one attempt without a handoff", b, err)
+	})
+	t.Run("idle repair", func(t *testing.T) {
+		e := newCICheckFixture(t, [2]string{"test", "pass"})
+		p, path := useIdleCI(t, e, rsBranch)
+		p.approve = recordApproval(e, e.afterCIFix)
+		action, err := p.repair(context.Background(), e.snapshot, &prRepairState{})
+		e.requireIdleWithheld(action, err, path, 0)
+		if got := e.count("approval"); got != 1 {
+			t.Fatalf("approval reads = %d in %q, want one refused read before the checks", got, e.lines())
 		}
 	})
 }

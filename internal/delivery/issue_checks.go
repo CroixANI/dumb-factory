@@ -34,6 +34,7 @@ type issueChecks struct {
 	dir         string
 	branch      string
 	session     *issueCoderSession
+	approve     func(context.Context) error
 	reviewRound int
 	ciAttempt   int
 	repairs     int
@@ -136,10 +137,15 @@ func (c *issueChecks) verify(ctx context.Context, head string) error {
 	if err := c.verifyWorktree(ctx, head); err != nil {
 		return err
 	}
-	if c.w.gate != nil {
-		if err := c.w.gate.authorizeLaunch(ctx, roleImplementation); err != nil {
-			return fmt.Errorf("%w before the checks: %w", errCheckApproval, err)
-		}
+	var err error
+	switch {
+	case c.approve != nil:
+		err = c.approve(ctx)
+	case c.w.gate != nil:
+		err = c.w.gate.authorizeLaunch(ctx, roleImplementation)
+	}
+	if err != nil {
+		return fmt.Errorf("%w before the checks: %w", errCheckApproval, err)
 	}
 	return nil
 }

@@ -22,6 +22,7 @@ func (r *conflictRepairer) checkCIFix(ctx context.Context, logger *slog.Logger, 
 	if checks == nil {
 		return head, "", nil
 	}
+	checks.approve = r.approve
 	for {
 		repaired, err := checks.checkHead(ctx, head, "")
 		if err != nil {
