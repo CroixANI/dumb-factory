@@ -3,7 +3,7 @@
 ## 1. Embedded procedures and workers
 
 - [ ] 1.1 Bundle generic `implement-issue`, `review-pr`, `fix-review`, `resolve-conflict` and `archive-milestone` Markdown with `go:embed`. Implement read-only resolution and unit-test precedence, missing files, legacy paths and unsafe overrides. Run all `AGENTS.md` checks.
-- [ ] 1.2 Preserve omitted versus explicit paths in configuration and setup. Map existing coder/reviewer configuration to worker bindings. Test legacy config, disabled workers and distinct model settings. Run all `AGENTS.md` checks.
+- [x] 1.2 Preserve omitted versus explicit paths in configuration and setup. Map existing coder/reviewer configuration to worker bindings. Test legacy config, disabled workers and distinct model settings. Run all `AGENTS.md` checks.
 - [ ] 1.3 Add opt-in coder pair allowlists and issue label resolution (depends on 1.2). Test disabled and unlabeled cases, single and combined overrides, case matching, omitted CLI defaults, conflicting labels, invalid pairs and corrected labels. Run all `AGENTS.md` checks.
 
 ## 2. Integration
