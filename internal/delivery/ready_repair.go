@@ -110,6 +110,9 @@ func (w readyRepairWorker) repairReady(ctx context.Context, logger *slog.Logger,
 	if err != nil || outcome != "" || fresh == nil {
 		return outcome, err
 	}
+	if outcome, ok, err := w.setUpReadyRepair(ctx, logger, o, *issue, *s, request, wt); !ok {
+		return outcome, err
+	}
 	newLoop := func() *reviewLoop {
 		loop := w.newReviewLoop(issue, task, wt.Path(), pr.branch, pr.url, logger)
 		loop.snapshot = r.snapshot
@@ -147,6 +150,28 @@ func (w readyRepairWorker) repairReady(ctx context.Context, logger *slog.Logger,
 	default:
 		return readypr.Canceled, nil
 	}
+}
+
+func (w readyRepairWorker) setUpReadyRepair(ctx context.Context, logger *slog.Logger, o *readyPRObserver, issue github.Issue,
+	s github.PRSnapshot, request readypr.Repair, wt *git.BranchWorktree,
+) (readypr.Outcome, bool, error) {
+	if w.setUp == nil {
+		return "", true, nil
+	}
+	err := w.setUp(ctx, logger, wt.Path(), wt.Branch(), wt.HeadSHA(), func(ctx context.Context) error {
+		return w.authorize(ctx, issue)
+	})
+	switch {
+	case err == nil:
+		return "", true, nil
+	case setupInterrupted(ctx, err):
+		return readypr.Canceled, false, nil
+	case errors.Is(err, errSetupCheckout):
+		return w.checkoutFailure(ctx, logger, o, issue, s, request.Conflict, conflictUnsafe), false, err
+	case errors.Is(err, errSetupApproval):
+		return "", false, err
+	}
+	return readypr.Escalated, false, err
 }
 
 func (w readyRepairWorker) checkoutFailure(ctx context.Context, logger *slog.Logger, o *readyPRObserver, issue github.Issue, initial github.PRSnapshot, conflict bool, reason escalationReason) readypr.Outcome {
