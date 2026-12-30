@@ -106,6 +106,7 @@ func (s *Server) serveStatistics(w http.ResponseWriter, r *http.Request) {
 func (s *Server) renderStatistics(snapshot *statisticsSnapshot, selected selection) ([]byte, string, error) {
 	p := newStatisticsPage(snapshot, selected, s.statistics.schedule)
 	p.InstanceID, p.Assets, p.RefreshMS = s.instanceID, assetFingerprint, RefreshInterval.Milliseconds()
+	statisticsTemplate := pageTemplates().Lookup("statistics.html")
 	html, err := execute(statisticsTemplate, p)
 	if err != nil {
 		return nil, "", err

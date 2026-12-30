@@ -150,7 +150,7 @@ func (s *Server) render(version uint64) (*liveState, error) {
 	p.Version = version
 	p.RefreshMS = s.opts.RefreshInterval.Milliseconds()
 	var html bytes.Buffer
-	if err := pageTemplate.Execute(&html, p); err != nil {
+	if err := pageTemplate().Execute(&html, p); err != nil {
 		return nil, fmt.Errorf("render live dashboard: %w", err)
 	}
 	status, err := json.Marshal(newStatus(in, s.instanceID, version))

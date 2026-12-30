@@ -183,7 +183,7 @@ func TestShellUsesOneTemplatePerBlock(t *testing.T) {
 		"snapshot", "sections", "now-page", "history-page", "usage-page", "task-pages",
 		"distribution", "history", "releases", "attention", "slots", "waiting", "limits", "today", "summary", "open-tasks", "task-usage", "usage",
 	} {
-		if pageTemplate.Lookup(name) == nil {
+		if pageTemplate().Lookup(name) == nil {
 			t.Errorf("missing block template %q", name)
 		}
 	}

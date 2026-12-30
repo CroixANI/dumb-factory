@@ -7,6 +7,7 @@ import (
 	"html/template"
 	"io"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"dumb-factory/internal/panel"
@@ -20,7 +21,9 @@ const DefaultHistoryLimit = store.DefaultRecentLimit
 //go:embed template.html now.html history.html usage.html dashboard.css rail.js tabs.js history.js usage.js copy.js task.js pages.js hublink.js live.js
 var pageFiles embed.FS
 
-var pageTemplate = template.Must(panel.Templates().ParseFS(pageFiles, "*.html", "*.css", "*.js")).Lookup("template.html")
+var pageTemplate = sync.OnceValue(func() *template.Template {
+	return template.Must(panel.Templates().ParseFS(pageFiles, "*.html", "*.css", "*.js")).Lookup("template.html")
+})
 
 var assetFingerprint = panel.AssetFingerprint(panel.Files, pageFiles)
 
@@ -37,7 +40,7 @@ type Input struct {
 }
 
 func Render(w io.Writer, in Input) error {
-	if err := pageTemplate.Execute(w, buildPage(in)); err != nil {
+	if err := pageTemplate().Execute(w, buildPage(in)); err != nil {
 		return fmt.Errorf("render dashboard: %w", err)
 	}
 	return nil
