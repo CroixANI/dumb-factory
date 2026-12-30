@@ -10,6 +10,7 @@ import (
 
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/launch"
 	"dumb-factory/internal/readypr"
 	"dumb-factory/internal/shutdown"
 )
@@ -126,6 +127,8 @@ type claimCompletion struct {
 	monitor readypr.Monitor
 	owner   claimOwner
 	result  WorkResult
+
+	launchFailure error
 }
 
 type poolRun struct {
@@ -133,6 +136,8 @@ type poolRun struct {
 	claims    *slotClaims
 	cooldowns map[int]time.Time
 	report    Report
+
+	launchFailures launchFailures
 }
 
 type Pool struct {
@@ -220,6 +225,7 @@ func (p *Pool) Run(ctx context.Context) Result {
 	defer p.startOutcomeSettlement(sched)()
 	run := poolRun{claims: claims, cooldowns: make(map[int]time.Time)}
 	run.watchers.claims = claims
+	ctx, _ = launch.Track(ctx, run.launchFailures.reset)
 	doneCh := make(chan claimCompletion, slots)
 	var resumeDone <-chan struct{}
 	var recovered map[readypr.Identity]bool
@@ -340,7 +346,9 @@ func (p *Pool) Run(ctx context.Context) Result {
 			canDispatch = claims.active() < slots
 			nextDiscovery = time.Now().Add(p.Poll)
 			if dispatched == 0 && ok {
-				logger.Info("no workable open issues", "active", claims.active(), "wait", p.Poll.String())
+				if !run.launchFailures.stopped {
+					logger.Info("no workable open issues", "active", claims.active(), "wait", p.Poll.String())
+				}
 				if p.idle(ctx, sched, claims).Changed {
 					nextDiscovery = time.Time{}
 					continue
@@ -400,7 +408,7 @@ func (p *Pool) finish(run *poolRun, d claimCompletion, logger *slog.Logger, now 
 	if d.result == WorkMerged && p.Merged != nil {
 		p.Merged[d.owner.issue] = claim.reopenCount
 	}
-	if d.result == WorkFailed && !p.Once && (p.HoldFailedIssues || claim.public) {
+	if d.result == WorkFailed && !p.Once && d.launchFailure == nil && (p.HoldFailedIssues || claim.public) {
 		run.cooldowns[d.owner.issue] = time.Time{}
 		logger.Warn("issue held after failure until restart", "slot", claim.slot, "issue", d.owner.issue)
 	} else if d.result == WorkFailed && !p.Once {
@@ -408,6 +416,10 @@ func (p *Pool) finish(run *poolRun, d claimCompletion, logger *slog.Logger, now 
 		run.cooldowns[d.owner.issue] = until
 		logger.Warn("issue placed on cooldown after failure",
 			"slot", claim.slot, "issue", d.owner.issue, "until", until.Format(time.RFC3339))
+		if d.launchFailure != nil && run.launchFailures.record() {
+			logger.Error("dispatch stopped until restart: consecutive workers failed before starting an agent",
+				"failures", maxLaunchFailures, "last_issue", d.owner.issue, "err", d.launchFailure)
+		}
 	}
 	switch d.result {
 	case WorkMerged, WorkHandoff:
@@ -488,6 +500,10 @@ func (p *Pool) dispatch(
 	slots := run.claims
 	free := slots.free()
 	if free <= 0 {
+		return 0, true
+	}
+	if run.launchFailures.stopped {
+		slots.discovered(nil)
 		return 0, true
 	}
 
@@ -596,7 +612,7 @@ func (p *Pool) logFetchFailure(logger *slog.Logger, msg string, err error) {
 var errSlotQuarantined = errors.New("worker slot quarantined")
 
 func (s *slotClaims) runWorker(ctx context.Context, owner claimOwner, doneCh chan<- claimCompletion, work func(context.Context) WorkResult) {
-	ctx = s.watchContext(ctx, owner)
+	ctx, attempt := launch.Track(s.watchContext(ctx, owner), nil)
 	var handoff readypr.Handoff
 	if s.stopDispatch != nil {
 		handoff.Accept = func(pr readypr.Identity) bool {
@@ -612,6 +628,9 @@ func (s *slotClaims) runWorker(ctx context.Context, owner claimOwner, doneCh cha
 		} else {
 			event.pr, event.monitor = handoff.PR, handoff.Monitor
 		}
+	}
+	if event.result == WorkFailed {
+		event.launchFailure = attempt.FailureBeforeStart()
 	}
 	doneCh <- event
 }

@@ -102,7 +102,7 @@ Leave the label blank to skip the filter, or a numeric answer blank to use its d
 | `coder` | Yes | — | Coder harness. Either a legacy string with the executable name or path (e.g. `"claude"`), or a nested object — see [Nested `coder` and `reviewer` configuration](#nested-coder-and-reviewer-configuration). |
 | `reviewer` | No | omitted (disabled) | Optional automated PR reviewer harness (nested object, same fields as `coder` plus `max_rounds`). Omitted, or with empty `provider` and `binary`, means automated review is disabled. |
 | `workflow_skill` | Yes | — | Relative path inside the target repo to the workflow skill file (recommended: `.agents/skills/implement-issue/SKILL.md`). |
-| `hold_failed_issues` | No | `false` | Exclude failed issues from automatic discovery until process restart. Always enforced for public and internal tasks. |
+| `hold_failed_issues` | No | `false` | Exclude issues that failed after an agent launch from automatic discovery until process restart. Always enforced for public and internal tasks. See [failed issues](#failed-issues). |
 | `poll_interval` | No | `30` | Whole seconds between issue polls, PR state checks and failure backoffs. Omitted or nonpositive values use the default. The maximum is 9,223,372,036. Startup, `resume` and setup reject larger values. |
 | `issue_label` | No | `""` | If set, only open issues carrying this label (case-insensitive) are picked. Issues labeled `type:feature` are always skipped. Public and internal repositories additionally require [explicit approval](first-run.md#public-issue-approval). |
 | `log_dir` | No | `~/.local/state/dumb-factory/logs` | Directory for private headless coder and reviewer transcripts. The host writes stdout, stderr, invocation metadata and the Codex final output file contents when available. |
@@ -268,7 +268,11 @@ Claude, Antigravity and Codex edit the branch that the factory prepared. The obs
 - Keep Git hooks outside the editable checkout. The host refuses an in-tree hooks directory before dispatch and staging. Repositories that use in-tree hooks such as Husky need an external trusted hooks directory, and external hooks must treat checkout content as untrusted.
 - The host creates issue and archive branches and reuses the current branch for review and CI fixes. Before it commits, it checks the checkout identity, HEAD, the index and the exact changed paths. For a conflict repair the host starts the merge, stages the accepted paths and commits. The coder needs write access to the conflicted files and to cleanly merged files that differ between the branch and main. The provider sandboxes allow writes in the whole worktree, so the host enforces this scope for every provider. Do not grant extra access to linked worktree Git metadata.
 
-Set `hold_failed_issues` to `true` to hold failed issues until restart. The hold applies to failed issue workers in continuous mode, including a PR closed without merge. It does not change archive retries, explicit resume, provider pauses or single-batch behavior. It is local to this process and changes no GitHub labels. Review retained work before you restart.
+#### Failed issues
+
+Set `hold_failed_issues` to `true` to hold failed issues until restart. The hold applies in continuous mode to issue workers that fail after an agent launch, including a PR closed without merge. It does not change archive retries, explicit resume, provider pauses or single-batch behavior. It is local to this process and changes no GitHub labels. Review retained work before you restart.
+
+A worker can fail before its first agent starts, for example when the workflow skill file is missing, the worktree cannot be prepared or the coder binary does not start. In continuous mode, its issue then waits for `poll_interval` instead of being held, also in public and internal repositories. After three such failures in a row across all issues, the factory stops dispatching new issues and logs one `dispatch stopped until restart` error with the last cause. A successful agent launch before the third failure resets the count. Active workers, Ready PR observation, repairs and idle reconciliation continue. Fix the cause and restart the factory.
 
 #### Example: Antigravity coder with Claude reviewer
 

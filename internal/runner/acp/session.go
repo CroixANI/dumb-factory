@@ -12,6 +12,7 @@ import (
 
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/hostcmd"
+	agentlaunch "dumb-factory/internal/launch"
 	"dumb-factory/internal/shutdown"
 )
 
@@ -95,6 +96,7 @@ func openSession(ctx context.Context, a Attempt, policy sessionPolicy, launch La
 		_ = output.Close()
 		return nil, fmt.Errorf("start ACP: %w", err)
 	}
+	agentlaunch.Started(ctx)
 	a.Assignment = ""
 	s := &session{
 		cmd: cmd, tree: tree, input: input, output: output,

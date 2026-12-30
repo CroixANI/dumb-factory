@@ -14,6 +14,7 @@ import (
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/launch"
 	"dumb-factory/internal/prompts"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/runner/acp"
@@ -63,12 +64,14 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 
 	prompt, err := buildPrompt(w.cfg, w.repoRoot, &issue)
 	if err != nil {
+		launch.Failed(ctx, err)
 		logger.Error("failed to build prompt", "err", err)
 		return ResultFailed
 	}
 
 	dir, err := w.wm.Prepare(ctx, issue.Number)
 	if err != nil {
+		launch.Failed(ctx, err)
 		res := workError(logger, "failed to prepare worktree", err)
 		if cerr := w.wm.Cleanup(issue.Number); cerr != nil {
 			logger.Warn("failed to clean up worktree", "err", cerr)
@@ -108,6 +111,7 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 		resp, err = w.implement(ctx, logger, &issue, prompt, dir, coder, provider, edits.ImplementationSnapshot)
 	}
 	if err != nil {
+		launch.Failed(ctx, err)
 		res := workError(logger, "coder run failed", err)
 		if !shutdown.IsStopped(err) {
 			undelivered(ctx, logger, dir, reportedBranch(resp))

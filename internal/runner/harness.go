@@ -18,6 +18,7 @@ import (
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/hostcmd"
 	"dumb-factory/internal/jsonwire"
+	"dumb-factory/internal/launch"
 )
 
 const (
@@ -333,7 +334,12 @@ func runHarnessCommand(ctx context.Context, tree *hostcmd.ProcessTree) error {
 		}
 		return err
 	}
-	err := tree.Run()
+	if err := tree.Start(); err != nil {
+		return err
+	}
+	defer tree.Close()
+	launch.Started(ctx)
+	err := cmd.Wait()
 	if err == nil || stopErr == nil {
 		return err
 	}
