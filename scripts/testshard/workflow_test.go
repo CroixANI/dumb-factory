@@ -103,6 +103,13 @@ func TestWorkflowRunsLintJobsInParallelAndRequiresAll(t *testing.T) {
 			}
 		}
 	}
+	for _, name := range []string{"lint-source", "build-minimum-go", "build", "vet"} {
+		for _, line := range strings.Split(jobs[name], "\n") {
+			if strings.HasPrefix(line, "    needs:") {
+				t.Errorf("CI job %s waits for other jobs instead of running in parallel: %q", name, line)
+			}
+		}
+	}
 	if strings.Contains(jobs["lint"], "actions/checkout") {
 		t.Error("CI job lint runs checks itself instead of requiring the parallel jobs")
 	}
