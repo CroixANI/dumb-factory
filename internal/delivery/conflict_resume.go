@@ -54,6 +54,8 @@ func resolvePublishedConflict(ctx context.Context, logger *slog.Logger, r *confl
 		return conflictAction{stop: true, outcome: r.ended}
 	case gateFailed:
 		return conflictAction{stop: true, outcome: monitorEscalated, escalate: r.failure}
+	case gateChecksFailed:
+		return r.withheldChecksAction(logger)
 	}
 	return reviewRepair(ctx, logger, r, review, newLoop)
 }
@@ -139,6 +141,8 @@ type publishedRepair struct {
 	setUp         func(ctx context.Context, logger *slog.Logger, dir, branch, head string, approve func(context.Context) error) error
 	approve       func(ctx context.Context, issue github.Issue) error
 	newCIChecks   func(logger *slog.Logger, issue *github.Issue, workflow, dir, branch string, attempt int) *issueChecks
+	repository    *config.RepositoryConfig
+	verifyBranch  func(ctx context.Context, path, repo, branch, head string) error
 
 	tele *Telemetry
 }
@@ -265,6 +269,9 @@ func (p *publishedRepair) repair(ctx context.Context, snap github.PRSnapshot, st
 	r.prRepairState = state
 	r.recoveredLabels = pr.recoveredLabels
 	p.checkCIFixes(r, logger, issue, task, p.approve)
+	if issue != nil {
+		r.checks = p.recoveredChecks(logger, dir, snap.HeadRefName, *issue, p.approve)
+	}
 	newLoop := func() *reviewLoop {
 		return p.newReviewLoop(issue, task, dir, snap.HeadRefName, snap.URL, logger)
 	}
@@ -318,6 +325,24 @@ func (p *publishedRepair) checkCIFixes(r *conflictRepairer, logger *slog.Logger,
 	if approve != nil {
 		r.approve = func(ctx context.Context) error { return approve(ctx, *issue) }
 	}
+}
+
+func (p *publishedRepair) recoveredChecks(logger *slog.Logger, dir, branch string, issue github.Issue,
+	approve func(context.Context, github.Issue) error,
+) *hostChecks {
+	if len(p.repository.DeclaredChecks()) == 0 || p.verifyBranch == nil {
+		return nil
+	}
+	checks := &hostChecks{
+		repository: p.repository, logger: logger, dir: dir, recovered: true,
+		verifyCheckout: func(ctx context.Context, head string) error {
+			return p.verifyBranch(ctx, dir, p.repo, branch, head)
+		},
+	}
+	if approve != nil {
+		checks.approve = func(ctx context.Context) error { return approve(ctx, issue) }
+	}
+	return checks
 }
 
 func (p *publishedRepair) task(issue *github.Issue) (taskPrompts, error) {
@@ -604,8 +629,10 @@ func newPublishedRepair(cfg *config.Config, owner, repo, repoRoot, logDir string
 		newReviewLoop: func(issue *github.Issue, task taskPrompts, dir, branch, prURL string, logger *slog.Logger) *reviewLoop {
 			return w.newReviewLoop(issue, task, dir, branch, prURL, logger)
 		},
-		setUp:       branchSetup(cfg, wm),
-		approve:     issueApproval(gate),
-		newCIChecks: w.newCIChecks,
+		setUp:        branchSetup(cfg, wm),
+		approve:      issueApproval(gate),
+		newCIChecks:  w.newCIChecks,
+		repository:   cfg.Repository,
+		verifyBranch: wm.VerifyBranchWorktree,
 	}
 }

@@ -171,6 +171,7 @@ func (b *BranchWorktree) retainLocked(head, reason string, cause error) (string,
 func (b *BranchWorktree) doneLocked() (string, error) {
 	b.released = true
 	b.retained = nil
+	b.m.forgetReplacedMergesLocked(b.path)
 	delete(b.m.leaseMapLocked(), b.path)
 	return b.preservedRef, nil
 }

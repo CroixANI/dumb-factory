@@ -206,7 +206,7 @@ func TestRenderIsOfflineAndSelfContained(t *testing.T) {
 			t.Fatalf("unexpected remote URL %q", m)
 		}
 	}
-	if !strings.Contains(out, `<a href="https://github.com/o/r/pull/9">`) {
+	if !strings.Contains(out, `<a href="https://github.com/o/r/pull/9" target="_blank" rel="noopener">`) {
 		t.Fatalf("PR link missing")
 	}
 	if !strings.Contains(out, "<style>") || !strings.Contains(out, "<script>") {

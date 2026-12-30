@@ -31,9 +31,10 @@ type WorktreeManager struct {
 	wait           waitFunc
 	cleanupContext func() (context.Context, context.CancelFunc)
 
-	mu       worktreeMutex
-	leases   map[string]*BranchWorktree
-	editDirs map[string]*EditSession
+	mu             worktreeMutex
+	leases         map[string]*BranchWorktree
+	editDirs       map[string]*EditSession
+	replacedMerges map[string]map[string]bool
 
 	acceptIgnored atomic.Bool
 }
@@ -376,6 +377,7 @@ func (m *WorktreeManager) removeLocked(ctx context.Context, path string) error {
 	if err := m.releaseEditsLocked(ctx, path); err != nil {
 		return err
 	}
+	m.forgetReplacedMergesLocked(path)
 	var errs []error
 	if _, err := os.Stat(path); err == nil {
 		if _, err := m.git(ctx, "worktree", "remove", "--force", path); err != nil {

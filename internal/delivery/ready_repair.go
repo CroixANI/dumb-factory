@@ -107,6 +107,7 @@ func (w readyRepairWorker) repairReady(ctx context.Context, logger *slog.Logger,
 	r.prRepairState, r.recoveredLabels = state, pr.recoveredLabels
 	r.snapshot = w.checkedSnapshot(o, *issue, s.Number)
 	w.checkCIFixes(r, logger, issue, task, w.authorize)
+	r.checks = w.recoveredChecks(logger, wt.Path(), pr.branch, *issue, w.authorize)
 	fresh, outcome, err := o.readRepairRequest(ctx, request, r.snapshot)
 	if err != nil || outcome != "" || fresh == nil {
 		return outcome, err
@@ -252,17 +253,28 @@ func (o *readyPRObserver) readRepairRequest(ctx context.Context, request readypr
 
 func (w readyRepairWorker) recover(ctx context.Context, r *conflictRepairer, s github.PRSnapshot, request readypr.Repair, newLoop func() *reviewLoop) (conflictAction, error) {
 	if request.Conflict {
-		begin := r.beginMerge
-		r.beginMerge = func(ctx context.Context, provider string, mc git.MergeCheck) (conflictMerge, error) {
+		admit := func(ctx context.Context) error {
 			pr := r.publication()
 			fresh, err := readPRSnapshot(ctx, pr, r.snapshot)
 			if err == nil {
 				err = pr.admit(fresh, r.expectedHead)
 			}
-			if err != nil {
+			return err
+		}
+		begin, replace := r.beginMerge, r.replaceMerge
+		r.beginMerge = func(ctx context.Context, provider string, mc git.MergeCheck) (conflictMerge, error) {
+			if err := admit(ctx); err != nil {
 				return nil, err
 			}
 			return begin(ctx, provider, mc)
+		}
+		if replace != nil {
+			r.replaceMerge = func(ctx context.Context, provider string, mc git.MergeCheck, rejected string) (conflictMerge, error) {
+				if err := admit(ctx); err != nil {
+					return nil, err
+				}
+				return replace(ctx, provider, mc, rejected)
+			}
 		}
 		return resolvePublishedConflict(ctx, r.log(), r, w.reviewEnabled, w.draft, newLoop), nil
 	}

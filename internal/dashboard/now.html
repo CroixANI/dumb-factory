@@ -33,7 +33,7 @@
 </section>{{end}}{{end}}
 {{define "prs"}}{{.}} {{if eq . 1}}PR{{else}}PRs{{end}}{{end}}
 {{define "row-task"}}{{if .TaskLink}}<a class="mono row-task" href="#task={{.CycleID}}" data-task-link="row:{{.TaskLink}}">{{.Target}}</a>{{else}}<span class="mono row-task">{{.Target}}</span>{{end}}{{end}}
-{{define "row-pr-link"}}<a class="mono" href="{{.PRURL}}">{{.PRLabel}} <span aria-hidden="true">↗</span></a>{{end}}
+{{define "row-pr-link"}}<a class="mono" href="{{.PRURL}}" target="_blank" rel="noopener">{{.PRLabel}} <span aria-hidden="true">↗</span></a>{{end}}
 {{define "row-elapsed"}}<span class="mono row-elapsed"><span class="sr-only">Elapsed </span><span{{if .Since}} data-since="{{.Since}}"{{end}}>{{if .Elapsed}}{{.Elapsed}}{{else}}<span class="unknown">unknown</span>{{end}}</span></span>{{end}}
 {{define "slot-wait"}}{{with .Wait}}<p class="slot-wait">Waiting for {{.Provider}} · {{.ReasonLabel}} · {{template "slot-resumes" .}}</p>
 {{end}}{{end}}

@@ -246,7 +246,7 @@ func TestArchiveWithEarlyFailuresRendersOneTaskInBothReports(t *testing.T) {
 		for _, want := range []string{
 			`<span class="history-number">archive release/1</span>`,
 			`<span class="chip is-succeeded"><span aria-hidden="true">✓</span>succeeded</span>`,
-			`<a href="` + archivePR + `"><span class="history-pr-word">PR </span>#88</a>`,
+			`<a href="` + archivePR + `" target="_blank" rel="noopener"><span class="history-pr-word">PR </span>#88</a>`,
 			`<span class="complete" title="$0.2500, 1/1 measured">$0.25</span>`,
 		} {
 			if !strings.Contains(summary, want) {
@@ -257,7 +257,7 @@ func TestArchiveWithEarlyFailuresRendersOneTaskInBothReports(t *testing.T) {
 			"1 succeeded · 26 failed · 0 escalated · 0 interrupted · 0 running · 1 execution · 1 logical step",
 			"Retry causes: preparation at preparing_worktree ×26",
 			`<span data-reason="merged">merged</span>`,
-			`<tr class="pr-merged"><td><a href="` + archivePR + `">`,
+			`<tr class="pr-merged"><td><a href="` + archivePR + `" target="_blank" rel="noopener">`,
 			"<td>confirmed merged</td>",
 			"Latest 1 of 1 finished tasks",
 		} {

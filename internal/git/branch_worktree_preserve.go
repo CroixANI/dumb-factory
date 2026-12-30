@@ -79,7 +79,7 @@ func (b *BranchWorktree) preserveReflogLocked(ctx context.Context, gitDir, head 
 	covered := []string{head}
 	seen := map[string]bool{head: true}
 	for _, commit := range commits {
-		if seen[commit] {
+		if seen[commit] || m.replacedMergeLocked(b.path, commit) {
 			continue
 		}
 		seen[commit] = true
