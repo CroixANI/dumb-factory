@@ -54,13 +54,13 @@ func TestPostReadyConflictRepairFollowedByFreshApproval(t *testing.T) {
 	tr := env.tele.beginIssue(1, &github.Issue{Number: 7})
 	oldHead, newHead := publishedSHA(0), publishedSHA(1)
 
-	code := tr.startStep(stepImplement, "claude", "opus", 0)
+	code := tr.startStep(stepImplement, "claude", "opus", 0, nil)
 	advance(time.Minute)
 	tr.finishStep(code, stepOutcome{status: "success"})
 	tr.stage(store.StagePublishingPR)
 	tr.published(testPRURL, "feat/issue-7-x")
 	tr.milestone(store.MilestonePublished, testPRURL, oldHead)
-	review := tr.startStep(stepReview, "claude", "opus", 1)
+	review := tr.startStep(stepReview, "claude", "opus", 1, nil)
 	advance(time.Minute)
 	tr.finishStep(review, stepOutcome{status: "approve"})
 	tr.milestone(store.MilestoneApproved, testPRURL, oldHead)
@@ -83,7 +83,7 @@ func TestPostReadyConflictRepairFollowedByFreshApproval(t *testing.T) {
 		if !request.Conflict {
 			t.Errorf("repair request = %+v", request)
 		}
-		repair := pending.trace.startStep(stepConflict, "claude", "opus", 0)
+		repair := pending.trace.startStep(stepConflict, "claude", "opus", 0, nil)
 		advance(2 * time.Minute)
 		pending.trace.finishStep(repair, stepOutcome{status: "success"})
 		pending.observer.state.recordPush(oldHead, newHead)
@@ -94,7 +94,7 @@ func TestPostReadyConflictRepairFollowedByFreshApproval(t *testing.T) {
 		if _, ok := pending.trace.sum.CIForHead(testPRURL, newHead); ok {
 			t.Error("CI success carried to the repaired head")
 		}
-		fresh := pending.trace.startStep(stepReview, "claude", "opus", 2)
+		fresh := pending.trace.startStep(stepReview, "claude", "opus", 2, nil)
 		advance(time.Minute)
 		pending.trace.finishStep(fresh, stepOutcome{status: "approve"})
 		pending.trace.milestone(store.MilestoneApproved, testPRURL, newHead)

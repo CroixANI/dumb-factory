@@ -137,7 +137,7 @@ func TestPhaseTelemetryRepairWithoutHandoff(t *testing.T) {
 	m.onCI = func(ctx context.Context, snap github.PRSnapshot, _ *prRepairState) (conflictAction, error) {
 		tr.observeCI(snap, github.CIStatus{Conclusion: github.CIFailed})
 		tr.phase(store.RepairCI, old)
-		step := tr.startStep(stepFix, "claude", "", 0)
+		step := tr.startStep(stepFix, "claude", "", 0, nil)
 		snap.IsDraft = true
 		reportWatchSnapshot(ctx, snap)
 		advance(20 * time.Minute)

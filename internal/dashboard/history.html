@@ -88,7 +88,7 @@
 <td>{{if .Attempt}}{{.Attempt}}{{end}}</td>
 <td>{{if .Round}}{{.Round}}{{end}}</td>
 <td>{{.Role}}</td>
-<td>{{.Provider}}{{if .Model}}<div class="cov">{{.Model}}</div>{{end}}</td>
+<td>{{.Provider}}{{if .Model}}<div class="cov">{{.Model}}</div>{{end}}{{with .Settings}}<div class="cov">{{template "agent-settings" .}}</div>{{end}}</td>
 <td class="status-{{.Status}}">{{.Status}}</td>
 <td>{{.RetryCause}}</td>
 <td>{{template "time" .Started}}</td>

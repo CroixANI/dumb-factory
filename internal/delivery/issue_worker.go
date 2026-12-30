@@ -45,13 +45,36 @@ func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) Res
 	}
 	logger := base.With("slot", slot, "issue", issue.Number)
 
+	assigned, err := w.assign(issue)
+	if err != nil {
+		logger.Error("refusing issue with invalid coder labels", "err", err)
+		return ResultFailed
+	}
+	if w.cfg.CoderLabelsEnabled() {
+		logger.Info("assigned coder settings", "model", assigned.cfg.Coder.Model, "effort", assigned.cfg.Coder.Effort)
+	}
 	tr := w.tele.beginIssue(slot, &issue)
 	ctx = context.WithValue(ctx, launchIssueKey{}, issue)
-	res := w.process(withTrace(ctx, tr), logger, issue)
+	res := assigned.process(withTrace(ctx, tr), logger, issue)
 	if res != ResultTransferred {
 		tr.finishIssue(res)
 	}
 	return res
+}
+
+func (w *issueWorker) assign(issue github.Issue) (*issueWorker, error) {
+	if !w.cfg.CoderLabelsEnabled() {
+		return w, nil
+	}
+	coder, err := w.cfg.CoderForIssue(issue.Number, issue.LabelNames())
+	if err != nil {
+		return nil, err
+	}
+	cfg := *w.cfg
+	cfg.Coder.Model, cfg.Coder.Effort = coder.Model, coder.Effort
+	assigned := *w
+	assigned.cfg = &cfg
+	return &assigned, nil
 }
 
 func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue github.Issue) Result {

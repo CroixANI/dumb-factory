@@ -87,7 +87,7 @@ func TestTelemetryActiveModelChangeReplacedAtCompletion(t *testing.T) {
 	env := startTeleEnv(t, 1, nil)
 	issue := github.Issue{Number: 32}
 	tr := env.tele.beginIssue(1, &issue)
-	sr := tr.startStep(stepReview, runner.ProviderAntigravity, "", 1)
+	sr := tr.startStep(stepReview, runner.ProviderAntigravity, "", 1, nil)
 	run := activeRun(t, env.w, "started ACP review", func(r store.RunSummary) bool { return r.ActiveStep != nil })
 	if run.ActiveStep.Model != "" || !run.ActiveStep.UsagePending() {
 		t.Fatalf("active step before negotiation = %+v", run.ActiveStep)
@@ -113,7 +113,7 @@ func TestTelemetryRunEndingDuringStepInterruptsIt(t *testing.T) {
 	env := startTeleEnv(t, 1, nil)
 	issue := github.Issue{Number: 33}
 	tr := env.tele.beginIssue(1, &issue)
-	sr := tr.startStep(stepImplement, "claude", "opus", 0)
+	sr := tr.startStep(stepImplement, "claude", "opus", 0, nil)
 	activeRun(t, env.w, "started implementation", func(r store.RunSummary) bool { return r.ActiveStep != nil })
 	tr.finishIssue(ResultCanceled)
 	in := int64(9)
@@ -134,7 +134,7 @@ func TestTelemetryInterruptedExecutionResumesOnAnotherSlot(t *testing.T) {
 	first := startTeleEnvAt(t, root, 2, nil)
 	issue := github.Issue{Number: 34, Title: "Resume elsewhere"}
 	tr := first.tele.beginIssue(1, &issue)
-	tr.startStep(stepImplement, "claude", "opus", 0)
+	tr.startStep(stepImplement, "claude", "opus", 0, nil)
 	crashed := activeRun(t, first.w, "first execution", func(r store.RunSummary) bool { return r.ActiveStep != nil })
 	first.close(5 * time.Second)
 
@@ -151,7 +151,7 @@ func TestTelemetryInterruptedExecutionResumesOnAnotherSlot(t *testing.T) {
 	}
 
 	resumed := second.tele.begin(store.BlueprintIssue, store.RunSummary{Kind: store.KindResume, Slot: 2, IssueNumber: 34, Stage: store.StageFixing})
-	resumed.startStep(stepFix, "codex", "", 1)
+	resumed.startStep(stepFix, "codex", "", 1, nil)
 	run := activeRun(t, second.w, "resumed execution", func(r store.RunSummary) bool { return r.Kind == store.KindResume && r.ActiveStep != nil })
 	if run.CycleID != crashed.CycleID || run.ActiveStep.Slot != 2 || run.ActiveStep.StageID != stageIDFix || run.RetryCause != store.RetryCauseManual {
 		t.Fatalf("resumed run = cycle %q slot %d stage %q cause %q, want cycle %q", run.CycleID, run.ActiveStep.Slot, run.ActiveStep.StageID, run.RetryCause, crashed.CycleID)

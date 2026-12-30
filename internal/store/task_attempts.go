@@ -28,27 +28,28 @@ type RunAttempt struct {
 }
 
 type StepAttempt struct {
-	ExecutionID  string     `json:"execution_id"`
-	OccurrenceID string     `json:"occurrence_id,omitempty"`
-	BlueprintID  string     `json:"blueprint_id,omitempty"`
-	StageID      string     `json:"stage_id,omitempty"`
-	Attempt      int        `json:"attempt,omitempty"`
-	Round        int        `json:"round,omitempty"`
-	Role         string     `json:"role,omitempty"`
-	WorkerID     string     `json:"worker_id,omitempty"`
-	Provider     string     `json:"provider,omitempty"`
-	Model        string     `json:"model,omitempty"`
-	Transport    string     `json:"transport,omitempty"`
-	Slot         int        `json:"slot,omitempty"`
-	Status       string     `json:"status,omitempty"`
-	RetryCause   string     `json:"retry_cause,omitempty"`
-	StartedAt    *time.Time `json:"started_at,omitempty"`
-	FinishedAt   *time.Time `json:"finished_at,omitempty"`
-	DurationMS   int64      `json:"duration_ms"`
-	WaitMS       int64      `json:"wait_ms,omitempty"`
-	NumTurns     *int       `json:"num_turns,omitempty"`
-	LogFile      string     `json:"log_file,omitempty"`
-	Usage        Usage      `json:"usage"`
+	ExecutionID  string         `json:"execution_id"`
+	OccurrenceID string         `json:"occurrence_id,omitempty"`
+	BlueprintID  string         `json:"blueprint_id,omitempty"`
+	StageID      string         `json:"stage_id,omitempty"`
+	Attempt      int            `json:"attempt,omitempty"`
+	Round        int            `json:"round,omitempty"`
+	Role         string         `json:"role,omitempty"`
+	WorkerID     string         `json:"worker_id,omitempty"`
+	Provider     string         `json:"provider,omitempty"`
+	Model        string         `json:"model,omitempty"`
+	Settings     *AgentSettings `json:"settings,omitempty"`
+	Transport    string         `json:"transport,omitempty"`
+	Slot         int            `json:"slot,omitempty"`
+	Status       string         `json:"status,omitempty"`
+	RetryCause   string         `json:"retry_cause,omitempty"`
+	StartedAt    *time.Time     `json:"started_at,omitempty"`
+	FinishedAt   *time.Time     `json:"finished_at,omitempty"`
+	DurationMS   int64          `json:"duration_ms"`
+	WaitMS       int64          `json:"wait_ms,omitempty"`
+	NumTurns     *int           `json:"num_turns,omitempty"`
+	LogFile      string         `json:"log_file,omitempty"`
+	Usage        Usage          `json:"usage"`
 }
 
 func newRunAttempt(r *RunSummary) RunAttempt {
@@ -89,6 +90,7 @@ func cloneStepAttempt(s StepAttempt) StepAttempt {
 	s.StartedAt = clonePtr(s.StartedAt)
 	s.FinishedAt = clonePtr(s.FinishedAt)
 	s.NumTurns = clonePtr(s.NumTurns)
+	s.Settings = clonePtr(s.Settings)
 	s.Usage = cloneUsage(s.Usage)
 	return s
 }
@@ -105,6 +107,7 @@ func newStepAttempt(executionID string, st *Step) StepAttempt {
 		WorkerID:     st.WorkerID,
 		Provider:     st.Provider,
 		Model:        st.Model,
+		Settings:     clonePtr(st.Settings),
 		Transport:    st.Transport,
 		Slot:         st.Slot,
 		Status:       st.Status,

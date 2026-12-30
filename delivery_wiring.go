@@ -3,8 +3,10 @@ package main
 import (
 	"log/slog"
 
+	"dumb-factory/internal/config"
 	"dumb-factory/internal/delivery"
 	"dumb-factory/internal/factory"
+	"dumb-factory/internal/github"
 	"dumb-factory/internal/store"
 )
 
@@ -38,4 +40,14 @@ func workResult(r delivery.Result) factory.WorkResult {
 
 func idleResult(r delivery.IdleResult) factory.IdleResult {
 	return factory.IdleResult{Changed: r.Changed, Failed: r.Failed}
+}
+
+func coderLabelCheck(cfg *config.Config) func(github.Issue) error {
+	if !cfg.CoderLabelsEnabled() {
+		return nil
+	}
+	return func(issue github.Issue) error {
+		_, err := cfg.CoderForIssue(issue.Number, issue.LabelNames())
+		return err
+	}
 }

@@ -1375,6 +1375,7 @@ func cloneStep(s Step) Step {
 	s.CacheWriteTokens = clonePtr(s.CacheWriteTokens)
 	s.ReasoningTokens = clonePtr(s.ReasoningTokens)
 	s.CostUSD = clonePtr(s.CostUSD)
+	s.Settings = clonePtr(s.Settings)
 	if s.ACP != nil {
 		a := *s.ACP
 		a.CachedReadTokens = clonePtr(a.CachedReadTokens)
