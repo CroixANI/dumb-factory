@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"regexp"
 	"strings"
@@ -39,12 +40,7 @@ func agyReviewPrompt(ctx context.Context, dir, prompt, body string) (string, err
 	git := func(label string, args ...string) error {
 		fmt.Fprintf(&b.Builder, "\n\n## %s\n", label)
 		before := b.Len()
-		cmd := exec.CommandContext(ctx, "git", args...)
-		cmd.Dir = dir
-		cmd.Env = append(cmd.Environ(), "LC_ALL=C")
-		cmd.Stdout = &b
-		cmd.WaitDelay = 2 * time.Second
-		if err := hostcmd.NewProcessTree(cmd).Run(); err != nil {
+		if err := runReviewGit(ctx, dir, &b, args...); err != nil {
 			if b.overflow {
 				return fmt.Errorf("agy review context exceeds %d bytes", maxAgyReviewBytes)
 			}
@@ -67,7 +63,16 @@ func agyReviewPrompt(ctx context.Context, dir, prompt, body string) (string, err
 	if err := git("Merge commits", "log", "--merges", "--format=%H%n%B", "origin/main..HEAD"); err != nil {
 		return "", err
 	}
-	paths := []string{"AGENTS.md", "openspec/config.yaml"}
+	var paths []string
+	for _, rules := range []string{"AGENTS.md", "openspec/config.yaml"} {
+		tracked, err := reviewTracks(ctx, dir, rules)
+		if err != nil {
+			return "", err
+		}
+		if tracked {
+			paths = append(paths, rules)
+		}
+	}
 	paths = append(paths, reviewSpecPath.FindAllString(body, -1)...)
 	seen := map[string]bool{}
 	for _, path := range paths {
@@ -91,4 +96,21 @@ func agyReviewPrompt(ctx context.Context, dir, prompt, body string) (string, err
 		return "", errors.New("agy review context is not valid UTF-8 text")
 	}
 	return result, nil
+}
+
+func runReviewGit(ctx context.Context, dir string, stdout io.Writer, args ...string) error {
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(cmd.Environ(), "LC_ALL=C")
+	cmd.Stdout = stdout
+	cmd.WaitDelay = 2 * time.Second
+	return hostcmd.NewProcessTree(cmd).Run()
+}
+
+func reviewTracks(ctx context.Context, dir, path string) (bool, error) {
+	var out strings.Builder
+	if err := runReviewGit(ctx, dir, &out, "ls-tree", "--full-tree", "--name-only", "-z", "HEAD", "--", path); err != nil {
+		return false, fmt.Errorf("check tracked %s: %w", path, err)
+	}
+	return out.String() == path+"\x00", nil
 }

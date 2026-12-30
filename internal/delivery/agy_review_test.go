@@ -121,6 +121,75 @@ func TestAgyReviewFailsClosed(t *testing.T) {
 	}
 }
 
+func untrackReviewRules(t *testing.T, dir string, files ...string) {
+	t.Helper()
+	reviewGit(t, dir, append([]string{"rm", "-q", "--"}, files...)...)
+	reviewGit(t, dir, "commit", "-qm", "drop rules")
+	reviewGit(t, dir, "update-ref", "refs/remotes/origin/main", "HEAD")
+	reviewCommit(t, dir, "without rules")
+}
+
+func TestAgyReviewWithoutTrackedRules(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		untracked []string
+		want      []string
+		absent    []string
+	}{
+		{"no rule files", []string{"AGENTS.md", "openspec/config.yaml"}, nil, []string{"## AGENTS.md", "project rules", "## openspec/config.yaml", "schema: spec-driven"}},
+		{"no OpenSpec config", []string{"openspec/config.yaml"}, []string{"## AGENTS.md", "project rules"}, []string{"## openspec/config.yaml", "schema: spec-driven"}},
+		{"no agent rules", []string{"AGENTS.md"}, []string{"## openspec/config.yaml", "schema: spec-driven"}, []string{"## AGENTS.md", "project rules"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rev := &fakeReviewer{results: []*runner.ReviewResult{approve()}}
+			gh := &fakeGH{}
+			l := newTestLoop(t, 1, rev, successCoder(), gh)
+			l.reviewerCfg.Provider = "agy"
+			l.issue.Body = "openspec/changes/example/design.md"
+			reviewFixture(t, l.workDir)
+			untrackReviewRules(t, l.workDir, tc.untracked...)
+			for _, file := range tc.untracked {
+				if err := os.WriteFile(filepath.Join(l.workDir, file), []byte("untracked rules\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := l.run(context.Background()); got != reviewApproved || len(rev.prompts) != 1 {
+				t.Fatalf("outcome %v prompts %d", got, len(rev.prompts))
+			}
+			p := rev.prompts[0]
+			for _, want := range append([]string{"design evidence", "change without rule", "+without rules"}, tc.want...) {
+				if !strings.Contains(p, want) {
+					t.Errorf("missing %q", want)
+				}
+			}
+			for _, absent := range append([]string{"untracked rules"}, tc.absent...) {
+				if strings.Contains(p, absent) {
+					t.Errorf("unexpected %q", absent)
+				}
+			}
+		})
+	}
+}
+
+func TestAgyReviewWithoutRulesFailsOnMissingSpec(t *testing.T) {
+	rev := &fakeReviewer{}
+	gh := &fakeGH{}
+	l := newTestLoop(t, 1, rev, successCoder(), gh)
+	l.reviewerCfg.Provider = "agy"
+	l.issue.Body = "openspec/changes/example/design.md openspec/changes/absent/tasks.md"
+	reviewFixture(t, l.workDir)
+	untrackReviewRules(t, l.workDir, "AGENTS.md", "openspec/config.yaml")
+	if _, err := agyReviewPrompt(context.Background(), l.workDir, "review", l.issue.Body); err == nil || !strings.Contains(err.Error(), "openspec/changes/absent/tasks.md") {
+		t.Fatalf("missing document diagnostic: %v", err)
+	}
+	if got := l.run(context.Background()); got != reviewEscalated || rev.calls != 0 || gh.readies != 0 {
+		t.Fatalf("unsafe outcome %v", got)
+	}
+	if len(gh.comments) != 1 || strings.Contains(gh.comments[0], l.workDir) {
+		t.Fatal("expected private diagnostics")
+	}
+}
+
 func TestAgyEvidenceBeyondArgumentLimit(t *testing.T) {
 	dir := t.TempDir()
 	reviewFixture(t, dir)
