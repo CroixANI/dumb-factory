@@ -441,7 +441,7 @@ func (c *ResumeRecordCheckpoint) StepStarted(ctx context.Context, d ResumeDecisi
 			b.LandedFix = landed
 		}
 		rec.HeadSHA, rec.Round, rec.Phase = d.HeadSHA, d.Round, store.ReviewPhaseReview
-		rec.Verdict, rec.FixSHA, rec.PreservedFixRef, rec.Effects = nil, "", "", nil
+		rec.Verdict, rec.FixSHA, rec.PreservedFixRef, rec.FixChecks, rec.Effects = nil, "", "", nil, nil
 		rec.Escalation = nil
 	case d.Action == ResumeActionReview && rec.HeadSHA != d.HeadSHA && hasRecordedPush(rec):
 		if err := c.revalidate(ctx); err != nil {
@@ -541,6 +541,9 @@ func (c *ResumeRecordCheckpoint) StepDone(ctx context.Context, d ResumeDecision,
 		if r.Review != nil || !git.IsCommitID(fix) || fix != r.FixSHA || strings.EqualFold(fix, d.HeadSHA) || r.PreservedRef != preservedRefPrefix+"resume-fix-"+fix {
 			return fmt.Errorf("%w: the result holds no verified fix commit under its exact ref", ErrResumeRecordChanged)
 		}
+		if (r.CheckedSHA != "" || len(r.Checks) > 0) && (r.CheckedSHA != fix || len(r.Checks) == 0) {
+			return fmt.Errorf("%w: the check result does not name the fix commit", ErrResumeRecordChanged)
+		}
 	}
 	if err := c.revalidate(ctx); err != nil {
 		return err
@@ -552,6 +555,7 @@ func (c *ResumeRecordCheckpoint) StepDone(ctx context.Context, d ResumeDecision,
 	if d.Action == ResumeActionFix {
 		rec.Phase, rec.FixSHA = store.ReviewPhasePush, fix
 		rec.PreservedFixRef = r.PreservedRef
+		rec.FixChecks = storedFixChecks(fix, r.Checks)
 		rec.Effects = append(rec.Effects, store.ReviewEffect{
 			Key: pushKey(rec.HeadSHA, fix), Kind: store.ReviewEffectPush, State: store.ReviewEffectAbsent, Round: rec.Round, HeadSHA: rec.HeadSHA, Target: fix,
 		})

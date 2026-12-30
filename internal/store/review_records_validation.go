@@ -70,6 +70,9 @@ func validateReviewRecord(rec ReviewRecord, repo string) error {
 			return errors.New("the preserved resume fix needs its exact push effect")
 		}
 	}
+	if err := validateFixChecks(rec); err != nil {
+		return err
+	}
 	if p := rec.PreviousRepairedFix; p != nil {
 		if rec.Round < 2 || rec.Escalation != nil ||
 			!validReviewSHA(p.ReviewedSHA) || !validReviewSHA(p.FixSHA) || p.FixSHA == p.ReviewedSHA ||
@@ -196,6 +199,22 @@ func validateReviewEscalation(e ReviewEscalation) error {
 	}
 	if e.Reason == "" || len(e.Reason) > MaxReviewReasonBytes || !validReviewText(e.Reason) {
 		return errors.New("escalation reason is empty, too long or has control characters")
+	}
+	return nil
+}
+
+func validateFixChecks(rec ReviewRecord) error {
+	c := rec.FixChecks
+	if c == nil {
+		return nil
+	}
+	if rec.PreservedFixRef == "" || c.SHA != rec.FixSHA || len(c.Checks) == 0 {
+		return errors.New("a check result needs the preserved resume fix it names and at least one check")
+	}
+	for _, check := range c.Checks {
+		if strings.TrimSpace(check.Name) == "" || len(check.Run) == 0 || strings.TrimSpace(check.Run[0]) == "" {
+			return errors.New("a saved check needs a name and a program")
+		}
 	}
 	return nil
 }

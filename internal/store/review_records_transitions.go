@@ -116,6 +116,10 @@ func checkPreservedFixTransition(prev, next ReviewRecord) error {
 		if prev.Effects[len(prev.Effects)-1].State == ReviewEffectPending && next.Effects[len(next.Effects)-1].State == ReviewEffectAbsent {
 			return errors.New("a dispatched resume fix cannot become absent")
 		}
+		if !reflect.DeepEqual(prev.FixChecks, next.FixChecks) && (next.FixChecks == nil ||
+			prev.Effects[len(prev.Effects)-1].State != ReviewEffectAbsent || next.Effects[len(next.Effects)-1].State != ReviewEffectAbsent) {
+			return errors.New("the check result of a preserved fix can only be replaced before its push is dispatched")
+		}
 	}
 	return nil
 }
