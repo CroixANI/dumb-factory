@@ -16,6 +16,8 @@ var stageIDLabels = map[string]string{
 	"archive":             "Archive",
 	StageIDConflictRepair: "Conflict repair",
 	StageIDMergeWait:      "Merge",
+	StageIDSetup:          "Setup",
+	StageIDCheck:          "Check",
 }
 
 var stageLabels = map[Stage]string{

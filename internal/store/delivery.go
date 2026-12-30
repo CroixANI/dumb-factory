@@ -41,6 +41,8 @@ const (
 	StepStatusChangesRequested = "request_changes"
 	StepStatusRunning          = "running"
 	StepStatusInterrupted      = "interrupted"
+	StepStatusTimedOut         = "timed_out"
+	StepStatusSuccess          = "success"
 )
 
 const MaxDeliveryMilestones = 256
