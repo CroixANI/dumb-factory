@@ -372,7 +372,7 @@ flowchart TD
 - Validate archive PR head and base repository names with the GitHub path rules before comparing them case-insensitively. A path component of `.` or `..` makes the lookup incomplete. A valid foreign head is ignored, while a deleted head or a different valid base for a matching head signals a conflict.
 - If closing the Milestone returns an error, make one fresh read in the current pass. Accept only the same Milestone confirmed closed. See [Milestone release spec](../openspec/specs/milestone-auto-release/spec.md) and [Milestone reconciliation tests](../internal/release/milestone_reconcile_test.go).
 
-The factory closes the Milestone. This repository's GitHub Actions workflow handles the release. A closed release Milestone or a pushed `release/*` tag can trigger that workflow. After verification it builds the binaries and publishes the GitHub Release. The Milestone path also creates the tag when needed. See [release workflow](../.github/workflows/release.yml).
+The factory closes the Milestone. This repository's GitHub Actions workflow handles the release. A closed release Milestone or a pushed `release/*` tag can trigger that workflow. After verification it builds the binaries and publishes the GitHub Release. The Milestone path also creates the tag when needed. See [release workflow](../.github/workflows/release.yml) and [release tag token](../CONTRIBUTING.md#release-tag-token).
 
 ## Runtime Directory & Worktrees
 

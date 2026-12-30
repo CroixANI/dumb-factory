@@ -197,6 +197,31 @@ func TestReleasePublicationChecksPreserved(t *testing.T) {
 	}
 }
 
+func TestTagTokenReachesOnlyThePublicationStep(t *testing.T) {
+	before, step, found := strings.Cut(loadReleaseWorkflow(t), "      - name: Publish or resume the verified release\n")
+	if !found {
+		t.Fatal("release workflow has no publication step")
+	}
+	want := []string{
+		"env:",
+		"TAG: ${{ needs.prepare.outputs.tag }}",
+		"GH_REPO: ${{ github.repository }}",
+		"GH_TOKEN: ${{ github.token }}",
+		"RELEASE_TAG_TOKEN: ${{ secrets.RELEASE_TAG_TOKEN }}",
+		"run: go run ./scripts/release",
+	}
+	var got []string
+	for _, line := range strings.Split(strings.TrimSpace(step), "\n") {
+		got = append(got, strings.TrimSpace(line))
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("publication step = %q, want %q", got, want)
+	}
+	if strings.Contains(before, "secrets") || strings.Contains(before, tagTokenName) {
+		t.Error("the workflow uses a secret outside the publication step")
+	}
+}
+
 func TestReleaseRunNameRejectsUnavailableNames(t *testing.T) {
 	for _, tt := range []struct {
 		name     string

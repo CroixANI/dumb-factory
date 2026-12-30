@@ -27,16 +27,22 @@ type remote struct {
 	list      []release
 	files     []asset
 	writes    []string
+	envs      map[string][]string
 }
 
 func newRemote(t *testing.T, event, version string) *remote {
 	t.Helper()
 	f := &remote{
 		testing: t, version: version, tagCommit: verified,
-		publisher: publisher{tag: "release/" + version, sha: verified, event: event, dir: t.TempDir(), sleep: func(time.Duration) {}},
+		publisher: publisher{tag: "release/" + version, sha: verified, event: event, owner: "owner", dir: t.TempDir(), sleep: func(time.Duration) {}},
 		list:      []release{},
 	}
 	f.run = f.command
+	f.envs = make(map[string][]string)
+	f.runWithEnv = func(env []string, args ...string) ([]byte, error) {
+		f.envs[strings.Join(args[:3], " ")] = env
+		return f.run(args...)
+	}
 	var sums strings.Builder
 	for _, platform := range []string{"darwin-amd64", "darwin-arm64", "linux-amd64", "linux-arm64", "windows-amd64.exe"} {
 		name := "dumb-factory-" + version + "-" + platform
@@ -87,6 +93,9 @@ func (f *remote) command(args ...string) ([]byte, error) {
 	case cmd == "gh release create "+f.tag+" --verify-tag --draft --target "+verified+" --title "+f.version+" --generate-notes --prerelease="+fmt.Sprint(strings.Contains(f.version, "-")):
 		f.writes = append(f.writes, "create")
 		f.existing(true, 0)
+		if f.tagToken != "" {
+			f.list[0].Author.Login = f.owner
+		}
 	case cmd == "gh api repos/{owner}/{repo}/releases/assets/55":
 		for _, a := range f.list[0].Assets {
 			if a.ID == 55 {

@@ -90,4 +90,5 @@ jobs:
           TAG: ${{ needs.prepare.outputs.tag }}
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG_TOKEN: ${{ secrets.RELEASE_TAG_TOKEN }}
         run: go run ./scripts/release
