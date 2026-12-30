@@ -1,12 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -19,6 +21,7 @@ const (
 var (
 	tagRejection     = regexp.MustCompile("refusing to allow a GitHub App to create or update workflow .* without `?workflows`? permission")
 	releaseRejection = regexp.MustCompile(`\bHTTP 40[34]\b`)
+	tracingVariables = []string{"GIT_CURL_VERBOSE", "GH_DEBUG", "DEBUG"}
 )
 
 func takeTagToken() (string, error) {
@@ -26,24 +29,46 @@ func takeTagToken() (string, error) {
 	return token, os.Unsetenv(tagTokenName)
 }
 
-func gitTokenEnv(server, token string) []string {
+type credentials struct {
+	env, secrets []string
+}
+
+func gitCredentials(server, token string) credentials {
 	if token == "" {
-		return nil
+		return credentials{}
 	}
 	header := "http." + server + "/.extraheader"
-	credentials := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + token))
-	return []string{
-		"GIT_CONFIG_COUNT=2",
-		"GIT_CONFIG_KEY_0=" + header, "GIT_CONFIG_VALUE_0=",
-		"GIT_CONFIG_KEY_1=" + header, "GIT_CONFIG_VALUE_1=AUTHORIZATION: basic " + credentials,
+	encoded := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + token))
+	return credentials{
+		env: []string{
+			"GIT_CONFIG_COUNT=2",
+			"GIT_CONFIG_KEY_0=" + header, "GIT_CONFIG_VALUE_0=",
+			"GIT_CONFIG_KEY_1=" + header, "GIT_CONFIG_VALUE_1=AUTHORIZATION: basic " + encoded,
+		},
+		secrets: []string{token, encoded},
 	}
 }
 
-func ghTokenEnv(token string) []string {
+func ghCredentials(token string) credentials {
 	if token == "" {
-		return nil
+		return credentials{}
 	}
-	return []string{"GH_TOKEN=" + token}
+	return credentials{env: []string{"GH_TOKEN=" + token}, secrets: []string{token}}
+}
+
+func (c credentials) redact(output []byte) []byte {
+	for _, secret := range c.secrets {
+		output = bytes.ReplaceAll(output, []byte(secret), []byte("***"))
+	}
+	return output
+}
+
+func withoutTracing(environ []string) []string {
+	kept := slices.DeleteFunc(slices.Clone(environ), func(entry string) bool {
+		key, _, _ := strings.Cut(strings.ToUpper(entry), "=")
+		return strings.HasPrefix(key, "GIT_TRACE") || slices.Contains(tracingVariables, key)
+	})
+	return append(kept, "GIT_TRACE2=0", "GIT_TRACE2_EVENT=0", "GIT_TRACE2_PERF=0")
 }
 
 func (p publisher) rejectedWithoutToken(err error, rejection *regexp.Regexp) bool {
@@ -52,7 +77,7 @@ func (p publisher) rejectedWithoutToken(err error, rejection *regexp.Regexp) boo
 }
 
 func (p publisher) pushTag(version string) error {
-	_, err := p.runWithEnv(gitTokenEnv(gitHubServer, p.tagToken), "git", "push", "origin", "refs/tags/"+p.tag)
+	_, err := p.runWithCredentials(gitCredentials(gitHubServer, p.tagToken), "git", "push", "origin", "refs/tags/"+p.tag)
 	if !p.rejectedWithoutToken(err, tagRejection) {
 		return err
 	}
@@ -71,7 +96,7 @@ func (p publisher) publishDraft(id int64) error {
 }
 
 func (p publisher) writeRelease(args ...string) error {
-	_, err := p.runWithEnv(ghTokenEnv(p.tagToken), args...)
+	_, err := p.runWithCredentials(ghCredentials(p.tagToken), args...)
 	if !p.rejectedWithoutToken(err, releaseRejection) {
 		return err
 	}

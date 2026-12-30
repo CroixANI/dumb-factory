@@ -25,7 +25,7 @@ type publisher struct {
 	tag, sha, event, dir string
 	owner, tagToken      string
 	run                  func(...string) ([]byte, error)
-	runWithEnv           func([]string, ...string) ([]byte, error)
+	runWithCredentials   func(credentials, ...string) ([]byte, error)
 	sleep                func(time.Duration)
 }
 
@@ -71,7 +71,7 @@ func main() {
 	p := publisher{
 		tag: os.Getenv("TAG"), sha: os.Getenv("GITHUB_SHA"), event: os.Getenv("GITHUB_EVENT_NAME"), dir: "dist",
 		owner: os.Getenv("GITHUB_REPOSITORY_OWNER"), tagToken: tagToken,
-		run: command, runWithEnv: commandWithEnv, sleep: time.Sleep,
+		run: command, runWithCredentials: commandWithCredentials, sleep: time.Sleep,
 	}
 	if err := p.publish(); err != nil {
 		log.Fatal(err)
@@ -79,20 +79,33 @@ func main() {
 }
 
 func command(args ...string) ([]byte, error) {
-	return commandWithEnv(nil, args...)
+	return runCommand(os.Stderr, credentials{}, args...)
 }
 
-func commandWithEnv(env []string, args ...string) ([]byte, error) {
+func commandWithCredentials(c credentials, args ...string) ([]byte, error) {
+	return runCommand(os.Stderr, c, args...)
+}
+
+func runCommand(output io.Writer, c credentials, args ...string) ([]byte, error) {
 	cmd := exec.Command(args[0], args[1:]...)
-	cmd.Env = append(os.Environ(), env...)
 	var stderr bytes.Buffer
-	cmd.Stderr = io.MultiWriter(os.Stderr, &stderr)
+	cmd.Stderr = io.MultiWriter(output, &stderr)
+	if len(c.secrets) > 0 {
+		cmd.Env = append(withoutTracing(os.Environ()), c.env...)
+		cmd.Stderr = &stderr
+	}
 	out, err := cmd.Output()
-	if err != nil {
-		var exit *exec.ExitError
-		if errors.As(err, &exit) {
-			exit.Stderr = stderr.Bytes()
+	captured := c.redact(stderr.Bytes())
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		exit.Stderr = captured
+	}
+	if len(c.secrets) > 0 {
+		if _, logErr := output.Write(captured); logErr != nil && err == nil {
+			err = logErr
 		}
+	}
+	if err != nil {
 		return nil, fmt.Errorf("%s %s: %w", args[0], args[1], err)
 	}
 	return out, nil

@@ -21,13 +21,13 @@ const (
 type remote struct {
 	testing *testing.T
 	publisher
-	version   string
-	tagCommit string
-	annotated bool
-	list      []release
-	files     []asset
-	writes    []string
-	envs      map[string][]string
+	version      string
+	tagCommit    string
+	annotated    bool
+	list         []release
+	files        []asset
+	writes       []string
+	credentialed map[string]credentials
 }
 
 func newRemote(t *testing.T, event, version string) *remote {
@@ -38,9 +38,9 @@ func newRemote(t *testing.T, event, version string) *remote {
 		list:      []release{},
 	}
 	f.run = f.command
-	f.envs = make(map[string][]string)
-	f.runWithEnv = func(env []string, args ...string) ([]byte, error) {
-		f.envs[strings.Join(args[:3], " ")] = env
+	f.credentialed = make(map[string]credentials)
+	f.runWithCredentials = func(c credentials, args ...string) ([]byte, error) {
+		f.credentialed[strings.Join(args[:3], " ")] = c
 		return f.run(args...)
 	}
 	var sums strings.Builder

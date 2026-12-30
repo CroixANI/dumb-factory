@@ -1,29 +1,80 @@
 package main
 
 import (
+	"bytes"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+
+	"dumb-factory/internal/testcmd"
+	"dumb-factory/internal/testnet"
 )
 
 const appRejection = " ! [remote rejected] release/1.2.3 -> release/1.2.3 (refusing to allow a GitHub App to create or update workflow `.github/workflows/ci.yml` without `workflows` permission)\n"
 
+var inheritedTracing = map[string]string{
+	"GIT_TRACE": "1", "GIT_TRACE_CURL": "1", "GIT_TRACE_REDACT": "0", "GIT_TRACE2_EVENT": "1", "GIT_TRACE2_CONFIG_PARAMS": "*",
+	"GIT_CURL_VERBOSE": "1", "GH_DEBUG": "api", "DEBUG": "1",
+}
+
+var repositoryVariables = []string{
+	"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+	"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_QUARANTINE_PATH",
+}
+
+func TestMain(m *testing.M) {
+	testcmd.Dispatch(func(c testcmd.Command) int {
+		if c.Mode != "trace" {
+			return 2
+		}
+		for _, entry := range os.Environ() {
+			if strings.HasPrefix(entry, "GIT_") || strings.HasPrefix(entry, "GH_") || strings.HasPrefix(entry, "DEBUG=") {
+				_, err := fmt.Fprintln(os.Stderr, entry)
+				testcmd.Must(err)
+			}
+		}
+		return 1
+	})
+	os.Exit(m.Run())
+}
+
+func traceInheritedVariables(t *testing.T) {
+	for key, value := range inheritedTracing {
+		t.Setenv(key, value)
+	}
+}
+
+func assertHidden(t *testing.T, output []byte, token string) {
+	t.Helper()
+	encoded := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + token))
+	for _, secret := range []string{token, encoded} {
+		if bytes.Contains(output, []byte(secret)) {
+			t.Errorf("output contains %q: %q", secret, output)
+		}
+	}
+}
+
 func TestDedicatedTokenReachesOnlyRestrictedWrites(t *testing.T) {
 	encoded := base64.StdEncoding.EncodeToString([]byte("x-access-token:dedicated"))
-	gitEnv := []string{
-		"GIT_CONFIG_COUNT=2",
-		"GIT_CONFIG_KEY_0=http.https://github.com/.extraheader", "GIT_CONFIG_VALUE_0=",
-		"GIT_CONFIG_KEY_1=http.https://github.com/.extraheader", "GIT_CONFIG_VALUE_1=AUTHORIZATION: basic " + encoded,
+	gitEnv := credentials{
+		env: []string{
+			"GIT_CONFIG_COUNT=2",
+			"GIT_CONFIG_KEY_0=http.https://github.com/.extraheader", "GIT_CONFIG_VALUE_0=",
+			"GIT_CONFIG_KEY_1=http.https://github.com/.extraheader", "GIT_CONFIG_VALUE_1=AUTHORIZATION: basic " + encoded,
+		},
+		secrets: []string{"dedicated", encoded},
 	}
-	ghEnv := []string{"GH_TOKEN=dedicated"}
+	ghEnv := credentials{env: []string{"GH_TOKEN=dedicated"}, secrets: []string{"dedicated"}}
 	const (
 		push    = "git push origin"
 		create  = "gh release create"
@@ -31,12 +82,12 @@ func TestDedicatedTokenReachesOnlyRestrictedWrites(t *testing.T) {
 	)
 	for _, tt := range []struct {
 		name, event, token string
-		want               map[string][]string
+		want               map[string]credentials
 	}{
-		{"milestone without secret", "milestone", "", map[string][]string{push: nil, create: nil, publish: nil}},
-		{"milestone with secret", "milestone", "dedicated", map[string][]string{push: gitEnv, create: ghEnv, publish: ghEnv}},
-		{"existing tag without secret", "push", "", map[string][]string{create: nil, publish: nil}},
-		{"existing tag with secret", "push", "dedicated", map[string][]string{create: ghEnv, publish: ghEnv}},
+		{"milestone without secret", "milestone", "", map[string]credentials{push: {}, create: {}, publish: {}}},
+		{"milestone with secret", "milestone", "dedicated", map[string]credentials{push: gitEnv, create: ghEnv, publish: ghEnv}},
+		{"existing tag without secret", "push", "", map[string]credentials{create: {}, publish: {}}},
+		{"existing tag with secret", "push", "dedicated", map[string]credentials{create: ghEnv, publish: ghEnv}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newRemote(t, tt.event, "1.2.3")
@@ -55,8 +106,8 @@ func TestDedicatedTokenReachesOnlyRestrictedWrites(t *testing.T) {
 				return f.command(args...)
 			}
 			f.check(t, false, writes...)
-			if !reflect.DeepEqual(f.envs, tt.want) {
-				t.Errorf("environments = %q, want %q", f.envs, tt.want)
+			if !reflect.DeepEqual(f.credentialed, tt.want) {
+				t.Errorf("credentials = %q, want %q", f.credentialed, tt.want)
 			}
 		})
 	}
@@ -168,7 +219,43 @@ func TestTagPushRejection(t *testing.T) {
 	}
 }
 
+func TestCredentialedCommandsHideTheToken(t *testing.T) {
+	const token = "synthetic-token"
+	fake := testcmd.Install(t, filepath.Join(t.TempDir(), "trace"), "trace")
+	traceInheritedVariables(t)
+	for name, c := range map[string]credentials{"git": gitCredentials(gitHubServer, token), "gh": ghCredentials(token)} {
+		t.Run(name, func(t *testing.T) {
+			var output bytes.Buffer
+			_, err := runCommand(&output, c, fake, "push")
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || !bytes.Equal(exit.Stderr, output.Bytes()) {
+				t.Fatalf("error = %v, captured %q, logged %q", err, exit, output.Bytes())
+			}
+			assertHidden(t, output.Bytes(), token)
+			if !bytes.Contains(output.Bytes(), []byte("***")) {
+				t.Errorf("the command did not receive the credentials: %q", output.Bytes())
+			}
+			lines := strings.Split(output.String(), "\n")
+			for key, value := range inheritedTracing {
+				if slices.Contains(lines, key+"="+value) {
+					t.Errorf("the command inherited %s=%s", key, value)
+				}
+			}
+			for _, disabled := range []string{"GIT_TRACE2=0", "GIT_TRACE2_EVENT=0", "GIT_TRACE2_PERF=0"} {
+				if !slices.Contains(lines, disabled) {
+					t.Errorf("the command environment lacks %s", disabled)
+				}
+			}
+		})
+	}
+}
+
 func TestDedicatedTokenReplacesCheckoutCredentials(t *testing.T) {
+	for _, key := range repositoryVariables {
+		t.Setenv(key, "")
+		testcmd.Must(os.Unsetenv(key))
+	}
+	testnet.RequireLoopback(t)
 	var mu sync.Mutex
 	var received []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -185,8 +272,8 @@ func TestDedicatedTokenReplacesCheckoutCredentials(t *testing.T) {
 		t.Setenv(key, value)
 	}
 	dir := t.TempDir()
-	inRepository := func(env []string, args ...string) ([]byte, error) {
-		return commandWithEnv(env, append([]string{"git", "-C", dir}, args...)...)
+	inRepository := func(c credentials, args ...string) ([]byte, error) {
+		return commandWithCredentials(c, append([]string{"git", "-C", dir}, args...)...)
 	}
 	for _, args := range [][]string{
 		{"init", "-q"},
@@ -195,31 +282,34 @@ func TestDedicatedTokenReplacesCheckoutCredentials(t *testing.T) {
 		{"remote", "add", "origin", server.URL + "/o/r"},
 		{"config", "http." + server.URL + "/.extraheader", "AUTHORIZATION: basic checkout"},
 	} {
-		if _, err := inRepository(nil, args...); err != nil {
+		if _, err := inRepository(credentials{}, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
-	before, err := inRepository(nil, "config", "--list", "--local")
+	before, err := inRepository(credentials{}, "config", "--list", "--local")
 	if err != nil {
 		t.Fatal(err)
 	}
+	traceInheritedVariables(t)
 	dedicated := "basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:dedicated"))
 	for _, tt := range []struct{ token, want string }{{"dedicated", dedicated}, {"", "basic checkout"}} {
 		mu.Lock()
 		received = nil
 		mu.Unlock()
-		_, err := inRepository(gitTokenEnv(server.URL, tt.token), "push", "origin", "refs/tags/release/1.2.3")
+		var output bytes.Buffer
+		_, err := runCommand(&output, gitCredentials(server.URL, tt.token), "git", "-C", dir, "push", "origin", "refs/tags/release/1.2.3")
 		var exit *exec.ExitError
 		if !errors.As(err, &exit) || !strings.Contains(string(exit.Stderr), "403") {
 			t.Fatalf("push error = %v", err)
 		}
+		assertHidden(t, output.Bytes(), "dedicated")
 		mu.Lock()
 		if len(received) == 0 || slices.ContainsFunc(received, func(got string) bool { return got != tt.want }) {
 			t.Errorf("Authorization headers = %q, want only %q", received, tt.want)
 		}
 		mu.Unlock()
 	}
-	after, err := inRepository(nil, "config", "--list", "--local")
+	after, err := inRepository(credentials{}, "config", "--list", "--local")
 	if err != nil || string(after) != string(before) {
 		t.Errorf("repository configuration = %q, %v, want %q", after, err, before)
 	}
