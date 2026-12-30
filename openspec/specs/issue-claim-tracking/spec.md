@@ -159,6 +159,7 @@ Background monitoring SHALL use read-only observations, existing backoff and exc
 #### Scenario: CI recovery across restart
 - **WHEN** a watcher rediscovers a failed run after a push or restart
 - **THEN** recovery SHALL preserve reserved attempts, avoid duplicate reruns and enforce three attempts per PR across coder calls and reruns independently of conflict and review budgets
+- **AND** a [check repair](../repo-onboarding-init/spec.md) after a CI fix SHALL belong to the attempt that produced the fix and SHALL NOT use another one
 
 #### Scenario: Head or hold changes before repair
 - **WHEN** a queued repair encounters an external head, uncertain ownership, a hold or exhausted budget
