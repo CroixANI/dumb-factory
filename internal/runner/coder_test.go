@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"dumb-factory/internal/launch"
 )
 
 //go:embed testdata/coder-structured.json
@@ -119,6 +121,27 @@ func testSubprocessCoderRunLog(t *testing.T, suppressStderr bool) {
 	}
 	if !strings.Contains(logText, "https://github.com/o/r/pull/42") {
 		t.Errorf("log file missing stdout output:\n%s", logText)
+	}
+}
+
+func TestSubprocessCoderReportsLaunchOnlyAfterProcessStarts(t *testing.T) {
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		name, binary string
+		want         int
+	}{
+		{"started", writeFakeBinary(t, dir, "fake-coder", "coder-log"), 1},
+		{"missing binary", filepath.Join(dir, "missing-coder"), 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			starts := 0
+			ctx, _ := launch.Track(context.Background(), func() { starts++ })
+			coder := &SubprocessCoder{Binary: tc.binary, LogDir: t.TempDir(), SuppressStderr: true}
+			_, err := coder.Run(ctx, "implement #42", dir)
+			if starts != tc.want || IsNotStarted(err) != (tc.want == 0) {
+				t.Fatalf("starts = %d, want %d; err = %v", starts, tc.want, err)
+			}
+		})
 	}
 }
 

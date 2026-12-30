@@ -72,19 +72,39 @@ The system SHALL run at most `slots` concurrent issue workers, including repairs
 
 ### Requirement: Isolated failure handling and cooldown
 The system SHALL isolate failures per slot so an error on one issue does not interrupt other active slots and does not cause immediate tight retries on the failing issue.
+In continuous mode, a failure before the worker's first agent launch SHALL cause only a cooldown, and three of them in a row SHALL stop new dispatch until restart.
 
 #### Scenario: One slot fails while another succeeds
 - **WHEN** default retry handling is active in a private repository and slot `1` has a non-quota failure on issue `#10` while slot `2` is executing issue `#11`
 - **THEN** slot `1` cleans up `#10`'s worktree, places `#10` on cooldown for `poll_interval`, and becomes available for other eligible issues without interrupting slot `2`
 
 #### Scenario: Hold failed issues
-- **WHEN** `hold_failed_issues` is enabled and a continuous worker returns failed
+- **WHEN** `hold_failed_issues` is enabled and a continuous worker fails after an agent launch
 - **THEN** discovery excludes that issue until restart while other eligible issues can run
 
 #### Scenario: A task requiring public approval fails
-- **WHEN** a continuous worker returns failed for a task selected under [public issue approval](../public-issue-approval/spec.md)
+- **WHEN** a continuous worker fails after an agent launch for a task selected under [public issue approval](../public-issue-approval/spec.md)
 - **THEN** discovery SHALL exclude that issue until restart even when `hold_failed_issues` is false
 - **AND** other eligible issues may still run
+
+#### Scenario: Worker fails before an agent launch
+- **WHEN** a continuous worker cannot build its prompt, prepare its worktree or start its agent, in any repository and with any `hold_failed_issues` value
+- **THEN** its issue is placed on cooldown for `poll_interval` and is not held until restart
+- **AND** the failure is logged as a warning
+
+#### Scenario: Repeated failures before an agent launch
+- **WHEN** three issues are queued and the workflow skill file is missing
+- **THEN** dispatch of new issues stops after the third failure until restart, with one error that names the last cause
+- **AND** a discovery already in progress dispatches no new issue
+- **AND** active workers, Ready PR observation, repairs and idle reconciliation continue
+
+#### Scenario: Agent launch between early failures
+- **WHEN** an agent starts between two failures that happen before an agent launch
+- **THEN** the launch resets the count across all issues, and the second failure counts as the first in a row
+
+#### Scenario: Early failures in a single batch
+- **WHEN** workers fail before an agent launch under `--once`
+- **THEN** the batch reports them as failed workers without a cooldown or a dispatch stop
 
 #### Scenario: Coder pauses mid-task
 - **WHEN** a provider reports quota exhaustion during implementation in continuous mode

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"dumb-factory/internal/hostcmd"
+	"dumb-factory/internal/launch"
 )
 
 func runTestHarness(ctx context.Context, role, binary, dir string, logger *slog.Logger, progress ProgressFunc, execution harnessExecution) error {
@@ -187,6 +188,47 @@ func TestHarnessCommandKeepsNormalExitAfterSuccessfulCancel(t *testing.T) {
 			var exitErr *exec.ExitError
 			if errors.Is(err, context.Canceled) || !errors.As(err, &exitErr) || exitErr.ExitCode() != tc.code {
 				t.Fatalf("command error = %v, want exit code %d", err, tc.code)
+			}
+		})
+	}
+}
+
+var errAttach = errors.New("assign process to job object")
+
+type unattachedProcess struct {
+	*hostcmd.ProcessTree
+	stop context.CancelFunc
+}
+
+func (p unattachedProcess) Start() error {
+	cmd := p.Command()
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	if p.stop != nil {
+		p.stop()
+	} else {
+		_ = cmd.Process.Kill()
+	}
+	_ = cmd.Wait()
+	return errAttach
+}
+
+func TestHarnessCommandReportsLaunchWhenAttachmentFails(t *testing.T) {
+	binary := writeFakeBinary(t, t.TempDir(), "blocked", "blocked")
+	for _, canceled := range []bool{false, true} {
+		t.Run("canceled="+strconv.FormatBool(canceled), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			starts := 0
+			ctx, _ = launch.Track(ctx, func() { starts++ })
+			process := unattachedProcess{ProcessTree: hostcmd.NewProcessTree(exec.CommandContext(ctx, binary))}
+			if canceled {
+				process.stop = cancel
+			}
+			err := runHarnessCommand(ctx, process)
+			if starts != 1 || !errors.Is(err, errAttach) || errors.Is(err, context.Canceled) != canceled {
+				t.Fatalf("starts = %d, command error = %v, want one start and cancellation = %v", starts, err, canceled)
 			}
 		})
 	}

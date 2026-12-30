@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	agentlaunch "dumb-factory/internal/launch"
 	"dumb-factory/internal/testcmd"
 )
 
@@ -119,12 +120,17 @@ func openTestSession(ctx context.Context, t *testing.T, mode string, report *Rep
 func TestSessionSequentialTurns(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	starts := 0
+	ctx, _ = agentlaunch.Track(ctx, func() { starts++ })
 	var setup Report
 	s, cmd, err := openTestSession(ctx, t, "reuse", &setup)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = s.close() }()
+	if starts != 1 {
+		t.Fatalf("reported %d agent starts, want 1", starts)
+	}
 	if setup.Attempt.Version != "fixture" || setup.Model != "test" || setup.Attempt.Effort != "high" || testcmd.Exists(filepath.Join(cmd.Dir, "prompt")) {
 		t.Fatalf("unexpected handshake: %+v", setup)
 	}

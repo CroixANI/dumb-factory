@@ -87,7 +87,9 @@ content. Edits in the same second as approval are treated as ambiguous.
 The most recent 100 relevant timeline events and up to 100 labels must
 provide sufficient evidence. Comments cannot grant permission.
 
-A failed public task is held until restart. This is not a monetary cap.
+A public task that fails after an agent launch is held until restart. This is
+not a monetary cap. See [failed issues](tool-setup.md#failed-issues) for
+earlier failures.
 Approval does not terminate an already running process. Public and internal
 repositories refuse recovered conflict calls without an approved issue.
 For automatic OpenSpec archives, the two local lifecycle settings authorize
