@@ -94,3 +94,66 @@ func TestVerifyIssueWorktreeStopsWhenCanceled(t *testing.T) {
 		t.Fatal("VerifyIssueWorktree accepted a canceled context")
 	}
 }
+
+const issueBranch = "work/issue-12-x"
+
+func prepareIssueBranch(t *testing.T) (*WorktreeManager, string, string) {
+	t.Helper()
+	m, _, dir, _ := prepareVerifiableIssue(t)
+	runGit(t, dir, "checkout", "-q", "-b", issueBranch)
+	writeTestFile(t, dir, "change.txt", "change\n")
+	runGit(t, dir, "add", "change.txt")
+	runGit(t, dir, "commit", "-q", "-m", "change")
+	return m, dir, runGit(t, dir, "rev-parse", "HEAD")
+}
+
+func TestVerifyIssueBranchAcceptsTheExpectedHead(t *testing.T) {
+	m, _, head := prepareIssueBranch(t)
+	co, err := m.VerifyIssueBranch(context.Background(), 12, issueWorktreeRepo, issueBranch, head)
+	if err != nil {
+		t.Fatalf("VerifyIssueBranch: %v", err)
+	}
+	if co.Branch != issueBranch || co.HeadSHA != head {
+		t.Fatalf("checkout = %+v, want %s at %s", co, issueBranch, head)
+	}
+}
+
+func TestVerifyIssueBranchRefusesAnotherState(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(t *testing.T, dir, head string) (int, string)
+		want   string
+	}{
+		{"moved head", func(t *testing.T, dir, head string) (int, string) {
+			runGit(t, dir, "commit", "-q", "--allow-empty", "-m", "moved")
+			return 12, head
+		}, "want head"},
+		{"another branch", func(t *testing.T, dir, head string) (int, string) {
+			runGit(t, dir, "checkout", "-q", "-b", "work/issue-12-y")
+			return 12, head
+		}, "does not have branch"},
+		{"detached", func(t *testing.T, dir, head string) (int, string) {
+			runGit(t, dir, "checkout", "-q", "--detach")
+			return 12, head
+		}, "does not have branch"},
+		{"uncommitted edit", func(t *testing.T, dir, head string) (int, string) {
+			writeTestFile(t, dir, "change.txt", "edited\n")
+			return 12, head
+		}, "uncommitted changes"},
+		{"another issue", func(_ *testing.T, _, head string) (int, string) {
+			return 13, head
+		}, "not a registered worktree"},
+		{"invalid head", func(_ *testing.T, _, _ string) (int, string) {
+			return 12, "HEAD"
+		}, "invalid head commit id"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, dir, head := prepareIssueBranch(t)
+			issue, want := tc.change(t, dir, head)
+			_, err := m.VerifyIssueBranch(context.Background(), issue, issueWorktreeRepo, issueBranch, want)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("VerifyIssueBranch = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}

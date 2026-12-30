@@ -31,7 +31,7 @@ func TestPhaseTelemetryPublication(t *testing.T) {
 			tr := env.tele.beginIssue(1, e.issue())
 			logger := discardLogger()
 			w := issueWorker{cfg: e.cfg, repoRoot: e.repo, logDir: e.logDir, wm: e.wm, registry: e.registry, logger: logger}
-			pub, result, stop := w.publishIssue(withTrace(context.Background(), tr), logger, e.issue(), testTask("Workflow prompt"), e.dir, w.newCoder("issue-7", logger), e.response(), "")
+			pub, result, stop := w.publishIssue(withTrace(context.Background(), tr), logger, e.issue(), testTask("Workflow prompt"), e.dir, w.newCoder("issue-7", logger), e.response(), nil)
 			if stop || pub.prURL != testPRURL || (e.created() == "") != e.cell.supplied {
 				t.Fatalf("publication = %+v, result %v, stopped %v", pub, result, stop)
 			}

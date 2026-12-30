@@ -160,11 +160,7 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 		return ResultFailed
 	}
 
-	var committedHead string
-	if session != nil {
-		committedHead = session.head
-	}
-	pub, res, stop := w.publishIssue(ctx, logger, &issue, task, dir, coder, resp, committedHead)
+	pub, res, stop := w.publishIssue(ctx, logger, &issue, task, dir, coder, resp, session)
 	watchedPR = pub.watched
 	if stop {
 		if pub.prURL == "" {
@@ -232,7 +228,7 @@ type issuePublication struct {
 }
 
 func (w *issueWorker) publishIssue(ctx context.Context, logger *slog.Logger, issue *github.Issue, task taskPrompts, dir string,
-	coder *runner.SubprocessCoder, resp *runner.CoderResult, committedHead string,
+	coder *runner.SubprocessCoder, resp *runner.CoderResult, session *issueCoderSession,
 ) (pub issuePublication, result Result, stop bool) {
 	tr := traceFrom(ctx)
 	prURL := deref(resp.PRUrl)
@@ -255,8 +251,8 @@ func (w *issueWorker) publishIssue(ctx context.Context, logger *slog.Logger, iss
 	if err != nil {
 		return pub, workError(logger, "refusing publication: verification failed", err, "branch", branch, "pr_url", prURL), true
 	}
-	if committedHead != "" && checkout.HeadSHA != committedHead {
-		logger.Error("refusing publication after coder head changed", "expected", committedHead, "head", checkout.HeadSHA)
+	if session != nil && session.head != "" && checkout.HeadSHA != session.head {
+		logger.Error("refusing publication after coder head changed", "expected", session.head, "head", checkout.HeadSHA)
 		return pub, ResultFailed, true
 	}
 	branch = checkout.Branch
@@ -264,11 +260,15 @@ func (w *issueWorker) publishIssue(ctx context.Context, logger *slog.Logger, iss
 	tr.published("", branch)
 
 	repairer := w.newRepairer(issue, task, dir, branch, logger)
-	published := publish(ctx, publishRequest{
+	req := publishRequest{
 		repo: w.cfg.Repo, workDir: dir, registry: w.registry, onPublished: w.onPublished,
 		checkout: checkout, supplied: supplied, draft: draft,
 		create: issuePROptions(issue, resp, coder),
-	}, repairer)
+	}
+	if checks := w.newIssueChecks(logger, issue, task, dir, branch, session); checks != nil {
+		req.checkHead = checks.checkHead
+	}
+	published := publish(ctx, req, repairer)
 	pub.watched, pub.prURL = published.watched, published.url
 	switch {
 	case published.gateStopped():
@@ -279,6 +279,8 @@ func (w *issueWorker) publishIssue(ctx context.Context, logger *slog.Logger, iss
 	case errors.Is(published.err, errPRWatched):
 		logger.Error("cannot acquire published PR for monitoring", "pr_url", published.url)
 		return pub, ResultFailed, true
+	case errors.Is(published.err, errChecksFailed), errors.Is(published.err, errCheckStateUnconfirmed):
+		return pub, checksWithheldResult(logger, published, branch), true
 	case published.err != nil:
 		return pub, workError(logger, "failed to publish PR from host", published.err, "branch", branch), true
 	case published.supplied:

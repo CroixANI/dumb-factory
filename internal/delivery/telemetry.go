@@ -25,6 +25,7 @@ const (
 	stageIDReview         = "review"
 	stageIDFix            = "fix"
 	stageIDConflictRepair = store.StageIDConflictRepair
+	stageIDCheckRepair    = store.StageIDCheckRepair
 	stageIDArchive        = "archive"
 	stageIDMergeWait      = store.StageIDMergeWait
 )
@@ -51,17 +52,20 @@ type stepKind struct {
 }
 
 var (
-	stepImplement = stepKind{store.StageCoding, stageIDImplementation, "coding", workerCoder}
-	stepReview    = stepKind{store.StageReviewing, stageIDReview, "reviewing", workerReviewer}
-	stepFix       = stepKind{store.StageFixing, stageIDFix, "fixing", workerCoder}
-	stepConflict  = stepKind{store.StageFixing, stageIDConflictRepair, "fixing", workerCoder}
-	stepArchive   = stepKind{store.StageArchiving, stageIDArchive, "archiving", workerCoder}
+	stepImplement   = stepKind{store.StageCoding, stageIDImplementation, "coding", workerCoder}
+	stepReview      = stepKind{store.StageReviewing, stageIDReview, "reviewing", workerReviewer}
+	stepFix         = stepKind{store.StageFixing, stageIDFix, "fixing", workerCoder}
+	stepConflict    = stepKind{store.StageFixing, stageIDConflictRepair, "fixing", workerCoder}
+	stepCheckRepair = stepKind{store.StageFixing, stageIDCheckRepair, "fixing", workerCoder}
+	stepArchive     = stepKind{store.StageArchiving, stageIDArchive, "archiving", workerCoder}
 )
 
 func stepKindForRole(role, blueprint string) stepKind {
 	switch role {
 	case roleFix:
 		return stepFix
+	case roleCheckRepair:
+		return stepCheckRepair
 	case roleConflict:
 		k := stepConflict
 		if blueprint == store.BlueprintArchive {

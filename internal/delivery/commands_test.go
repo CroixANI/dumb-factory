@@ -115,6 +115,10 @@ func runDeliveryCommand(c testcmd.Command) int {
 		return runSetupCoder(c)
 	case "setup-git":
 		return runSetupGit(c)
+	case "check-command":
+		return runCheckCommand(c)
+	case "check-coder":
+		return runCheckCoder(c)
 	case "settings-agent":
 		return runSettingsAgent(c)
 	case "retained-edit-quota":

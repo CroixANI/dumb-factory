@@ -86,6 +86,8 @@ func TestResumeE2EExecutable(t *testing.T) {
 		runFeatureArchiveE2EGitHub(t, dir, args)
 	case "feature-archive-coder":
 		runFeatureArchiveE2ECoder(t, dir)
+	case "repository-command":
+		appendResumeE2E(t, filepath.Join(dir, "repository-commands"), strings.Join(args, " ")+"\n")
 	case "developer", "reviewer", "issue-reviewer":
 		runResumeE2EHarness(t, dir, role, args)
 	default:
