@@ -99,7 +99,7 @@ func TestArchiveCommandActiveFactory(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = lock.Release() }()
-	h.env.open = func(context.Context, *slog.Logger, *config.Config, *store.RepoLock) (featureArchiveSession, error) {
+	h.env.open = func(context.Context, *slog.Logger, string, *config.Config, *store.RepoLock) (featureArchiveSession, error) {
 		t.Fatal("the archive session opened while another factory owns the repository")
 		return featureArchiveSession{}, nil
 	}
@@ -240,10 +240,10 @@ func newArchiveHarness(t *testing.T) *archiveHarness {
 		stateRoot: func() (string, error) { return h.root, nil },
 		stderr:    &h.stderr,
 		now:       time.Now,
-		open: func(_ context.Context, _ *slog.Logger, cfg *config.Config, lock *store.RepoLock) (featureArchiveSession, error) {
+		open: func(_ context.Context, _ *slog.Logger, cfgPath string, cfg *config.Config, lock *store.RepoLock) (featureArchiveSession, error) {
 			h.opened = true
-			if cfg.Repo != "o/r" || lock.Repository() != "o/r" {
-				t.Errorf("session opened for %q with lock %q", cfg.Repo, lock.Repository())
+			if cfg.Repo != "o/r" || lock.Repository() != "o/r" || cfgPath != h.cfgPath {
+				t.Errorf("session opened for %q from %s with lock %q", cfg.Repo, cfgPath, lock.Repository())
 			}
 			if h.openErr != nil {
 				return featureArchiveSession{}, h.openErr

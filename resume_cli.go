@@ -157,6 +157,9 @@ func runResumeCommand(ctx context.Context, logger *slog.Logger, cfgPath string, 
 	if err != nil {
 		return fmt.Errorf("verify local checkout: %w", err)
 	}
+	if err := verifyCommandSource(sched, repoRoot, cfgPath, cfg); err != nil {
+		return err
+	}
 	url := fmt.Sprintf("https://github.com/%s/pull/%d", cfg.Repo, report.pr)
 	snap, err := github.FetchPRSnapshot(sched, cfg.Repo, url)
 	if err != nil {
