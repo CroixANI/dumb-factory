@@ -130,14 +130,14 @@ All lifecycle flags default to `false`, so existing `config.json` files keep wor
 
 ### Skill resolution
 
-Each coder and reviewer prompt starts with the skill of its role: `implement-issue` for issue work and CI repairs, `fix-review` for review fixes, `resolve-conflict` for conflict repairs of issue work, `review-pr` for reviews and `archive-milestone` for Milestone and Feature archives. A conflict repair of an archive pull request keeps the archive prompt. The host reads the skill from the main checkout and takes the first match:
+Each coder and reviewer prompt starts with the skill of its role: `implement-issue` for issue work and CI repairs, `fix-review` for review fixes, `resolve-conflict` for conflict repairs of issue work, `review-pr` for reviews and `archive-milestone` for Milestone and Feature archives. A conflict or CI repair of an archive pull request starts with `archive-milestone`. The host reads the skill from the main checkout and takes the first match:
 
 1. The configured path: `workflow_skill`, `reviewer.skill` or `archive_skill`.
 2. `.dumb-factory/skills/<name>.md`.
 3. `.agents/skills/<name>/SKILL.md`.
 4. The skill built into the binary.
 
-A configured path that is missing, a selected file that is empty or unreadable, and a path outside the repository stop that step before its harness starts. The error names the path. The log line `skill resolved` names the skill and its source (`explicit`, `override`, `legacy` or `embedded`). The factory writes no skill files. Issue work resolves `implement-issue`, `resolve-conflict` and, with a reviewer, `fix-review` before the coder starts. Reviews and archives resolve their skill only when they run.
+A configured path that is missing, a selected file that is empty or unreadable, and a path outside the repository stop that step before its harness starts. The error names the path. The log line `skill resolved` names the skill and its source (`explicit`, `override`, `legacy` or `embedded`). The factory writes no skill files. Issue work resolves `implement-issue`, `resolve-conflict` and, with a reviewer, `fix-review` before the coder starts. A repair of a published pull request resolves its skills again before it prepares a worktree. Reviews and archives resolve their skill only when they run.
 
 ### Provider limit reads
 

@@ -27,6 +27,7 @@ func TestCleanStartupTwiceUsesBundledProcedures(t *testing.T) {
 	}
 	implement := bundledProcedure(t, skills.ImplementIssue)
 
+	ghOffset := 0
 	for launch := 1; launch <= 2; launch++ {
 		out, code := runBundledOnce(t, dir, "bundled")
 		if code != exitOK || !strings.Contains(out, "dispatched=1 succeeded=1 failed=0") {
@@ -53,7 +54,12 @@ func TestCleanStartupTwiceUsesBundledProcedures(t *testing.T) {
 		if got := prompts[launch-1]; !strings.Contains(got, implement) || !strings.Contains(got, "## GitHub Issue #1") {
 			t.Errorf("launch %d prompt lacks the bundled implement-issue procedure:\n%s", launch, got)
 		}
-		assertNoStartupLabels(t, readEvents(t, dir, ".gh"))
+		calls := readEvents(t, dir, ".gh")
+		if len(calls) <= ghOffset {
+			t.Fatalf("launch %d made no gh calls", launch)
+		}
+		assertNoStartupLabels(t, calls[ghOffset:])
+		ghOffset = len(calls)
 		assertNoRepositoryAssets(t, dir)
 	}
 	configAfter, err := os.ReadFile(filepath.Join(dir, "config.json"))
