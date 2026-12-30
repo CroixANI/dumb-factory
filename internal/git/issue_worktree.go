@@ -13,12 +13,26 @@ func (m *WorktreeManager) VerifyIssueWorktree(ctx context.Context, issueNumber i
 	if !IsCommitID(base) {
 		return fmt.Errorf("invalid base commit id %q", base)
 	}
+	return m.verifyWorktree(ctx, m.WorktreePath(issueNumber), repo, "", base, "base commit")
+}
+
+func (m *WorktreeManager) VerifyBranchWorktree(ctx context.Context, path, repo, branch, head string) error {
+	if err := ValidateBranchName(branch); err != nil {
+		return fmt.Errorf("invalid branch: %w", err)
+	}
+	head = strings.ToLower(head)
+	if !IsCommitID(head) {
+		return fmt.Errorf("invalid expected head %q", head)
+	}
+	return m.verifyWorktree(ctx, path, repo, branch, head, "expected head")
+}
+
+func (m *WorktreeManager) verifyWorktree(ctx context.Context, path, repo, branch, want, wantName string) error {
 	if err := m.lock(ctx); err != nil {
 		return err
 	}
 	defer m.mu.Unlock()
 
-	path := m.WorktreePath(issueNumber)
 	list, err := m.git(ctx, "worktree", "list", "--porcelain")
 	if err != nil {
 		return err
@@ -27,10 +41,12 @@ func (m *WorktreeManager) VerifyIssueWorktree(ctx context.Context, issueNumber i
 	switch {
 	case entry == nil:
 		return fmt.Errorf("%s is not a registered worktree of the repository", path)
-	case !entry.detached || entry.branch != "":
+	case branch == "" && (!entry.detached || entry.branch != ""):
 		return fmt.Errorf("worktree %s has %s checked out, want a detached HEAD", path, strings.TrimPrefix(entry.branch, "refs/heads/"))
-	case entry.head != base:
-		return fmt.Errorf("worktree %s is at %s, want base commit %s", path, entry.head, base)
+	case branch != "" && entry.branch != BranchRef(branch):
+		return fmt.Errorf("worktree %s has %q checked out, want branch %s", path, strings.TrimPrefix(entry.branch, "refs/heads/"), branch)
+	case entry.head != want:
+		return fmt.Errorf("worktree %s is at %s, want %s %s", path, entry.head, wantName, want)
 	}
 
 	checker := NewChecker(m.runGit)
@@ -41,12 +57,28 @@ func (m *WorktreeManager) VerifyIssueWorktree(ctx context.Context, issueNumber i
 	if !samePath(root, path) {
 		return fmt.Errorf("worktree root %s is not %s", root, path)
 	}
+	if branch != "" {
+		ref, err := m.runGit(ctx, path, "symbolic-ref", "--quiet", "HEAD")
+		if err != nil {
+			return fmt.Errorf("worktree %s has no branch checked out: %w", path, err)
+		}
+		if strings.TrimSpace(ref) != BranchRef(branch) {
+			return fmt.Errorf("worktree %s is attached to %s, want branch %s", path, strings.TrimSpace(ref), branch)
+		}
+	}
 	head, err := checker.ResolveCommit(ctx, path, "HEAD")
 	if err != nil {
 		return fmt.Errorf("resolve HEAD of %s: %w", path, err)
 	}
-	if head != base {
-		return fmt.Errorf("worktree %s is at %s, want base commit %s", path, head, base)
+	if head != want {
+		return fmt.Errorf("worktree %s is at %s, want %s %s", path, head, wantName, want)
+	}
+	dirty, err := uncleanReason(ctx, m.runGit, path, m.acceptIgnored.Load())
+	if err != nil {
+		return fmt.Errorf("read the status of %s: %w", path, err)
+	}
+	if dirty != "" {
+		return fmt.Errorf("worktree %s holds %s", path, dirty)
 	}
 	return nil
 }

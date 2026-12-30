@@ -37,6 +37,7 @@ const (
 	ResumeStepCheckpoint    ResumeStepReason = "checkpoint"
 	ResumeStepCheckout      ResumeStepReason = "checkout"
 	ResumeStepHarness       ResumeStepReason = "harness"
+	ResumeStepSetup         ResumeStepReason = "setup"
 	ResumeStepBadResult     ResumeStepReason = "result"
 	ResumeStepNotRetained   ResumeStepReason = "retention"
 	ResumeStepQuota         ResumeStepReason = "quota"
@@ -85,6 +86,7 @@ type ResumeStep struct {
 	openIssueCoder func(context.Context, int, string) *issueCoderSession
 	reviewACP      acpReviewer
 	snapshot       snapshotReader
+	approve        func(ctx context.Context, role string) error
 	NewReviewer    func(round int) runner.Reviewer
 	CoderProvider  string
 	WaitProvider   func(ctx context.Context, provider string) error
@@ -142,9 +144,12 @@ func (s *ResumeStep) Run(ctx context.Context, in ResumeStepInput) ResumeStepResu
 	}
 	logger.Info("prepared verified branch worktree", "worktree", wt.Path())
 
-	if d.Action == ResumeActionFix {
+	switch {
+	case !s.setUp(ctx, logger, in, wt, res):
+		logger.Warn("resumed step stopped before its turn: worktree not set up", "reason", res.Reason, "err", res.Err)
+	case d.Action == ResumeActionFix:
 		s.fix(ctx, logger, in, wt, res)
-	} else {
+	default:
 		s.review(ctx, logger, in, wt, res)
 	}
 	if res.writersMayRun {
@@ -167,6 +172,33 @@ func (s *ResumeStep) Run(ctx context.Context, in ResumeStepInput) ResumeStepResu
 		}
 	}
 	return *res
+}
+
+func (s *ResumeStep) setUp(ctx context.Context, logger *slog.Logger, in ResumeStepInput, wt *git.BranchWorktree, res *ResumeStepResult) bool {
+	var approve func(context.Context) error
+	if s.approve != nil {
+		role := roleReview
+		if in.Decision.Action == ResumeActionFix {
+			role = roleFix
+		}
+		approve = func(ctx context.Context) error { return s.approve(ctx, role) }
+	}
+	err := runSetupCommands(ctx, logger, s.Config.Repository, wt.Path(), func(ctx context.Context) error {
+		return s.Worktrees.VerifyBranchWorktree(ctx, wt.Path(), s.Config.Repo, in.Branch, in.Decision.HeadSHA)
+	}, approve)
+	switch {
+	case err == nil:
+		return true
+	case setupInterrupted(ctx, err):
+		res.stop(ResumeStepCanceled, ResumeStepStopRequested, err)
+	case errors.Is(err, errSetupCheckout):
+		res.stop(ResumeStepRefused, ResumeStepCheckout, err)
+	case errors.Is(err, errSetupApproval):
+		res.stop(ResumeStepRefused, ResumeStepUnauthorized, err)
+	default:
+		res.stop(ResumeStepFailed, ResumeStepSetup, err)
+	}
+	return false
 }
 
 func (s *ResumeStep) check(in ResumeStepInput) (int, string) {
@@ -620,6 +652,9 @@ func (w *issueWorker) resumeStep(logger *slog.Logger) *ResumeStep {
 	}
 	if w.coderACP != nil {
 		s.openIssueCoder = w.openIssueCoder
+	}
+	if w.gate != nil {
+		s.approve = w.gate.authorizeLaunch
 	}
 	if reviewEnabled(w.cfg) {
 		rc := w.cfg.Reviewer
