@@ -56,7 +56,7 @@ type archiveEnv struct {
 	stateRoot func() (string, error)
 	stderr    io.Writer
 	now       func() time.Time
-	open      func(ctx context.Context, logger *slog.Logger, cfg *config.Config, lock *store.RepoLock) (featureArchiveSession, error)
+	open      func(ctx context.Context, logger *slog.Logger, cfgPath string, cfg *config.Config, lock *store.RepoLock) (featureArchiveSession, error)
 }
 
 func runArchiveCLI(args []string, cfgPath string, debug bool) int {
@@ -156,7 +156,7 @@ func runArchiveCommand(ctx context.Context, logger *slog.Logger, cfgPath string,
 	var pending *store.Writer
 	defer func() { releaseOwnership(logger, lock, pending) }()
 
-	session, err := env.open(ctx, logger, cfg, lock)
+	session, err := env.open(ctx, logger, cfgPath, cfg, lock)
 	if err != nil {
 		logger.Error("Feature archive could not start", "feature", request.feature, "err", err)
 		return exitFailure
@@ -216,7 +216,7 @@ func reportFeatureArchive(logger *slog.Logger, feature int, result release.Featu
 	return exitOK
 }
 
-func openFeatureArchiveSession(ctx context.Context, logger *slog.Logger, cfg *config.Config, lock *store.RepoLock) (featureArchiveSession, error) {
+func openFeatureArchiveSession(ctx context.Context, logger *slog.Logger, cfgPath string, cfg *config.Config, lock *store.RepoLock) (featureArchiveSession, error) {
 	owner, repo, _ := repoid.Split(cfg.Repo)
 	poll, err := cfg.PollDuration()
 	if err != nil {
@@ -225,6 +225,9 @@ func openFeatureArchiveSession(ctx context.Context, logger *slog.Logger, cfg *co
 	repoRoot, err := git.VerifyRepository(schedulingContext(ctx), "", cfg.Repo)
 	if err != nil {
 		return featureArchiveSession{}, fmt.Errorf("verify local checkout: %w", err)
+	}
+	if err := verifyCommandSource(schedulingContext(ctx), repoRoot, cfgPath, cfg); err != nil {
+		return featureArchiveSession{}, err
 	}
 	wm, err := git.NewWorktreeManager(repoRoot, owner, repo)
 	if err != nil {

@@ -261,6 +261,8 @@ type Config struct {
 	HumanReviewLogins []string `json:"human_review_logins,omitempty"`
 
 	ProviderLimits *ProviderLimitsConfig `json:"provider_limits,omitempty"`
+
+	Repository *RepositoryConfig `json:"repository,omitempty"`
 }
 
 func (c *Config) EffectiveWorkflowSkill() string {
@@ -322,6 +324,9 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 	if err := cfg.ProviderLimits.validate(); err != nil {
+		return nil, err
+	}
+	if err := cfg.Repository.validate(); err != nil {
 		return nil, err
 	}
 	return &cfg, nil

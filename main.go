@@ -192,6 +192,10 @@ func run() int {
 		logger.Error("failed to verify local checkout", "repo", cfg.Repo, "err", err)
 		return exitFailure
 	}
+	if err := verifyCommandSource(sched, repoRoot, cfgPath, cfg); err != nil {
+		logger.Error("refusing configuration", "path", cfgPath, "err", err)
+		return exitFailure
+	}
 
 	logDir := cfg.EffectiveLogDir()
 
