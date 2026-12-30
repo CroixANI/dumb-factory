@@ -52,7 +52,6 @@ func TestRunSetupInvalidRequiredAnswers(t *testing.T) {
 		want  string
 	}{
 		{"coder", "owner/repo\n \t\nskill.md\n\n\n\n", "coder binary is required"},
-		{"workflow_skill", "owner/repo\nclaude\n \t\n\n\n\n", "workflow skill path is required"},
 	} {
 		t.Run(tc.field, func(t *testing.T) {
 			err := checkSetupFailure(t, strings.NewReader(tc.input))
@@ -79,6 +78,23 @@ func TestRunSetupCompleteInput(t *testing.T) {
 			},
 		},
 		{
+			name:  "omitted skill",
+			input: "o/r\nclaude\n \t\n\n\n\n",
+			want: Config{
+				Repo: "o/r", Coder: AgentConfig{Provider: ProviderClaude, Binary: "claude"},
+				PollInterval: DefaultPollInterval, Slots: DefaultSlots, LogDir: DefaultLogDir,
+			},
+		},
+		{
+			name:  "explicit default skill",
+			input: "o/r\nclaude\n.agents/skills/implement-issue/SKILL.md\n\n\n\n",
+			want: Config{
+				Repo: "o/r", Coder: AgentConfig{Provider: ProviderClaude, Binary: "claude"},
+				WorkflowSkill: DefaultWorkflowSkill, PollInterval: DefaultPollInterval,
+				Slots: DefaultSlots, LogDir: DefaultLogDir,
+			},
+		},
+		{
 			name:  "explicit",
 			input: "My_Org/Repo-1.go\ncustom\npath to/skill.md\n agent:ready \n45\n3\n",
 			want: Config{
@@ -97,6 +113,14 @@ func TestRunSetupCompleteInput(t *testing.T) {
 			saved, err := Load(path)
 			if err != nil || saved == nil || !reflect.DeepEqual(*saved, tc.want) {
 				t.Fatalf("Load = (%+v, %v), want %+v", saved, err, tc.want)
+			}
+			raw := readConfigText(t, path)
+			if got, want := strings.Contains(raw, `"workflow_skill"`), tc.want.WorkflowSkill != ""; got != want {
+				t.Errorf("saved config has workflow_skill = %v, want %v:\n%s", got, want, raw)
+			}
+			implement, _ := saved.Worker(RoleImplement)
+			if implement.Skill.Path != tc.want.WorkflowSkill {
+				t.Errorf("implement skill path = %q, want %q", implement.Skill.Path, tc.want.WorkflowSkill)
 			}
 		})
 	}
