@@ -70,6 +70,8 @@ type ResumeStepResult struct {
 	Review          *runner.ReviewResult
 	Provider, Model string
 	FixSHA          string
+	CheckedSHA      string
+	Checks          []config.Check
 	PreservedRef    string
 	Retained        *git.RetainedError
 	Calls, Waits    int
@@ -87,6 +89,7 @@ type ResumeStep struct {
 	reviewACP      acpReviewer
 	snapshot       snapshotReader
 	approve        func(ctx context.Context, role string) error
+	newChecks      func(logger *slog.Logger, issue *github.Issue, workflow, dir, branch string, session *issueCoderSession, round int) *issueChecks
 	NewReviewer    func(round int) runner.Reviewer
 	CoderProvider  string
 	WaitProvider   func(ctx context.Context, provider string) error
@@ -493,6 +496,9 @@ func (s *ResumeStep) fix(ctx context.Context, logger *slog.Logger, in ResumeStep
 		res.stop(ResumeStepRefused, ResumeStepCheckout, errors.New("the local fix differs from the verified ACP commit"))
 		return
 	}
+	if fixSHA, ok = s.checkFix(ctx, logger, in, wt, workflow, session, fixSHA, res); !ok {
+		return
+	}
 	res.FixSHA = fixSHA
 	ref, err := s.saveFixRef(fixSHA)
 	if err != nil {
@@ -655,6 +661,9 @@ func (w *issueWorker) resumeStep(logger *slog.Logger) *ResumeStep {
 	}
 	if w.gate != nil {
 		s.approve = w.gate.authorizeLaunch
+	}
+	if len(w.cfg.Repository.DeclaredChecks()) > 0 {
+		s.newChecks = w.newReviewChecks
 	}
 	if reviewEnabled(w.cfg) {
 		rc := w.cfg.Reviewer
