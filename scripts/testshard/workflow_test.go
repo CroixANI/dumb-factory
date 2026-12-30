@@ -71,8 +71,6 @@ func TestWorkflowRunsLintJobsInParallelAndRequiresAll(t *testing.T) {
 			"          unformatted=$(gofmt -l .)\n",
 			"        uses: golangci/golangci-lint-action@",
 			"          version: v2.16.0\n",
-			"          CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go vet ./...\n",
-			"          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go vet ./...\n",
 		},
 		"build-minimum-go": {
 			"          go-version: '1.21.0'\n",
@@ -83,14 +81,20 @@ func TestWorkflowRunsLintJobsInParallelAndRequiresAll(t *testing.T) {
 			"          go-version: '1.27'\n",
 			"        run: *build-release-targets\n",
 		},
+		"vet": {
+			"          go-version: '1.27'\n",
+			"          CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go vet ./...\n",
+			"          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go vet ./...\n",
+		},
 		"lint": {
 			"    name: lint\n",
-			"    needs: [lint-source, build-minimum-go, build]\n",
+			"    needs: [lint-source, build-minimum-go, build, vet]\n",
 			"    if: always()\n",
 			"          SOURCE: ${{ needs.lint-source.result }}\n",
 			"          MINIMUM_GO: ${{ needs.build-minimum-go.result }}\n",
 			"          BUILD: ${{ needs.build.result }}\n",
-			`          [[ "$SOURCE" == success && "$MINIMUM_GO" == success && "$BUILD" == success ]]` + "\n",
+			"          VET: ${{ needs.vet.result }}\n",
+			`          [[ "$SOURCE" == success && "$MINIMUM_GO" == success && "$BUILD" == success && "$VET" == success ]]` + "\n",
 		},
 	} {
 		for _, check := range checks {

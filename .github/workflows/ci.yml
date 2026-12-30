@@ -45,10 +45,6 @@ jobs:
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
         with:
           version: v2.16.0
-      - name: Vet release targets (CGO disabled)
-        run: |
-          CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go vet ./...
-          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go vet ./...
 
   build-minimum-go:
     name: build release targets (Go 1.21.0)
@@ -84,21 +80,38 @@ jobs:
       - name: Verify release targets build (CGO disabled)
         run: *build-release-targets
 
+  vet:
+    name: vet release targets
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: '1.27'
+          cache: false
+      - name: Vet release targets (CGO disabled)
+        run: |
+          CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go vet ./...
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go vet ./...
+
   # Branch protection requires this check by name. A skipped required check counts as passed, so always run it.
   lint:
     name: lint
-    needs: [lint-source, build-minimum-go, build]
+    needs: [lint-source, build-minimum-go, build, vet]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Require every lint and build job to succeed
+      - name: Require every lint, build and vet job to succeed
         env:
           SOURCE: ${{ needs.lint-source.result }}
           MINIMUM_GO: ${{ needs.build-minimum-go.result }}
           BUILD: ${{ needs.build.result }}
+          VET: ${{ needs.vet.result }}
         run: |
-          echo "lint-source: $SOURCE, build-minimum-go: $MINIMUM_GO, build: $BUILD"
-          [[ "$SOURCE" == success && "$MINIMUM_GO" == success && "$BUILD" == success ]]
+          echo "lint-source: $SOURCE, build-minimum-go: $MINIMUM_GO, build: $BUILD, vet: $VET"
+          [[ "$SOURCE" == success && "$MINIMUM_GO" == success && "$BUILD" == success && "$VET" == success ]]
 
   test-delivery:
     name: test delivery (${{ matrix.shard }}/${{ strategy.job-total }})
