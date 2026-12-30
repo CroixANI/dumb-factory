@@ -174,6 +174,8 @@ func TestOnceIgnoresLaunchFailureLimit(t *testing.T) {
 func TestReadyRepairRunsAfterDispatchStops(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	gh := &fakeGitHub{issues: []int{1, 2, 3, 4, 5}}
+	var attempts []int
 	var failures, repairs atomic.Int32
 	monitor := &testReadyMonitor{
 		observe: func(context.Context) readypr.Observation {
@@ -185,13 +187,15 @@ func TestReadyRepairRunsAfterDispatchStops(t *testing.T) {
 		repair: func(ctx context.Context, _ int, _ readypr.Repair) readypr.Outcome {
 			launch.Started(ctx)
 			if repairs.Add(1) == 2 {
-				cancel()
+				gh.closeIssue(1)
+				return readypr.Merged
 			}
 			return ""
 		},
 		finish: func(readypr.Outcome) {},
 	}
-	p := newTestPool(&fakeGitHub{issues: []int{1, 2, 3, 4, 5}}, 1, false, func(ctx context.Context, _ int, issue github.Issue, _ func(string)) WorkResult {
+	p := newTestPool(gh, 1, false, func(ctx context.Context, _ int, issue github.Issue, _ func(string)) WorkResult {
+		attempts = append(attempts, issue.Number)
 		if issue.Number == 1 {
 			handoff := readypr.FromContext(ctx)
 			handoff.PR, handoff.Monitor = readypr.Identify("o/r", 116), monitor
@@ -203,10 +207,16 @@ func TestReadyRepairRunsAfterDispatchStops(t *testing.T) {
 		failures.Add(1)
 		return failBeforeLaunch(ctx)
 	})
+	p.Poll = time.Hour
 	p.MaxOpenIssuePRs = 5
+	idle := 0
+	p.OnIdle = func(context.Context) IdleResult { idle++; cancel(); return IdleResult{} }
 	waitDone(t, runPool(ctx, t, p))
 	if repairs.Load() != 2 || failures.Load() != maxLaunchFailures {
 		t.Fatalf("repairs = %d, worker failures = %d", repairs.Load(), failures.Load())
+	}
+	if !slices.Equal(attempts, []int{1, 2, 3, 4}) || idle != 1 {
+		t.Fatalf("attempts = %v, idle passes = %d; a repair launch must not resume dispatch", attempts, idle)
 	}
 }
 
