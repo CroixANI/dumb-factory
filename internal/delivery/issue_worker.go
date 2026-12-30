@@ -279,7 +279,7 @@ func (w *issueWorker) publishIssue(ctx context.Context, logger *slog.Logger, iss
 	case errors.Is(published.err, errPRWatched):
 		logger.Error("cannot acquire published PR for monitoring", "pr_url", published.url)
 		return pub, ResultFailed, true
-	case errors.Is(published.err, errChecksFailed), errors.Is(published.err, errCheckStateUnconfirmed):
+	case errors.Is(published.err, errChecksFailed), errors.Is(published.err, errCheckStateUnconfirmed), errors.Is(published.err, errCheckCanceled):
 		return pub, checksWithheldResult(logger, published, branch), true
 	case published.err != nil:
 		return pub, workError(logger, "failed to publish PR from host", published.err, "branch", branch), true

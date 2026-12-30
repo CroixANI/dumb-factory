@@ -36,6 +36,22 @@ func runCheckCommand(c testcmd.Command) int {
 		if !first {
 			return 0
 		}
+	case "hold-once":
+		if !first {
+			return 0
+		}
+		time.Sleep(30 * time.Second)
+		return 0
+	case "hold":
+		testcmd.Write(c.File(name+".started"), "")
+		time.Sleep(30 * time.Second)
+		return 0
+	case "wait-pass", "wait-fail":
+		testcmd.Write(c.File(name+".started"), "")
+		awaitRelease(c.File(name + ".release"))
+		if mode == "wait-pass" {
+			return 0
+		}
 	case "fail":
 	case "untracked":
 		testcmd.Write("check-output.txt", "left behind\n")
@@ -52,6 +68,13 @@ func runCheckCommand(c testcmd.Command) int {
 	return 1
 }
 
+func awaitRelease(path string) {
+	deadline := time.Now().Add(30 * time.Second)
+	for !testcmd.Exists(path) && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func runCheckCoder(c testcmd.Command) int {
 	prompt := c.Input()
 	_, rest, _ := strings.Cut(prompt, "has already checked out ")
@@ -62,6 +85,12 @@ func runCheckCoder(c testcmd.Command) int {
 		attempt, _, _ := strings.Cut(after, "/")
 		turn = "repair " + attempt
 		testcmd.Write(c.File("repair-"+attempt+".prompt"), prompt)
+		if len(c.Data) > 0 && c.Data[0] == "quota" && !testcmd.Exists(c.File("quota-done")) {
+			testcmd.Write(c.File("quota-done"), "")
+			testcmd.Append(os.Getenv("SETUP_LOG"), "quota "+turn+"\n")
+			fmt.Println(limitEnvelope)
+			return 1
+		}
 	}
 	testcmd.Append(os.Getenv("SETUP_LOG"), "agent "+turn+"\n")
 	testcmd.Append("work.txt", turn+"\n")
