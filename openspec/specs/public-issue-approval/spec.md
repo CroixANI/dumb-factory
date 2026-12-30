@@ -58,6 +58,8 @@ The factory SHALL recheck visibility and applicable approval immediately before
 each coder or reviewer invocation, including fixes, conflict repairs, quota
 retries and explicit resume. PUBLIC and INTERNAL launches SHALL require an
 associated issue snapshot except for explicitly enabled milestone archive runs.
+An explicit Feature archive SHALL use the closed Feature snapshot and its scoped
+maintainer authorization.
 
 #### Scenario: Revocation between selection and launch
 - **WHEN** approval is withdrawn after selection but before the next agent invocation
@@ -90,3 +92,23 @@ It SHALL verify repository identity and visibility on each attempt.
 
 - **WHEN** a milestone changes, an issue reopens, write access is revoked or the public or internal check is incomplete before a retry
 - **THEN** the factory MUST refuse that archive invocation
+
+### Requirement: Authorize explicit Feature archives
+The factory SHALL require a local explicit request, verified repository identity and visibility, authenticated write access and a freshly verified completed Feature. The authorization SHALL cover only that Feature archive request.
+
+#### Scenario: The maintainer confirms public or internal archive inputs
+- **WHEN** a new PUBLIC or INTERNAL archive launch is requested
+- **THEN** the command requires explicit change names that match the verified active set
+- **AND** the coder receives the verified names and Feature number without the Feature title or body
+
+#### Scenario: The request stays eligible
+- **WHEN** the command verifies the same completed Feature, its content and child evidence before launch and publication
+- **THEN** the archive may use the configured coder and host publisher
+
+#### Scenario: The request becomes stale
+- **WHEN** the Feature or child evidence changes or authority can no longer be verified
+- **THEN** the next launch or publication is refused
+
+#### Scenario: Another agent role is requested
+- **WHEN** review, issue implementation or conflict repair tries to use Feature archive authorization
+- **THEN** the factory refuses that authorization
