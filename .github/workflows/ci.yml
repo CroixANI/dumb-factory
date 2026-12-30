@@ -74,6 +74,8 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4]
     runs-on: ubuntu-latest
+    env:
+      GO_CACHE_PREFIX: go-test-delivery-${{ matrix.shard }}-
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -81,18 +83,37 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version: '1.27'
-          # Separate the test cache from lint and cross-compilation.
-          cache-dependency-path: |
-            go.mod
-            .github/workflows/ci.yml
+          cache: false
+      # Only pull requests reuse results. Every run on main starts empty, runs all tests and saves a new cache.
+      - &restore-go-cache
+        name: Restore the newest Go cache from main
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/go-build
+          key: ${{ env.GO_CACHE_PREFIX }}${{ github.run_id }}
+          restore-keys: ${{ env.GO_CACHE_PREFIX }}
+      # Go compares the modification times of the files that a test opens. A checkout sets new ones.
+      - &set-content-times
+        name: Derive modification times from content
+        run: go run ./scripts/contenttimes
       - name: Test
         env: &test-flags
           TEST_FLAGS: ${{ (inputs.full || github.event_name == 'workflow_dispatch') && '-race -count=1' || '-short -race' }}
         run: go run ./scripts/testshard ${{ matrix.shard }}/${{ strategy.job-total }} $TEST_FLAGS
+      - &save-go-cache
+        name: Save the Go cache for pull requests
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/go-build
+          key: ${{ env.GO_CACHE_PREFIX }}${{ github.run_id }}
 
   test-rest:
     name: test other packages
     runs-on: ubuntu-latest
+    env:
+      GO_CACHE_PREFIX: go-test-rest-
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -100,15 +121,15 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version: '1.27'
-          # Separate the test cache from lint and cross-compilation.
-          cache-dependency-path: |
-            go.mod
-            .github/workflows/ci.yml
+          cache: false
+      - *restore-go-cache
+      - *set-content-times
       - name: Vet
         run: go vet ./...
       - name: Test
         env: *test-flags
         run: go run ./scripts/testshard rest $TEST_FLAGS
+      - *save-go-cache
 
   # Branch protection requires this check by name. A skipped required check counts as passed, so always run it.
   test:

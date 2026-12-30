@@ -57,3 +57,41 @@ func TestWorkflowRunsEveryShardAndRequiresAllJobs(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkflowReusesResultsFromMainInPullRequests(t *testing.T) {
+	jobs := workflowJobs(t)
+	for name, prefix := range map[string]string{
+		"test-delivery": "go-test-delivery-${{ matrix.shard }}-",
+		"test-rest":     "go-test-rest-",
+	} {
+		job := jobs[name]
+		if !strings.Contains(job, "      GO_CACHE_PREFIX: "+prefix+"\n") {
+			t.Errorf("CI job %s lost its cache prefix %q", name, prefix)
+		}
+		if !strings.Contains(job, "          cache: false\n") {
+			t.Errorf("CI job %s lets setup-go restore a cache in every run", name)
+		}
+		last := -1
+		for _, step := range []string{"restore-go-cache\n", "set-content-times\n", "scripts/testshard", "save-go-cache\n"} {
+			at := strings.Index(job, step)
+			if at <= last {
+				t.Errorf("CI job %s has %q at %d, want it after %d", name, step, at, last)
+			}
+			last = at
+		}
+	}
+	for _, step := range []string{
+		"      - &restore-go-cache\n" +
+			"        name: Restore the newest Go cache from main\n" +
+			"        if: github.event_name == 'pull_request'\n",
+		"          restore-keys: ${{ env.GO_CACHE_PREFIX }}\n",
+		"        run: go run ./scripts/contenttimes\n",
+		"      - &save-go-cache\n" +
+			"        name: Save the Go cache for pull requests\n" +
+			"        if: github.event_name == 'push' && github.ref == 'refs/heads/main'\n",
+	} {
+		if !strings.Contains(jobs["test-delivery"], step) {
+			t.Errorf("CI job test-delivery lost %q", step)
+		}
+	}
+}
