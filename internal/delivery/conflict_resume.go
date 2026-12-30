@@ -136,6 +136,8 @@ type publishedRepair struct {
 	newRepairer   func(dir, branch, prURL, subject string, task taskPrompts, logger *slog.Logger) *conflictRepairer
 	draft         func(ctx context.Context, repo, prURL string) error
 	newReviewLoop func(issue *github.Issue, task taskPrompts, dir, branch, prURL string, logger *slog.Logger) *reviewLoop
+	setUp         func(ctx context.Context, logger *slog.Logger, dir, branch, head string, approve func(context.Context) error) error
+	approve       func(ctx context.Context, issue github.Issue) error
 
 	tele *Telemetry
 }
@@ -251,6 +253,11 @@ func (p *publishedRepair) repair(ctx context.Context, snap github.PRSnapshot, st
 	if state.expectedHead == "" {
 		state.expectedHead = head
 	}
+	if issue != nil && p.setUp != nil {
+		if action, ok, err := p.setUpIdleRepair(ctx, logger, pr, *issue, dir, head); !ok {
+			return action, err
+		}
+	}
 
 	r := p.newRepairer(dir, snap.HeadRefName, snap.URL, subject, task, logger)
 	r.prURL = snap.URL
@@ -272,6 +279,28 @@ func (p *publishedRepair) repair(ctx context.Context, snap github.PRSnapshot, st
 		return conflictAction{}, errRepairSkipped
 	}
 	return action, err
+}
+
+func (p *publishedRepair) setUpIdleRepair(ctx context.Context, logger *slog.Logger, pr publishedPR, issue github.Issue, dir, head string) (conflictAction, bool, error) {
+	var approve func(context.Context) error
+	if p.approve != nil {
+		approve = func(ctx context.Context) error { return p.approve(ctx, issue) }
+	}
+	err := p.setUp(ctx, logger, dir, pr.branch, head, approve)
+	switch {
+	case err == nil:
+		return conflictAction{}, true, nil
+	case setupInterrupted(ctx, err):
+		return conflictAction{stop: true, outcome: monitorCanceled}, false, nil
+	case errors.Is(err, errSetupCheckout):
+		logger.Error("repair worktree changed before setup; not repairing", "err", err)
+		action, err := p.reportWorkspaceChange(ctx, logger, pr, conflictUnsafe)
+		return action, false, err
+	case errors.Is(err, errSetupApproval):
+		return conflictAction{}, false, err
+	}
+	logger.Error("setup failed in the repair worktree; not repairing", "err", err)
+	return conflictAction{stop: true, outcome: monitorEscalated}, false, nil
 }
 
 func (p *publishedRepair) task(issue *github.Issue) (taskPrompts, error) {
@@ -558,5 +587,7 @@ func newPublishedRepair(cfg *config.Config, owner, repo, repoRoot, logDir string
 		newReviewLoop: func(issue *github.Issue, task taskPrompts, dir, branch, prURL string, logger *slog.Logger) *reviewLoop {
 			return w.newReviewLoop(issue, task, dir, branch, prURL, logger)
 		},
+		setUp:   branchSetup(cfg, wm),
+		approve: issueApproval(gate),
 	}
 }

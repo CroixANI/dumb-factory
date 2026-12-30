@@ -17,12 +17,20 @@ import (
 
 const ignoredDependency = "node_modules/left-pad/index.js"
 
-func declareRepositoryCommands(f *resumeStepFixture) {
+func declareRepositoryCommands(f *resumeStepFixture) string {
+	f.t.Helper()
+	if gitFixture(f.t, f.clone, "remote", "get-url", "origin") != resumeFixtureURL {
+		useResumePushTransport(f.t, f)
+	}
+	log := filepath.Join(f.t.TempDir(), "setup")
+	f.t.Setenv("SETUP_LOG", log)
+	npm := testcmd.Install(f.t, filepath.Join(f.t.TempDir(), "npm"), "setup-command", "npm", "ignored")
 	f.step.Config.Repository = &config.RepositoryConfig{
-		SetupCommands: [][]string{{"npm", "ci"}},
+		SetupCommands: [][]string{{npm, "ci"}},
 		Checks:        []config.Check{{Name: "test", Run: []string{"npm", "test"}}},
 	}
 	New(Options{Config: f.step.Config, Worktrees: f.wm, Logger: discardLogger()})
+	return log
 }
 
 func ignoreDependencies(f *resumeStepFixture) {
