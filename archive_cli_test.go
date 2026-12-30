@@ -248,7 +248,13 @@ func newArchiveHarness(t *testing.T) *archiveHarness {
 			if h.openErr != nil {
 				return featureArchiveSession{}, h.openErr
 			}
-			return featureArchiveSession{authority: h, run: h.runner, close: func() { h.closed = true }}, nil
+			return featureArchiveSession{authority: h, run: h.runner, close: func() *store.Writer {
+				h.closed = true
+				if _, err := store.AcquireRepoLock(h.root, "o", "r"); !errors.Is(err, store.ErrRepoLocked) {
+					t.Errorf("the session closed after the repository lock was released: %v", err)
+				}
+				return nil
+			}}, nil
 		},
 	}
 	return h

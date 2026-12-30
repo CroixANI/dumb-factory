@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"dumb-factory/internal/git/gittest"
 	"dumb-factory/internal/testcmd"
@@ -26,6 +27,12 @@ const (
 	featureArchiveE2EURL       = "https://github.com/o/r/pull/30"
 	featureArchiveE2EState     = "feature-archive-github.json"
 	featureArchiveE2ELabel     = "agent:claude"
+	featureArchiveE2EBlock     = "coder-block"
+	featureArchiveE2EStarted   = "coder-started"
+	featureArchiveE2EFail      = "coder-fail"
+
+	featureArchiveE2EInputTokens  = 1200
+	featureArchiveE2EOutputTokens = 300
 )
 
 type featureArchiveE2EGitHub struct {
@@ -195,6 +202,15 @@ func runFeatureArchiveE2ECoder(t *testing.T, dir string) {
 	}
 	appendResumeE2E(t, filepath.Join(dir, "coder-calls"), "feature-archive\n")
 	writeCLIFile(t, dir, "coder-prompt.md", string(prompt), 0o600)
+	if _, err := os.Stat(filepath.Join(dir, featureArchiveE2EBlock)); err == nil {
+		writeCLIFile(t, dir, featureArchiveE2EStarted, "", 0o600)
+		time.Sleep(time.Minute)
+		os.Exit(1)
+	}
+	if _, err := os.Stat(filepath.Join(dir, featureArchiveE2EFail)); err == nil {
+		_, _ = fmt.Fprintln(os.Stderr, "fake archiver failed")
+		os.Exit(1)
+	}
 	date := featureArchiveE2EDate.FindStringSubmatch(string(prompt))
 	if date == nil {
 		t.Fatalf("prompt has no archive date:\n%s", prompt)
@@ -219,7 +235,12 @@ func runFeatureArchiveE2ECoder(t *testing.T, dir string) {
 		"prTitle": "spec: archive add-thing for Feature #7", "prBody": "Archives the OpenSpec change of Feature #7.",
 		"summary": "Archived the completed Feature changes.",
 	}
-	if err := json.NewEncoder(os.Stdout).Encode(e2eJSON{"type": "result", "subtype": "success", "is_error": false, "structured_output": result}); err != nil {
+	envelope := e2eJSON{
+		"type": "result", "subtype": "success", "is_error": false, "structured_output": result, "num_turns": 2,
+		"usage":          e2eJSON{"input_tokens": featureArchiveE2EInputTokens, "output_tokens": featureArchiveE2EOutputTokens},
+		"total_cost_usd": 0.25,
+	}
+	if err := json.NewEncoder(os.Stdout).Encode(envelope); err != nil {
 		t.Fatal(err)
 	}
 }

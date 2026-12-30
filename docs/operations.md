@@ -136,7 +136,7 @@ The archive run stores the result as `archive_comparison` in `runs/<run-id>/run.
 |---|---|
 | `outcome` | `match`, `mismatch`, `unsupported`, `invalid`, `unavailable` or `skipped`. |
 | `milestone_number` | The release Milestone. |
-| `feature_number` | The Feature of an explicit Feature archive. Planned: no command produces it yet. A record has either `milestone_number` or `feature_number`. |
+| `feature_number` | The Feature of a [Feature archive](#archive-a-completed-feature). A record has either `milestone_number` or `feature_number`. |
 | `base_sha`, `archive_sha` | The base commit and the host commit, when known. |
 | `resumed` | `true` when a quota pause interrupted an earlier coder attempt and the coder continued in the retained worktree. |
 | `differences` | Paths that differ. Each path counts once. Only `mismatch` has counts. |
@@ -379,10 +379,10 @@ dumb-factory archive --feature 614 --change add-thing --change fix-thing
 | Flag | Meaning |
 |---|---|
 | `--feature <number>` | Required, once. A decimal number from 1 to 2147483647. |
-| `--change <name>` | An active OpenSpec change to archive. Repeat it for each change. |
+| `--change <name>` | An active OpenSpec change to archive. Repeat the flag with a different name for each change. |
 | `--config <path>`, `--debug` | As for the factory. |
 
-The command rejects positional arguments, unknown flags, a repeated `--feature` or `--change`, an invalid change name, and `--once`, `--slots` or `--ui` with exit code `2`.
+The command rejects positional arguments, unknown flags, a repeated `--feature`, the same `--change` name twice, an invalid change name, and `--once`, `--slots` or `--ui` with exit code `2`.
 
 **Prerequisites.** Run the command from a checkout whose origin matches the configured repository, with an existing configuration. Stop a running factory for that repository first: the command takes the [repository lock](#repository-ownership), and on contention it exits `1` before it reads GitHub or launches a coder. The authenticated `gh` user needs write, maintain or admin permission. The coder uses `archive_skill` (default `.agents/skills/archive-milestone/SKILL.md`). The lifecycle settings `auto_close_features`, `auto_close_milestone` and `auto_archive_openspec` do not matter.
 
@@ -397,7 +397,14 @@ The command resolves the referenced changes at the fetched `origin/main` commit.
 
 **Publication.** The coder receives the Feature number, the branch `spec/archive-feature-<N>`, the date and the change list, but no Feature title or body. The host commits the reported edits and refuses a commit that changes any path other than the selected change directories, their `openspec/changes/archive/<date>-<name>/` destinations and the main specs named in their delta specs. It pushes the branch and opens a PR against `main` without a Milestone or Draft stage, with the usual coder labels. Before the push it saves the request in `feature-archives/feature-archive-<N>.json` next to `factory.lock`. A merge conflict with `main` is reported, not repaired. A running factory does not repair or escalate `spec/archive-feature-*` PRs either. On quota exhaustion the command stops and exits `1`.
 
-The command performs no Milestone, Feature closure or release action. It writes no run history; recording Feature archives in [`archive_comparison`](#recorded-outcome) and task records is planned.
+The command performs no Milestone, Feature closure or release action.
+
+**Run history.** After it takes the lock, the command starts the [telemetry writer](#run-history-and-recovery). It opens no dashboard port. Each attempt to launch the coder, publish a recorded head or reuse the open archive PR is one `archive` run with `feature_number`, the branch, the selected changes, the coder usage and the PR URL. All attempts for one Feature share a task cycle until its archive PR merges or closes. A published or reused PR leaves the cycle waiting for merge. A running factory later records the merge or closure from the PR state.
+
+- With `compare_archive_plans`, a new archive commit also stores an [`archive_comparison`](#recorded-outcome) with `feature_number`. The lifecycle settings do not matter here.
+- `no work`, a handoff, a refused request and lock contention record no run.
+- A coder failure ends the run as `failed`, a merge conflict as `escalated` and a stop as `interrupted`. The command closes the writer before it releases the lock.
+- If the history cannot be opened, the command logs `telemetry disabled` and archives without history. The result and exit code stay the same.
 
 **Outcomes.** The last log line names the `result`, the selected `changes` and the `pr_url` when one exists.
 

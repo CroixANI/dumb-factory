@@ -49,7 +49,7 @@ type featureArchiveDeliverer interface {
 type featureArchiveSession struct {
 	authority featureArchiveDeliverer
 	run       release.FeatureArchiveRunner
-	close     func()
+	close     func() *store.Writer
 }
 
 type archiveEnv struct {
@@ -153,14 +153,15 @@ func runArchiveCommand(ctx context.Context, logger *slog.Logger, cfgPath string,
 	if lock == nil {
 		return code
 	}
-	defer releaseLock(logger, lock)
+	var pending *store.Writer
+	defer func() { releaseOwnership(logger, lock, pending) }()
 
 	session, err := env.open(ctx, logger, cfg, lock)
 	if err != nil {
 		logger.Error("Feature archive could not start", "feature", request.feature, "err", err)
 		return exitFailure
 	}
-	defer session.close()
+	defer func() { pending = session.close() }()
 	run := presentFeatureArchiveLaunch(logger, session.run)
 	result, err := session.authority.Deliver(ctx, request.feature, request.changes, run)
 	return reportFeatureArchive(logger, request.feature, result, err)
@@ -230,22 +231,29 @@ func openFeatureArchiveSession(ctx context.Context, logger *slog.Logger, cfg *co
 		return featureArchiveSession{}, fmt.Errorf("create runtime directory: %w", err)
 	}
 	const slot = 1
+	tele := startTelemetry(logger, store.StateRoot, owner, repo, repoRoot, slot, false, cfg.RoleProviders(), "", time.Now, nil)
+	stopDrain := tele.drainOnShutdown(ctx)
 	d := delivery.New(delivery.Options{
 		Config: cfg, Owner: owner, Repo: repo, RepoRoot: repoRoot,
 		LogDir: cfg.EffectiveLogDir(), Poll: poll,
 		Slots: slot, Once: true, Worktrees: wm, Logger: logger,
+		Telemetry: tele.recorder(),
 	})
 	records := release.NewFeatureArchiveRecords(filepath.Join(filepath.Dir(lock.Path()), featureArchiveRecordsDir))
 	authority := release.NewFeatureArchiveAuthority(release.FeatureArchiveOptions{
 		Owner: owner, Repo: repo, RepoRoot: repoRoot, Worktrees: wm, Logger: logger,
+		Telemetry: tele.recorder(),
 	}, records)
 	return featureArchiveSession{
 		authority: authority,
 		run:       d.RunFeatureArchive,
-		close: func() {
+		close: func() *store.Writer {
+			stopDrain()
+			pending := tele.close(telemetryCloseTimeout)
 			if err := wm.Close(); err != nil {
 				logger.Warn("failed to remove runtime directory", "runtime_dir", wm.RuntimeRoot(), "err", err)
 			}
+			return pending
 		},
 	}, nil
 }
