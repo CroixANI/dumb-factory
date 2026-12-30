@@ -73,6 +73,8 @@ Check each spec you created or edited:
 
 ### 4. Check and report
 
-- Run every project check that the prompt or the repository rules name. When a check fails for a reason unrelated to your edits, do not fix code on this branch. Report failure with the failing command.
+- Do not run repository build, test or lint checks. The archive changes only OpenSpec documents.
+- Check your own edits instead: every edited spec passes the checks in step 2, every listed change that you did not skip is under `openspec/changes/archive/`, and no file outside `openspec/` changed.
+- When one of these checks fails, report failure and name the file.
 - List every affected file, including both paths of each move.
 - Return the response in the format that the prompt requires. Name each synced spec, each archived directory, each skipped change and each unchecked task.

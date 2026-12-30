@@ -37,6 +37,22 @@ func symlink(t *testing.T, target, link string) {
 	}
 }
 
+func chdir(t *testing.T, dir string) {
+	t.Helper()
+	previous, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(previous); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
 func tree(t *testing.T, root string) []string {
 	t.Helper()
 	var paths []string
@@ -196,6 +212,41 @@ func TestResolveSymlinksInsideRoot(t *testing.T) {
 	}
 	if skill.Origin != Override || skill.Content != "shared\n" {
 		t.Fatalf("got %q %q", skill.Origin, skill.Content)
+	}
+}
+
+func TestResolveRelativeRootWithAbsoluteSymlinkInsideRoot(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "repo")
+	writeFile(t, root, "shared/review.md", "shared\n")
+	symlink(t, filepath.Join(root, "shared", "review.md"), filepath.Join(root, filepath.FromSlash(OverridePath(ReviewPR))))
+	symlink(t, filepath.Join(root, "shared", "review.md"), filepath.Join(root, "custom", "review.md"))
+	chdir(t, root)
+	for _, tc := range []struct {
+		root       string
+		explicit   string
+		wantOrigin Origin
+	}{
+		{".", "", Override},
+		{".", "custom/review.md", Explicit},
+		{filepath.Join("..", "repo"), "", Override},
+	} {
+		skill, err := Resolve(discard(), tc.root, ReviewPR, tc.explicit)
+		if err != nil {
+			t.Fatalf("root %q explicit %q: %v", tc.root, tc.explicit, err)
+		}
+		if skill.Origin != tc.wantOrigin || skill.Content != "shared\n" {
+			t.Fatalf("root %q explicit %q: got %q %q", tc.root, tc.explicit, skill.Origin, skill.Content)
+		}
+	}
+}
+
+func TestResolveRejectsEmptyRoot(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, OverridePath(ReviewPR), "override\n")
+	chdir(t, root)
+	if _, err := Resolve(discard(), "", ReviewPR, ""); !errors.Is(err, ErrNoRoot) {
+		t.Fatalf("err = %v", err)
 	}
 }
 

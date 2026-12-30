@@ -50,6 +50,7 @@ var (
 	ErrEscapesRoot = errors.New("path escapes the repository root")
 	ErrNotRegular  = errors.New("not a regular file")
 	ErrEmpty       = errors.New("file is empty")
+	ErrNoRoot      = errors.New("repository root is empty")
 )
 
 func OverridePath(name Name) string { return ".dumb-factory/skills/" + string(name) + ".md" }
@@ -73,7 +74,14 @@ func resolve(root string, name Name, explicit string) (Skill, error) {
 	if err != nil {
 		return Skill{}, fmt.Errorf("%w %q", ErrUnknown, name)
 	}
-	trusted, err := filepath.EvalSymlinks(root)
+	if root == "" {
+		return Skill{}, fmt.Errorf("resolve skill %s: %w", name, ErrNoRoot)
+	}
+	absolute, err := filepath.Abs(root)
+	if err != nil {
+		return Skill{}, fmt.Errorf("resolve skill %s: repository root: %w", name, err)
+	}
+	trusted, err := filepath.EvalSymlinks(absolute)
 	if err != nil {
 		return Skill{}, fmt.Errorf("resolve skill %s: repository root: %w", name, err)
 	}
