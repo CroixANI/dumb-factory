@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -24,12 +26,7 @@ const appRejection = " ! [remote rejected] release/1.2.3 -> release/1.2.3 (refus
 
 var inheritedTracing = map[string]string{
 	"GIT_TRACE": "1", "GIT_TRACE_CURL": "1", "GIT_TRACE_REDACT": "0", "GIT_TRACE2_EVENT": "1", "GIT_TRACE2_CONFIG_PARAMS": "*",
-	"GIT_CURL_VERBOSE": "1", "GH_DEBUG": "api", "DEBUG": "1",
-}
-
-var repositoryVariables = []string{
-	"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
-	"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_QUARANTINE_PATH",
+	"GIT_TRACE2_ENV_VARS": "GH_TOKEN,GIT_CONFIG_VALUE_1", "GIT_CURL_VERBOSE": "1", "GH_DEBUG": "api", "DEBUG": "1",
 }
 
 func TestMain(m *testing.M) {
@@ -52,6 +49,24 @@ func traceInheritedVariables(t *testing.T) {
 	for key, value := range inheritedTracing {
 		t.Setenv(key, value)
 	}
+}
+
+func clearGitEnvironment(t *testing.T) {
+	for _, entry := range os.Environ() {
+		key, _, _ := strings.Cut(entry, "=")
+		if strings.HasPrefix(strings.ToUpper(key), "GIT_") {
+			t.Setenv(key, "")
+			testcmd.Must(os.Unsetenv(key))
+		}
+	}
+}
+
+func syntheticToken(t *testing.T) string {
+	random := make([]byte, 16)
+	if _, err := rand.Read(random); err != nil {
+		t.Fatal(err)
+	}
+	return "synthetic-" + hex.EncodeToString(random)
 }
 
 func assertHidden(t *testing.T, output []byte, token string) {
@@ -251,10 +266,14 @@ func TestCredentialedCommandsHideTheToken(t *testing.T) {
 }
 
 func TestDedicatedTokenReplacesCheckoutCredentials(t *testing.T) {
-	for _, key := range repositoryVariables {
-		t.Setenv(key, "")
-		testcmd.Must(os.Unsetenv(key))
+	callerConfig := os.Getenv("GIT_CONFIG")
+	if callerConfig == "" {
+		callerConfig = filepath.Join(t.TempDir(), "config")
+		testcmd.Must(os.WriteFile(callerConfig, []byte("[user]\n\tname = caller\n"), 0o600))
+		t.Setenv("GIT_CONFIG", callerConfig)
 	}
+	callerBefore, callerReadErr := os.ReadFile(callerConfig)
+	clearGitEnvironment(t)
 	testnet.RequireLoopback(t)
 	var mu sync.Mutex
 	var received []string
@@ -266,8 +285,8 @@ func TestDedicatedTokenReplacesCheckoutCredentials(t *testing.T) {
 	}))
 	defer server.Close()
 	for key, value := range map[string]string{
-		"GIT_CONFIG_GLOBAL": os.DevNull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_COUNT": "0", "GIT_CONFIG_PARAMETERS": "",
-		"GIT_TERMINAL_PROMPT": "0", "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1",
+		"GIT_CONFIG_GLOBAL": os.DevNull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0",
+		"NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1",
 	} {
 		t.Setenv(key, value)
 	}
@@ -290,27 +309,36 @@ func TestDedicatedTokenReplacesCheckoutCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	traceInheritedVariables(t)
-	dedicated := "basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:dedicated"))
-	for _, tt := range []struct{ token, want string }{{"dedicated", dedicated}, {"", "basic checkout"}} {
-		mu.Lock()
-		received = nil
-		mu.Unlock()
-		var output bytes.Buffer
-		_, err := runCommand(&output, gitCredentials(server.URL, tt.token), "git", "-C", dir, "push", "origin", "refs/tags/release/1.2.3")
-		var exit *exec.ExitError
-		if !errors.As(err, &exit) || !strings.Contains(string(exit.Stderr), "403") {
-			t.Fatalf("push error = %v", err)
-		}
-		assertHidden(t, output.Bytes(), "dedicated")
-		mu.Lock()
-		if len(received) == 0 || slices.ContainsFunc(received, func(got string) bool { return got != tt.want }) {
-			t.Errorf("Authorization headers = %q, want only %q", received, tt.want)
-		}
-		mu.Unlock()
+	token := syntheticToken(t)
+	dedicated := "basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+token))
+	for _, tt := range []struct{ name, token, want string }{{"dedicated token", token, dedicated}, {"checkout token", "", "basic checkout"}} {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.token != "" {
+				traceInheritedVariables(t)
+			}
+			mu.Lock()
+			received = nil
+			mu.Unlock()
+			var output bytes.Buffer
+			_, err := runCommand(&output, gitCredentials(server.URL, tt.token), "git", "-C", dir, "push", "origin", "refs/tags/release/1.2.3")
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || !strings.Contains(string(exit.Stderr), "403") {
+				t.Fatalf("push error = %v", err)
+			}
+			assertHidden(t, output.Bytes(), token)
+			mu.Lock()
+			if len(received) == 0 || slices.ContainsFunc(received, func(got string) bool { return got != tt.want }) {
+				t.Errorf("Authorization headers = %q, want only %q", received, tt.want)
+			}
+			mu.Unlock()
+		})
 	}
 	after, err := inRepository(credentials{}, "config", "--list", "--local")
 	if err != nil || string(after) != string(before) {
 		t.Errorf("repository configuration = %q, %v, want %q", after, err, before)
+	}
+	callerAfter, err := os.ReadFile(callerConfig)
+	if !bytes.Equal(callerAfter, callerBefore) || (err == nil) != (callerReadErr == nil) {
+		t.Errorf("caller configuration %s = %q, %v, want %q, %v", callerConfig, callerAfter, err, callerBefore, callerReadErr)
 	}
 }
