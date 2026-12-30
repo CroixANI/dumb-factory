@@ -270,6 +270,8 @@ The scheduler runs PR conflict reconciliation before optional Feature and Milest
 
 `auto_close_features` enables Feature closure. `auto_close_milestone` enables release Milestone closure. With Milestone closure enabled, `auto_archive_openspec` adds the archive workflow. These flags default to false. See the [configuration reference](tool-setup.md#configuration-reference).
 
+A completed Feature without a release Milestone has no automatic archive. Archive it with the foreground [`archive --feature` command](operations.md#archive-a-completed-feature).
+
 ### Idle Lifecycle Reconciliation
 
 ```mermaid

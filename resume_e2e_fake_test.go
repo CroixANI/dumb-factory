@@ -82,6 +82,10 @@ func TestResumeE2EExecutable(t *testing.T) {
 		runSlotsE2EGitHub(t, dir, args)
 	case "slots-developer":
 		runSlotsE2EDeveloper(t, dir)
+	case "feature-archive-gh":
+		runFeatureArchiveE2EGitHub(t, dir, args)
+	case "feature-archive-coder":
+		runFeatureArchiveE2ECoder(t, dir)
 	case "developer", "reviewer", "issue-reviewer":
 		runResumeE2EHarness(t, dir, role, args)
 	default:

@@ -1,0 +1,13 @@
+{
+  "repo": "o/r",
+  "workflow_skill": "skill.md",
+  "archive_skill": "archive.md",
+  "log_dir": "../logs",
+  "slots": 1,
+  "poll_interval": 60,
+  "auto_close_features": true,
+  "auto_close_milestone": true,
+  "auto_archive_openspec": true,
+  "provider_limits": {"providers": []},
+  "coder": {"provider": "claude", "binary": "fake-archiver"}
+}

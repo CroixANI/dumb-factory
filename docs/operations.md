@@ -368,6 +368,56 @@ A running continuous factory accepts local resume requests through `resume-mailb
 - A lost, invalid or late reply, or a canceled wait, leaves admission `unconfirmed`. The published request stays eligible until its deadline. The owner consumes each request at most once and never replays requests after a restart. After a crash of the owner, a client can wait up to 30 seconds and report `unconfirmed`.
 - Files are versioned JSON of at most 1 KiB, published by atomic rename. Symbolic links, changed paths and unexpected fields are rejected. The mailbox assumes a private local state directory used only by the same user. Expired files are removed one minute after their deadline.
 
+## Archive a completed Feature
+
+`dumb-factory archive --feature <number>` archives the OpenSpec changes of one completed Feature that has no release Milestone. It runs in the foreground, opens at most one archive PR and leaves the merge to the owner. Release Milestones keep their own [archive workflow](architecture.md#feature--milestone-lifecycle-automation).
+
+```sh
+dumb-factory archive --feature 614 --change add-thing --change fix-thing
+```
+
+| Flag | Meaning |
+|---|---|
+| `--feature <number>` | Required, once. A decimal number from 1 to 2147483647. |
+| `--change <name>` | An active OpenSpec change to archive. Repeat it for each change. |
+| `--config <path>`, `--debug` | As for the factory. |
+
+The command rejects positional arguments, unknown flags, a repeated `--feature` or `--change`, an invalid change name, and `--once`, `--slots` or `--ui` with exit code `2`.
+
+**Prerequisites.** Run the command from a checkout whose origin matches the configured repository, with an existing configuration. Stop a running factory for that repository first: the command takes the [repository lock](#repository-ownership), and on contention it exits `1` before it reads GitHub or launches a coder. The authenticated `gh` user needs write, maintain or admin permission. The coder uses `archive_skill` (default `.agents/skills/archive-milestone/SKILL.md`). The lifecycle settings `auto_close_features`, `auto_close_milestone` and `auto_archive_openspec` do not matter.
+
+**Eligibility.** The command reads fresh GitHub evidence and refuses the request before it launches a coder unless all of the following hold:
+
+- The issue has the `type:feature` label, is closed as completed and has no Milestone.
+- It has at least one child, and every child is closed. Children are native sub-issues, `- [ ] #N` and `- [x] #N` task lines in the Feature body, and issues whose body says `Part of #<Feature>`.
+- The Feature body references at least one `openspec/changes/<name>` path.
+- No open `release/*` Milestone references a selected change in its description or in one of its Features.
+
+The command resolves the referenced changes at the fetched `origin/main` commit. In a public or internal repository, pass one `--change` for each active change. A missing or different set exits `1`, names the resolved changes and launches nothing. In a private repository `--change` is optional; when given, it must match too. The log names the selected changes before the coder starts.
+
+**Publication.** The coder receives the Feature number, the branch `spec/archive-feature-<N>`, the date and the change list, but no Feature title or body. The host commits the reported edits and refuses a commit that changes any path other than the selected change directories, their `openspec/changes/archive/<date>-<name>/` destinations and the main specs named in their delta specs. It pushes the branch and opens a PR against `main` without a Milestone or Draft stage, with the usual coder labels. Before the push it saves the request in `feature-archives/feature-archive-<N>.json` next to `factory.lock`. A merge conflict with `main` is reported, not repaired. A running factory does not repair or escalate `spec/archive-feature-*` PRs either. On quota exhaustion the command stops and exits `1`.
+
+The command performs no Milestone, Feature closure or release action. It writes no run history; recording Feature archives in [`archive_comparison`](#recorded-outcome) and task records is planned.
+
+**Outcomes.** The last log line names the `result`, the selected `changes` and the `pr_url` when one exists.
+
+| Result | Meaning | Exit code |
+|---|---|---|
+| `publish` | A new archive PR was published, or a recorded pushed head got its PR. | `0` |
+| `reuse` | The open archive PR matches the saved request, branch and head. No coder runs, and nothing is pushed or written to GitHub. `--change` is not needed. | `0` |
+| `no work` | All referenced changes are absent from `main`, or the recorded archive PR merged and removed them. | `0` |
+| `handoff` | A maintainer must decide. No coder runs and nothing is published. | `1` |
+
+Other refusals and failures also exit `1`. A **handoff** happens, with the PR URL when one exists, when:
+
+- an open archive PR has no saved request, or the Feature evidence or the PR head changed since publication;
+- several archive PRs are open, or the branch head differs from the PR head;
+- the recorded PR no longer targets `main`;
+- the prior archive PR closed without merging, or it merged but left selected changes active;
+- `spec/archive-feature-<N>` exists without a matching saved request.
+
+The command never replaces a closed archive PR.
+
 ## Dashboard and hub
 
 The factory renders the dashboard and, with `--ui`, serves it. See [Dashboard](dashboard.md) for the views, metrics and API, and [Overview of all factories](hub.md) for `dumb-factory hub`.

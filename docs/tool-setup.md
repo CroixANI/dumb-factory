@@ -327,6 +327,8 @@ Unknown commands and unexpected arguments such as `dumb-factory --once extra` al
 
 `dumb-factory resume --pr <number>` continues one interrupted review using an existing configuration. It accepts `--config` and `--debug` before or after `resume`. See [Resume an interrupted review](./operations.md#resume-an-interrupted-review) for admission, foreground execution and exit codes.
 
+`dumb-factory archive --feature <number> [--change <name>]...` opens one archive PR for a completed Feature using an existing configuration. It accepts `--config` and `--debug` before or after `archive`. See [Archive a completed Feature](./operations.md#archive-a-completed-feature).
+
 `dumb-factory hub --ui <host:port>` serves an overview of all factories of the current user. The address is required. It also accepts [`--time-zone` and `--quiet-hours`](./statistics.md#schedule) and no other flag. It reads no configuration file. See [Overview of all factories](./hub.md).
 
 ### Recommended workflow

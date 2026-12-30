@@ -62,6 +62,7 @@ dumb-factory --slots 3                # up to 3 issues in parallel
 dumb-factory --ui 127.0.0.1:8080      # also serve the live dashboard
 dumb-factory hub --ui 127.0.0.1:8090  # one overview of all your factories on this machine
 dumb-factory resume --pr 116          # continue an interrupted automated review
+dumb-factory archive --feature 614 --change add-thing  # archive a completed Feature's OpenSpec changes
 ```
 
 | Command | What it does | Details |
@@ -70,6 +71,7 @@ dumb-factory resume --pr 116          # continue an interrupted automated review
 | `--ui <host:port>` | Serves the live dashboard. Without it, the factory writes an offline `dashboard.html` only. It has no authentication, so use a loopback address. | [Dashboard](docs/dashboard.md) |
 | `hub --ui <host:port>` | Read-only overview and statistics of all factories of the current user. Optional: `--time-zone` and `--quiet-hours`. Needs no configuration, `git` or `gh`. | [Overview](docs/hub.md) |
 | `resume --pr <n>` | Continues an interrupted review through verified Ready. | [Resume](docs/operations.md#resume-an-interrupted-review) |
+| `archive --feature <n>` | Opens one archive PR for the OpenSpec changes of a completed Feature without a release Milestone. Stop the running factory first. | [Feature archive](docs/operations.md#archive-a-completed-feature) |
 
 By default each worker keeps its slot while its PR waits for merge. To free the slot after a verified Ready handoff, set `"slots": 2` and `"max_open_issue_prs": 3`. See [bounded Ready handoff](docs/operations.md#bounded-ready-handoff).
 
@@ -81,8 +83,8 @@ The first Ctrl+C (`SIGINT`) or `SIGTERM` drains the factory. It starts no new wo
 
 | Code | Meaning |
 |---|---|
-| `0` | No operational failure. This includes an empty `--once` batch, a Draft handed off at `max_rounds`, and a drain after the first signal. For `resume`, the scheduler accepted the request or the foreground run verified Ready. For `hub`, it stopped after `SIGINT` or `SIGTERM`. |
-| `1` | Startup, discovery, a worker or idle reconciliation failed, a provider ran out of quota, or a second signal forced the stop. For `resume`, this also covers declined or unconfirmed admission and a run that stopped before verified Ready. For `hub`, the address is in use or the server failed. |
+| `0` | No operational failure. This includes an empty `--once` batch, a Draft handed off at `max_rounds`, and a drain after the first signal. For `resume`, the scheduler accepted the request or the foreground run verified Ready. For `hub`, it stopped after `SIGINT` or `SIGTERM`. For `archive`, the PR was published or reused, or there was no work. |
+| `1` | Startup, discovery, a worker or idle reconciliation failed, a provider ran out of quota, or a second signal forced the stop. For `resume`, this also covers declined or unconfirmed admission and a run that stopped before verified Ready. For `hub`, the address is in use or the server failed. For `archive`, this covers a held repository lock, an ineligible Feature, a missing `--change`, a handoff and a failed publication. |
 | `2` | Invalid command-line arguments. The factory exits before it loads the configuration. For `hub`, this includes a missing or malformed `--ui` address. |
 
 A `--once` batch logs a last line after cleanup, `completed single-batch run (--once); exiting`, with the counts, `stopped`, `shutdown` (`none`, `drained` or `forced`) and `exit_code`. A startup failure does not log it. Continuous mode retries failed issues after `poll_interval`. For the exact failure cases, see [Parallel Slots & Claim Tracking](docs/architecture.md#parallel-slots--claim-tracking).
