@@ -53,6 +53,9 @@ func runCheckCommand(c testcmd.Command) int {
 			return 0
 		}
 	case "fail":
+	case "revoke":
+		testcmd.Write(os.Getenv("APPROVAL_REVOKED"), "")
+		return 0
 	case "untracked":
 		testcmd.Write("check-output.txt", "left behind\n")
 		return 0
@@ -406,28 +409,6 @@ func newMatrixChecks(t *testing.T, cell matrixCell, mode string) (*matrixEnv, st
 	program := testcmd.Install(t, filepath.Join(t.TempDir(), "check-test"), "check-command", "test", mode)
 	e.cfg.Repository = &config.RepositoryConfig{Checks: []config.Check{{Name: "test", Run: []string{program}}}}
 	return e, log
-}
-
-func TestConflictMergeFailingACheckTakesNoRepair(t *testing.T) {
-	e, log := newMatrixChecks(t, matrixCell{conflict: true}, "fail")
-	original := e.headLocal()
-	pub, res, stop := e.publishIssue()
-	if !stop || res != ResultFailed || pub.prURL != "" {
-		t.Fatalf("publication = %+v, %v, %v; want it withheld", pub, res, stop)
-	}
-	merge := e.headLocal()
-	if merge == original {
-		t.Fatal("the conflict was not merged")
-	}
-	if got := e.read(log); got != "check test "+merge+"\n" {
-		t.Fatalf("check runs = %q, want one run on the merge %s", got, merge)
-	}
-	if got := strings.Count(e.read(e.events), "## Merge conflict repair"); got != 1 {
-		t.Fatalf("conflict repair prompts = %d, want 1", got)
-	}
-	if e.created() != "" || e.headRemote() != "" {
-		t.Fatalf("pr create = %q, remote head %q; want nothing published", e.created(), e.headRemote())
-	}
 }
 
 func TestSuppliedPRFailingACheckIsEscalated(t *testing.T) {

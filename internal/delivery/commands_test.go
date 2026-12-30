@@ -345,8 +345,9 @@ func publicationGH(c testcmd.Command) int {
 
 func repairAgent(c testcmd.Command) int {
 	env := os.Getenv
-	for _, line := range strings.Split(c.Input(), "\n") {
-		if strings.HasPrefix(line, "## Merge conflict repair ") {
+	prompt := c.Input()
+	for _, line := range strings.Split(prompt, "\n") {
+		if strings.HasPrefix(line, "## Merge conflict repair ") || strings.HasPrefix(line, "## Check repair ") {
 			testcmd.Append(env("FIXTURE_EVENTS"), line+"\n")
 		}
 	}
@@ -373,7 +374,14 @@ func repairAgent(c testcmd.Command) int {
 	if exec.Command(gitPath, "rev-parse", "--verify", "MERGE_HEAD").Run() != nil {
 		return 1
 	}
-	if matrix {
+	if _, after, ok := strings.Cut(prompt, "## Check repair "); matrix && ok {
+		attempt, _, _ := strings.Cut(after, "/")
+		testcmd.Write(env("FIXTURE_EVENTS")+".restored-"+attempt, testcmd.Read("shared.txt"))
+		if quotaCheckRepair(c) {
+			return 1
+		}
+		conflictCheckRepair(env("FIXTURE_CHECK_REPAIR"), attempt)
+	} else if matrix {
 		testcmd.Write("shared.txt", "resolved\n")
 	} else {
 		testcmd.Write("shared.txt", "feature\n")
@@ -382,6 +390,35 @@ func repairAgent(c testcmd.Command) int {
 
 	fmt.Printf(`{"type":"result","subtype":"success","structured_output":{"status":"success","prUrl":null,"branch":%q,"summary":"ok"}}`+"\n", branch)
 	return 0
+}
+
+func quotaCheckRepair(c testcmd.Command) bool {
+	env := os.Getenv
+	main := env("FIXTURE_QUOTA_ADVANCES_MAIN")
+	if main == "" || testcmd.Exists(c.File("quota-done")) {
+		return false
+	}
+	testcmd.Write(c.File("quota-done"), "")
+	gitPath := env("REAL_GIT")
+	testcmd.Write(filepath.Join(main, "after-pause.txt"), "main after the pause\n")
+	testcmd.Must(exec.Command(gitPath, "-C", main, "add", "after-pause.txt").Run())
+	testcmd.Must(exec.Command(gitPath, "-C", main, "commit", "-qm", "advance main during the pause").Run())
+	testcmd.Must(exec.Command(gitPath, "-C", main, "push", "-q", "origin", "main").Run())
+	fmt.Println(limitEnvelope)
+	return true
+}
+
+func conflictCheckRepair(mode, attempt string) {
+	switch mode {
+	case "outside":
+		testcmd.Write("skill.md", "edited outside the merge\n")
+	case "restore":
+		testcmd.Write("skill.md", "Workflow skill")
+	case "markers":
+		testcmd.Write("shared.txt", "<<<<<<< HEAD\nfeature\n=======\nmain\n>>>>>>> main\n")
+	default:
+		testcmd.Write("shared.txt", "resolved after check repair "+attempt+"\n")
+	}
 }
 
 func quotaAgent(c testcmd.Command) int {

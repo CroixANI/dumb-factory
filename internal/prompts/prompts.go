@@ -95,6 +95,15 @@ type CheckRepair struct {
 
 func (c CheckRepair) Render() string { return render("check-repair", c) }
 
+type ConflictCheckRepair struct {
+	Conflict, Replaced, Head, Base, Failure, Output string
+	Check                                           Check
+	Attempt, MaxAttempts                            int
+	OmittedBytes                                    int64
+}
+
+func (c ConflictCheckRepair) Render() string { return render("conflict-check-repair", c) }
+
 type Archive struct {
 	Skill, Title, Branch, Date, Description string
 	Number                                  int

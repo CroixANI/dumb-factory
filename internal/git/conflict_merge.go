@@ -30,6 +30,10 @@ func (m *WorktreeManager) BeginConflict(ctx context.Context, dir, repo, branch, 
 		return nil, err
 	}
 	defer m.mu.Unlock()
+	return m.beginConflictLocked(ctx, dir, repo, branch, provider, mc)
+}
+
+func (m *WorktreeManager) beginConflictLocked(ctx context.Context, dir, repo, branch, provider string, mc MergeCheck) (*ConflictMerge, error) {
 	if !mc.Conflict || !IsCommitID(mc.BaseSHA) || !IsCommitID(mc.HeadSHA) {
 		return nil, errors.New("invalid conflict inputs")
 	}

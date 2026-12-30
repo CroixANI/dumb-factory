@@ -34,6 +34,7 @@ const (
 	conflictCheckoutNotReady escalationReason = "the local checkout changed or contained unexpected files before the conflict repair started"
 	conflictStateChanged     escalationReason = "the local merge state changed during the conflict repair, so the resolution was not committed"
 	conflictVerifyRejected   escalationReason = "the conflict resolution failed verification, so it was not pushed"
+	conflictChecksFailed     escalationReason = "the conflict resolution did not pass the declared repository checks, so it was not pushed"
 	conflictLocalDiverged    escalationReason = "the local branch and the pull request branch have diverged, so conflicts with main need a human"
 	conflictIssueUnknown     escalationReason = "the issue of the conflicting pull request could not be determined"
 	conflictDraftFailed      escalationReason = "returning the conflicting PR to Draft failed"
@@ -54,6 +55,7 @@ const (
 	gateHeadUnconfirmed
 	gateEnded
 	gateBlocked
+	gateChecksFailed
 )
 
 func (g gateResult) String() string {
@@ -74,6 +76,8 @@ func (g gateResult) String() string {
 		return "ended"
 	case gateBlocked:
 		return "blocked"
+	case gateChecksFailed:
+		return "checks failed"
 	}
 	return fmt.Sprintf("gateResult(%d)", int(g))
 }
@@ -110,8 +114,11 @@ type conflictRepairer struct {
 	published          string
 	deferPush          bool
 	onPush             repairPushHook
+	checks             *hostChecks
+	checkErr           error
 
 	beginMerge       func(context.Context, string, git.MergeCheck) (conflictMerge, error)
+	replaceMerge     func(ctx context.Context, provider string, mc git.MergeCheck, rejected string) (conflictMerge, error)
 	refreshMain      func(ctx context.Context) (string, error)
 	check            func(ctx context.Context, workDir, base, headRef string) (git.MergeCheck, error)
 	verifyCheckout   func(ctx context.Context, workDir, repo, branch string) (git.VerifiedCheckout, error)
@@ -168,6 +175,9 @@ func (r *conflictRepairer) ensureClean(ctx context.Context, beforeRepair func(ct
 		}
 	}()
 	logger := r.log()
+	if r.checks != nil && r.prURL != "" && !r.pendingPush {
+		r.checks.repairs = 0
+	}
 	for {
 		mc, res := r.checkWithRetry(ctx)
 		if res != gateClean {
@@ -338,82 +348,6 @@ func (r *conflictRepairer) publishedCheckResult(ctx context.Context, head string
 	return gateClean
 }
 
-func (r *conflictRepairer) repair(ctx context.Context, mc git.MergeCheck) gateResult {
-	attempt := r.repairs + 1
-	logger := r.log().With("repair_attempt", attempt, "max_repairs", r.budget())
-	prompt := buildConflictPrompt(r.task.conflict, r.subject, r.branch, r.prURL, mc, attempt, r.budget())
-	logger.Info("running coder to integrate origin/main", "branch", r.branch, "base", mc.BaseSHA)
-	resp, merge, res := r.runCoder(ctx, logger, mc, prompt, attempt)
-	if res != gateRepaired {
-		return res
-	}
-	ready := false
-	defer func() {
-		if !ready {
-			r.abortUntouched(logger, merge)
-		}
-	}()
-	if resp == nil {
-		return r.fail(conflictRepairFailed)
-	}
-	logger.Info("conflict repair coder finished", "status", resp.Status, "branch", deref(resp.Branch),
-		"cost_usd", resp.CostUSD, "log_file", resp.LogFile, "summary", resp.Summary)
-	if resp.Status != "success" {
-		return r.fail(conflictAmbiguous)
-	}
-	if b := strings.TrimSpace(deref(resp.Branch)); b != "" && b != r.branch {
-		logger.Error("conflict repair reported an unexpected branch", "reported", b)
-		return r.fail(wrongFixBranch)
-	}
-	if ctx.Err() != nil {
-		return gateCanceled
-	}
-	if deref(resp.Branch) != r.branch || resp.PRUrl != nil {
-		return r.fail(conflictRepairFailed)
-	}
-	ready = true
-	committed, err := merge.Commit(ctx)
-	if err != nil {
-		return r.mergeFailure(ctx, true, err)
-	}
-	co, err := r.verifyCheckout(ctx, r.workDir, r.repo, r.branch)
-	if err != nil {
-		return r.mergeFailure(ctx, true, err)
-	}
-	if co.HeadSHA != committed {
-		if ctx.Err() != nil {
-			return gateCanceled
-		}
-		logger.Error("checkout invalid after conflict repair", "err", err)
-		return r.fail(conflictUnsafe)
-	}
-	if err := r.verifyResolution(ctx, r.workDir, mc.HeadSHA, mc.BaseSHA, co.HeadSHA); err != nil {
-		if ctx.Err() != nil {
-			return gateCanceled
-		}
-		logger.Error("refusing conflict resolution", "new_head", co.HeadSHA, "err", err)
-		if errors.Is(err, git.ErrUnsafeResolution) {
-			return r.fail(conflictVerifyRejected)
-		}
-		return r.fail(conflictCheckFailed)
-	}
-	r.verifiedRepairHead = co.HeadSHA
-	if r.prURL == "" {
-		logger.Info("conflict resolved locally before publication", "new_head", co.HeadSHA)
-		return gateRepaired
-	}
-	if r.deferPush {
-		if !r.pendingPush {
-			r.published = mc.HeadSHA
-		}
-		r.pendingPush = true
-		logger.Info("conflict resolved locally after a quota pause; rechecking refreshed main before publishing",
-			"new_head", co.HeadSHA, "published_head", r.published)
-		return gateRepaired
-	}
-	return r.pushResolution(ctx, logger, mc.HeadSHA, co.HeadSHA)
-}
-
 func (r *conflictRepairer) mergeFailure(ctx context.Context, started bool, err error) gateResult {
 	if ctx.Err() != nil {
 		return gateCanceled
@@ -468,7 +402,7 @@ func (r *conflictRepairer) remoteHead(mc git.MergeCheck) string {
 }
 
 func (r *conflictRepairer) publish(ctx context.Context, head string) gateResult {
-	if res := r.pushResolution(ctx, r.log(), r.published, head); res != gateRepaired {
+	if res := r.pushConflict(ctx, r.log(), r.published, head); res != gateRepaired {
 		return res
 	}
 	r.pendingPush, r.deferPush, r.published = false, false, ""
@@ -481,7 +415,9 @@ func (r *conflictRepairer) abortUntouched(logger *slog.Logger, merge conflictMer
 	}
 }
 
-func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc git.MergeCheck, prompt string, repairAttempt int) (*runner.CoderResult, conflictMerge, gateResult) {
+func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc git.MergeCheck, prompt string, repairAttempt int,
+	begin func(context.Context) (conflictMerge, error),
+) (*runner.CoderResult, conflictMerge, gateResult) {
 	var merge conflictMerge
 	handedOff := false
 	defer func() {
@@ -504,7 +440,7 @@ func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc
 		prepare := func(ctx context.Context) (string, error) {
 			preparedPrompt := attemptPrompt
 			if merge == nil {
-				merge, prepareErr = r.beginMerge(ctx, r.provider, mc)
+				merge, prepareErr = begin(ctx)
 				if prepareErr == nil {
 					var hint string
 					hint, prepareErr = conflictCheckboxHint(ctx, merge)
@@ -684,6 +620,13 @@ func newHostRepairer(wm *git.WorktreeManager, repo, workDir, branch, subject str
 		logger:        logger,
 		beginMerge: func(ctx context.Context, provider string, mc git.MergeCheck) (conflictMerge, error) {
 			merge, err := wm.BeginConflict(ctx, workDir, repo, branch, provider, mc)
+			if err != nil {
+				return nil, err
+			}
+			return merge, nil
+		},
+		replaceMerge: func(ctx context.Context, provider string, mc git.MergeCheck, rejected string) (conflictMerge, error) {
+			merge, err := wm.ReplaceConflict(ctx, workDir, repo, branch, provider, mc, rejected)
 			if err != nil {
 				return nil, err
 			}
