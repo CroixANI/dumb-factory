@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -87,6 +88,9 @@ func runFixture(c testcmd.Command) int {
 			}
 		}
 		fmt.Println("released")
+		return 0
+	case "locale":
+		fmt.Println(os.Getenv("LC_ALL"))
 		return 0
 	}
 	return startHolder(c)
@@ -213,6 +217,19 @@ func TestGitTimeout(t *testing.T) {
 	} {
 		if got := GitTimeout(tc.args...); got != tc.want {
 			t.Errorf("GitTimeout(%q) = %s, want %s", tc.args, got, tc.want)
+		}
+	}
+}
+
+func TestGitFetchRunsWithUntranslatedMessages(t *testing.T) {
+	bin := t.TempDir()
+	testcmd.Install(t, filepath.Join(bin, "git"), "locale")
+	t.Setenv("PATH", bin)
+	t.Setenv("LC_ALL", "de_DE.UTF-8")
+	for command, want := range map[string]string{"fetch": "C", "status": "de_DE.UTF-8"} {
+		got, err := Git(context.Background(), bin, command)
+		if err != nil || got != want {
+			t.Errorf("git %s ran with LC_ALL = %q, %v; want %q", command, got, err, want)
 		}
 	}
 }

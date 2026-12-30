@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -97,7 +98,11 @@ func Git(ctx context.Context, dir string, args ...string) (string, error) {
 	if dir != "" {
 		full = append([]string{"-C", dir}, args...)
 	}
-	return Run(ctx, Options{Timeout: GitTimeout(args...)}, "git", full...)
+	opts := Options{Timeout: GitTimeout(args...)}
+	if len(args) > 0 && args[0] == "fetch" {
+		opts.Env = append(os.Environ(), "LC_ALL=C")
+	}
+	return Run(ctx, opts, "git", full...)
 }
 
 func GitTimeout(args ...string) time.Duration {

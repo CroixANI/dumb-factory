@@ -27,6 +27,7 @@ type WorktreeManager struct {
 	runtimeRoot    string
 	worktreesDir   string
 	runGit         Runner
+	wait           waitFunc
 	cleanupContext func() (context.Context, context.CancelFunc)
 
 	mu       worktreeMutex
@@ -95,6 +96,7 @@ func newWorktreeManager(repoDir, baseDir, owner, repo string, now time.Time, pid
 		runtimeRoot:    root,
 		worktreesDir:   worktrees,
 		runGit:         hostcmd.Git,
+		wait:           waitContext,
 		cleanupContext: hostcmd.CleanupContext,
 		mu:             make(worktreeMutex, 1),
 	}, nil
@@ -226,8 +228,12 @@ func (m *WorktreeManager) PrepareBranch(ctx context.Context, name, branch string
 func (m *WorktreeManager) fetchBranchLocked(ctx context.Context, branch string) (string, error) {
 	local := "refs/heads/" + branch
 	remote := "refs/remotes/origin/" + branch
-	if _, err := m.git(ctx, "fetch", "origin", "main", "+"+local+":"+remote); err != nil {
-		return "", err
+	args := []string{"fetch", "origin", "main", "+" + local + ":" + remote}
+	if err := retryFetch(ctx, m.wait, func() error {
+		_, err := m.runGit(ctx, m.repoDir, args...)
+		return err
+	}); err != nil {
+		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
 	}
 	return m.git(ctx, "rev-parse", "--verify", "--end-of-options", remote+"^{commit}")
 }
@@ -329,7 +335,7 @@ func (m *WorktreeManager) close(prune bool) error {
 }
 
 func (m *WorktreeManager) resolveBaseCommitLocked(ctx context.Context) (string, error) {
-	fetchErr := fetchOriginMain(ctx, m.runGit, m.repoDir)
+	fetchErr := fetchOriginMain(ctx, m.runGit, m.wait, m.repoDir)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return "", fmt.Errorf("git fetch origin main: %w", ctxErr)
 	}
