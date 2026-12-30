@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"dumb-factory/internal/fleet"
@@ -22,11 +23,9 @@ const (
 //go:embed overview.html hub.css hub.js statistics.html statistics.css
 var pageFiles embed.FS
 
-var (
-	pageTemplates      = template.Must(panel.Templates().ParseFS(pageFiles, "*.html", "*.css", "*.js"))
-	pageTemplate       = pageTemplates.Lookup("overview.html")
-	statisticsTemplate = pageTemplates.Lookup("statistics.html")
-)
+var pageTemplates = sync.OnceValue(func() *template.Template {
+	return template.Must(panel.Templates().ParseFS(pageFiles, "*.html", "*.css", "*.js"))
+})
 
 var assetFingerprint = panel.AssetFingerprint(panel.Files, pageFiles)
 

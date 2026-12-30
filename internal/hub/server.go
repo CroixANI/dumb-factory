@@ -100,7 +100,7 @@ func (s *Server) render(snap *fleet.Snapshot) error {
 
 func renderPage(p page, version uint64) ([]byte, error) {
 	p.Version = version
-	return execute(pageTemplate, p)
+	return execute(pageTemplates().Lookup("overview.html"), p)
 }
 
 func execute(t *template.Template, data any) ([]byte, error) {
