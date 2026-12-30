@@ -28,7 +28,8 @@ This branch may include unreleased changes. Check the [release notes](https://gi
 - `git`, and the GitHub CLI `gh` authenticated with access to the target repository.
 - A headless coder CLI, authenticated: `claude`, `agy` (Antigravity) or `codex`.
 - A local clone of the target repository. Run `dumb-factory` from inside it.
-- A target repository prepared with a workflow skill, labels and templates: see [repo-setup.md](docs/repo-setup.md).
+- GitHub issues for the factory to take. The repository needs no factory files: built-in skills cover implementation, review, fixes and conflict repair. See [repo-setup.md](docs/repo-setup.md) for labels, optional skill overrides and OpenSpec.
+- The build and test tools of the target repository, if you declare its [setup commands and checks](docs/tool-setup.md#repository-commands).
 - Go 1.21 or later, only to build from source.
 
 For token permissions and the optional reviewer CLI, see [tool-setup.md](docs/tool-setup.md#1-prerequisites).
@@ -52,7 +53,23 @@ close features and milestones. The factory never merges a PR. Public and
 internal repositories require [explicit approval](docs/first-run.md#public-issue-approval)
 on this branch. Older releases may process unapproved work.
 
-If no configuration file exists, the first run asks for the repository, coder, workflow skill and other settings, and saves them to `~/.config/dumb-factory/config.json`. `--debug` shows why each issue was picked or skipped.
+If no configuration file exists, the first run asks for the repository, coder, an optional skill path and other settings, and saves them to `~/.config/dumb-factory/config.json`. `--debug` shows why each issue was picked or skipped.
+
+Add the repository's own commands to the configuration, so the host checks each change before it publishes it. For a Node.js repository:
+
+```json
+{
+  "repository": {
+    "setup_commands": [["npm", "ci"]],
+    "checks": [
+      { "name": "lint", "run": ["npm", "run", "lint"] },
+      { "name": "test", "run": ["npm", "test"] }
+    ]
+  }
+}
+```
+
+Each command is an argument array that starts without a shell. A check that fails goes back to the coder for at most two repairs. Setup commands and checks run on your machine with your account. See [Repository commands](docs/tool-setup.md#repository-commands) for a complete configuration and [Coder settings per issue](docs/tool-setup.md#coder-settings-per-issue) for `model:` and `effort:` labels.
 
 After the first batch works, run from the target clone:
 
@@ -92,8 +109,8 @@ A `--once` batch logs a last line after cleanup, `completed single-batch run (--
 ## How it works
 
 1. Fetch open issues with `gh`. Skip `type:feature` issues, blocked issues and issues that an open PR already claims.
-2. Prepare an isolated worktree and issue branch. Run the coder with your workflow skill, verify its list of unstaged edits and commit those edits on the host.
-3. Push the branch and open the PR from the host. With a `reviewer` configured, open it as a Draft and run bounded review and fix rounds.
+2. Prepare an isolated worktree and issue branch, and run the declared setup commands. Run the coder with the resolved skill, verify its list of unstaged edits and commit those edits on the host.
+3. Run the declared checks on that commit. Push the branch and open the PR from the host. With a `reviewer` configured, open it as a Draft and run bounded review and fix rounds.
 4. By default, wait until a human merges or closes the PR, then remove the worktree. With bounded Ready handoff, remove the worktree at handoff and monitor the PR in the background. If review hands the Draft to a human, or a worker escalates, the factory releases the slot and removes the worktree without waiting.
 5. Optionally, after workers and monitored PRs drain, close completed Features, archive OpenSpec changes and close the release Milestone. All lifecycle options are off by default.
 
@@ -103,8 +120,8 @@ Coder and reviewer default to headless. An Antigravity coder or reviewer can opt
 
 - [First run](docs/first-run.md): try the factory in a disposable repository.
 - [Tool Setup & Configuration](docs/tool-setup.md): prerequisites, `config.json` reference, labels, logs, quota pauses and troubleshooting.
-- [Repository Setup](docs/repo-setup.md): prepare a target repository (skills, templates, labels, `Blocked by` rules).
-- [Operations Reference](docs/operations.md): repository lock, run history, recovery and resume.
+- [Repository Setup](docs/repo-setup.md): prepare a target repository (optional skills, templates, labels, `Blocked by` rules).
+- [Operations Reference](docs/operations.md): repository lock, repository commands at run time, run history, recovery and resume.
 - [Dashboard](docs/dashboard.md): offline and live views, metrics and `/api/status`.
 - [Overview of all factories](docs/hub.md): `dumb-factory hub` and repository dashboards through it.
 - [Architecture](docs/architecture.md): design principles, diagrams, lifecycle, package structure and limitations.

@@ -19,7 +19,7 @@ Ensure the following tools are installed and on `PATH`:
 
 The installed factory runs directly on Linux, macOS and Windows. It needs a GitHub clone, Git, authenticated `gh` and the configured headless agent executables. An absolute path also works for an agent installed outside `PATH`. On Windows, point it at an executable that can be launched directly.
 
-The factory starts every program directly with individual arguments and uses no shell. It decodes `gh` JSON in Go. Native ACP launches the factory itself as a stdio MCP server. Git may use transport, credential or hook programs from its own installation or repository configuration. Agent tools may have their own requirements. The skills of the target repository define their own checks. For this repository they are Go, gofmt and golangci-lint.
+The factory starts every program directly with individual arguments and uses no shell. It decodes `gh` JSON in Go. Native ACP launches the factory itself as a stdio MCP server. Git may use transport, credential or hook programs from its own installation or repository configuration. Agent tools may have their own requirements. The factory needs no OpenSpec CLI, Node.js or Go toolchain. Install the build and test tools that the target repository uses, and declare them as [repository commands](#repository-commands).
 
 ### Required GitHub token permissions
 
@@ -73,7 +73,7 @@ Default config path: `~/.config/dumb-factory/config.json` (permissions `0600`).
 Run `dumb-factory` from the target repository clone without an existing config file. The tool prompts for:
 1. GitHub repo (`owner/repo`)
 2. Coder binary (e.g. `claude`)
-3. Workflow skill path inside the repo (e.g. `.agents/skills/implement-issue/SKILL.md`)
+3. Optional skill file path inside the repo (e.g. `.agents/skills/implement-issue/SKILL.md`). Leave it empty to use the [resolved](#skill-resolution) `implement-issue` skill.
 4. Optional required issue label filter (e.g. `agent:ready`)
 5. Poll interval in seconds (default `30`)
 6. Parallel worker slots (default `1`, integer from `1` through `64`)
@@ -116,6 +116,8 @@ Leave the label blank to skip the filter, or a numeric answer blank to use its d
 | `human_review_logins` | No | `[]` | GitHub logins of people who review PRs by hand. Only their submitted reviews count as [human review times](operations.md#human-review-times). Matching ignores case. Up to 100 logins. A value that is not a GitHub user login, including a `[bot]` account, stops startup and `resume`. Empty or omitted collects no review times. |
 | `provider_limits` | No | omitted | Background reads of provider limit windows for the dashboard. See [Provider limit reads](#provider-limit-reads). |
 | `archive_skill` | No | omitted | Relative path inside the target repo to the `archive-milestone` skill, used for Milestone and Feature archives. Empty or whitespace means no configured path. See [Skill resolution](#skill-resolution). |
+| `repository` | No | omitted | Setup commands and checks of the target repository, run on the host. Omitted, the factory runs no host commands. See [Repository commands](#repository-commands). |
+| `coder_label_pairs` | No | omitted (labels ignored) | Approved coder model and effort pairs that `model:<name>` and `effort:<level>` issue labels can select. See [Coder settings per issue](#coder-settings-per-issue). |
 
 All lifecycle flags default to `false`, so existing `config.json` files keep working unchanged. Example enabling them:
 
@@ -138,6 +140,83 @@ Each coder and reviewer prompt starts with the skill of its role: `implement-iss
 4. The skill built into the binary.
 
 A configured path that is missing, a selected file that is empty or unreadable, and a path outside the repository stop that step before its harness starts. The error names the path. The log line `skill resolved` names the skill and its source (`explicit`, `override`, `legacy` or `embedded`). The factory writes no skill files. Issue work resolves `implement-issue`, `resolve-conflict` and, with a reviewer, `fix-review` before the coder starts. A repair of a published pull request resolves its skills again before it prepares a worktree. Reviews and archives resolve their skill only when they run.
+
+The built-in skills need no OpenSpec. Only `archive-milestone` works with OpenSpec changes, and it runs only for an [archive](#archive-authorization) that you enable. To change a procedure for one repository, commit `.dumb-factory/skills/<name>.md` on its main branch. Skills are read from the main checkout, so a pull request cannot change the instructions of its own review.
+
+### Repository commands
+
+The optional `repository` block declares how to prepare a worktree of the target repository and how to check a change in it. This complete configuration is for a Node.js repository. It uses the built-in skills, so the repository needs no factory files.
+
+```json
+{
+  "repo": "owner/web-app",
+  "coder": { "provider": "claude", "model": "sonnet", "effort": "high" },
+  "reviewer": { "provider": "codex", "max_rounds": 2 },
+  "issue_label": "agent:ready",
+  "slots": 2,
+  "repository": {
+    "setup_commands": [["npm", "ci"]],
+    "checks": [
+      { "name": "lint", "run": ["npm", "run", "lint"] },
+      { "name": "test", "run": ["npm", "test"] },
+      { "name": "build", "run": ["npm", "run", "build"] }
+    ],
+    "check_timeout": 900
+  }
+}
+```
+
+| Field | Default | Description |
+|---|---|---|
+| `setup_commands` | `[]` | Argument arrays that run in order in each new worktree of issue work, before the first agent or check starts there. |
+| `checks` | `[]` | Objects with a unique `name` and an argument array `run`. The host runs them in order before it publishes or pushes issue work. |
+| `check_timeout` | `600` | Time limit in whole seconds for each setup command and each check, from 1 through 86400. Zero or omission uses the default. |
+
+The host starts the first element of each array as the program and passes the others as its arguments, without a shell. `["npm test"]` is one program named `npm test`. Shell syntax such as `&&`, `|` or `$VAR` has no meaning.
+
+Startup, `resume` and `archive` stop with exit code `1` and an error that names the field when:
+
+- an argument array is empty or its program is empty;
+- a check name is empty or repeats an earlier name;
+- `check_timeout` is negative, fractional or above 86400;
+- a check program is `git` or `gh`, compared by the name after the last `/` or `\`, ignoring letter case and a final `.exe`, so `/usr/bin/git` and `Git.exe` are refused too;
+- a check program contains whitespace, a control character, a comma, a parenthesis or `*`;
+- the configuration file declares a command and lies inside a linked worktree of the repository. See [Command source](operations.md#command-source).
+
+Without checks, the startup log says `no repository checks declared; the Claude coder has no build commands`. With checks, it says `repository checks declared` with the `checks` and the `coder_programs`. For what happens during a run, see [Repository commands at run time](operations.md#repository-commands-at-run-time).
+
+#### Coder permissions
+
+The prompt for issue implementation lists each check by name and command, so a custom skill need not repeat them. The Claude coder receives one `Bash(<program> *)` rule for the program of each check, in addition to the file tools and Git inspection. The example above adds `Bash(npm *)`. The Claude coder has no other build tool. Before 0.0.12 the built-in list allowed `go`, `gofmt` and `golangci-lint`. A Go repository now declares them as checks. Codex and headless Antigravity run commands within their own sandboxes. An ACP coder runs no commands, so only the host runs its checks.
+
+A rule allows the program with any arguments. A launcher can start other programs, including `git` and `gh`: for example `env`, `sh`, `npx`, `make`, or `npm` through `npm exec` and package scripts. Declaring a launcher widens the coder's access. The factory accepts it, and the choice is yours. The denied Git commands stay denied for direct calls. These rules are not a sandbox or a security boundary. Setup commands and checks run the repository's own code with your account, as the agent does.
+
+### Coder settings per issue
+
+Maintainers can choose a coder model and effort for each issue with the labels `model:<name>` and `effort:<level>`. Label handling is off until `coder_label_pairs` lists the pairs that labels may select for the configured coder provider:
+
+```json
+{
+  "repo": "owner/web-app",
+  "coder": { "provider": "claude", "model": "sonnet", "effort": "high" },
+  "coder_label_pairs": [
+    { "model": "sonnet", "effort": "high" },
+    { "model": "sonnet", "effort": "medium" },
+    { "model": "opus", "effort": "high" },
+    { "model": "haiku", "effort": "low" }
+  ]
+}
+```
+
+- A label replaces only its own field. With the configuration above, `effort:medium` selects `sonnet` with `medium`, and `model:opus` selects `opus` with `high`. `model:haiku` alone selects `haiku` with `high`, which is not listed, so the issue needs both `model:haiku` and `effort:low`.
+- A pair without `model` or `effort` allows that field to stay unset, so the CLI uses its own default. A label cannot clear a field, so such a pair applies when the `coder` object omits that field.
+- Prefixes and values match without regard to letter case. The CLI receives the value as written in `coder_label_pairs`. Other labels have no effect.
+- An issue without either label uses the configured coder settings, even when that pair is not listed.
+- The host checks the labels before dispatch. An issue with two different values for one field, an empty or unknown value, or a resulting pair that is not listed is skipped with the warning `skipping issue with invalid coder labels`, which names the issue and the field. Other issues continue. A corrected label takes effect at a later poll.
+- The settings stay with the assignment through retries, quota pauses, review fixes and conflict repairs, even if the labels change. A new assignment reads the labels again. The provider, binary, skills, reviewer, archive coder and other slots keep their own settings.
+- The log line `assigned coder settings` names the model and effort. Run history and the dashboard show them for each attempt and mark an omitted value as the CLI default.
+
+Each entry needs `model`, `effort` or both, must not repeat another entry, and must form a valid label: an ASCII letter or digit first, then ASCII letters, digits or `._:/+-`, at most 50 characters with the prefix. An invalid entry, two values that differ only in letter case or an empty list stop startup, `resume` and `archive`. To assign labels while you plan tasks, see [Model and effort labels](repo-setup.md#model-and-effort-labels).
 
 ### Provider limit reads
 
@@ -373,7 +452,7 @@ All commands run in the target repository clone.
 
 ### Terminal logs
 
-`dumb-factory` writes structured key-value logs (`log/slog`) to `stdout`. With one slot, it also streams headless harness `stderr` to the terminal. With more than one slot, `stderr` goes only to the transcript. The logs contain the startup summary (`repo`, `coder`, `workflow_skill`, `repo_root`, `poll_interval`, `coder_timeout`, `issue_label`, `log_dir`, `once`, `debug`), one `worker binding` line per enabled role (`implement` and `conflict` always, `review` and `fix` with a reviewer, `archive` with `auto_archive_openspec` and `auto_close_milestone`; fields `role`, `provider`, `binary`, `model`, `effort`, `skill`, `skill_path`, `read_only`; `skill_path` is empty when no explicit path is configured), the reasons why issues were skipped or blocked, a `coder still running` heartbeat every 30 seconds, and a completion summary (`status`, `pr_url`, `branch`, `turns`, `cost_usd`, `duration_ms`, `session_id`, `log_file`, `summary`).
+`dumb-factory` writes structured key-value logs (`log/slog`) to `stdout`. With one slot, it also streams headless harness `stderr` to the terminal. With more than one slot, `stderr` goes only to the transcript. The logs contain the startup summary (`repo`, `coder`, `workflow_skill`, `repo_root`, `poll_interval`, `coder_timeout`, `issue_label`, `log_dir`, `once`, `debug`), one `worker binding` line per enabled role (`implement` and `conflict` always, `review` and `fix` with a reviewer, `archive` with `auto_archive_openspec` and `auto_close_milestone`; fields `role`, `provider`, `binary`, `model`, `effort`, `skill`, `skill_path`, `read_only`; `skill_path` is empty when no explicit path is configured), the declared [repository checks](#repository-commands), the reasons why issues were skipped or blocked, a `coder still running` heartbeat every 30 seconds, and a completion summary (`status`, `pr_url`, `branch`, `turns`, `cost_usd`, `duration_ms`, `session_id`, `log_file`, `summary`).
 
 ### Per-run transcript logs
 
@@ -402,6 +481,8 @@ Events and logs contain only the fields above. Raw harness output, prompts and t
 
 - **`403 Resource not accessible by personal access token` on `gh issue list`**: add `Issues: Read and write` to your GitHub PAT.
 - **`resolve skill <name> from <path>: ...`**: the error names the skill and the path. Check that the configured `workflow_skill`, `reviewer.skill` or `archive_skill` exists inside the target repository, and that an override in `.dumb-factory/skills/` or `.agents/skills/` is not empty. See [Skill resolution](#skill-resolution).
+- **`configuration with repository commands is inside a linked worktree`**: move the configuration file to the main checkout or outside the repository. See [Command source](operations.md#command-source).
+- **`skipping issue with invalid coder labels`**: correct the `model:` or `effort:` label that the error names, or add the pair to `coder_label_pairs`. See [Coder settings per issue](#coder-settings-per-issue).
 - **`no workable open issues`**: run with `--debug` to see why each open issue was skipped (`type:feature`, missing `issue_label`, or `Blocked by #NNN`).
 - **`returned several results, the last one was accepted`**: Claude finished background work after its first answer and answered again. This is informational. The transcript contains every result.
 - **`returned several results and none was accepted`**: one of the results failed, a turn stayed unfinished, or a result did not belong to the run. The run error names the reason, or the provider pauses if the failure was a usage limit.

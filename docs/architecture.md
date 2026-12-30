@@ -18,13 +18,15 @@ The diagram shows the main execution paths and external services.
 
 ```mermaid
 flowchart LR
-    Config["Factory config and repository skills"] --> Root["CLI and repository owner"]
+    Config["Factory config with workers and repository commands"] --> Root["CLI and repository owner"]
+    Skills["Skills: configured path, repository override or built-in"] --> Delivery
     Root --> Pool["Scheduler and slot registry"]
     Pool --> Delivery["Issue delivery and explicit resume"]
     Root -->|"Foreground resume under the lock"| Delivery
     Pool --> Release["Idle Feature and Milestone reconciliation"]
     Release --> Delivery
     Delivery --> Git["Git and disposable worktrees"]
+    Delivery -->|"Setup and checks of issue work"| Commands["Declared repository commands"]
     Delivery -->|"Issue implementation and review fixes"| Coder["Headless coder or issue-scoped Antigravity ACP session"]
     Delivery -->|"Independent review"| Reviewer["Headless reviewer or read-only Antigravity ACP session"]
     Delivery -->|"Archive and repairs"| Headless["Headless coder invocation"]
@@ -58,6 +60,9 @@ sequenceDiagram
     S->>S: Reserve the issue and slot
     S->>D: Dispatch the worker
     D->>D: Prepare an isolated worktree
+    opt Setup commands declared
+        D->>D: Verify the checkout, base and approval, then run setup once
+    end
     alt Headless coder (default)
         D->>C: Run the issue workflow skill
         C-->>D: Return the assigned branch and edit list
@@ -69,6 +74,9 @@ sequenceDiagram
         Note over C: Idle while the independent reviewer runs
     end
     D->>D: Verify the checkout and commit the exact edits
+    opt Checks declared
+        D->>D: Run the checks on the commit, with up to two check repairs
+    end
     D->>D: Pass the publication conflict gate
     D->>G: Push the gated head and create the PR
     D->>D: Reserve the new PR
@@ -98,6 +106,7 @@ sequenceDiagram
             alt Changes requested and another round remains
                 D->>D: Verify the head and review comment before an ACP fix
                 D->>C: Run fix (verified ACP session gets a new attempt)
+                D->>D: Run the declared checks on the fix commit
                 D->>G: Push the verified fix commit
             else Changes requested at the round limit
                 D->>G: Escalate if the Draft is eligible
@@ -144,7 +153,51 @@ The optional reviewer gates promotion from Draft to Ready. Review is off by defa
 
 ### Agent Configuration (`coder` / `reviewer`)
 
-Configure both roles in the factory's `config.json`. Set `reviewer.provider` or `reviewer.binary` to enable review. The default review budget is three rounds. The coder uses `workflow_skill` for issue work and `archive_skill` for archive work. The headless reviewer uses `reviewer.skill`. The ACP reviewer uses review instructions compiled into the factory. The two roles can use different providers and transports. See the [configuration reference](tool-setup.md#nested-coder-and-reviewer-configuration) and [config implementation](../internal/config/config.go).
+Configure both roles in the factory's `config.json`. Set `reviewer.provider` or `reviewer.binary` to enable review. The default review budget is three rounds. The two roles can use different providers and transports. See the [configuration reference](tool-setup.md#nested-coder-and-reviewer-configuration) and [config implementation](../internal/config/config.go).
+
+The configuration maps to one worker binding per role. A binding joins the harness settings, a skill and a result contract. The host supplies the task context, the permissions and the contract independently of the skill. The startup log has one `worker binding` line per enabled role.
+
+```mermaid
+flowchart LR
+    Coder["coder settings"] --> Implement["implement: implement-issue"]
+    Coder --> Fix["fix: fix-review"]
+    Coder --> Conflict["conflict: resolve-conflict"]
+    Coder --> Archive["archive: archive-milestone"]
+    Reviewer["reviewer settings, opt-in"] --> Review["review: review-pr, read-only"]
+    Reviewer -.->|"enables"| Fix
+    Labels["model: and effort: issue labels"] -->|"approved pair from coder_label_pairs"| Assignment["Coder settings of one assignment"]
+    Assignment --> Implement
+    Assignment --> Fix
+    Assignment --> Conflict
+    Implement --> CoderContract["coder result contract"]
+    Fix --> CoderContract
+    Conflict --> CoderContract
+    Archive --> CoderContract
+    Review --> ReviewContract["reviewer result contract"]
+```
+
+The archive worker starts only with `auto_archive_openspec` and `auto_close_milestone`, or with `dumb-factory archive`. The ACP reviewer uses review instructions compiled into the factory. Issue labels change the model and effort of one assignment only. The provider, binary, skills, reviewer, archive worker and other slots keep their settings. See [Coder settings per issue](tool-setup.md#coder-settings-per-issue).
+
+Each worker resolves its skill from the main checkout before its harness starts:
+
+```mermaid
+flowchart TD
+    Start["Resolve the skill of a role"] --> Explicit{"Configured path?"}
+    Explicit -->|"Yes"| ReadExplicit["Read the configured file"]
+    Explicit -->|"No"| Override{".dumb-factory/skills/name.md exists?"}
+    Override -->|"Yes"| ReadOverride["Read the override"]
+    Override -->|"No"| Legacy{".agents/skills/name/SKILL.md exists?"}
+    Legacy -->|"Yes"| ReadLegacy["Read the legacy skill"]
+    Legacy -->|"No"| Embedded["Use the built-in skill"]
+    ReadExplicit --> Valid{"Inside the repository, readable and not empty?"}
+    ReadOverride --> Valid
+    ReadLegacy --> Valid
+    Valid -->|"Yes"| Prompt["Start the prompt with the skill and log its source"]
+    Valid -->|"No"| Stop["Stop the step before the harness starts"]
+    Embedded --> Prompt
+```
+
+The factory writes no skill files. A disabled reviewer or archive resolves no skill. See [Skill resolution](tool-setup.md#skill-resolution) and the [resolver](../internal/skills/skills.go).
 
 Omit `model` or `effort` to use the installed CLI's settings for that option. The factory forwards explicit values. Check that the selected CLI and account accept them in headless mode. T3 Code coder and reviewer selections apply to T3 sessions. Set the factory roles independently in `config.json`. See the [harness config spec](../openspec/specs/agent-harness-config/spec.md).
 
@@ -154,7 +207,27 @@ The coder settings also apply to review fixes, conflict repairs and archive runs
 
 The coder works locally. It applies changes on the assigned branch, runs checks and reports every unstaged path. The host handles publication. The runner requires a valid `status`, an explicit `prUrl` that can be null, and a non-empty `summary`. See [coder adapter code](../internal/runner/coder.go) and [workflow skill setup](repo-setup.md#what-implement-issueskillmd-should-cover).
 
-Every Claude coder, fix, conflict repair, archive and reviewer run denies `ScheduleWakeup` and `CronCreate` through `--disallowedTools`. A delayed wakeup would otherwise add a second result after the run ends. Edit-only runs also deny Git commands that stage, commit, push or switch branches.
+Every Claude coder, fix, conflict repair, archive and reviewer run denies `ScheduleWakeup` and `CronCreate` through `--disallowedTools`. A delayed wakeup would otherwise add a second result after the run ends. Edit-only runs also deny Git commands that stage, commit, push or switch branches. The Claude coder's allowed tools hold file tools, Git inspection and one `Bash(<program> *)` rule for the program of each [declared check](tool-setup.md#coder-permissions). These rules are not a sandbox.
+
+### Host check step
+
+The host runs the [declared checks](operations.md#host-check-step) before it publishes an issue PR and before each push of a review fix, a CI fix or a conflict repair to it. Archives run no checks.
+
+```mermaid
+flowchart TD
+    Commit["Host commits the coder's edits"] --> Verify{"Checkout, head and approval confirmed?"}
+    Verify -->|"No"| Withhold["Withhold the write and keep the commits on the local branch"]
+    Verify -->|"Yes"| Run["Run every check in order on the commit"]
+    Run -->|"All pass"| Recheck["Recheck the PR, head, mergeability and failed CI run"]
+    Recheck --> Write["Publish or push exactly the checked SHA"]
+    Run -->|"Unignored change, cancellation or shutdown"| Withhold
+    Run -->|"A check fails or times out"| Budget{"Check repair left of two?"}
+    Budget -->|"No"| Withhold
+    Budget -->|"Yes"| Repair["Coder repairs the check and the host commits"]
+    Repair --> Verify
+```
+
+A check repair after a conflict merge replaces the unpushed merge and keeps the conflict limits. Check repairs use neither the conflict repair budget nor another CI attempt. See [host check code](../internal/delivery/issue_checks.go) and the [command runner](../internal/repocmd/repocmd.go).
 
 | Provider | Default binary | Write mode | Explicit model and effort |
 |---|---|---|---|
@@ -333,7 +406,9 @@ For example, with `slots` set to two and `max_open_issue_prs` set to three, thre
 |---|---|
 | [Root](../main.go) | Parse CLI flags, load config, acquire ownership, verify the clone, wire dependencies and map outcomes to exit codes. |
 | [`internal/repoid`](../internal/repoid) | Split `owner/repo` without changing case. Share local naming rules across setup, storage and review markers. Git and GitHub use the more permissive repository path rules. |
-| [`internal/config`](../internal/config) | Load and save factory settings. Resolve role providers, binaries and defaults. |
+| [`internal/config`](../internal/config) | Load and save factory settings. Resolve role providers, binaries, defaults, worker bindings, coder label pairs and repository commands. |
+| [`internal/skills`](../internal/skills) | Embed the built-in skills and resolve the skill of each role read-only. |
+| [`internal/repocmd`](../internal/repocmd) | Run one declared setup command or check with a time limit and bounded output, and report changes that Git does not ignore. |
 | [`internal/factory`](../internal/factory/factory.go) | Discover candidates, manage slot and issue reservations, track cooldowns, schedule idle work and report batch results. |
 | [`internal/scheduling`](../internal/scheduling/issues.go) | Rank candidates and decide eligibility from values supplied by the scheduler. |
 | [`internal/delivery`](../internal/delivery) | Run issue, archive and resume workflows. Own PR reservations, publication, review, repair and monitoring. |
@@ -395,11 +470,11 @@ Boundary tests (`internal/<package>/boundary_test.go`) check direct production i
 
 ### From the Local Environment
 
-Install Git, authenticated `gh`, and the agent harnesses for the configured roles. Install the verification tools required by the target repository. Run the factory from a clone whose `origin` identifies the configured repository. See [tool setup and token permissions](tool-setup.md#1-prerequisites).
+Install Git, authenticated `gh`, and the agent harnesses for the configured roles. Install the tools that the declared [repository commands](tool-setup.md#repository-commands) run. The factory needs no OpenSpec CLI. Run the factory from a clone whose `origin` identifies the configured repository. See [tool setup and token permissions](tool-setup.md#1-prerequisites).
 
 ### From GitHub & the Target Repository
 
-Set up the workflow skill, issue labels and dependency links. Add the reviewer skill if you enable headless review. Add the archive skill and OpenSpec references if you enable archive automation. See [repository setup](repo-setup.md).
+Set up issue labels and dependency links. Skills are built in. Add a skill override only to change a procedure. Add OpenSpec references only if you enable archive automation. See [repository setup](repo-setup.md).
 
 ### Provider Quota Pause
 
@@ -427,4 +502,4 @@ On a restart, the store marks unfinished runs interrupted. Historical telemetry 
 
 ## Planned Extension Points (v2)
 
-See the [roadmap](roadmap.md#planned-release-order) and the [Open Factory Spec integration design](open-factory-spec.md). Main uses disposable worktrees and built-in delivery flows. Persistent slots, embedded skills, configurable blueprints and dashboard release notices with manual updates are tracked as separate changes.
+See the [roadmap](roadmap.md#planned-release-order) and the [Open Factory Spec integration design](open-factory-spec.md). Main uses disposable worktrees, built-in delivery flows and the worker bindings above. Persistent slots, configurable blueprints and dashboard release notices with manual updates are tracked as separate changes.

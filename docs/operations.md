@@ -36,7 +36,7 @@ To roll back, stop normally with Ctrl+C, remove `max_open_issue_prs` or set it t
 
 ## Runtime directory and worktrees
 
-Each process creates its own runtime directory under the OS user cache directory. If Go cannot resolve that directory, the process uses the OS temporary directory instead. By default, the factory creates its worktrees here, outside the primary checkout. Git stores their metadata in the repository's `.git` directory. `log_dir` and `--config` can point to any local path, including a path inside a repository.
+Each process creates its own runtime directory under the OS user cache directory. If Go cannot resolve that directory, the process uses the OS temporary directory instead. By default, the factory creates its worktrees here, outside the primary checkout. Git stores their metadata in the repository's `.git` directory. `log_dir` and `--config` can point to any local path, including a path inside a repository. A configuration that declares [repository commands](#command-source) is the exception.
 
 ```text
 <os.UserCacheDir()>/dumb-factory/<owner>-<repo>/<YYYYMMDD-HHMMSS>-pid-<PID>/worktrees/
@@ -98,13 +98,76 @@ The offline [CLI fixture](../acp_coder_e2e_test.go) covers continuation, interru
 5. To qualify restart, run a second disposable issue and press Ctrl+C twice as the fix begins. Then run `resume` for that PR with the same config. Expect a fresh coder attempt, the original round budget and a single publication of each effect. If partial edits or an uncertain effect prevent proof, recovery must stop and keep them.
 6. Afterwards remove issue eligibility, close the test PRs, stop the factory, delete the disposable repository, clone and configuration, and revoke test credentials.
 
+## Repository commands at run time
+
+The `repository` block of the configuration declares setup commands and checks. See [Repository commands](tool-setup.md#repository-commands) for the fields and the coder permissions. This section describes when the host runs them and what happens when they fail.
+
+### Command source
+
+The factory reads the configuration file once, at startup. `resume` and `archive` read it once when they start. A resume request that a running factory accepts uses the configuration of that factory. A later edit of the file, or a pull request that changes it and merges, does not change the commands of the current run. The change takes effect at the next start that reads the file.
+
+Where the file lies matters when it declares a command. The factory resolves links in the path and compares the result with the worktrees of the repository:
+
+- **Inside a linked worktree.** Startup, `resume` and `archive` stop with exit code `1` before any command runs. The error starts with `configuration with repository commands is inside a linked worktree` and names the path. This covers the task worktrees of the factory and every other linked worktree of the repository, also one inside the main checkout.
+- **Inside the main checkout.** The configuration is accepted. The factory runs the commands as the file stands on disk at startup. It does not check which branch the main checkout is on. A start from a main checkout that is switched to a pull request branch runs the commands of that branch.
+- **Outside the repository**, for example the default `~/.config/dumb-factory/config.json`, the configuration is accepted.
+
+Commands in a file inside the main checkout run on the host with your account. Review every change to them as code before you merge it and before you start the factory on a branch that contains it. A configuration without a `repository` block runs no host commands, wherever it lies.
+
+### State before host commands
+
+Before setup and before each run of the checks, the host confirms that the checkout is the registered worktree of the repository on the expected branch, that its HEAD is the expected commit and, for public and internal repositories, that the issue still has the [approval](first-run.md#public-issue-approval) that an agent launch needs. If one of them fails, no command runs and nothing is published or pushed. Explicit resume, Ready PR repair and idle repair after a restart follow the same order.
+
+### Setup
+
+Setup commands run once per worktree of issue work, before the first agent or check in it. This includes the worktrees of explicit resume and of repairs of a published PR. They run in order. The first failure or exceeded `check_timeout` ends the attempt before an agent starts, and the log line `setup command output` holds the end of the output. A quota retry in the same worktree does not run setup again. Archives run no setup.
+
+### Host check step
+
+The host runs the checks for issue work: before it publishes an issue PR, and before each push of a review fix, a CI fix or a conflict repair to it. It commits the coder's edits, then runs every check in order on that commit. Each check runs in its own process group with `check_timeout` and keeps the last 64 KiB of its output. The log names each `check passed` or `check failed`. The publication or push sends exactly the SHA on which every check passed. The existing checks of the PR, the head, mergeability and the failed CI run follow, right before the write. On recovery paths the host reads the issue approval again after the checks pass and before it pushes a conflict repair or a CI fix.
+
+A failed check, or one that reaches `check_timeout`, starts a check repair: a coder turn with the check name, its command and the end of its output. The host commits the repair and runs all checks again on the new commit. Each publication or push allows two check repairs. A repair before publication repeats the mergeability check, and a conflict merge that follows is checked within the same two repairs. A check repair after a conflict merge replaces the unpushed merge commit and keeps the [conflict limits](architecture.md#conflict-recovery-during-publication-and-merge-waiting). It does not use the conflict repair budget.
+
+When the repairs are spent, the host withholds the write and keeps the commits on their local branch:
+
+| Work | Outcome after two failed check repairs |
+|---|---|
+| Issue publication | No PR. The run fails with `withholding publication: host checks did not pass`. Continuous mode retries the issue after `poll_interval`, unless [`hold_failed_issues`](tool-setup.md#failed-issues) holds it. |
+| Review fix | No push. The factory escalates the eligible Draft with a comment and `automation-stopped`. |
+| Conflict repair | No push. The factory escalates the PR: the conflict resolution did not pass the declared repository checks. |
+| CI fix | No push. The CI attempt fails and stays counted. Recovery stops with a [handoff](#failed-github-actions-checks) that names the check. |
+| Preserved fix on `resume` | No push. The record and the preserved ref stay. See below. |
+
+A check that leaves a change Git does not ignore, a state that cannot be confirmed before a check, or a revoked approval stops the step at once and starts no check repair.
+
+A preserved fix that `resume` pushes later needs a passing result for its exact SHA and the declared checks. The host saves that result in the [review record](#review-records) when the checks pass. If the record has no such result, for example because an older version wrote it or the checks changed, the host runs setup and the checks before the push in a new worktree detached at that SHA. A failure there withholds the push and starts no check repair, because the record pins the SHA. A push that may already have landed is settled by readback alone, without checks.
+
+### Files left by commands
+
+Git decides how the host treats files that setup and checks leave in a worktree:
+
+- **Ignored files**, such as `node_modules` or a build directory. With a `repository` block that declares a command, they do not count as uncommitted work when the host verifies a checkout, continues a coder session, aborts an untouched merge or releases a worktree. They are removed with the worktree. Work that a coder leaves only in an ignored file is removed too. Without declared commands, ignored files count as uncommitted work, as before.
+- **Any other change**, such as a new file that Git does not ignore or an edit of a tracked file, stops the step with an error that names the paths, whatever the exit code. No agent or check repair starts, and nothing is published or pushed. Add build output to `.gitignore`.
+
+Other modified, staged and untracked files, unfinished Git operations and unpublished commits keep their protection, and the host retains such a worktree as before.
+
+### Archives
+
+The host runs neither setup nor checks for Milestone and Feature archives, including later repairs of a Milestone archive PR. Archive prompts do not list the checks. An archive changes only OpenSpec documents and has no issue approval.
+
+### Shutdown and quota pauses
+
+- **First signal.** A running setup command stops, and no agent starts. Checks after a finished turn are part of its delivery and run within `check_timeout`. If a check fails, no check repair starts and nothing is published. The log names the check and the local branch. If every check passes, the result is delivered as usual.
+- **Second signal.** It cancels the running command. A canceled check is neither a pass nor a failure and uses no check repair.
+- **Quota pause.** It uses no check repair. In continuous mode the remaining repairs survive the wait, and the host verifies the state again before it retries. `--once` and foreground `resume` stop as for any [quota exhaustion](tool-setup.md#provider-quota-pauses).
+
 ## Failed GitHub Actions checks
 
 While it waits for a Ready factory PR to merge, the host checks completed `pull_request` workflows for the same repository, branch, PR and head. Idle reconciliation can also pick up an attributed Ready PR after a restart. A pending run, an unrelated workflow, missing approval or a human hold does not start a fix. External checks and push-only workflows are outside this loop.
 
 - **Failed steps.** The coder receives the job and step names and up to 8 KiB of failed log output as untrusted evidence. Keep secrets out of CI output. The host verifies the checkout and PR again before it pushes. With review enabled, an issue PR returns to Draft before the push and passes internal review again.
 - **Infrastructure failures** without a failed step: the host can rerun failed jobs. A billing restriction, or a job that never started and whose annotations cannot be read, needs the operator. The factory never changes billing settings. `gh` needs Actions read access for diagnosis and write access for reruns.
-- **Budget.** Three attempts per PR across pushes and restarts. A coder invocation or a workflow rerun uses one. Review and merge-conflict budgets are separate.
+- **Budget.** Three attempts per PR across pushes and restarts. A coder invocation or a workflow rerun uses one. Review and merge-conflict budgets are separate. The [check repairs](#host-check-step) of a CI fix belong to its attempt and use no other one. When they are spent, the attempt fails and recovery stops.
 
 On exhaustion or unsafe recovery, the factory records a handoff in `ci/pr-<number>.json` next to the repository lock, logs `CI recovery needs managing session`, and tries to comment and apply `automation-stopped` after it rechecks ownership. The record holds the PR, head, run ID, workflow attempt, recovery count and reason, and no CI logs. Removing the label does not reset the local budget. Resolve the cause before you clear the hold.
 
@@ -183,7 +246,7 @@ After it takes the lock and before the first dispatch, the factory starts one te
 
 - **One run per attempt.** Each attempt on an issue has its own run ID, including a retry and a reused slot. A run moves through the stages `preparing_worktree`, `coding`, `publishing_pr`, `reviewing`, `fixing`, `waiting_merge` and `archiving`, and ends in stage `completed`, `escalated` or `failed`. The `status` is separate: `running`, `succeeded`, `failed`, `escalated` or `interrupted`. A run in stage `completed` has status `succeeded`. A run that a shutdown stopped, or that the next start found unfinished, has status `interrupted` and keeps its last stage. The failure cause tells them apart: `shutdown` or `interruption`.
 - **Slot assignments.** A run summary keeps its original `slot`. The optional `slot_transitions` array records a timestamp and a `slot`. Zero releases the slot for background waiting. A positive number assigns a slot for repair.
-- **Steps carry identifiers.** Every harness invocation is a step with `blueprint_id` (`builtin-issue` or `builtin-archive`), `stage_id` (`implementation`, `review`, `fix`, `conflict-repair`, `archive` or `merge-wait`), `worker_id` (`coder`, `reviewer` or `host`), a one-based `attempt` and the review `round`. Waiting for the merge is a `host` step.
+- **Steps carry identifiers.** Every harness invocation is a step with `blueprint_id` (`builtin-issue` or `builtin-archive`), `stage_id` (`implementation`, `review`, `fix`, `conflict-repair`, `archive`, `merge-wait`, `setup`, `check` or `check-repair`), `worker_id` (`coder`, `reviewer` or `host`), a one-based `attempt` and the review `round`. Waiting for the merge, each [setup command](#setup) and each [check](#host-check-step) are `host` steps. A check repair is a `coder` step.
 - **Quota pauses** never end a run. The first invocation after a pause is a new attempt of the same stage and round. The wait is stored as `wait_ms`, separate from `duration_ms`.
 - **Unknown is not zero.** Tokens, cost and turns that a provider does not report stay unknown. Aggregates show how many invocations were measured out of those eligible.
 - **Command time.** Claude and Codex event streams provide `command_time` for each step. Its `tests_ms`, `checks_ms` and `other_ms` fields count overlapping time once in that order. `test_commands` counts paired test calls, including failed calls. `partial` is true when a command event is missing or unreadable. A measured step with no commands records zeros. Older steps and transports without command events omit the field.
@@ -318,7 +381,7 @@ Everything else needs a person: an inherited verdict without publication provena
 
 The factory, `--once` and a foreground `resume` handle `SIGINT` and `SIGTERM` in two steps.
 
-1. **First signal: drain.** The log says `shutdown requested; running agent turns finish and deliver their results`. The factory admits no new agent turn and starts no new issue, resume request, repair, retry, idle action or archive. Discovery, Ready PR observation, waits for merge or quota, outcome settlement and limit reads end at once. Running turns keep their normal time limits, such as `coder_timeout`, the 15-minute reviewer limit and the ACP limits, and deliver their results. The log, the live dashboard, telemetry and the repository lock stay until the workers stop. A drain without an operational failure exits `0`, even when delivered work still needs a review.
+1. **First signal: drain.** The log says `shutdown requested; running agent turns finish and deliver their results`. The factory admits no new agent turn and starts no new issue, resume request, repair, retry, idle action or archive. Discovery, Ready PR observation, waits for merge or quota, outcome settlement and limit reads end at once. Running turns keep their normal time limits, such as `coder_timeout`, the 15-minute reviewer limit and the ACP limits, and deliver their results. Delivery of issue work includes its [host checks](#shutdown-and-quota-pauses), each within `check_timeout`, but no check repair. The log, the live dashboard, telemetry and the repository lock stay until the workers stop. A drain without an operational failure exits `0`, even when delivered work still needs a review.
 2. **Second signal: forced stop.** The log says `second shutdown signal; stopping running agents`. The factory ends every agent with its process group, or its job on Windows, cancels host commands, runs bounded cleanup and exits `1`. A write that was in flight keeps its saved intent for a later readback and is never repeated. A turn that ends this way is lost. Uncommitted edits stay in the worktree and commits on the local branch. The log names them with `retained coder edits for manual recovery`.
 
 During the drain, `state.json` has the status `draining` and the log shows `busy_slots` and each busy slot's issue or archive, provider and stage. A second factory for the same repository reports the draining one as the live owner. A `--once` run prints its final line after either step: `stopped` counts work that the shutdown ended or left for resume, and `shutdown=drained` or `shutdown=forced` says which step ended the batch. A failure before the signal still exits `1`.
@@ -341,7 +404,7 @@ KillSignal=SIGTERM
 TimeoutStopSec=45min
 ```
 
-`KillMode=mixed` sends `SIGTERM` to the factory only and kills the rest of the control group when the timeout ends. Set `TimeoutStopSec` above the longest turn limit (`coder_timeout` or the 30-minute ACP limit) plus a few minutes for delivery. `KillMode=control-group` or a short timeout stops agents before they can deliver. `systemctl kill --signal=SIGTERM --kill-whom=main dumb-factory` sends the second signal. Other service managers need the same two settings: signal the main process only, and wait for the drain.
+`KillMode=mixed` sends `SIGTERM` to the factory only and kills the rest of the control group when the timeout ends. Set `TimeoutStopSec` above the longest turn limit (`coder_timeout` or the 30-minute ACP limit) plus a few minutes for delivery. With declared checks, add the number of checks times `check_timeout`, because the checks of a finished turn run during the drain. For example, three checks with the default of 600 seconds add 30 minutes. `KillMode=control-group` or a short timeout stops agents before they can deliver. `systemctl kill --signal=SIGTERM --kill-whom=main dumb-factory` sends the second signal. Other service managers need the same two settings: signal the main process only, and wait for the drain.
 
 ## Resume an interrupted review
 
