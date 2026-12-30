@@ -86,6 +86,7 @@ type executionView struct {
 	Attempt     int
 	Round       int
 	Worker      string
+	Settings    *store.AgentSettings
 	Result      string
 	Label       string
 	Chip        chipView
@@ -387,7 +388,7 @@ func newReviewCard(r store.CycleReviewRound, round recordedRound) reviewCardView
 func newExecution(c store.CycleOutcome, run int, a store.RunAttempt, s store.StepAttempt, active bool) executionView {
 	v := executionView{
 		Key: "execution:" + c.CycleID + ":" + s.ExecutionID, ExecutionID: s.ExecutionID, Run: run, RunID: a.RunID, Stage: store.StepLabel(s.StageID, ""),
-		Attempt: s.Attempt, Round: s.Round, Worker: joinWorker(s.Provider, s.Model),
+		Attempt: s.Attempt, Round: s.Round, Worker: joinWorker(s.Provider, s.Model), Settings: s.Settings.Clone(),
 		Result: s.Status, Active: active, Host: s.WorkerID == store.WorkerHost,
 		MergeWait: s.StageID == store.StageIDMergeWait,
 		Cost:      compactCost(costMetric(s.Usage.CostUSD), s.Usage.CostUSD.Total), RetryCause: s.RetryCause, Log: s.LogFile, ShortLog: s.LogFile,

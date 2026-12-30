@@ -93,6 +93,7 @@ type stepAttemptView struct {
 	Role        string
 	Provider    string
 	Model       string
+	Settings    *store.AgentSettings
 	Status      string
 	RetryCause  string
 	Started     panel.Time
@@ -112,6 +113,7 @@ func newStepAttempt(s store.StepAttempt) stepAttemptView {
 		Role:        s.Role,
 		Provider:    s.Provider,
 		Model:       s.Model,
+		Settings:    s.Settings.Clone(),
 		Status:      s.Status,
 		RetryCause:  s.RetryCause,
 		Started:     newTimePtr(s.StartedAt),

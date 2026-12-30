@@ -90,10 +90,11 @@
 {{else if .Rounds}}<p class="cov">Reviews ran, but their round details were not recorded.</p>
 {{else}}<p class="cov">No review round recorded.</p>
 {{end}}</div>{{end}}
+{{define "agent-settings"}}requested model {{or .Model "CLI default"}}, effort {{or .Effort "CLI default"}}{{end}}
 {{define "execution-duration"}}{{if .Active}}<span class="unknown" data-pending>duration pending</span>{{else if and .MergeWait .Host}}{{if .Duration}}waited {{.Duration}} for merge{{else}}merge wait <span class="unknown">unknown</span>{{end}}{{else if .Duration}}{{.Duration}}{{else}}duration <span class="unknown">unknown</span>{{end}}{{end}}
 {{define "execution"}}<li class="task-tile" data-execution="{{.ExecutionID}}" data-key="{{.Key}}" data-result="{{.Result}}"{{if .Active}} data-active{{end}}>
 <div class="task-tile-head"><span><strong>{{.Stage}}</strong> <span class="task-tile-note">{{if .Round}}round {{.Round}}{{if and .Attempt (ne .Attempt .Round)}} · attempt {{.Attempt}}{{end}}{{else if .Attempt}}attempt {{.Attempt}}{{end}}{{if .ShowRun}} · <span title="{{.RunID}}">run {{.Run}}</span>{{end}}</span></span><span class="chip is-{{.Chip.Class}}"><span aria-hidden="true">{{.Chip.Glyph}}</span>{{.Label}}</span></div>
-<p class="task-facts">{{if .Worker}}{{.Worker}}{{else}}worker <span class="unknown">unknown</span>{{end}} · {{if not .Started.ISO}}started {{end}}{{template "clock" .Started}} · {{template "execution-duration" .}} · {{if .Host}}no provider cost{{else if .Active}}<span class="unknown" data-pending>cost pending</span>{{else}}{{template "cost-fact" .Cost}}{{end}}{{if .Wait}} · quota pause {{.Wait}}{{end}}</p>
+<p class="task-facts">{{if .Worker}}{{.Worker}}{{else}}worker <span class="unknown">unknown</span>{{end}}{{with .Settings}} · {{template "agent-settings" .}}{{end}} · {{if not .Started.ISO}}started {{end}}{{template "clock" .Started}} · {{template "execution-duration" .}} · {{if .Host}}no provider cost{{else if .Active}}<span class="unknown" data-pending>cost pending</span>{{else}}{{template "cost-fact" .Cost}}{{end}}{{if .Wait}} · quota pause {{.Wait}}{{end}}</p>
 {{if .RetryCause}}<p class="retry">Retry cause: {{.RetryCause}}</p>
 {{end}}{{if .Log}}<div class="task-log"><code class="task-log-path" title="{{.Log}}" data-copy-source="{{.ShortLog}}">{{.ShortLog}}</code><button class="btn" type="button" data-copy>Copy path</button><span class="sr-only" role="status" data-copy-status></span></div>
 {{end}}</li>{{end}}

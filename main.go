@@ -311,6 +311,7 @@ func run() int {
 				Repo:          owner + "/" + repo,
 				RequiredLabel: cfg.IssueLabel,
 				Approve:       approve,
+				CoderLabels:   coderLabelCheck(cfg),
 				Merged:        merged,
 				Logger:        logger,
 				Exclude:       exclude,

@@ -93,14 +93,14 @@ func TestIssueTraceRestoresCycleAcrossRecoveryAndReopening(t *testing.T) {
 	issue := &github.Issue{Number: 3}
 	first := env.tele.beginIssue(1, issue)
 	first.published(cycleTestPR, "feat/issue-3")
-	step := first.startStep(stepReview, "claude", "", 1)
+	step := first.startStep(stepReview, "claude", "", 1, nil)
 	first.finishStep(step, stepOutcome{status: stepStatusError})
 	firstID := first.sum.RunID
 	env.close(5 * time.Second)
 
 	env = startTeleEnvAt(t, root, 1, nil)
 	recovered := env.tele.beginRecovered(github.PRIssueClaim{IssueNumber: 3, PRURL: cycleTestPR, HeadRef: "feat/issue-3"})
-	step = recovered.startStep(stepReview, "claude", "", 1)
+	step = recovered.startStep(stepReview, "claude", "", 1, nil)
 	recovered.finishStep(step, stepOutcome{status: "approved"})
 	recovered.finishIssue(ResultMerged)
 	reopened := env.tele.beginIssue(1, issue)

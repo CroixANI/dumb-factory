@@ -80,7 +80,7 @@ func (s *issueCoderSession) run(ctx context.Context, kind stepKind, issue int, d
 			return actual, commit, nil
 		}
 		tr := traceFrom(ctx)
-		step := tr.startStep(kind, s.agent.Provider, "", roundFrom(ctx))
+		step := tr.startStep(kind, s.agent.Provider, "", roundFrom(ctx), &store.AgentSettings{Model: s.agent.Model, Effort: s.agent.Effort})
 		var report acp.Report
 		var err error
 		if s.live == nil {

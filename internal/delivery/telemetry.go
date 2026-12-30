@@ -527,13 +527,14 @@ type stepRun struct {
 	kind     stepKind
 	provider string
 	model    string
+	settings *store.AgentSettings
 	round    int
 	attempt  int
 	wait     time.Duration
 	started  time.Time
 }
 
-func (tr *runTrace) startStep(kind stepKind, provider, model string, round int) *stepRun {
+func (tr *runTrace) startStep(kind stepKind, provider, model string, round int, settings *store.AgentSettings) *stepRun {
 	if tr == nil {
 		return nil
 	}
@@ -547,6 +548,7 @@ func (tr *runTrace) startStep(kind stepKind, provider, model string, round int) 
 		kind:     kind,
 		provider: provider,
 		model:    model,
+		settings: settings,
 		round:    round,
 		attempt:  tr.sum.NextAttempt(kind.stageID),
 		wait:     tr.pendingWait,
@@ -581,6 +583,7 @@ func (sr *stepRun) activeStep(blueprint string) store.Step {
 		Role:        sr.kind.role,
 		Provider:    sr.provider,
 		Model:       sr.model,
+		Settings:    sr.settings.Clone(),
 		Round:       sr.round,
 		StartedAt:   &started,
 		WaitMS:      sr.wait.Milliseconds(),
@@ -889,14 +892,16 @@ func tracedCoderRun(ctx context.Context, c runner.Coder, role, provider, prompt,
 		return c.Run(ctx, prompt, dir)
 	}
 	model := ""
+	var settings *store.AgentSettings
 	if sc, ok := c.(*runner.SubprocessCoder); ok {
 		model = sc.Model
+		settings = &store.AgentSettings{Model: sc.Model, Effort: sc.Effort}
 		cc := *sc
 		cc.OnProgress = func(p runner.Progress) { tr.progress(p.Label, p.Turn) }
 		cc.OnLimits = tr.t.recordLimits
 		c = &cc
 	}
-	sr := tr.startStep(stepKindForRole(role, tr.blueprint), provider, model, roundFrom(ctx))
+	sr := tr.startStep(stepKindForRole(role, tr.blueprint), provider, model, roundFrom(ctx), settings)
 	resp, err := c.Run(ctx, prompt, dir)
 	out := stepOutcome{status: outcomeStatus(err)}
 	if err == nil && resp != nil {
@@ -917,14 +922,16 @@ func tracedReviewerRun(ctx context.Context, r runner.Reviewer, provider, prompt,
 		return r.Review(ctx, prompt, dir)
 	}
 	model := ""
+	var settings *store.AgentSettings
 	if sr, ok := r.(*runner.SubprocessReviewer); ok {
 		model = sr.Model
+		settings = &store.AgentSettings{Model: sr.Model, Effort: sr.Effort}
 		rc := *sr
 		rc.OnProgress = func(p runner.Progress) { tr.progress(p.Label, p.Turn) }
 		rc.OnLimits = tr.t.recordLimits
 		r = &rc
 	}
-	step := tr.startStep(stepReview, provider, model, roundFrom(ctx))
+	step := tr.startStep(stepReview, provider, model, roundFrom(ctx), settings)
 	resp, err := r.Review(ctx, prompt, dir)
 	out := stepOutcome{status: outcomeStatus(err)}
 	if err == nil && resp != nil {
@@ -951,7 +958,7 @@ func (p preparedReview) reviewACP(ctx context.Context, g *providerGate, runtimeR
 		a := acp.Attempt{Dir: i.dir, Head: i.head, MergeBase: i.mergeBase, Assignment: p.prompt, Paths: paths,
 			Binary: agent.Binary, Model: strings.TrimSpace(agent.Model), Effort: strings.TrimSpace(agent.Effort), SkillDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(acpInstructions)))}
 		tr := traceFrom(ctx)
-		step := tr.startStep(stepReview, provider, "", scope.Round)
+		step := tr.startStep(stepReview, provider, "", scope.Round, &store.AgentSettings{Model: a.Model, Effort: a.Effort})
 		var report acp.Report
 		var err error
 		result, report, err = acp.ReviewMeasured(ctx, runtimeRoot, scope, a, launch, i)

@@ -74,6 +74,9 @@ func carryActiveObservations(a, p *Step) {
 	if a.Model == "" {
 		a.Model = p.Model
 	}
+	if a.Settings == nil {
+		a.Settings = clonePtr(p.Settings)
+	}
 }
 
 func hasExecution(steps []Step, id string) bool {

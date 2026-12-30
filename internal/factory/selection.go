@@ -37,6 +37,7 @@ type SelectOptions struct {
 	Repo          string
 	RequiredLabel string
 	Approve       func(context.Context, github.Issue) error
+	CoderLabels   func(github.Issue) error
 	Logger        *slog.Logger
 	Exclude       map[int]bool
 	Merged        map[int]int
@@ -158,6 +159,12 @@ func SelectIssues(ctx context.Context, src IssueSource, opts SelectOptions, limi
 				continue
 			}
 			iss.ReopenCount = count
+		}
+		if opts.CoderLabels != nil {
+			if err := opts.CoderLabels(iss); err != nil {
+				logger.Warn("skipping issue with invalid coder labels", "issue", iss.Number, "err", err)
+				continue
+			}
 		}
 		logger.Debug("selected workable issue",
 			"issue", iss.Number,

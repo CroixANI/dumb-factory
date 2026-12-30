@@ -23,7 +23,7 @@ func TestWaitingRunUsesRepairSlotAndCountsIntervalsOnce(t *testing.T) {
 	tr.published("https://github.com/o/r/pull/42", "work/issue-10")
 	tokens := int64(7)
 	out := stepOutcome{status: "success", metrics: runner.Metrics{InputTokens: &tokens}}
-	step := tr.startStep(stepImplement, "claude", "", 0)
+	step := tr.startStep(stepImplement, "claude", "", 0, nil)
 	nanos.Add(int64(time.Second))
 	tr.finishStep(step, out)
 	tr.finishStep(step, out)
@@ -45,7 +45,7 @@ func TestWaitingRunUsesRepairSlotAndCountsIntervalsOnce(t *testing.T) {
 	nanos.Add(int64(3 * time.Second))
 	tr.assignRepairSlot(2)
 	tr.assignRepairSlot(1)
-	repair := tr.startStep(stepConflict, "claude", "", 0)
+	repair := tr.startStep(stepConflict, "claude", "", 0, nil)
 	if slots := env.tele.affectedBy("claude").Slots; !slices.Equal(slots, []int{2}) {
 		t.Fatalf("repair provider slots = %v", slots)
 	}
@@ -129,7 +129,7 @@ func TestContinuousResumeHandoffKeepsOutcomeSeparateFromClosure(t *testing.T) {
 	tr, accepted := env.tele.beginResume(req, p, 1, false)
 	result := ResumeResult{Target: p.auth.target, Action: ResumeActionPromote, Round: 1}
 	tokens := int64(3)
-	tr.finishStep(tr.startStep(stepReview, "claude", "", 1), stepOutcome{status: "success", metrics: runner.Metrics{InputTokens: &tokens, CommandTime: &runner.CommandTime{}}})
+	tr.finishStep(tr.startStep(stepReview, "claude", "", 1, nil), stepOutcome{status: "success", metrics: runner.Metrics{InputTokens: &tokens, CommandTime: &runner.CommandTime{}}})
 	tr.resumeOutcome(accepted, result, "ready", true)
 	tr.releaseSlot()
 	tr.resumeOutcome(accepted, result, "ready", true)

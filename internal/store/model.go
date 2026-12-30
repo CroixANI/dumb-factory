@@ -118,6 +118,17 @@ type Step struct {
 
 	Transport string      `json:"transport,omitempty"`
 	ACP       *ACPAttempt `json:"acp,omitempty"`
+
+	Settings *AgentSettings `json:"settings,omitempty"`
+}
+
+type AgentSettings struct {
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
+}
+
+func (s *AgentSettings) Clone() *AgentSettings {
+	return clonePtr(s)
 }
 
 type SlotTransition struct {

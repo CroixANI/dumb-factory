@@ -52,7 +52,7 @@ func TestReadyRepairRecordsIntervalsAndInvalidatesApproval(t *testing.T) {
 		if slot != 2 || request.Head != oldHead {
 			t.Errorf("repair slot %d head %q", slot, request.Head)
 		}
-		repair := pending.trace.startStep(stepConflict, "claude", "", 0)
+		repair := pending.trace.startStep(stepConflict, "claude", "", 0, nil)
 		advance(3 * time.Minute)
 		pending.trace.finishStep(repair, stepOutcome{status: "success"})
 		pending.observer.state.recordPush(oldHead, newHead)
