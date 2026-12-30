@@ -18,7 +18,7 @@
 {{define "rail"}}<div class="rail-scroll" data-rail="{{.Key}}" data-focus="{{.Focus}}"><ol class="rail" aria-label="Workflow stages">{{range .Stages}}<li class="rail-stage stage-{{.State}}" data-stage="{{.Key}}" data-state="{{.State}}"{{if .Current}} aria-current="step"{{end}}><span aria-hidden="true">{{.Glyph}}</span>{{.Label}}{{if .Count}} <span class="rail-count">{{.Count}}</span>{{end}}<span class="sr-only"> {{.State}}</span></li>{{end}}</ol></div>
 {{if .CI}}<p class="cov rail-ci" data-ci="{{.CI}}">CI {{.CI}} on the current head</p>
 {{end}}{{end}}
-{{define "target"}}{{if .TargetURL}}<a class="mono" href="{{.TargetURL}}">{{.Target}}</a>{{else}}<span class="mono">{{.Target}}</span>{{end}}{{if .Title}} <span class="text-2">{{.Title}}</span>{{end}}{{end}}
+{{define "target"}}{{if .TargetURL}}<a class="mono" href="{{.TargetURL}}" target="_blank" rel="noopener">{{.Target}}</a>{{else}}<span class="mono">{{.Target}}</span>{{end}}{{if .Title}} <span class="text-2">{{.Title}}</span>{{end}}{{end}}
 {{define "usagehead"}}<th>Steps</th><th>Cost (USD)</th><th>Input tokens</th><th>Output tokens</th><th>Cache read tokens</th><th>Cache write tokens</th><th>Reasoning tokens</th>{{end}}
 {{define "usagecells"}}<td>{{.Steps}}</td><td>{{template "metric" .Cost}}</td><td>{{template "metric" .Input}}</td><td>{{template "metric" .Output}}</td><td>{{template "metric" .CacheRead}}</td><td>{{template "metric" .CacheWrite}}</td><td>{{template "metric" .Reasoning}}</td>{{end}}
 {{define "readywait"}}{{.ReadyWait}}{{if .ReadyOpen}} <span class="cov">(still waiting)</span>{{end}}{{end}}
@@ -78,9 +78,9 @@
 {{define "review-card"}}<li class="task-tile" data-review-round="{{.Round}}" data-outcome="{{.Outcome}}">
 <div class="task-tile-head"><strong class="mono"{{if .MaxRounds}} title="Round {{.Round}} of {{.MaxRounds}}"{{end}}>Round {{.Round}}</strong><span class="chip is-{{.Chip.Class}}"><span aria-hidden="true">{{.Chip.Glyph}}</span>{{.Label}}</span></div>
 <p class="task-facts">{{if .Reviewer}}{{.Reviewer}}{{else}}reviewer <span class="unknown">unknown</span>{{end}} · head {{if .Head}}<span title="{{.HeadSHA}}">{{.Head}}</span>{{else}}<span class="unknown">unknown</span>{{end}}{{template "round-runs" .Review}}</p>
-<p>{{template "findings" .}}{{if .ReviewURL}} · <a href="{{.ReviewURL}}">review <span aria-hidden="true">↗</span></a>{{end}}</p>
+<p>{{template "findings" .}}{{if .ReviewURL}} · <a href="{{.ReviewURL}}" target="_blank" rel="noopener">review <span aria-hidden="true">↗</span></a>{{end}}</p>
 {{if .Escalation}}<p class="partial">Escalation: {{.Escalation}}</p>
-{{end}}{{if or .FixURL .Fix.Executions}}<p class="task-facts" data-fix>{{if .FixURL}}<a href="{{.FixURL}}">fix {{.FixSHA}} <span aria-hidden="true">↗</span></a>{{else}}fix{{end}}{{if .Fix.Executions}}{{template "round-runs" .Fix}}{{end}}</p>
+{{end}}{{if or .FixURL .Fix.Executions}}<p class="task-facts" data-fix>{{if .FixURL}}<a href="{{.FixURL}}" target="_blank" rel="noopener">fix {{.FixSHA}} <span aria-hidden="true">↗</span></a>{{else}}fix{{end}}{{if .Fix.Executions}}{{template "round-runs" .Fix}}{{end}}</p>
 {{end}}</li>{{end}}
 {{define "task-reviews"}}<div class="task-block" data-task-block="reviews"><h3>Review rounds · {{.Rounds}}</h3>
 {{if and .Reviews (lt .RoundDetails .Rounds)}}<p class="cov partial">Details recorded for {{.RoundDetails}} of {{.Rounds}} rounds.</p>

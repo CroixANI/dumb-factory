@@ -94,8 +94,8 @@ func TestCompactSlotRowsOpenTheTaskPage(t *testing.T) {
 			`<span class="mono row-elapsed"><span class="sr-only">Elapsed </span><span data-since="2026-12-18T09:00:00Z">30m</span></span>`)
 		merge := dashboardSection(t, page, "waiting")
 		requireAll(t, mode+" waiting row", merge, `data-task-link="row:waiting:cycle-archive-w"`,
-			`<span class="row-pr" data-key="waiting-pr-row:cycle-archive-w"><a class="mono" href="`+fullWaitingPR+`">PR #43 <span aria-hidden="true">↗</span></a></span><span class="chip is-waiting">`, `data-since="2026-12-18T09:07:00Z">23m</span>`)
-		requireAll(t, mode+" task page", taskPage(t, page, "cycle-7"), `<a class="mono" href="https://github.com/o/r/issues/7">#7</a>`, `<dt>Slot</dt><dd>1</dd>`)
+			`<span class="row-pr" data-key="waiting-pr-row:cycle-archive-w"><a class="mono" href="`+fullWaitingPR+`" target="_blank" rel="noopener">PR #43 <span aria-hidden="true">↗</span></a></span><span class="chip is-waiting">`, `data-since="2026-12-18T09:07:00Z">23m</span>`)
+		requireAll(t, mode+" task page", taskPage(t, page, "cycle-7"), `<a class="mono" href="https://github.com/o/r/issues/7" target="_blank" rel="noopener">#7</a>`, `<dt>Slot</dt><dd>1</dd>`)
 		if strings.Contains(taskPage(t, page, "cycle-archive-w"), "<dt>Slot</dt>") {
 			t.Errorf("%s: a waiting PR occupies no slot", mode)
 		}
@@ -134,7 +134,7 @@ func TestSlotRowLinksItsPullRequest(t *testing.T) {
 		for mode, page := range slotPages(t, 3, snap) {
 			active := dashboardSection(t, page, "active")
 			requireAll(t, mode+" slot with a PR", slotArticle(t, active, 1),
-				`data-task-link="row:slot:1:cycle-7">#7</a><span class="row-pr" data-key="slot-pr-row:1:cycle-7"><a class="mono" href="`+url+`">`+label+` <span aria-hidden="true">↗</span></a></span><span class="chip is-running">`)
+				`data-task-link="row:slot:1:cycle-7">#7</a><span class="row-pr" data-key="slot-pr-row:1:cycle-7"><a class="mono" href="`+url+`" target="_blank" rel="noopener">`+label+` <span aria-hidden="true">↗</span></a></span><span class="chip is-running">`)
 			if n := strings.Count(slotArticle(t, active, 1), `href="`+url+`"`); n != 1 {
 				t.Errorf("%s: the card links its pull request %d times, want once", mode, n)
 			}

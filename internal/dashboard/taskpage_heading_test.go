@@ -15,7 +15,7 @@ func TestTaskPageTitleDropsTheTemplatePrefix(t *testing.T) {
 	snap := groupedSnapshot(slotAt(24), []store.RunSummary{run})
 	for mode, page := range liveAndOffline(t, snap) {
 		requireAll(t, mode+" task page", taskPage(t, page, "cycle-7"),
-			`<a class="mono" href="https://github.com/o/r/issues/7">#7</a> <span class="text-2">Build projections</span></h2>`)
+			`<a class="mono" href="https://github.com/o/r/issues/7" target="_blank" rel="noopener">#7</a> <span class="text-2">Build projections</span></h2>`)
 		requireAll(t, mode+" now", dashboardSection(t, page, "active"), `<span class="text-2">[Task]: Build projections</span>`)
 	}
 	server := NewServer(ServerOptions{Repository: "o/r", Slots: 1})
@@ -30,8 +30,8 @@ func TestTaskPageLinksEveryKnownIssue(t *testing.T) {
 		repository string
 		want       string
 	}{
-		"recorded link":            {store.CycleOutcome{IssueNumber: 9, Repository: "o/other", IssueURL: other}, "o/r", `<a class="mono" href="` + other + `">#9</a>`},
-		"record without a repo":    {store.CycleOutcome{IssueNumber: 9}, "o/r", `<a class="mono" href="` + own + `">#9</a>`},
+		"recorded link":            {store.CycleOutcome{IssueNumber: 9, Repository: "o/other", IssueURL: other}, "o/r", `<a class="mono" href="` + other + `" target="_blank" rel="noopener">#9</a>`},
+		"record without a repo":    {store.CycleOutcome{IssueNumber: 9}, "o/r", `<a class="mono" href="` + own + `" target="_blank" rel="noopener">#9</a>`},
 		"unusable recorded repo":   {store.CycleOutcome{IssueNumber: 9, Repository: "?"}, "o/r", `<span class="mono">#9</span>`},
 		"unknown repository":       {store.CycleOutcome{IssueNumber: 9}, "", `<span class="mono">#9</span>`},
 		"archive without an issue": {store.CycleOutcome{Kind: store.KindArchive, Milestone: "release/0.0.11"}, "o/r", `<span class="mono">archive release/0.0.11</span>`},

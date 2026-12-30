@@ -625,7 +625,7 @@ func TestTasksLinkToPullRequestAndDashboard(t *testing.T) {
 	for _, unsafe := range []string{"", "javascript:alert(1)", "http://github.com/o/r/pull/3", "https://github.com.evil.example/pull/3"} {
 		page := statisticsPageOf(t, newStatisticsServer(t, Schedule{}, taskRepositories(unsafe)), "")
 		requireAll(t, "links", page,
-			`<a id="expensive-o/r/cycle-1-pr" href="https://github.com/o/r/pull/1">PR #1<span class="sr-only"> for #1 of o/r</span>`,
+			`<a id="expensive-o/r/cycle-1-pr" href="https://github.com/o/r/pull/1" target="_blank" rel="noopener">PR #1<span class="sr-only"> for #1 of o/r</span>`,
 			`<a id="expensive-o/r/cycle-1-page" href="r/o/r/#task=cycle-1">Task page<span class="sr-only"> for #1 of o/r</span></a>`,
 			`id="expensive-o/r/cycle-2-pr"`, `id="expensive-o/r/odd%20%22cycle%22%2F3-page" href="r/o/r/#task=odd%20%22cycle%22%2F3"`)
 		requireNone(t, "links", page, `id="expensive-o/r/cycle-2-page"`, `id="slowest-o/r/cycle-2-page"`, `id="expensive-o/r/odd%20%22cycle%22%2F3-pr"`, "javascript:", "evil.example", "http://")
