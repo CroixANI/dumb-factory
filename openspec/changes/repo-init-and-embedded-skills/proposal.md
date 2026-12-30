@@ -10,9 +10,13 @@ A repository should be able to use the factory without copying instructions or a
 - Resolve overrides in memory. Startup creates no skills, workflow files, GitHub templates or labels. No `init` command is required.
 - Separate a worker's role, harness settings and skill. Preserve existing coder and reviewer configuration.
 - In `release/0.0.12`, let maintainers choose a coder model and reasoning effort per GitHub issue using optional `model:<name>` and `effort:<level>` labels. This lets routine tasks use less expensive settings while complex work can use more reasoning. Show the effective settings in the dashboard.
-- Let the operator declare the repository's setup and check commands in the factory configuration. The host runs setup commands in a new worktree, allows the check commands for the coder and names them in the prompt.
-- Run the declared checks on the host before publication and before each push of a fix or repair. A failed check returns its output to the coder for a bounded number of repairs.
+- Let the operator declare the repository's setup and check commands in the factory configuration. The host reads them once at startup. It runs setup commands in each new worktree for issue work, allows the check programs for the Claude coder and names the checks in the prompt.
+- Run setup and checks only in a verified checkout at the expected commit, with the issue approval that an agent launch needs.
+- Run the declared checks on the host before it publishes an issue PR and before each push of a review fix, a CI fix or a conflict repair to it. A failed check returns its output to the coder for at most two repairs. Archive PRs are excluded.
+- Allow ignored files that setup and checks leave in a worktree. Stop on any other change that they leave.
 - **BREAKING** Remove the Go tools from the built-in Claude allowlist. A repository names its own tools.
+
+A configuration file inside the repository stays supported. If it declares commands, a merged change to it runs on the host at the next start that reads the updated file.
 
 ## Capabilities
 
@@ -22,11 +26,12 @@ A repository should be able to use the factory without copying instructions or a
 
 ### Modified Capabilities
 
-- `multi-harness-coder`: the Claude coder's allowed commands come from the declared checks.
+- `multi-harness-coder`: the Claude coder's allowed commands come from the declared checks. A check repair after a conflict merge replaces that merge under the same limits.
+- `issue-claim-tracking`: check repairs after a CI fix do not use another CI attempt.
 - `automated-pr-review`: headless Antigravity review evidence includes `AGENTS.md` and `openspec/config.yaml` only when the repository tracks them.
 
 Existing explicit paths and opt-in archive behavior remain supported.
 
 ## Impact
 
-GitHub issue selection, configuration and prompt builders, telemetry, dashboard, embedded assets, runner adapters, tests and onboarding documentation. [Blueprints](../declarative-blueprints/proposal.md) will reuse these bindings in 0.1.0.
+GitHub issue selection, configuration and prompt builders, worktree verification and cleanup, publication, review, CI and conflict repair, explicit resume and its review record, telemetry, dashboard, embedded assets, runner adapters, tests and onboarding documentation. [Blueprints](../declarative-blueprints/proposal.md) will reuse these bindings in 0.1.0.

@@ -8,7 +8,7 @@ The system SHALL support `claude`, `antigravity` (`agy`), and `codex` as headles
 #### Scenario: Claude coder invocation
 - **WHEN** `coder.provider` resolves to `claude` (including legacy string `"coder": "claude"`)
 - **THEN** `SubprocessCoder` invokes `claude -p --output-format stream-json --verbose --json-schema <coderSchema> --permission-mode acceptEdits --allowedTools <tools> --max-turns 200` (plus `--model` and `--effort` when configured) with the prompt on stdin
-- **AND** for host-managed edits the tools permit file editing, Git inspection and the program of each check declared in the factory configuration. No build tool is allowed by default. The host excludes direct Git staging, committing, branch switching, merging and pushing from Claude's tools. Conflict repair uses the same edit-only permissions.
+- **AND** for host-managed edits the tools permit file editing, Git inspection and the program of each check declared in the factory configuration, with any arguments. No build tool is allowed by default. The host excludes direct Git staging, committing, branch switching, merging and pushing from Claude's tools. Conflict repair uses the same edit-only permissions.
 
 #### Scenario: Antigravity (`agy`) coder invocation
 - **WHEN** `coder.provider` resolves to `antigravity` (including the `agy` alias)
@@ -40,6 +40,13 @@ The system SHALL support `claude`, `antigravity` (`agy`), and `codex` as headles
 #### Scenario: Clean automatic merge breaks the build
 - **WHEN** a conflict merge also contains a cleanly merged file that breaks the build or tests, and the coder fixes it within the accepted set
 - **THEN** the host SHALL commit the fix in the same merge and list the files adjusted outside the conflict in the commit message and the log
+
+#### Scenario: Declared check fails after a conflict merge
+- **WHEN** a check declared in the factory configuration fails on the unpushed commit of a conflict merge
+- **THEN** the host SHALL replace that commit instead of adding one on top. It SHALL start the same merge again from the same original head and pinned base and restore the contents of the rejected resolution for the coder
+- **AND** the accepted set, the refusals and the two ordered parents SHALL apply to the replacement, and the host SHALL repeat the resolution verification
+- **AND** the host SHALL push only the SHA on which the resolution verification and every declared check passed
+- **AND** the replaced commit SHALL NOT count as unpublished work when the host releases the worktree
 
 #### Scenario: Edit outside the accepted set
 - **WHEN** the coder changes a file that is identical on both sides, or adds, deletes, changes the mode of or edits a protected path outside the conflict paths

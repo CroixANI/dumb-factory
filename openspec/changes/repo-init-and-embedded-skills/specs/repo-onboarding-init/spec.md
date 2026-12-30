@@ -62,33 +62,163 @@ The host SHALL support independent `model:<name>` and `effort:<level>` GitHub is
 - **AND** corrected labels can take effect on a subsequent selection
 
 ### Requirement: Declared repository commands
-The factory SHALL accept optional setup and check commands in its configuration as argument lists and SHALL start each program directly. It SHALL refuse an empty command, an empty check name, duplicate check names and a check whose program is `git` or `gh` at startup.
+The factory SHALL accept an optional `repository` block in its configuration. `setup_commands` SHALL be an array of argument arrays. `checks` SHALL be an array of objects with a `name` and an argument array `run`. `check_timeout` SHALL limit each setup command and each check separately, in whole seconds from 1 through 86400. The host SHALL start each program directly.
+
+#### Scenario: Valid block
+- **WHEN** the configuration declares the setup command `["npm", "ci"]`, a check named `test` with `run` set to `["npm", "test"]` and no `check_timeout`
+- **THEN** the host uses these argument arrays unchanged, with a limit of 600 seconds for the setup command and 600 seconds for the check
+- **AND** `check_timeout` of zero has the same effect as its omission
+
+#### Scenario: Invalid block
+- **WHEN** the block has an empty argument array, an empty program, an empty check name, duplicate check names, or a `check_timeout` that is negative, fractional or above 86400
+- **THEN** loading fails with an error that names the field, and startup, `resume` and `archive` stop before any command runs
+
+#### Scenario: Refused check programs
+- **WHEN** the program of a check is `git`, `gh`, `/usr/bin/git`, `Git.exe` or `C:\tools\GH.EXE` on any platform
+- **THEN** loading fails, because the name without directory, letter case and a final `.exe` is `git` or `gh`
+- **AND** a check program that contains whitespace, a control character, a comma, a parenthesis or `*` is refused too
 
 #### Scenario: Setup in a new worktree
-- **WHEN** setup commands are configured and the host prepares a worktree
-- **THEN** the host runs them in order in that worktree before any agent starts
-- **AND** the first failure ends the attempt before an agent launch
+- **WHEN** setup commands are configured and the host prepares a worktree for issue work, including resume and repair of a published PR
+- **THEN** the host runs them in order, once in that worktree, before any agent or check starts there
+- **AND** the first failure or exceeded time limit ends the attempt before an agent launch
 
 #### Scenario: Coder permissions and prompt
 - **WHEN** checks are configured and the Claude coder starts
-- **THEN** its allowed commands include the program of each check and no other build tool
-- **AND** the prompt lists the checks by name and command
+- **THEN** its allowed commands include the program of each check with any arguments and no other build tool
+- **AND** the denied direct Git commands stay denied
+- **AND** the prompt for issue work lists the checks by name and command
+
+#### Scenario: A launcher as a check program
+- **WHEN** a check starts a program such as `env`, `sh`, `npx` or `make`
+- **THEN** the factory accepts it and allows that program with any arguments
+- **AND** the documentation states that a launcher can start other programs, including `git` and `gh`, and that the rules are not a sandbox
 
 #### Scenario: No commands configured
 - **WHEN** the configuration has no repository commands
 - **THEN** the factory starts, runs no setup and no host checks, and logs that no checks are declared
 
+### Requirement: Operator-selected command source
+The factory SHALL take repository commands only from the configuration file selected at launch and SHALL read it once per process. It SHALL NOT read commands from a task worktree or a pull request branch.
+
+#### Scenario: The configuration changes during a run
+- **WHEN** the configuration file is edited, or a pull request that changes it is under review or merges, while the factory runs
+- **THEN** the current run keeps the commands that it read at startup
+
+#### Scenario: Configuration inside the repository
+- **WHEN** the selected configuration path resolves inside the repository checkout
+- **THEN** the factory accepts it and uses its commands
+- **AND** a merged change to its commands takes effect at the next start that reads the updated file
+- **AND** the documentation tells the maintainer to review such a change as code that runs on the host
+
+### Requirement: Verified state before host commands
+Immediately before setup and before each run of the checks, the host SHALL confirm the identity of the checkout, the expected commit and, for PUBLIC and INTERNAL repositories, the current approval of the issue that an agent launch requires. If one of them cannot be confirmed, the host SHALL run no command and SHALL NOT publish or push.
+
+#### Scenario: Approval revoked before recovery
+- **WHEN** explicit resume, a Ready PR repair or an idle repair after a restart prepares a worktree and the approval of the issue was revoked
+- **THEN** the host runs no setup command, no check and no agent
+
+#### Scenario: Head changed before recovery
+- **WHEN** the prepared branch is not at the expected commit
+- **THEN** the host runs no setup command and applies the existing stop rules for a changed head
+
+#### Scenario: Approval revoked during the coder turn
+- **WHEN** the approval is revoked after the coder started and before the checks run
+- **THEN** the host runs no check, withholds the publication or push and keeps the commits on their local branch
+
+### Requirement: Files left by repository commands
+When repository commands are declared, ignored files SHALL NOT count as uncommitted work in checkout verification, coder sessions, the abort of an untouched merge or worktree release. Any other change that a setup command or a check leaves SHALL stop the step with an error that names the paths. Other uncommitted edits, unfinished Git operations and unpublished commits SHALL keep their existing protection.
+
+#### Scenario: Ignored dependencies on resume and repair
+- **WHEN** setup leaves an ignored `node_modules` directory in the worktree of a resumed review, a resumed fix or a Ready PR repair
+- **THEN** the review, fix or repair passes its clean checks and the host removes the worktree at the end
+
+#### Scenario: A command leaves a file that Git does not ignore
+- **WHEN** a setup command or a check creates a file that Git does not ignore or changes a tracked file, with any exit code
+- **THEN** the step stops with an error that names the paths
+- **AND** no agent or check repair starts and nothing is published or pushed
+
+#### Scenario: Unrelated edits
+- **WHEN** a worktree with ignored command output also holds a modified, staged or untracked file that Git does not ignore
+- **THEN** the host retains the worktree under the existing rules
+
+#### Scenario: No declared commands
+- **WHEN** the configuration has no repository commands and a verified branch worktree holds ignored files
+- **THEN** they count as uncommitted work as before
+
 ### Requirement: Host checks before publication
-The host SHALL run the declared checks on the committed head before it publishes a pull request and before it pushes a review fix or a conflict repair.
+For issue work the host SHALL run the declared checks in order on the committed head before it publishes the pull request and before it pushes a review fix, a CI fix or a conflict repair to it. The write SHALL name the exact SHA on which every check passed. A failed check SHALL start a check repair by the coder, at most twice for each publication or push.
 
 #### Scenario: Checks pass
 - **WHEN** every check exits with code zero within its time limit
 - **THEN** publication or push continues with the same head
+- **AND** a head that differs from the checked SHA is not published or pushed
 
 #### Scenario: A check fails
 - **WHEN** a check fails or exceeds its time limit
-- **THEN** the host starts a coder repair with the check name and the end of its output and runs all checks again on the new head
+- **THEN** the host starts a check repair with the check name and the end of its output and runs all checks again on the new head
 
 #### Scenario: Repairs are spent
-- **WHEN** a check still fails after two repairs
-- **THEN** the host withholds the publication or push, keeps the work and reports the failed check
+- **WHEN** a check still fails after two check repairs
+- **THEN** the host withholds the publication or push, keeps the commits on their local branch and reports the failed check
+
+#### Scenario: Repaired head before publication
+- **WHEN** a check repair changes the head of an unpublished branch
+- **THEN** the host verifies mergeability again before publication
+- **AND** a conflict merge that follows is checked within the same budget of two check repairs
+
+#### Scenario: Check failure after a conflict merge
+- **WHEN** a check fails on the commit of a conflict merge
+- **THEN** each check repair follows the conflict merge limits in [multi-harness coder](../multi-harness-coder/spec.md) and does not use the conflict repair budget
+
+#### Scenario: Check failure after a CI fix
+- **WHEN** a check fails on a CI fix
+- **THEN** its check repairs do not use another CI attempt
+- **AND** if both are spent, nothing is pushed, the current CI attempt fails and stays counted, and recovery stops with a reason that names the check
+
+### Requirement: Archives outside repository commands
+The host SHALL run no setup command and no check for milestone and Feature archive pull requests, including their later repairs. Archive prompts SHALL NOT list the checks.
+
+#### Scenario: Archive pull requests
+- **WHEN** the host publishes a milestone or Feature archive, or repairs a milestone archive pull request, with repository commands configured
+- **THEN** it runs no setup command and no check, and existing archive verification and repair restrictions stay unchanged
+
+### Requirement: Check evidence for a preserved fix
+Before explicit resume pushes a preserved fix, the host SHALL have a passing result that names the exact fix SHA and the currently declared checks. The host SHALL save that result in the durable review record when the checks pass.
+
+#### Scenario: Restart before dispatch
+- **WHEN** a resumed fix passed its checks and was preserved, and the process stopped before the push was dispatched
+- **THEN** the next resume accepts the saved result for the same SHA and checks and pushes that SHA without another check run
+
+#### Scenario: Record without a usable result
+- **WHEN** a record has no result, or its result names another SHA or other checks
+- **THEN** the host runs setup and the checks in a verified worktree at the exact preserved SHA before dispatch
+- **AND** a failure withholds the push, starts no check repair and keeps the record and the preserved ref
+
+#### Scenario: The push already landed
+- **WHEN** the push of the preserved fix was dispatched and its outcome is uncertain
+- **THEN** the host settles it by readback and neither runs the checks nor pushes again
+
+### Requirement: Checks during shutdown and quota pauses
+The host SHALL start no setup command and no check repair after the first shutdown signal. It SHALL treat an exceeded time limit as a failed check and a forced cancellation as neither a pass nor a failure. A quota pause SHALL NOT use a check repair.
+
+#### Scenario: A check fails after the first signal
+- **WHEN** the first signal arrives before or during the checks of a finished turn and a check fails
+- **THEN** no check repair starts, the work is not published or pushed and the log names the check and the local branch
+- **AND** if every check passes instead, the result is delivered under the existing shutdown rules
+
+#### Scenario: First signal during setup
+- **WHEN** the first signal arrives while a setup command runs
+- **THEN** the host stops the command and starts no agent, and the stop is not reported as a setup failure
+
+#### Scenario: Forced cancellation
+- **WHEN** a second signal cancels a running check
+- **THEN** the host records it as canceled, uses no check repair and publishes nothing
+
+#### Scenario: Quota pause during a check repair
+- **WHEN** the provider reaches its quota during the first check repair in continuous mode
+- **THEN** the host waits, verifies the state again and retries that repair with the budget of two unchanged
+
+#### Scenario: Quota exhaustion in a single batch
+- **WHEN** the provider is exhausted during a check repair under `--once`
+- **THEN** the host does not wait, withholds the work and reports it under the existing `--once` rules

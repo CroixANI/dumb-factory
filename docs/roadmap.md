@@ -91,7 +91,7 @@ Track a documentation task in each integration's OpenSpec `tasks.md` and carry i
 
 ### 0.0.12 — Embedded skills and workers
 
-[Embedded skills](../openspec/changes/repo-init-and-embedded-skills/proposal.md) resolve explicit paths before repository, legacy and built-in procedures. Keep setup optional. Bind workers to harnesses and expose per-issue model and effort overrides. Declare the repository's setup and check commands in the configuration. The host runs the checks before it publishes or pushes.
+[Embedded skills](../openspec/changes/repo-init-and-embedded-skills/proposal.md) resolve explicit paths before repository, legacy and built-in procedures. Keep setup optional. Bind workers to harnesses and expose per-issue model and effort overrides. Declare the repository's setup and check commands in the configuration. The host runs the checks before it publishes an issue PR and before it pushes a fix or a conflict repair to it. Archive PRs are excluded.
 
 - [ ] Document [worker bindings and skill selection](../openspec/changes/repo-init-and-embedded-skills/tasks.md) with role-specific configuration examples.
 - [ ] Document repository commands and the host check step with an example for a repository that does not use Go.
