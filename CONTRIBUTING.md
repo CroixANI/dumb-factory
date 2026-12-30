@@ -100,3 +100,44 @@ For this repository's private queue the scheduled reporter applies
 maintainer must review the issue and apply the label personally. The reporter
 never restores a removed label. Only the reporting job can write issues.
 It does not check out the repository or run project code.
+
+## Release tag token
+
+When a release milestone closes, the **Release** workflow verifies the commit,
+pushes the annotated tag `release/X.Y.Z` and publishes the release. GitHub
+rejects some of these writes from `GITHUB_TOKEN` if a workflow file changed on
+`main` after that commit. The Actions secret `RELEASE_TAG_TOKEN` avoids this. The
+maintainer creates it as a fine-grained personal access token:
+
+- Token owner: the repository owner. The workflow resumes a draft release only
+  if `github-actions[bot]` or, with the secret set, the repository owner created it.
+- Repository access: this repository only.
+- Permissions: `Contents: write` and `Workflows: write`.
+- Expiry: replace the secret before the token expires. An expired token makes
+  the release fail. The workflow does not fall back to `GITHUB_TOKEN`.
+
+The workflow uses this token to push the tag, create the draft release and
+publish the draft. These are the writes for which GitHub
+[can require the `Workflows` permission](https://docs.github.com/en/rest/releases/releases#create-a-release).
+All other calls use `GITHUB_TOKEN`. Without the secret every call uses `GITHUB_TOKEN`.
+
+A tag pushed with `RELEASE_TAG_TOKEN` starts a second **Release** run for the
+same version. That run verifies the commit again and waits for the first run to
+finish publishing. It changes nothing if the release is complete and resumes the
+publication if it is not.
+
+If the push of the tag fails, set or replace the secret. Then create and push
+the tag yourself. Use the commit that the failed run verified and credentials
+that can update workflow files:
+
+```bash
+git tag -a release/X.Y.Z <commit> -m "Release X.Y.Z"
+git push origin refs/tags/release/X.Y.Z
+```
+
+The pushed tag starts the **Release** workflow, which verifies the commit and
+publishes the release. Check the commit before you push: the
+`protect-release-tags` ruleset forbids moving and deleting release tags.
+
+If the tag exists and the creation or publication of the release fails, set or
+replace the secret and rerun the failed job.

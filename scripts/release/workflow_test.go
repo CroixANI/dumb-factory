@@ -189,11 +189,42 @@ func TestReleasePublicationChecksPreserved(t *testing.T) {
 		"cancel-in-progress: false",
 		"contents: write",
 		"ref: ${{ github.sha }}",
-		"run: go run ./scripts/release",
+		`run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/release-publisher" ./scripts/release`,
+		`run: '"$RUNNER_TEMP/release-publisher"'`,
 	} {
 		if !strings.Contains(workflow, check) {
 			t.Errorf("release workflow lost publication check %q", check)
 		}
+	}
+}
+
+func TestTagTokenReachesOnlyThePublicationStep(t *testing.T) {
+	before, step, found := strings.Cut(loadReleaseWorkflow(t), "      - name: Publish or resume the verified release\n")
+	if !found {
+		t.Fatal("release workflow has no publication step")
+	}
+	want := []string{
+		"env:",
+		"TAG: ${{ needs.prepare.outputs.tag }}",
+		"GH_REPO: ${{ github.repository }}",
+		"GH_TOKEN: ${{ github.token }}",
+		"RELEASE_TAG_TOKEN: ${{ secrets.RELEASE_TAG_TOKEN }}",
+		`run: '"$RUNNER_TEMP/release-publisher"'`,
+	}
+	var got []string
+	for _, line := range strings.Split(strings.TrimSpace(step), "\n") {
+		got = append(got, strings.TrimSpace(line))
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("publication step = %q, want %q", got, want)
+	}
+	const build = "      - name: Build the release publisher\n" +
+		`        run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/release-publisher" ./scripts/release` + "\n"
+	if !strings.HasSuffix(before, build) {
+		t.Errorf("the step before publication does not only build the publisher: %q", before[strings.LastIndex(before, "      - name:"):])
+	}
+	if strings.Contains(before, "secrets") || strings.Contains(before, tagTokenName) {
+		t.Error("the workflow uses a secret outside the publication step")
 	}
 }
 

@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"os/exec"
@@ -21,7 +23,9 @@ var releaseTag = regexp.MustCompile(`^release/[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z
 
 type publisher struct {
 	tag, sha, event, dir string
+	owner, tagToken      string
 	run                  func(...string) ([]byte, error)
+	runWithCredentials   func(credentials, ...string) ([]byte, error)
 	sleep                func(time.Duration)
 }
 
@@ -60,9 +64,14 @@ func main() {
 		}
 		return
 	}
+	tagToken, err := takeTagToken()
+	if err != nil {
+		log.Fatal(err)
+	}
 	p := publisher{
-		tag: os.Getenv("TAG"), sha: os.Getenv("GITHUB_SHA"),
-		event: os.Getenv("GITHUB_EVENT_NAME"), dir: "dist", run: command, sleep: time.Sleep,
+		tag: os.Getenv("TAG"), sha: os.Getenv("GITHUB_SHA"), event: os.Getenv("GITHUB_EVENT_NAME"), dir: "dist",
+		owner: os.Getenv("GITHUB_REPOSITORY_OWNER"), tagToken: tagToken,
+		run: command, runWithCredentials: commandWithCredentials, sleep: time.Sleep,
 	}
 	if err := p.publish(); err != nil {
 		log.Fatal(err)
@@ -70,9 +79,32 @@ func main() {
 }
 
 func command(args ...string) ([]byte, error) {
+	return runCommand(os.Stderr, credentials{}, args...)
+}
+
+func commandWithCredentials(c credentials, args ...string) ([]byte, error) {
+	return runCommand(os.Stderr, c, args...)
+}
+
+func runCommand(output io.Writer, c credentials, args ...string) ([]byte, error) {
 	cmd := exec.Command(args[0], args[1:]...)
-	cmd.Stderr = os.Stderr
+	var stderr bytes.Buffer
+	cmd.Stderr = io.MultiWriter(output, &stderr)
+	if len(c.secrets) > 0 {
+		cmd.Env = append(withoutTracing(os.Environ()), c.env...)
+		cmd.Stderr = &stderr
+	}
 	out, err := cmd.Output()
+	captured := c.redact(stderr.Bytes())
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		exit.Stderr = captured
+	}
+	if len(c.secrets) > 0 {
+		if _, logErr := output.Write(captured); logErr != nil && err == nil {
+			err = logErr
+		}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%s %s: %w", args[0], args[1], err)
 	}
@@ -111,7 +143,7 @@ func (p publisher) publish() error {
 		return err
 	}
 	if r.Draft {
-		if _, err := p.run("gh", "api", fmt.Sprintf("%s/%d", releases, r.ID), "-X", "PATCH", "-F", "draft=false"); err != nil {
+		if err := p.publishDraft(r.ID); err != nil {
 			return err
 		}
 		r, err = p.confirm(r.ID, files)
@@ -143,7 +175,7 @@ func (p publisher) ensureRelease(version string) (*release, error) {
 			"tag", "-a", p.tag, p.sha, "-m", "Release "+version); err != nil {
 			return nil, err
 		}
-		_, pushErr := p.run("git", "push", "origin", "refs/tags/"+p.tag)
+		pushErr := p.pushTag(version)
 		if err := p.requireTag(); err != nil {
 			return nil, errors.Join(pushErr, err)
 		}
@@ -153,9 +185,7 @@ func (p publisher) ensureRelease(version string) (*release, error) {
 		}
 	}
 	if r == nil {
-		_, createErr := p.run("gh", "release", "create", p.tag, "--verify-tag", "--draft", "--target", p.sha,
-			"--title", version, "--generate-notes", fmt.Sprintf("--prerelease=%t", strings.Contains(version, "-")))
-		return p.confirmCreation(createErr)
+		return p.confirmCreation(p.createDraft(version))
 	}
 	return r, nil
 }
@@ -215,7 +245,7 @@ func (p publisher) findRelease() (*release, error) {
 			if match != nil || r.Assets == nil || r.Prerelease != strings.Contains(p.tag, "-") {
 				return nil, fmt.Errorf("conflicting release metadata for %s", p.tag)
 			}
-			if r.Draft && (r.Author.Login != "github-actions[bot]" || r.Name != strings.TrimPrefix(p.tag, "release/")) {
+			if r.Draft && !p.createdDraft(r) {
 				return nil, fmt.Errorf("unrecognized draft for %s", p.tag)
 			}
 			match = r

@@ -85,9 +85,12 @@ jobs:
           while read -r os arch name; do
             CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o "dist/$name" .
           done <<< "$targets"
+      - name: Build the release publisher
+        run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/release-publisher" ./scripts/release
       - name: Publish or resume the verified release
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
-        run: go run ./scripts/release
+          RELEASE_TAG_TOKEN: ${{ secrets.RELEASE_TAG_TOKEN }}
+        run: '"$RUNNER_TEMP/release-publisher"'
