@@ -40,6 +40,14 @@ func (p publication) gateStopped() bool {
 	return p.err == nil && p.gate != gateClean && p.gate != gateRepaired
 }
 
+func (p *publication) checksWithheld(r *conflictRepairer) bool {
+	if p.gate != gateChecksFailed {
+		return false
+	}
+	p.err = r.checkErr
+	return true
+}
+
 func (p *publication) track(req publishRequest, r *conflictRepairer, head string) {
 	if !r.trackPR(req.registry, p.url, head) {
 		p.err = errPRWatched
@@ -62,8 +70,8 @@ func publish(ctx context.Context, req publishRequest, r *conflictRepairer) publi
 		}
 	}
 	pub.gate = r.ensureClean(ctx, req.beforeRepair)
-	for req.checkHead != nil && !pub.gateStopped() {
-		repaired, err := req.checkHead(ctx, r.head, checkRepairRefusal(req.supplied != nil, pub.gate))
+	for !pub.checksWithheld(r) && req.checkHead != nil && !pub.gateStopped() {
+		repaired, err := req.checkHead(ctx, r.head, checkRepairRefusal(req.supplied != nil))
 		if err != nil {
 			pub.err = err
 			return pub
@@ -72,6 +80,9 @@ func publish(ctx context.Context, req publishRequest, r *conflictRepairer) publi
 			break
 		}
 		pub.gate = r.ensureClean(ctx, req.beforeRepair)
+	}
+	if pub.err != nil {
+		return pub
 	}
 	if pub.gateStopped() {
 		return pub

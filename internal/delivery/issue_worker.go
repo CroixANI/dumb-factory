@@ -267,6 +267,7 @@ func (w *issueWorker) publishIssue(ctx context.Context, logger *slog.Logger, iss
 	}
 	if checks := w.newIssueChecks(logger, issue, task, dir, branch, session); checks != nil {
 		req.checkHead = checks.checkHead
+		repairer.checks = checks.hostChecks
 	}
 	published := publish(ctx, req, repairer)
 	pub.watched, pub.prURL = published.watched, published.url

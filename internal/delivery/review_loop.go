@@ -277,6 +277,16 @@ func (l *reviewLoop) gateConflicts(ctx context.Context, logger *slog.Logger, rou
 			return false, reviewMerged, false
 		}
 		return false, reviewClosed, false
+	case gateChecksFailed:
+		action := l.conflicts.withheldChecksAction(logger)
+		switch {
+		case action.outcome == monitorCanceled:
+			return false, reviewCanceled, false
+		case action.escalate == "":
+			l.escalation = prWriteBlocked
+			return false, reviewEscalated, false
+		}
+		return false, l.escalate(ctx, logger, round, maxRounds, action.escalate), false
 	}
 	return false, l.escalate(ctx, logger, round, maxRounds, l.conflicts.failure), false
 }

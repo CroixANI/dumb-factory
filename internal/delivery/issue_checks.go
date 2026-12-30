@@ -25,15 +25,24 @@ var (
 	errCheckRepairPaused     = errors.New("check repair stopped by provider quota")
 )
 
+type hostChecks struct {
+	repository     *config.RepositoryConfig
+	logger         *slog.Logger
+	dir            string
+	verifyCheckout func(ctx context.Context, head string) error
+	approve        func(ctx context.Context) error
+	recovered      bool
+	repairs        int
+	passed         string
+}
+
 type issueChecks struct {
+	*hostChecks
 	w       *issueWorker
-	logger  *slog.Logger
 	issue   *github.Issue
 	task    taskPrompts
-	dir     string
 	branch  string
 	session *issueCoderSession
-	repairs int
 }
 
 type checkFailure struct {
@@ -45,20 +54,30 @@ func (w *issueWorker) newIssueChecks(logger *slog.Logger, issue *github.Issue, t
 	if len(w.cfg.Repository.DeclaredChecks()) == 0 {
 		return nil
 	}
-	return &issueChecks{w: w, logger: logger, issue: issue, task: task, dir: dir, branch: branch, session: session}
+	host := &hostChecks{
+		repository: w.cfg.Repository, logger: logger, dir: dir,
+		verifyCheckout: func(ctx context.Context, head string) error {
+			_, err := w.wm.VerifyIssueBranch(ctx, issue.Number, w.cfg.Repo, branch, head)
+			return err
+		},
+	}
+	if w.gate != nil {
+		host.approve = func(ctx context.Context) error { return w.gate.authorizeLaunch(ctx, roleImplementation) }
+	}
+	return &issueChecks{hostChecks: host, w: w, issue: issue, task: task, branch: branch, session: session}
 }
 
-func checkRepairRefusal(supplied bool, gate gateResult) string {
-	switch {
-	case supplied:
+func checkRepairRefusal(supplied bool) string {
+	if supplied {
 		return "the coder published the pull request"
-	case gate == gateRepaired:
-		return "the head is a conflict merge"
 	}
 	return ""
 }
 
 func (c *issueChecks) checkHead(ctx context.Context, head, noRepair string) (bool, error) {
+	if head == c.passed {
+		return false, nil
+	}
 	failure, err := c.run(ctx, head)
 	if err != nil || failure == nil {
 		return false, err
@@ -80,12 +99,12 @@ func (c *issueChecks) checkHead(ctx context.Context, head, noRepair string) (boo
 	return true, nil
 }
 
-func (c *issueChecks) run(ctx context.Context, head string) (*checkFailure, error) {
+func (c *hostChecks) run(ctx context.Context, head string) (*checkFailure, error) {
 	if err := c.verify(ctx, head); err != nil {
 		return nil, fmt.Errorf("%w: %w", errCheckStateUnconfirmed, err)
 	}
-	checks := c.w.cfg.Repository.DeclaredChecks()
-	r := repocmd.Runner{Dir: c.dir, Timeout: c.w.cfg.Repository.EffectiveCheckTimeout()}
+	checks := c.repository.DeclaredChecks()
+	r := repocmd.Runner{Dir: c.dir, Timeout: c.repository.EffectiveCheckTimeout()}
 	for i, check := range checks {
 		attrs := []any{"check", check.Name, "number", i + 1, "of", len(checks), "head", head}
 		res := tracedRepositoryCommand(ctx, roleCheck, check.Name, r, check.Run)
@@ -106,23 +125,24 @@ func (c *issueChecks) run(ctx context.Context, head string) (*checkFailure, erro
 		c.logger.Warn("check failed", append(attrs, "err", res.Err())...)
 		return &checkFailure{check: check, result: res}, nil
 	}
+	c.passed = head
 	return nil, nil
 }
 
-func (c *issueChecks) verify(ctx context.Context, head string) error {
+func (c *hostChecks) verify(ctx context.Context, head string) error {
 	if err := c.verifyWorktree(ctx, head); err != nil {
 		return err
 	}
-	if c.w.gate != nil {
-		if err := c.w.gate.authorizeLaunch(ctx, roleImplementation); err != nil {
+	if c.approve != nil {
+		if err := c.approve(ctx); err != nil {
 			return fmt.Errorf("confirm the issue approval before the checks: %w", err)
 		}
 	}
 	return nil
 }
 
-func (c *issueChecks) verifyWorktree(ctx context.Context, head string) error {
-	if _, err := c.w.wm.VerifyIssueBranch(ctx, c.issue.Number, c.w.cfg.Repo, c.branch, head); err != nil {
+func (c *hostChecks) verifyWorktree(ctx context.Context, head string) error {
+	if err := c.verifyCheckout(ctx, head); err != nil {
 		return fmt.Errorf("verify the worktree before the checks: %w", err)
 	}
 	return nil
