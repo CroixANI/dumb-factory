@@ -132,7 +132,7 @@ func TestCardsLeaveDetailsToTheTaskPage(t *testing.T) {
 		}
 		requireAll(t, mode+" task page", taskPage(t, page, "cycle-7"),
 			"issue workflow", "codex / gpt-5", `started <time datetime="2026-12-18T09:00:00Z"`, "<code>work/issue-7</code>", "/logs/fix.log",
-			`<p class="slot-msg"><span class="label" data-repair>Review fix</span> <span class="cov">turn 3</span></p>`, `<a class="mono" href="`+slotPR+`">`)
+			`<p class="slot-msg"><span class="label" data-repair>Review fix</span> <span class="cov">turn 3</span></p>`, `<a class="mono" href="`+slotPR+`" target="_blank" rel="noopener">`)
 		requireAll(t, mode+" waiting task page", taskPage(t, page, "cycle-archive-w"),
 			"archive workflow", `<dt>Waiting since</dt><dd><time datetime="2026-12-18T09:07:00Z">`)
 	}

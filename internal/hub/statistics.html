@@ -24,7 +24,7 @@
 {{end}}<span class="note" data-coverage>{{.Coverage}}{{with .Before}} · {{.}}{{end}}</span>{{end}}</div>{{end}}
 {{define "statistics-bar"}}{{if .}}<svg class="share-bar" aria-hidden="true">{{range .}}<rect class="part-{{.Key}}" x="{{.Start}}" width="{{.Width}}" height="12"/>{{end}}</svg>
 {{end}}{{end}}
-{{define "statistics-link"}}<a id="{{.ID}}" href="{{.Href}}">{{.Text}}<span class="sr-only"> {{.Context}}</span>{{if .External}}<span aria-hidden="true"> ↗</span>{{end}}</a>{{end}}
+{{define "statistics-link"}}<a id="{{.ID}}" href="{{.Href}}"{{if .External}} target="_blank" rel="noopener"{{end}}>{{.Text}}<span class="sr-only"> {{.Context}}</span>{{if .External}}<span aria-hidden="true"> ↗</span>{{end}}</a>{{end}}
 {{define "statistics-name"}}<span class="row-name">{{with .Swatch}}<svg class="swatch" aria-hidden="true"><rect class="part-{{.}}" width="12" height="12"/></svg>{{end}}{{if .Href}}<a id="row-{{.Key}}" href="{{.Href}}">{{.Name}}</a>{{else}}<span>{{.Name}}</span>{{end}}</span>{{with .Sub}} <span class="row-sub note">{{.}}</span>{{end}}{{end}}
 {{define "statistics-excluded"}}<span class="excluded"><span aria-hidden="true">⚠ </span>{{.Text}}{{with .Until}} {{template "clock" .}}{{end}}</span> <span class="note">not counted</span>{{end}}
 {{define "statistics-table"}}<table class="facts facts-{{len .Head}}" role="table" aria-labelledby="{{.Key}}-title" data-table="{{.Key}}">

@@ -297,7 +297,7 @@ func TestSlotCardRequestedFixCountsCodeAndKeepsReviewActive(t *testing.T) {
 	snap := groupedSnapshot(slotAt(30), []store.RunSummary{slotFixRun()})
 	card := slotArticle(t, slotSection(t, 1, snap, "active"), 1)
 	wantOneRail(t, card, "Prepare:done Code (2):done PR:done Review:active* Ready:pending Merge:pending")
-	for _, want := range []string{`<p class="slot-repair"><span class="label" data-repair>Review fix</span></p>`, `data-focus="review"`, `<a class="mono" href="` + slotPR + `">PR #42 `} {
+	for _, want := range []string{`<p class="slot-repair"><span class="label" data-repair>Review fix</span></p>`, `data-focus="review"`, `<a class="mono" href="` + slotPR + `" target="_blank" rel="noopener">PR #42 `} {
 		if !strings.Contains(card, want) {
 			t.Errorf("card missing %q:\n%s", want, card)
 		}
@@ -328,7 +328,7 @@ func TestWaitingPRShowsInlineMergeAndFreesTheSlot(t *testing.T) {
 	for _, want := range []string{
 		`<article class="slot is-waiting waiting-pr" data-cycle="cycle-7" data-run="run-7" data-key="waiting-card:cycle-7">`,
 		`<span class="chip is-waiting"><span aria-hidden="true">‖</span>waiting for merge</span>`,
-		`<a class="mono row-task" href="#task=cycle-7" data-task-link="row:waiting:cycle-7">#7</a>`, `<a class="mono" href="` + slotPR + `">PR #42 `,
+		`<a class="mono row-task" href="#task=cycle-7" data-task-link="row:waiting:cycle-7">#7</a>`, `<a class="mono" href="` + slotPR + `" target="_blank" rel="noopener">PR #42 `,
 		`<span class="text-2">Build projections</span><span class="mono row-elapsed"><span class="sr-only">Elapsed </span><span data-since="2026-12-18T09:26:00Z">4m</span></span></div>`,
 		`data-rail="waiting:cycle-7" data-focus="merge"`,
 	} {

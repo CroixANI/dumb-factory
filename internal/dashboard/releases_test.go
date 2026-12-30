@@ -276,15 +276,15 @@ func TestReportsShowOneCardPerReleaseVersion(t *testing.T) {
 			`data-state="current"`,
 			`<h3 class="sr-only">Release outcomes</h3>`,
 			`<article class="release" data-key="release:release/0.0.2" data-tag="release/0.0.2" data-state="published">`,
-			`<span class="release-name"><strong class="mono"><a id="release-page:release/0.0.2" href="https://github.com/o/r/releases/tag/release/0.0.2">release/0.0.2</a></strong></span>`,
+			`<span class="release-name"><strong class="mono"><a id="release-page:release/0.0.2" href="https://github.com/o/r/releases/tag/release/0.0.2" target="_blank" rel="noopener">release/0.0.2</a></strong></span>`,
 			`<span class="release-chips"><span class="chip is-succeeded"><span aria-hidden="true">✓</span>released</span> <span class="chip is-recovered"><span aria-hidden="true">↻</span>recovered</span></span>`,
 			`<span class="chip is-failed"><span aria-hidden="true">✕</span>failed</span>`,
 			`<span class="chip is-running"><span aria-hidden="true">●</span>in progress</span>`,
 			`<span class="release-fact" data-fact="published"><time datetime="2026-12-18T10:50:00Z" title="2026-12-18 10:50:00 UTC" data-short>Dec 18, 2026, 10:50 UTC</time></span>`,
 			`<span class="release-fact" data-fact="published">not published</span>`,
-			`<span class="release-fact" data-fact="attempts"><a id="release-run:release/0.0.2" href="`+releaseRunURL+`11/attempts/2">2 attempts · 1 failed</a></span>`,
+			`<span class="release-fact" data-fact="attempts"><a id="release-run:release/0.0.2" href="`+releaseRunURL+`11/attempts/2" target="_blank" rel="noopener">2 attempts · 1 failed</a></span>`,
 			`<strong class="mono">release/0.0.3</strong>`,
-			`<p class="cov release-unassigned" data-key="release-unassigned">1 attempt not assigned to a version · <a id="release-unassigned-run" href="`+releaseRunURL+`50/attempts/1">latest run</a></p>`,
+			`<p class="cov release-unassigned" data-key="release-unassigned">1 attempt not assigned to a version · <a id="release-unassigned-run" href="`+releaseRunURL+`50/attempts/1" target="_blank" rel="noopener">latest run</a></p>`,
 		)
 		if n := strings.Count(rel, `<article class="release" `); n != 4 {
 			t.Errorf("%s: cards = %d, want one per version", mode, n)
@@ -357,7 +357,7 @@ func TestReleaseCardsLinkTheLatestRun(t *testing.T) {
 	snap.Releases.Unassigned = []store.PublicationAttempt{early, unlinked}
 	for mode, page := range liveAndOffline(t, snap) {
 		requireAll(t, mode+" rerun", versionRow(t, page, "v1"),
-			`<a id="release-run:v1" href="`+releaseRunURL+`20/attempts/2">3 attempts · 3 failed</a>`)
+			`<a id="release-run:v1" href="`+releaseRunURL+`20/attempts/2" target="_blank" rel="noopener">3 attempts · 3 failed</a>`)
 		for _, tag := range []string{"v2", "v3"} {
 			card := versionRow(t, page, tag)
 			requireAll(t, mode+" "+tag, card, `<span class="release-fact" data-fact="attempts">1 attempt · 1 failed</span>`)

@@ -170,7 +170,7 @@ func TestBothViewsRenderEveryBlockFromOneFullSnapshot(t *testing.T) {
 		waiting := dashboardSection(t, page, "waiting")
 		requireAll(t, mode+" waiting", waiting,
 			`<article class="slot is-waiting waiting-pr" data-cycle="cycle-archive-w" data-run="archive-w" data-key="waiting-card:cycle-archive-w">`,
-			"1 PR waiting for merge.", `<a class="mono" href="`+fullWaitingPR+`">`, `data-rail="waiting:cycle-archive-w"`, `data-task-link="row:waiting:cycle-archive-w"`,
+			"1 PR waiting for merge.", `<a class="mono" href="`+fullWaitingPR+`" target="_blank" rel="noopener">`, `data-rail="waiting:cycle-archive-w"`, `data-task-link="row:waiting:cycle-archive-w"`,
 		)
 
 		summary := dashboardSection(t, page, "summary")

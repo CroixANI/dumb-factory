@@ -87,12 +87,12 @@ func TestTaskPageFollowsCycleThroughSlotReuse(t *testing.T) {
 		t.Errorf("waiting PR does not link to the original cycle: %s", waiting)
 	}
 	kept := taskPage(t, page, original)
-	for _, want := range []string{`data-status="waiting"`, `<h2 class="task-page-title" tabindex="-1"><a class="mono" href="https://github.com/o/r/issues/41">#41</a></h2>`, `<code>work/issue-41</code>`, `href="https://github.com/o/r/pull/7"`} {
+	for _, want := range []string{`data-status="waiting"`, `<h2 class="task-page-title" tabindex="-1"><a class="mono" href="https://github.com/o/r/issues/41" target="_blank" rel="noopener">#41</a></h2>`, `<code>work/issue-41</code>`, `href="https://github.com/o/r/pull/7"`} {
 		if !strings.Contains(kept, want) {
 			t.Errorf("original cycle page lacks %q after handoff: %s", want, kept)
 		}
 	}
-	if !strings.Contains(taskPage(t, page, reused), `<a class="mono" href="https://github.com/o/r/issues/42">#42</a>`) {
+	if !strings.Contains(taskPage(t, page, reused), `<a class="mono" href="https://github.com/o/r/issues/42" target="_blank" rel="noopener">#42</a>`) {
 		t.Error("new cycle page does not show the new issue")
 	}
 

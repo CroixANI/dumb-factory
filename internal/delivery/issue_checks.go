@@ -38,11 +38,12 @@ type hostChecks struct {
 
 type issueChecks struct {
 	*hostChecks
-	w       *issueWorker
-	issue   *github.Issue
-	task    taskPrompts
-	branch  string
-	session *issueCoderSession
+	w           *issueWorker
+	issue       *github.Issue
+	workflow    string
+	branch      string
+	session     *issueCoderSession
+	reviewRound int
 }
 
 type checkFailure struct {
@@ -54,17 +55,29 @@ func (w *issueWorker) newIssueChecks(logger *slog.Logger, issue *github.Issue, t
 	if len(w.cfg.Repository.DeclaredChecks()) == 0 {
 		return nil
 	}
-	host := &hostChecks{
-		repository: w.cfg.Repository, logger: logger, dir: dir,
-		verifyCheckout: func(ctx context.Context, head string) error {
-			_, err := w.wm.VerifyIssueBranch(ctx, issue.Number, w.cfg.Repo, branch, head)
-			return err
-		},
+	host := w.newHostChecks(logger, dir, func(ctx context.Context, head string) error {
+		_, err := w.wm.VerifyIssueBranch(ctx, issue.Number, w.cfg.Repo, branch, head)
+		return err
+	})
+	return &issueChecks{hostChecks: host, w: w, issue: issue, workflow: task.implement, branch: branch, session: session}
+}
+
+func (w *issueWorker) newReviewChecks(logger *slog.Logger, issue *github.Issue, workflow, dir, branch string, session *issueCoderSession, round int) *issueChecks {
+	if issue == nil || issue.Number <= 0 || round <= 0 || len(w.cfg.Repository.DeclaredChecks()) == 0 {
+		return nil
 	}
+	host := w.newHostChecks(logger, dir, func(ctx context.Context, head string) error {
+		return w.wm.VerifyBranchWorktree(ctx, dir, w.cfg.Repo, branch, head)
+	})
+	return &issueChecks{hostChecks: host, w: w, issue: issue, workflow: workflow, branch: branch, session: session, reviewRound: round}
+}
+
+func (w *issueWorker) newHostChecks(logger *slog.Logger, dir string, verifyCheckout func(ctx context.Context, head string) error) *hostChecks {
+	host := &hostChecks{repository: w.cfg.Repository, logger: logger, dir: dir, verifyCheckout: verifyCheckout}
 	if w.gate != nil {
 		host.approve = func(ctx context.Context) error { return w.gate.authorizeLaunch(ctx, roleImplementation) }
 	}
-	return &issueChecks{hostChecks: host, w: w, issue: issue, task: task, branch: branch, session: session}
+	return host
 }
 
 func checkRepairRefusal(supplied bool) string {
@@ -148,10 +161,17 @@ func (c *hostChecks) verifyWorktree(ctx context.Context, head string) error {
 	return nil
 }
 
+func (c *issueChecks) runLabel() string {
+	if c.reviewRound > 0 {
+		return fmt.Sprintf("issue-%d-review-fix-%d-check-repair-%d", c.issue.Number, c.reviewRound, c.repairs)
+	}
+	return fmt.Sprintf("issue-%d-check-repair-%d", c.issue.Number, c.repairs)
+}
+
 func (c *issueChecks) repair(ctx context.Context, head string, failure checkFailure) error {
 	res := failure.result
 	prompt := prompts.CheckRepair{
-		Workflow: c.task.implement, Branch: c.branch, Head: head,
+		Workflow: c.workflow, Branch: c.branch, Head: head,
 		Check:   prompts.Check{Name: failure.check.Name, Run: failure.check.Run},
 		Failure: res.Err().Error(), Output: res.Output, OmittedBytes: res.OmittedBytes,
 		Attempt: c.repairs, MaxAttempts: maxCheckRepairs,
@@ -159,7 +179,7 @@ func (c *issueChecks) repair(ctx context.Context, head string, failure checkFail
 	c.logger.Info("running coder to repair a failed check", "check", failure.check.Name, "branch", c.branch, "head", head,
 		"check_repair", c.repairs, "max_check_repairs", maxCheckRepairs)
 	resp, err := c.runRepairCoder(ctx, head, prompt)
-	if ctx.Err() == nil {
+	if ctx.Err() == nil && c.reviewRound == 0 {
 		traceFrom(ctx).stage(store.StagePublishingPR)
 	}
 	if err != nil {
@@ -219,7 +239,7 @@ func (c *issueChecks) runRepairTurn(ctx context.Context, head, prompt string) (*
 		resp, err := c.session.run(ctx, stepCheckRepair, c.issue.Number, c.dir, c.branch, head, prompt, verify)
 		return resp, c.session.agent.Provider, err
 	}
-	coder := c.w.newCoder(fmt.Sprintf("issue-%d-check-repair-%d", c.issue.Number, c.repairs), c.logger)
+	coder := c.w.newCoder(c.runLabel(), c.logger)
 	configureEdits(coder, c.w.cfg, c.w.wm, "")
 	provider := canonicalProvider(coder.EffectiveProvider())
 	var resp *runner.CoderResult

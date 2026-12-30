@@ -52,7 +52,7 @@ A delivery is one merged issue task. The merge date determines the period. All r
 
 A task needs cost from every eligible step to enter the cost figures. Tokens require complete input and output counts for the same number of steps. The Repositories table shows the delivery count and the five headline figures for each repository. Select a row to see its details.
 
-**Most expensive** ranks delivered tasks by reported cost. **Slowest** always ranks them by elapsed delivery time. Each list includes up to five tasks with a known value for its ranking. Each row shows cost and elapsed delivery time. With quiet hours on, it also shows [adjusted delivery time](#adjusted-time) or `unknown` if the hub cannot calculate it. The row links to the PR when available. A task still in dashboard history also has a task link. A missing or older saved dashboard may fail to open that task.
+**Most expensive** ranks delivered tasks by reported cost. **Slowest** always ranks them by elapsed delivery time. Each list includes up to five tasks with a known value for its ranking. Each row shows cost and elapsed delivery time. With quiet hours on, it also shows [adjusted delivery time](#adjusted-time) or `unknown` if the hub cannot calculate it. The row links to the PR when available. The PR opens in a new browser tab. A task still in dashboard history also has a task link. A missing or older saved dashboard may fail to open that task.
 
 ## Time by phase
 
