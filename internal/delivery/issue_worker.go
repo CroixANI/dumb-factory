@@ -88,7 +88,7 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 		return w.launchError(ctx, logger, "failed to build prompt", err)
 	}
 
-	dir, err := w.wm.Prepare(ctx, issue.Number)
+	dir, base, err := w.wm.PrepareIssue(ctx, issue.Number)
 	if err != nil {
 		res := w.launchError(ctx, logger, "failed to prepare worktree", err)
 		if cerr := w.wm.Cleanup(issue.Number); cerr != nil {
@@ -111,6 +111,9 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 		}
 	}()
 	logger.Info("prepared worktree", "worktree", dir)
+	if err := w.setUpWorktree(ctx, logger, issue.Number, dir, base); err != nil {
+		return w.launchError(ctx, logger, "failed to set up worktree", err)
+	}
 
 	coder := w.newCoder(fmt.Sprintf("issue-%d", issue.Number), logger)
 	session := w.openIssueCoder(ctx, issue.Number, dir)

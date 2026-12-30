@@ -73,6 +73,13 @@ func (r *RepositoryConfig) DeclaresCommands() bool {
 	return r != nil && (len(r.SetupCommands) > 0 || len(r.Checks) > 0)
 }
 
+func (r *RepositoryConfig) DeclaredSetupCommands() [][]string {
+	if r == nil {
+		return nil
+	}
+	return r.SetupCommands
+}
+
 func (r *RepositoryConfig) DeclaredChecks() []Check {
 	if r == nil {
 		return nil
