@@ -253,7 +253,7 @@ func (b *BranchWorktree) verifyLocked(ctx context.Context, want string) error {
 }
 
 func (m *WorktreeManager) uncleanReason(ctx context.Context, path string) (string, error) {
-	return uncleanReason(ctx, m.gitIn, path, m.acceptIgnored)
+	return uncleanReason(ctx, m.gitIn, path, m.acceptIgnored.Load())
 }
 
 func (c Checker) UncommittedWork(ctx context.Context, path string) (string, error) {

@@ -103,7 +103,7 @@ func (s *ConflictMerge) abortUntouched() error {
 		return errors.New("cannot exclude merge autostash")
 	}
 	othersArgs := []string{"ls-files", "--others", "-z"}
-	if s.manager.acceptIgnored {
+	if s.manager.acceptIgnored.Load() {
 		othersArgs = []string{"ls-files", "--others", "--exclude-standard", "-z"}
 	}
 	others, err := run(ctx, s.dir, othersArgs...)

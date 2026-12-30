@@ -160,6 +160,7 @@ func TestReadyRepairReleasesIgnoredDependenciesWithDeclaredCommands(t *testing.T
 	if got := f.repair(readypr.Repair{Head: f.head, Conflict: true}); got != "" {
 		t.Fatalf("outcome %s", got)
 	}
+	f.assertGone(f.wm.NamedWorktreePath("repair-pr-116"))
 	f.assertNothingPublished()
 }
 
