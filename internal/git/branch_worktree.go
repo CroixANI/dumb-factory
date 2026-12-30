@@ -253,20 +253,26 @@ func (b *BranchWorktree) verifyLocked(ctx context.Context, want string) error {
 }
 
 func (m *WorktreeManager) uncleanReason(ctx context.Context, path string) (string, error) {
-	return uncleanReason(ctx, m.gitIn, path)
+	return uncleanReason(ctx, m.gitIn, path, m.acceptIgnored)
 }
 
 func (c Checker) UncommittedWork(ctx context.Context, path string) (string, error) {
-	return uncleanReason(ctx, c.run, path)
+	return uncleanReason(ctx, c.run, path, c.acceptIgnored)
 }
 
-func uncleanReason(ctx context.Context, run Runner, path string) (string, error) {
-	out, err := run(ctx, path, "status", "--porcelain=v1", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none")
+func uncleanReason(ctx context.Context, run Runner, path string, acceptIgnored bool) (string, error) {
+	args := []string{"status", "--porcelain=v1", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none"}
+	reason := "uncommitted work (staged, modified, untracked or ignored files)"
+	if acceptIgnored {
+		args = []string{"status", "--porcelain=v1", "--untracked-files=all", "--ignored=no", "--ignore-submodules=none"}
+		reason = "uncommitted work (staged, modified or untracked files)"
+	}
+	out, err := run(ctx, path, args...)
 	if err != nil {
 		return "", err
 	}
 	if strings.TrimSpace(out) != "" {
-		return "uncommitted work (staged, modified, untracked or ignored files)", nil
+		return reason, nil
 	}
 	tracked, err := run(ctx, path, "ls-files", "-v", "-z")
 	if err != nil {

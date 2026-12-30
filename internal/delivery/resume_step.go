@@ -255,7 +255,9 @@ func sameResumeHandoff(a, b *HandoffProof) bool {
 	return x == y
 }
 
-func (s *ResumeStep) checker() git.Checker { return git.NewChecker(s.Git) }
+func (s *ResumeStep) checker() git.Checker {
+	return git.NewChecker(s.Git).AcceptingIgnoredFiles(s.Config != nil && s.Config.Repository.DeclaresCommands())
+}
 
 func (s *ResumeStep) gitRun(ctx context.Context, dir string, args ...string) (string, error) {
 	if s.Git != nil {

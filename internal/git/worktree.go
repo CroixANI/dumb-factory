@@ -33,6 +33,8 @@ type WorktreeManager struct {
 	mu       worktreeMutex
 	leases   map[string]*BranchWorktree
 	editDirs map[string]*EditSession
+
+	acceptIgnored bool
 }
 
 type worktreeMutex chan struct{}
@@ -100,6 +102,12 @@ func newWorktreeManager(repoDir, baseDir, owner, repo string, now time.Time, pid
 		cleanupContext: hostcmd.CleanupContext,
 		mu:             make(worktreeMutex, 1),
 	}, nil
+}
+
+func (m *WorktreeManager) AcceptIgnoredFiles(accept bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.acceptIgnored = accept
 }
 
 func (m *WorktreeManager) RuntimeRoot() string { return m.runtimeRoot }

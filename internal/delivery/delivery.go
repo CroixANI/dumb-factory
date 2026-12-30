@@ -80,6 +80,9 @@ func New(opts Options) *Delivery {
 		logger = slog.Default()
 	}
 	owner, repo := opts.Owner, opts.Repo
+	if opts.Worktrees != nil {
+		opts.Worktrees.AcceptIgnoredFiles(cfg.Repository.DeclaresCommands())
+	}
 	registry := newPRRegistry()
 	gate := newConfiguredProviderGate(cfg.Coder, opts.Once, logger, opts.Telemetry.observePause)
 	gate.authorize = func(ctx context.Context, issue github.Issue) error {
