@@ -25,8 +25,9 @@ The system SHALL execute PR code reviews via a `Reviewer` interface supporting r
 
 #### Scenario: Host supplies headless Antigravity review evidence
 - **WHEN** a headless Antigravity review round starts, including after a fix
-- **THEN** the host supplies fresh local status, commits, tracked `AGENTS.md` and `openspec/config.yaml`, OpenSpec documents explicitly referenced by path in the issue body, and the complete text diff against the merge base with `origin/main`, instructing the reviewer to use no tools
-- **AND** collection failure, an empty or binary patch, invalid text, or a complete prompt over 1 MiB stops the review before invoking the harness. In the ordinary review loop this triggers Draft escalation
+- **THEN** the host supplies fresh local status, commits, `AGENTS.md` and `openspec/config.yaml` when the reviewed commit tracks them, OpenSpec documents explicitly referenced by path in the issue body, and the complete text diff against the merge base with `origin/main`, instructing the reviewer to use no tools
+- **AND** a repository without `AGENTS.md` or `openspec/config.yaml` is reviewed without that file
+- **AND** a missing referenced OpenSpec document, another collection failure, an empty or binary patch, invalid text, or a complete prompt over 1 MiB stops the review before invoking the harness. In the ordinary review loop this triggers Draft escalation
 
 #### Scenario: Codex (`codex`) read-only review invocation
 - **WHEN** headless reviewer provider is `codex`
