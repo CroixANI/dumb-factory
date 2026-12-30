@@ -14,7 +14,8 @@ import (
 type Runner func(ctx context.Context, workDir string, args ...string) (string, error)
 
 type Checker struct {
-	run Runner
+	run           Runner
+	acceptIgnored bool
 }
 
 func NewChecker(run Runner) Checker {
@@ -22,6 +23,11 @@ func NewChecker(run Runner) Checker {
 		run = hostcmd.Git
 	}
 	return Checker{run: run}
+}
+
+func (c Checker) AcceptingIgnoredFiles(accept bool) Checker {
+	c.acceptIgnored = accept
+	return c
 }
 
 func CheckMerge(ctx context.Context, workDir, headRef string) (MergeCheck, error) {

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"dumb-factory/internal/hostcmd"
@@ -33,6 +34,8 @@ type WorktreeManager struct {
 	mu       worktreeMutex
 	leases   map[string]*BranchWorktree
 	editDirs map[string]*EditSession
+
+	acceptIgnored atomic.Bool
 }
 
 type worktreeMutex chan struct{}
@@ -100,6 +103,10 @@ func newWorktreeManager(repoDir, baseDir, owner, repo string, now time.Time, pid
 		cleanupContext: hostcmd.CleanupContext,
 		mu:             make(worktreeMutex, 1),
 	}, nil
+}
+
+func (m *WorktreeManager) AcceptIgnoredFiles(accept bool) {
+	m.acceptIgnored.Store(accept)
 }
 
 func (m *WorktreeManager) RuntimeRoot() string { return m.runtimeRoot }

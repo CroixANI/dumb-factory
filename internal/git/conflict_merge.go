@@ -102,7 +102,11 @@ func (s *ConflictMerge) abortUntouched() error {
 	if _, err := os.Lstat(filepath.Join(s.private, "MERGE_AUTOSTASH")); !os.IsNotExist(err) {
 		return errors.New("cannot exclude merge autostash")
 	}
-	others, err := run(ctx, s.dir, "ls-files", "--others", "-z")
+	othersArgs := []string{"ls-files", "--others", "-z"}
+	if s.manager.acceptIgnored.Load() {
+		othersArgs = []string{"ls-files", "--others", "--exclude-standard", "-z"}
+	}
+	others, err := run(ctx, s.dir, othersArgs...)
 	if err != nil {
 		return err
 	}
