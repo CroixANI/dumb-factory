@@ -148,7 +148,7 @@ var stepResults = map[string]struct {
 	label string
 	chip  chipView
 }{
-	"success":                        {"succeeded", chipSucceeded},
+	store.StepStatusSuccess:          {"succeeded", chipSucceeded},
 	string(store.PRMerged):           {"merged", chipSucceeded},
 	string(store.PRClosed):           {"closed", chipFailed},
 	"approve":                        {"approved", chipSucceeded},
@@ -159,6 +159,7 @@ var stepResults = map[string]struct {
 	store.StepStatusQuota:            {"quota pause", chipWaiting},
 	store.StepStatusCanceled:         {"canceled", chipInterrupted},
 	store.StepStatusInterrupted:      {"interrupted", chipInterrupted},
+	store.StepStatusTimedOut:         {"timed out", chipFailed},
 	store.StepStatusRunning:          {"running", chipRunning},
 }
 
