@@ -337,9 +337,10 @@ func (a *archiveRunner) archiveGateError(ctx context.Context, logger *slog.Logge
 
 func (a *archiveRunner) newCoder(runLabel string, logger *slog.Logger) *runner.SubprocessCoder {
 	coder := runner.NewSubprocessCoder(a.cfg.Coder, runner.SubprocessOptions{
-		LogDir:   a.logDir,
-		RunLabel: runLabel,
-		Logger:   logger,
+		LogDir:        a.logDir,
+		RunLabel:      runLabel,
+		Logger:        logger,
+		CheckPrograms: a.cfg.Repository.CheckPrograms(),
 	})
 	coder.Timeout = a.cfg.EffectiveCoderTimeout()
 	return coder

@@ -260,6 +260,7 @@ func run() int {
 		)
 	}
 	logWorkerBindings(logger, cfg)
+	logRepositoryChecks(logger, cfg)
 
 	var reviewRecords *store.ReviewRecords
 	if cfg.Reviewer.Enabled() {
@@ -404,6 +405,19 @@ func logWorkerBindings(logger *slog.Logger, cfg *config.Config) {
 			"read_only", worker.ReadOnly(),
 		)
 	}
+}
+
+func logRepositoryChecks(logger *slog.Logger, cfg *config.Config) {
+	checks := cfg.Repository.DeclaredChecks()
+	if len(checks) == 0 {
+		logger.Warn("no repository checks declared; the Claude coder has no build commands")
+		return
+	}
+	names := make([]string, 0, len(checks))
+	for _, check := range checks {
+		names = append(names, check.Name)
+	}
+	logger.Info("repository checks declared", "checks", names, "coder_programs", cfg.Repository.CheckPrograms())
 }
 
 func resolveSlots(flagValue int, flagSet bool, cfg *config.Config) (int, error) {

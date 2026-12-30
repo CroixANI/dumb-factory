@@ -1,7 +1,9 @@
 package prompts
 
 import (
+	"bytes"
 	"embed"
+	"encoding/json"
 	"strings"
 	"text/template"
 )
@@ -22,6 +24,22 @@ func render(name string, data any) string {
 type Issue struct {
 	Skill, Title, Body, Milestone string
 	Number                        int
+	Checks                        []Check
+}
+
+type Check struct {
+	Name string
+	Run  []string
+}
+
+func (c Check) Command() string {
+	var b bytes.Buffer
+	encoder := json.NewEncoder(&b)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(c.Run); err != nil {
+		panic(err)
+	}
+	return strings.TrimSuffix(b.String(), "\n")
 }
 
 func (i Issue) Render() string { return render("implementation", i) }
