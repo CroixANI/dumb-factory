@@ -71,6 +71,8 @@ func TestWorkflowRunsLintJobsInParallelAndRequiresAll(t *testing.T) {
 			"          unformatted=$(gofmt -l .)\n",
 			"        uses: golangci/golangci-lint-action@",
 			"          version: v2.16.0\n",
+			"          CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go vet ./...\n",
+			"          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go vet ./...\n",
 		},
 		"build-minimum-go": {
 			"          go-version: '1.21.0'\n",
@@ -80,8 +82,6 @@ func TestWorkflowRunsLintJobsInParallelAndRequiresAll(t *testing.T) {
 		"build": {
 			"          go-version: '1.27'\n",
 			"        run: *build-release-targets\n",
-			"          CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go vet ./...\n",
-			"          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go vet ./...\n",
 		},
 		"lint": {
 			"    name: lint\n",

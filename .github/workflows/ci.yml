@@ -45,6 +45,10 @@ jobs:
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
         with:
           version: v2.16.0
+      - name: Vet release targets (CGO disabled)
+        run: |
+          CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go vet ./...
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go vet ./...
 
   build-minimum-go:
     name: build release targets (Go 1.21.0)
@@ -79,10 +83,6 @@ jobs:
           cache: false
       - name: Verify release targets build (CGO disabled)
         run: *build-release-targets
-      - name: Vet release targets (CGO disabled)
-        run: |
-          CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go vet ./...
-          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go vet ./...
 
   # Branch protection requires this check by name. A skipped required check counts as passed, so always run it.
   lint:
