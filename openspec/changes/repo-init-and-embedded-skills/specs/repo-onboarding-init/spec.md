@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Allow a configured factory to use embedded skills with optional local overrides and no repository scaffolding. Allow maintainers to select approved coder settings per issue.
+Allow a configured factory to use embedded skills with optional local overrides and no repository scaffolding. Allow maintainers to select approved coder settings per issue. Let the operator declare the repository's setup and check commands, and let the host run the checks before publication.
 
 ## ADDED Requirements
 
@@ -60,3 +60,35 @@ The host SHALL support independent `model:<name>` and `effort:<level>` GitHub is
 - **WHEN** overrides are enabled and a field has multiple distinct values, an empty or unknown value, or the resolved pair is disallowed
 - **THEN** the host skips that issue before coder invocation, identifies the issue and invalid setting, and continues processing other eligible work
 - **AND** corrected labels can take effect on a subsequent selection
+
+### Requirement: Declared repository commands
+The factory SHALL accept optional setup and check commands in its configuration as argument lists and SHALL start each program directly. It SHALL refuse an empty command, an empty check name, duplicate check names and a check whose program is `git` or `gh` at startup.
+
+#### Scenario: Setup in a new worktree
+- **WHEN** setup commands are configured and the host prepares a worktree
+- **THEN** the host runs them in order in that worktree before any agent starts
+- **AND** the first failure ends the attempt before an agent launch
+
+#### Scenario: Coder permissions and prompt
+- **WHEN** checks are configured and the Claude coder starts
+- **THEN** its allowed commands include the program of each check and no other build tool
+- **AND** the prompt lists the checks by name and command
+
+#### Scenario: No commands configured
+- **WHEN** the configuration has no repository commands
+- **THEN** the factory starts, runs no setup and no host checks, and logs that no checks are declared
+
+### Requirement: Host checks before publication
+The host SHALL run the declared checks on the committed head before it publishes a pull request and before it pushes a review fix or a conflict repair.
+
+#### Scenario: Checks pass
+- **WHEN** every check exits with code zero within its time limit
+- **THEN** publication or push continues with the same head
+
+#### Scenario: A check fails
+- **WHEN** a check fails or exceeds its time limit
+- **THEN** the host starts a coder repair with the check name and the end of its output and runs all checks again on the new head
+
+#### Scenario: Repairs are spent
+- **WHEN** a check still fails after two repairs
+- **THEN** the host withholds the publication or push, keeps the work and reports the failed check

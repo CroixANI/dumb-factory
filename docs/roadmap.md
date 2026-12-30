@@ -15,11 +15,11 @@ Only released features are available today. Later targets can move as we validat
 | 0.0.9 | Released | Start independent work while completed PRs wait for human review. |
 | 0.0.10 | Released | Inspect live slots, task history, review rounds, release outcomes, usage and provider limits in light and dark themes. |
 | 0.0.11 | Released | Stop taking new work immediately and let agents in every slot finish and save their results. See every local factory on one page. |
-| 0.0.12 | Next | Run Codex sessions with structured progress and token accounting. |
-| 0.0.13 | Planned | See the tokens and reported cost of your own Claude Code, Codex and Antigravity sessions next to factory work. |
-| 0.0.14 | Planned | Track Claude Code sessions and tool activity through hooks. |
-| 0.0.15 | Planned | Reuse workspaces and dependency caches safely across tasks. |
-| 0.0.16 | Planned | Use built-in skills and assign models and effort to individual tasks. |
+| 0.0.12 | Next | Use built-in skills, assign models and effort to individual tasks, and name your repository's own setup and check commands. |
+| 0.0.13 | Planned | Run Codex sessions with structured progress and token accounting. |
+| 0.0.14 | Planned | See the tokens and reported cost of your own Claude Code, Codex and Antigravity sessions next to factory work. |
+| 0.0.15 | Planned | Track Claude Code sessions and tool activity through hooks. |
+| 0.0.16 | Planned | Reuse workspaces and dependency caches safely across tasks. |
 | 0.0.17 | Planned | Trace agent work and compare instruction versions. |
 | 0.1.0 | Planned | Define workflows with agent roles, automated steps and human approval gates. |
 | 0.1.x | Exploring | Compare delivery time, cost and defects, evaluate agents on repeatable tasks and study change risk. Then let the factory merge low-risk pull requests if you opt in. |
@@ -89,33 +89,34 @@ All releases follow the [architecture principles](./architecture.md#architecture
 
 Track a documentation task in each integration's OpenSpec `tasks.md` and carry it into the release milestone. Before release, check it against the tested CLI versions: update [architecture](architecture.md) and its diagrams, reconcile [runtime plans](agent-runtime.md) with shipped behavior, and check the [README](../README.md), [tool setup](tool-setup.md), [repository setup](repo-setup.md) and [operations](operations.md) for affected instructions. Verify examples against the implementation and check links.
 
-### 0.0.12 — Codex App Server
+### 0.0.12 — Embedded skills and workers
+
+[Embedded skills](../openspec/changes/repo-init-and-embedded-skills/proposal.md) resolve explicit paths before repository, legacy and built-in procedures. Keep setup optional. Bind workers to harnesses and expose per-issue model and effort overrides. Declare the repository's setup and check commands in the configuration. The host runs the checks before it publishes or pushes.
+
+- [ ] Document [worker bindings and skill selection](../openspec/changes/repo-init-and-embedded-skills/tasks.md) with role-specific configuration examples.
+- [ ] Document repository commands and the host check step with an example for a repository that does not use Go.
+
+### 0.0.13 — Codex App Server
 
 Verify scoped MCP, turn cancellation, review isolation, tool events and cumulative usage. Extract common session behavior after testing both protocols.
 
 - [ ] Document App Server startup, thread and turn lifetimes, scoped MCP, cancellation and usage counters. Include a tested configuration and rollback.
 
-### 0.0.13 — Usage of sessions outside factories
+### 0.0.14 — Usage of sessions outside factories
 
 [Session usage](../openspec/changes/session-usage/proposal.md) adds a skill that you run in a Claude Code, Codex or Antigravity session, such as one that plans a release. It records the tokens and reported cost of the session. The existing [statistics page](statistics.md) of the hub shows them apart from factory work.
 
 - [ ] Document the skill, its installation, the recorded data and its limits. Verify an example against the usage that the harness reports.
 
-### 0.0.14 — Claude Code sessions and hooks
+### 0.0.15 — Claude Code sessions and hooks
 
 Verify trusted workspace behavior, temporary hooks and unattended result submission. Gate rollout on reliable session control without mandatory global setup.
 
 - [ ] Document Claude session control, workspace trust, hook configuration and cleanup. Explain permission failures and the supported fallback.
 
-### 0.0.15 — Persistent slot worktrees
+### 0.0.16 — Persistent slot worktrees
 
 [Reuse worktrees](../openspec/changes/persistent-slot-worktrees/proposal.md) under the repository lock with clean resets, explicit cache preservation and disposable fallback. Keep all attempt state separate.
-
-### 0.0.16 — Embedded skills and workers
-
-[Embedded skills](../openspec/changes/repo-init-and-embedded-skills/proposal.md) resolve explicit paths before repository, legacy and built-in procedures. Keep setup optional. Bind workers to harnesses and expose per-issue model and effort overrides.
-
-- [ ] Document [worker bindings and skill selection](../openspec/changes/repo-init-and-embedded-skills/tasks.md) with role-specific configuration examples.
 
 ### 0.0.17 — Agent observability
 
@@ -189,7 +190,7 @@ R24, R25 and R27 are deferred. Review the evidence in each brief before proposin
 | --- | --- |
 | [R24. Nonblocking archive reconciliation](phase-5-backlog.md#r24-nonblocking-archive-reconciliation) | Record archive waits that delay eligible work for a later release. Agree on idle and `--once` behavior. |
 | [R25. Incremental telemetry aggregates](phase-5-backlog.md#r25-incremental-telemetry-aggregates) | Show degradation in benchmarks at representative run history sizes. |
-| [R26. Persistent slot worktrees](../openspec/changes/persistent-slot-worktrees/proposal.md) | Verify exclusive slot ownership, clean reuse and cleanup under the repository lock. See the 0.0.15 entry. |
+| [R26. Persistent slot worktrees](../openspec/changes/persistent-slot-worktrees/proposal.md) | Verify exclusive slot ownership, clean reuse and cleanup under the repository lock. See the 0.0.16 entry. |
 | [R27. Configurable issue selection](phase-5-backlog.md#r27-configurable-issue-selection) | Show a need for a second order and agree on concrete priority rules. |
 | [R28. Declarative blueprints](../openspec/changes/declarative-blueprints/proposal.md) | Verify stable built-in workflows and step contracts. See the existing 0.1.0 entry. |
 
