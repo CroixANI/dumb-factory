@@ -66,6 +66,8 @@ func TestFetchRetriesTrackingRefContention(t *testing.T) {
 		"locked":         "error: cannot lock ref 'refs/remotes/origin/main': Unable to create '/it's/main.lock': File exists.",
 		"created":        "error: cannot lock ref 'refs/remotes/origin/topic': reference already exists",
 		"deleted":        "error: cannot lock ref 'refs/remotes/origin/topic': reference is missing but expected 5fcace0",
+		"unresolved":     "error: cannot lock ref 'refs/remotes/origin/main': unable to resolve reference 'refs/remotes/origin/main'",
+		"unresolved mid": "error: cannot lock ref 'refs/remotes/origin/topic': unable to resolve reference 'refs/remotes/origin/topic'\n ! 5fcace0..6a5afb4  topic -> origin/topic  (unable to update local ref)",
 		"batched":        "error: fetching ref refs/remotes/origin/main failed: incorrect old value provided",
 		"reftable locks": "error: cannot lock references",
 	}
@@ -107,6 +109,7 @@ func TestFetchDoesNotRetryOtherErrors(t *testing.T) {
 		"fatal: 'origin' does not appear to be a git repository",
 		"error: cannot lock ref 'refs/remotes/origin/main': Unable to create '/r/main.lock': Permission denied",
 		"error: cannot lock ref 'refs/remotes/origin/a/b': 'refs/remotes/origin/a' exists; cannot create 'refs/remotes/origin/a/b'",
+		"error: cannot lock ref 'refs/remotes/origin/main': unable to resolve reference 'refs/remotes/origin/main': reference broken",
 		"error: cannot lock ref 'refs/heads/main': is at 6a5afb4 but expected 5fcace0",
 	}
 	for _, message := range messages {
@@ -152,6 +155,7 @@ func TestFetchCancellationStopsDelay(t *testing.T) {
 }
 
 func TestRefreshMainRetriesRealLockedTrackingRef(t *testing.T) {
+	t.Setenv("GIT_DEFAULT_REF_FORMAT", "files")
 	clone, remote := gittest.NewOriginClone(t)
 	advanced := gittest.AdvanceOrigin(t, remote)
 	lock := filepath.Join(clone, ".git", filepath.FromSlash(originMainRef)+".lock")

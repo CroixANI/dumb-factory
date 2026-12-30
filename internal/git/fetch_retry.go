@@ -12,6 +12,7 @@ const (
 )
 
 var trackingRefContention = regexp.MustCompile(`cannot lock ref 'refs/remotes/origin/[^']+': (?:is at [0-9a-f]+ but expected |reference already exists|reference is missing but expected |Unable to create '.*\.lock': File exists)` +
+	`|cannot lock ref 'refs/remotes/origin/[^']+': unable to resolve reference 'refs/remotes/origin/[^']+'(?:\s|$)` +
 	`|fetching ref refs/remotes/origin/\S+ failed: (?:incorrect old value provided|reference already exists)` +
 	`|cannot lock references`)
 
