@@ -119,6 +119,8 @@ func runDeliveryCommand(c testcmd.Command) int {
 		return runCheckCommand(c)
 	case "check-coder":
 		return runCheckCoder(c)
+	case "detached-check":
+		return runDetachedCheck(c)
 	case "settings-agent":
 		return runSettingsAgent(c)
 	case "retained-edit-quota":
