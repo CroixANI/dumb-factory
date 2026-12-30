@@ -16,6 +16,9 @@
 | Inputs and outputs | Explicit context and a Go-validated result contract. Prose documents the intent. |
 | Transition | A fixed target or a unique match on validated fields. |
 | Gate | A pause for a human decision. The initial gate waits for a human to merge or close a PR. |
+| `setupCommands` | `repository.setup_commands` in the factory configuration, shipped in 0.0.12. The host runs them in each new worktree of issue work. |
+
+The [`repository` block](tool-setup.md#repository-commands) follows the name and purpose of `setupCommands`. Each entry is an argument array that the host starts without a shell, not a shell string. Open Factory Spec has no field for checks. `repository.checks` is a local field, and in a blueprint the [host check step](operations.md#host-check-step) is a host action, not an agent stage. The commands come only from the configuration file that the operator selects, never from a blueprint or the target checkout.
 
 Warp's [blueprints](https://github.com/warpdotdev/open-factory-spec/blob/b1eb020dfc8de1c475c6bfdc8d2a9b6274370785/docs/blueprints.md) let the enclosing worker evaluate natural-language conditions. In our engine, Go selects the next stage. A reviewer can describe a fix but cannot choose an arbitrary host command. The scheduler still owns issue selection, worktrees, cancellation and cleanup.
 
@@ -102,7 +105,7 @@ Our outer JSON envelope, Go foreman, stage-level gate and built-in contracts are
 ## Adoption
 
 - [0.0.6 — telemetry](../openspec/changes/archive/2026-12-18-progress-and-cost-dashboard/design.md) records identifiers even for the current fixed workflow.
-- [0.0.12 — embedded skills](../openspec/changes/repo-init-and-embedded-skills/design.md) separates workers, procedures and result contracts without scaffolding.
+- [0.0.12 — embedded skills](../openspec/changes/repo-init-and-embedded-skills/design.md) separates workers, procedures and result contracts without scaffolding, and adds repository setup commands and host checks.
 - [0.1.0 — declarative blueprints](../openspec/changes/declarative-blueprints/design.md) adds opt-in local execution. Existing configurations retain the default workflow.
 
 Nested blueprints, scorers and benchmarks are future research topics. Cloud runners, remote imports, hooks, webhooks and secret provisioning are outside this plan.
