@@ -239,6 +239,10 @@ func (r *conflictRepairer) runCI(ctx context.Context, s github.PRSnapshot, f *gi
 	if runErr != nil || resp == nil || resp.Status != "success" || (deref(resp.Branch) != "" && deref(resp.Branch) != r.branch) {
 		return handoff(ciUnsafe)
 	}
+	checked, failedCheck, err := r.checkCIFix(ctx, logger, b.Attempts, co.HeadSHA)
+	if err != nil {
+		return r.ciChecksWithheld(ctx, logger, failedCheck, err, handoff)
+	}
 	if client != nil {
 		current, err := client.StillFailed(ctx, r.repo, s, f)
 		if err != nil || !current {
@@ -252,13 +256,13 @@ func (r *conflictRepairer) runCI(ctx context.Context, s github.PRSnapshot, f *gi
 		r.draft = true
 		traceFrom(ctx).phase(store.RepairDraft, s.HeadSHA)
 	}
-	switch r.pushResolution(ctx, logger, s.HeadSHA, co.HeadSHA) {
+	switch r.pushResolution(ctx, logger, s.HeadSHA, checked) {
 	case gateEnded:
 		return conflictAction{stop: true, outcome: r.ended}, nil
 	case gateRepaired:
 	default:
 		return handoff(ciUnsafe)
 	}
-	r.head = co.HeadSHA
+	r.head = checked
 	return reviewRepair(ctx, logger, r, review, newLoop), nil
 }

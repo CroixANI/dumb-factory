@@ -416,6 +416,9 @@ func (w *issueWorker) newRepairer(issue *github.Issue, task taskPrompts, dir, br
 	})
 	r.provider = w.cfg.Coder.ResolvedCoder().Provider
 	r.newCICoder = w.ciCoder(logger)
+	r.newCIChecks = func(attempt int) *issueChecks {
+		return w.newCIChecks(logger, issue, task.implement, dir, branch, attempt)
+	}
 	var revalidate func(ctx context.Context) error
 	if w.revalidate != nil {
 		revalidate = func(ctx context.Context) error { return w.revalidate(ctx, issue.Number) }

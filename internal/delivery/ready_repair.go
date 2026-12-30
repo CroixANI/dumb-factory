@@ -106,6 +106,7 @@ func (w readyRepairWorker) repairReady(ctx context.Context, logger *slog.Logger,
 	r := w.newRepairer(wt.Path(), pr.branch, pr.url, fmt.Sprintf("issue #%d: %s", issue.Number, issue.Title), task, logger)
 	r.prRepairState, r.recoveredLabels = state, pr.recoveredLabels
 	r.snapshot = w.checkedSnapshot(o, *issue, s.Number)
+	w.checkCIFixes(r, logger, issue, task, w.authorize)
 	fresh, outcome, err := o.readRepairRequest(ctx, request, r.snapshot)
 	if err != nil || outcome != "" || fresh == nil {
 		return outcome, err

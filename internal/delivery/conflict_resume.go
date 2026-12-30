@@ -138,6 +138,7 @@ type publishedRepair struct {
 	newReviewLoop func(issue *github.Issue, task taskPrompts, dir, branch, prURL string, logger *slog.Logger) *reviewLoop
 	setUp         func(ctx context.Context, logger *slog.Logger, dir, branch, head string, approve func(context.Context) error) error
 	approve       func(ctx context.Context, issue github.Issue) error
+	newCIChecks   func(logger *slog.Logger, issue *github.Issue, workflow, dir, branch string, attempt int) *issueChecks
 
 	tele *Telemetry
 }
@@ -263,6 +264,7 @@ func (p *publishedRepair) repair(ctx context.Context, snap github.PRSnapshot, st
 	r.prURL = snap.URL
 	r.prRepairState = state
 	r.recoveredLabels = pr.recoveredLabels
+	p.checkCIFixes(r, logger, issue, task, p.approve)
 	newLoop := func() *reviewLoop {
 		return p.newReviewLoop(issue, task, dir, snap.HeadRefName, snap.URL, logger)
 	}
@@ -301,6 +303,21 @@ func (p *publishedRepair) setUpIdleRepair(ctx context.Context, logger *slog.Logg
 	}
 	logger.Error("setup failed in the repair worktree; not repairing", "err", err)
 	return conflictAction{stop: true, outcome: monitorEscalated}, false, nil
+}
+
+func (p *publishedRepair) checkCIFixes(r *conflictRepairer, logger *slog.Logger, issue *github.Issue, task taskPrompts,
+	approve func(context.Context, github.Issue) error,
+) {
+	if issue == nil || p.newCIChecks == nil {
+		return
+	}
+	dir, branch := r.workDir, r.branch
+	r.newCIChecks = func(attempt int) *issueChecks {
+		return p.newCIChecks(logger, issue, task.implement, dir, branch, attempt)
+	}
+	if approve != nil {
+		r.approve = func(ctx context.Context) error { return approve(ctx, *issue) }
+	}
 }
 
 func (p *publishedRepair) task(issue *github.Issue) (taskPrompts, error) {
@@ -587,7 +604,8 @@ func newPublishedRepair(cfg *config.Config, owner, repo, repoRoot, logDir string
 		newReviewLoop: func(issue *github.Issue, task taskPrompts, dir, branch, prURL string, logger *slog.Logger) *reviewLoop {
 			return w.newReviewLoop(issue, task, dir, branch, prURL, logger)
 		},
-		setUp:   branchSetup(cfg, wm),
-		approve: issueApproval(gate),
+		setUp:       branchSetup(cfg, wm),
+		approve:     issueApproval(gate),
+		newCIChecks: w.newCIChecks,
 	}
 }
