@@ -27,6 +27,8 @@ const DefaultSlots = 1
 
 const MaxSlots = 64
 
+const DefaultWorkflowSkill = ".agents/skills/implement-issue/SKILL.md"
+
 const DefaultArchiveSkill = ".agents/skills/archive-milestone/SKILL.md"
 
 const DefaultReviewSkill = ".agents/skills/review-pr/SKILL.md"
@@ -226,12 +228,7 @@ func (r *ReviewerConfig) Enabled() bool {
 }
 
 func (r *ReviewerConfig) EffectiveSkill() string {
-	if r != nil {
-		if s := strings.TrimSpace(r.Skill); s != "" {
-			return s
-		}
-	}
-	return DefaultReviewSkill
+	return r.skillRef().LegacyPath()
 }
 
 func (r *ReviewerConfig) EffectiveMaxRounds() int {
@@ -245,7 +242,7 @@ type Config struct {
 	Repo            string          `json:"repo"`
 	Coder           AgentConfig     `json:"coder"`
 	Reviewer        *ReviewerConfig `json:"reviewer,omitempty"`
-	WorkflowSkill   string          `json:"workflow_skill"`
+	WorkflowSkill   string          `json:"workflow_skill,omitempty"`
 	PollInterval    int             `json:"poll_interval"`
 	IssueLabel      string          `json:"issue_label,omitempty"`
 	LogDir          string          `json:"log_dir,omitempty"`
@@ -266,11 +263,12 @@ type Config struct {
 	ProviderLimits *ProviderLimitsConfig `json:"provider_limits,omitempty"`
 }
 
+func (c *Config) EffectiveWorkflowSkill() string {
+	return newSkillRef(SkillImplementIssue, c.WorkflowSkill).LegacyPath()
+}
+
 func (c *Config) EffectiveArchiveSkill() string {
-	if s := strings.TrimSpace(c.ArchiveSkill); s != "" {
-		return s
-	}
-	return DefaultArchiveSkill
+	return newSkillRef(SkillArchiveMilestone, c.ArchiveSkill).LegacyPath()
 }
 
 func (c *Config) EffectivePollInterval() int {
@@ -380,12 +378,9 @@ func runSetup(path string, input io.Reader) (*Config, error) {
 	}
 	cfg.Coder = agentConfigFromString(coder)
 
-	cfg.WorkflowSkill, err = readLine(r, "Skill file path inside repo (e.g. .agents/skills/implement-issue/SKILL.md)")
+	cfg.WorkflowSkill, err = readLine(r, "Skill file path inside repo (optional, leave empty for the default implement-issue skill)")
 	if err != nil {
 		return nil, err
-	}
-	if cfg.WorkflowSkill == "" {
-		return nil, errors.New("workflow skill path is required")
 	}
 	cfg.IssueLabel, err = readLine(r, "Required issue label filter (optional, e.g. agent:ready)")
 	if err != nil {

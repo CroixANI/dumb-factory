@@ -255,6 +255,7 @@ func run() int {
 			"max_rounds", cfg.Reviewer.EffectiveMaxRounds(),
 		)
 	}
+	logWorkerBindings(logger, cfg)
 
 	var reviewRecords *store.ReviewRecords
 	if cfg.Reviewer.Enabled() {
@@ -383,6 +384,21 @@ func acquireOwnership(logger *slog.Logger, stderr io.Writer, now func() time.Tim
 	default:
 		logger.Error("failed to acquire repository lock", "repo", owner+"/"+repo, "err", err)
 		return nil, exitFailure
+	}
+}
+
+func logWorkerBindings(logger *slog.Logger, cfg *config.Config) {
+	for _, worker := range cfg.Workers() {
+		logger.Info("worker binding",
+			"role", string(worker.Role),
+			"provider", worker.Agent.Provider,
+			"binary", worker.Agent.Binary,
+			"model", worker.Agent.Model,
+			"effort", worker.Agent.Effort,
+			"skill", worker.Skill.Name,
+			"skill_path", worker.Skill.Path,
+			"read_only", worker.ReadOnly(),
+		)
 	}
 }
 

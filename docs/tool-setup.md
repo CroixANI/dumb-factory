@@ -101,7 +101,7 @@ Leave the label blank to skip the filter, or a numeric answer blank to use its d
 | `repo` | Yes | — | Target GitHub repository in `owner/repo` format. |
 | `coder` | Yes | — | Coder harness. Either a legacy string with the executable name or path (e.g. `"claude"`), or a nested object — see [Nested `coder` and `reviewer` configuration](#nested-coder-and-reviewer-configuration). |
 | `reviewer` | No | omitted (disabled) | Optional automated PR reviewer harness (nested object, same fields as `coder` plus `max_rounds`). Omitted, or with empty `provider` and `binary`, means automated review is disabled. |
-| `workflow_skill` | Yes | — | Relative path inside the target repo to the workflow skill file (recommended: `.agents/skills/implement-issue/SKILL.md`). |
+| `workflow_skill` | No | `.agents/skills/implement-issue/SKILL.md` | Relative path inside the target repo to the workflow skill file. Empty or whitespace falls back to the default. Setup accepts an empty answer and leaves the field out of the saved file. |
 | `hold_failed_issues` | No | `false` | Exclude issues that failed after an agent launch from automatic discovery until process restart. Always enforced for public and internal tasks. See [failed issues](#failed-issues). |
 | `poll_interval` | No | `30` | Whole seconds between issue polls, PR state checks and failure backoffs. Omitted or nonpositive values use the default. The maximum is 9,223,372,036. Startup, `resume` and setup reject larger values. |
 | `issue_label` | No | `""` | If set, only open issues carrying this label (case-insensitive) are picked. Issues labeled `type:feature` are always skipped. Public and internal repositories additionally require [explicit approval](first-run.md#public-issue-approval). |
@@ -362,7 +362,7 @@ All commands run in the target repository clone.
 
 ### Terminal logs
 
-`dumb-factory` writes structured key-value logs (`log/slog`) to `stdout`. With one slot, it also streams headless harness `stderr` to the terminal. With more than one slot, `stderr` goes only to the transcript. The logs contain the startup summary (`repo`, `coder`, `workflow_skill`, `repo_root`, `poll_interval`, `coder_timeout`, `issue_label`, `log_dir`, `once`, `debug`), the reasons why issues were skipped or blocked, a `coder still running` heartbeat every 30 seconds, and a completion summary (`status`, `pr_url`, `branch`, `turns`, `cost_usd`, `duration_ms`, `session_id`, `log_file`, `summary`).
+`dumb-factory` writes structured key-value logs (`log/slog`) to `stdout`. With one slot, it also streams headless harness `stderr` to the terminal. With more than one slot, `stderr` goes only to the transcript. The logs contain the startup summary (`repo`, `coder`, `workflow_skill`, `repo_root`, `poll_interval`, `coder_timeout`, `issue_label`, `log_dir`, `once`, `debug`), one `worker binding` line per enabled role (`implement` and `conflict` always, `review` and `fix` with a reviewer, `archive` with `auto_archive_openspec` and `auto_close_milestone`; fields `role`, `provider`, `binary`, `model`, `effort`, `skill`, `skill_path`, `read_only`; `skill_path` is empty when no explicit path is configured), the reasons why issues were skipped or blocked, a `coder still running` heartbeat every 30 seconds, and a completion summary (`status`, `pr_url`, `branch`, `turns`, `cost_usd`, `duration_ms`, `session_id`, `log_file`, `summary`).
 
 ### Per-run transcript logs
 

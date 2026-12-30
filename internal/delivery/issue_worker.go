@@ -516,7 +516,7 @@ func buildPrompt(cfg *config.Config, repoRoot string, issue *github.Issue) (stri
 	if cfg == nil || issue == nil {
 		return "", errors.New("build prompt: nil config or issue")
 	}
-	skillPath := filepath.Join(repoRoot, cfg.WorkflowSkill)
+	skillPath := filepath.Join(repoRoot, cfg.EffectiveWorkflowSkill())
 	skill, err := os.ReadFile(skillPath)
 	if err != nil {
 		return "", fmt.Errorf("read skill file %s: %w", skillPath, err)
