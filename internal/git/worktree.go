@@ -138,45 +138,55 @@ func (m *WorktreeManager) Prune() error {
 }
 
 func (m *WorktreeManager) Prepare(ctx context.Context, issueNumber int) (string, error) {
+	path, _, err := m.PrepareIssue(ctx, issueNumber)
+	return path, err
+}
+
+func (m *WorktreeManager) PrepareIssue(ctx context.Context, issueNumber int) (string, string, error) {
 	if issueNumber <= 0 {
-		return "", fmt.Errorf("invalid issue number %d", issueNumber)
+		return "", "", fmt.Errorf("invalid issue number %d", issueNumber)
 	}
-	return m.PrepareNamed(ctx, issueWorktreeName(issueNumber))
+	return m.prepareNamed(ctx, issueWorktreeName(issueNumber))
 }
 
 func (m *WorktreeManager) PrepareNamed(ctx context.Context, name string) (string, error) {
+	path, _, err := m.prepareNamed(ctx, name)
+	return path, err
+}
+
+func (m *WorktreeManager) prepareNamed(ctx context.Context, name string) (string, string, error) {
 	if strings.TrimSpace(name) == "" {
-		return "", errors.New("worktree name is empty")
+		return "", "", errors.New("worktree name is empty")
 	}
 	if err := m.lock(ctx); err != nil {
-		return "", err
+		return "", "", err
 	}
 	defer m.mu.Unlock()
 
 	path := m.NamedWorktreePath(name)
 	if err := m.protectedLocked(path); err != nil {
-		return "", err
+		return "", "", err
 	}
 	base, err := m.resolveBaseCommitLocked(ctx)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 
 	if session := m.editDirs[path]; session != nil {
 		if err := session.retainBeforeRetry(ctx); err != nil {
-			return "", err
+			return "", "", err
 		}
 	}
 	if _, statErr := os.Stat(path); statErr == nil {
 		if err := m.removeLocked(ctx, path); err != nil {
-			return "", err
+			return "", "", err
 		}
 	}
 
 	if _, err := m.git(ctx, "worktree", "add", "--detach", path, base); err != nil {
-		return "", fmt.Errorf("git worktree add %s: %w", filepath.Base(path), err)
+		return "", "", fmt.Errorf("git worktree add %s: %w", filepath.Base(path), err)
 	}
-	return path, nil
+	return path, base, nil
 }
 
 var ErrBranchBusy = errors.New("branch is checked out in another worktree")

@@ -109,6 +109,12 @@ func runDeliveryCommand(c testcmd.Command) int {
 		return quotaAgent(c)
 	case "implementation-quota":
 		return runImplementationQuotaHarness(c)
+	case "setup-command":
+		return runSetupCommand(c)
+	case "setup-coder":
+		return runSetupCoder(c)
+	case "setup-git":
+		return runSetupGit(c)
 	case "settings-agent":
 		return runSettingsAgent(c)
 	case "retained-edit-quota":
