@@ -6,9 +6,11 @@ import (
 	"log/slog"
 )
 
-func fetchOriginMain(ctx context.Context, run Runner, workDir string) error {
-	_, err := run(ctx, workDir, "fetch", "origin", "main")
-	return err
+func fetchOriginMain(ctx context.Context, run Runner, wait waitFunc, workDir string) error {
+	return retryFetch(ctx, wait, func() error {
+		_, err := run(ctx, workDir, "fetch", "origin", "main")
+		return err
+	})
 }
 
 func (m *WorktreeManager) RefreshMain(ctx context.Context, workDir string, logger *slog.Logger) (string, error) {
@@ -20,7 +22,7 @@ func (m *WorktreeManager) RefreshMain(ctx context.Context, workDir string, logge
 		return "", fmt.Errorf("git fetch origin main: %w", err)
 	}
 	defer m.mu.Unlock()
-	if err := fetchOriginMain(ctx, m.runGit, workDir); err != nil {
+	if err := fetchOriginMain(ctx, m.runGit, m.wait, workDir); err != nil {
 		return "", fmt.Errorf("git fetch origin main: %w", err)
 	}
 	return m.fetchedMainLocked(ctx, workDir)
