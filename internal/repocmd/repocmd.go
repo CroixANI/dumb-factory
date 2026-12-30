@@ -37,6 +37,7 @@ type Runner struct {
 	Dir         string
 	Timeout     time.Duration
 	OutputLimit int
+	WaitDelay   time.Duration
 }
 
 type Result struct {
@@ -68,8 +69,7 @@ func (r Runner) Run(ctx context.Context, args []string) (res Result) {
 		res.inspectionFailed(ctx, Failed, fmt.Errorf("read the worktree status before %s: %w", args[0], err))
 		return res
 	}
-	r.execute(ctx, &res)
-	if res.Outcome == Canceled {
+	if started := r.execute(ctx, &res); !started || res.Outcome == Canceled {
 		return res
 	}
 	after, err := worktreeStatus(ctx, r.Dir)
@@ -95,7 +95,14 @@ func (r Runner) outputLimit() int {
 	return r.OutputLimit
 }
 
-func (r Runner) execute(ctx context.Context, res *Result) {
+func (r Runner) waitDelay() time.Duration {
+	if r.WaitDelay <= 0 {
+		return hostcmd.DefaultWaitDelay
+	}
+	return r.WaitDelay
+}
+
+func (r Runner) execute(ctx context.Context, res *Result) bool {
 	deadline := errors.New("repository command deadline")
 	cmdCtx, cancel := context.WithTimeoutCause(ctx, res.Timeout, deadline)
 	defer cancel()
@@ -104,7 +111,7 @@ func (r Runner) execute(ctx context.Context, res *Result) {
 	cmd.Dir = r.Dir
 	output := newTailBuffer(r.outputLimit())
 	cmd.Stdout, cmd.Stderr = output, output
-	cmd.WaitDelay = hostcmd.DefaultWaitDelay
+	cmd.WaitDelay = r.waitDelay()
 	tree := hostcmd.NewProcessTree(cmd)
 	var stopped atomic.Bool
 	kill := cmd.Cancel
@@ -116,23 +123,31 @@ func (r Runner) execute(ctx context.Context, res *Result) {
 		return err
 	}
 	err := tree.Run()
+	if errors.Is(err, exec.ErrWaitDelay) {
+		_ = tree.Kill()
+	}
 	res.Output, res.OmittedBytes = output.tail()
-	if cmd.ProcessState != nil {
+	started := cmd.ProcessState != nil
+	if started {
 		res.ExitCode = cmd.ProcessState.ExitCode()
 	}
-	interrupted := stopped.Load() || (cmd.ProcessState == nil && cmdCtx.Err() != nil)
+	interrupted := stopped.Load() || (!started && cmdCtx.Err() != nil)
+	var exitErr *exec.ExitError
 	switch {
 	case interrupted && errors.Is(context.Cause(cmdCtx), deadline):
 		res.Outcome = TimedOut
 	case interrupted:
 		res.cancel(ctx)
-	case cmd.ProcessState == nil:
+	case !started:
 		res.Outcome, res.Cause = Failed, fmt.Errorf("start %s: %w", res.Args[0], err)
-	case cmd.ProcessState.Success():
+	case err == nil:
 		res.Outcome = Passed
-	default:
+	case errors.As(err, &exitErr):
 		res.Outcome = Failed
+	default:
+		res.Outcome, res.Cause = Failed, fmt.Errorf("wait for %s: %w", res.Args[0], err)
 	}
+	return started
 }
 
 func (res *Result) cancel(ctx context.Context) {
@@ -161,6 +176,8 @@ func (res Result) Err() error {
 		program = res.Args[0]
 	}
 	switch {
+	case res.Outcome == Canceled && res.Cause == nil:
+		return fmt.Errorf("%s: %w", program, ErrCanceled)
 	case res.Outcome == Canceled:
 		return fmt.Errorf("%s: %w: %w", program, ErrCanceled, res.Cause)
 	case len(res.Changed) > 0:

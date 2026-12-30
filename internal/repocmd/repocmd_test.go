@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -52,6 +53,21 @@ func runFixture(c testcmd.Command) int {
 	case "parent-of-heartbeat":
 		c.StartHeartbeat(c.Data[0])
 		time.Sleep(fixtureLifetime)
+		return 0
+	case "leave-output-open":
+		if slices.Equal(c.Args, []string{"hold"}) {
+			for deadline := time.Now().Add(fixtureLifetime); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+				testcmd.Append(c.Data[0], ".")
+			}
+			return 0
+		}
+		child := exec.Command(c.Path, "hold")
+		child.Stdout = os.Stdout
+		testcmd.Must(child.Start())
+		testcmd.Must(child.Process.Release())
+		for deadline := time.Now().Add(fixtureLifetime); !testcmd.Exists(c.Data[0]) && time.Now().Before(deadline); {
+			time.Sleep(10 * time.Millisecond)
+		}
 		return 0
 	}
 	return 99
@@ -127,6 +143,29 @@ func TestRunFailsWhenTheProgramCannotStart(t *testing.T) {
 	}
 	if err := res.Err(); err == nil || !strings.Contains(err.Error(), "start") {
 		t.Errorf("err = %v, want the start failure", err)
+	}
+}
+
+func TestRunFailsWhenADescendantKeepsTheOutputOpen(t *testing.T) {
+	repo := newRepository(t)
+	heartbeat := filepath.Join(t.TempDir(), "heartbeat")
+	program := repo.program(t, "check", "leave-output-open", heartbeat)
+	runner := Runner{Dir: repo.dir, Timeout: time.Minute, WaitDelay: 100 * time.Millisecond}
+	res := runner.Run(context.Background(), []string{program})
+	err := res.Err()
+	if res.Outcome != Failed || res.Passed() || res.ExitCode != 0 || !errors.Is(res.Cause, exec.ErrWaitDelay) {
+		t.Fatalf("result = %+v, want a failure after a clean exit", res)
+	}
+	if !errors.Is(err, exec.ErrWaitDelay) || errors.Is(err, ErrFailed) || !strings.Contains(err.Error(), "wait for") {
+		t.Errorf("err = %v, want the wait failure", err)
+	}
+	testcmd.AssertHeartbeatStopped(t, heartbeat)
+}
+
+func TestErrReportsCancellationWithoutACause(t *testing.T) {
+	err := Result{Args: []string{"check"}, Outcome: Canceled}.Err()
+	if !errors.Is(err, ErrCanceled) || err.Error() != "check: "+ErrCanceled.Error() {
+		t.Errorf("err = %v, want only ErrCanceled", err)
 	}
 }
 
