@@ -1,0 +1,32 @@
+package heavy
+
+import (
+	"fmt"
+	"testing"
+)
+
+func TestShared(t *testing.T) {}
+
+func TestÜmlaut(t *testing.T) {}
+
+func TestPrefix(t *testing.T) {
+	t.Run("TestPrefixLonger", func(t *testing.T) {})
+}
+
+func TestPrefixLonger(t *testing.T) {}
+
+func BenchmarkIgnored(b *testing.B) {}
+
+func FuzzSeeds(f *testing.F) {
+	f.Add("seed")
+	f.Fuzz(func(t *testing.T, value string) {})
+}
+
+func Example() {
+	fmt.Println("package example")
+	// Output: package example
+}
+
+func Example_notExecuted() {
+	fmt.Println("compiled only")
+}

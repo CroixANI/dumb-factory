@@ -1,0 +1,5 @@
+package light
+
+import "testing"
+
+func TestLight(t *testing.T) {}
