@@ -89,7 +89,9 @@ type conflictMerge interface {
 }
 
 type conflictRepairer struct {
-	newCICoder func(int) runner.Coder
+	newCICoder  func(int) runner.Coder
+	newCIChecks func(attempt int) *issueChecks
+	approve     func(ctx context.Context) error
 	*prRepairState
 
 	repo            string
