@@ -21,6 +21,8 @@ const maxCheckRepairs = 2
 var (
 	errChecksFailed          = errors.New("host checks did not pass")
 	errCheckStateUnconfirmed = errors.New("state before the host checks could not be confirmed")
+	errCheckCanceled         = errors.New("host check canceled by shutdown")
+	errCheckRepairPaused     = errors.New("check repair stopped by provider quota")
 )
 
 type issueChecks struct {
@@ -93,7 +95,7 @@ func (c *issueChecks) run(ctx context.Context, head string) (*checkFailure, erro
 			continue
 		case res.Outcome == repocmd.Canceled:
 			c.logger.Info("check stopped by shutdown", attrs...)
-			return nil, fmt.Errorf("check %q: %w: %w", check.Name, context.Canceled, res.Err())
+			return nil, fmt.Errorf("%w: check %q: %w", errCheckCanceled, check.Name, res.Err())
 		}
 		if res.Output != "" {
 			c.logger.Warn("check output", append(attrs, "output", res.Output, "omitted_bytes", res.OmittedBytes)...)
@@ -136,24 +138,7 @@ func (c *issueChecks) repair(ctx context.Context, head string, failure checkFail
 	}.Render()
 	c.logger.Info("running coder to repair a failed check", "check", failure.check.Name, "branch", c.branch, "head", head,
 		"check_repair", c.repairs, "max_check_repairs", maxCheckRepairs)
-	verify := func(ctx context.Context) error { return c.verifyWorktree(ctx, head) }
-	var resp *runner.CoderResult
-	var err error
-	if c.session != nil {
-		resp, err = c.session.run(ctx, stepCheckRepair, c.issue.Number, c.dir, c.branch, head, prompt, verify)
-	} else {
-		coder := c.w.newCoder(fmt.Sprintf("issue-%d-check-repair-%d", c.issue.Number, c.repairs), c.logger)
-		configureEdits(coder, c.w.cfg, c.w.wm, "")
-		provider := canonicalProvider(coder.EffectiveProvider())
-		err = c.w.gate.invoke(ctx, provider, roleCheckRepair, func(ctx context.Context) error {
-			if err := verify(ctx); err != nil {
-				return err
-			}
-			var err error
-			resp, err = tracedCoderRun(ctx, coder, roleCheckRepair, provider, prompt, c.dir)
-			return err
-		})
-	}
+	resp, err := c.runRepairCoder(ctx, head, prompt)
 	if ctx.Err() == nil {
 		traceFrom(ctx).stage(store.StagePublishingPR)
 	}
@@ -183,15 +168,65 @@ func (c *issueChecks) repair(ctx context.Context, head string, failure checkFail
 	return nil
 }
 
+func (c *issueChecks) runRepairCoder(ctx context.Context, head, prompt string) (*runner.CoderResult, error) {
+	for attempt := 1; ; attempt++ {
+		resp, provider, err := c.runRepairTurn(ctx, head, prompt)
+		if err == nil || !isQuotaPause(err) || ctx.Err() != nil {
+			return resp, err
+		}
+		g := c.w.gate
+		if g == nil || g.once {
+			return nil, fmt.Errorf("%w: %w", errCheckRepairPaused, err)
+		}
+		c.logger.Warn("check repair paused by provider quota; keeping worktree and check repair budget",
+			"provider", provider, "check_repair", c.repairs, "max_check_repairs", maxCheckRepairs, "attempt", attempt, "worktree", c.dir)
+		if err := g.waitAvailable(ctx, provider); err != nil {
+			return nil, err
+		}
+		if err := c.w.revalidateAfterPause(ctx, c.logger, c.issue, c.dir); err != nil {
+			return nil, err
+		}
+		if err := c.verifyWorktree(ctx, head); err != nil {
+			return nil, fmt.Errorf("after a quota pause: %w", err)
+		}
+		c.logger.Info("resuming check repair after quota pause", "provider", provider, "check_repair", c.repairs, "attempt", attempt+1)
+	}
+}
+
+func (c *issueChecks) runRepairTurn(ctx context.Context, head, prompt string) (*runner.CoderResult, string, error) {
+	verify := func(ctx context.Context) error { return c.verifyWorktree(ctx, head) }
+	if c.session != nil {
+		resp, err := c.session.run(ctx, stepCheckRepair, c.issue.Number, c.dir, c.branch, head, prompt, verify)
+		return resp, c.session.agent.Provider, err
+	}
+	coder := c.w.newCoder(fmt.Sprintf("issue-%d-check-repair-%d", c.issue.Number, c.repairs), c.logger)
+	configureEdits(coder, c.w.cfg, c.w.wm, "")
+	provider := canonicalProvider(coder.EffectiveProvider())
+	var resp *runner.CoderResult
+	err := c.w.gate.invoke(ctx, provider, roleCheckRepair, func(ctx context.Context) error {
+		if err := verify(ctx); err != nil {
+			return err
+		}
+		var err error
+		resp, err = tracedCoderRun(ctx, coder, roleCheckRepair, provider, prompt, c.dir)
+		return err
+	})
+	return resp, provider, err
+}
+
 func checksWithheldResult(logger *slog.Logger, published publication, branch string) Result {
 	err := published.err
 	switch {
-	case errors.Is(err, context.Canceled):
-		return workError(logger, "host checks stopped", err, "branch", branch)
-	case shutdown.IsStopped(err):
-		logger.Warn("withholding publication during shutdown: a check failed and no check repair starts; the commits stay on the local branch",
+	case errors.Is(err, errCheckCanceled):
+		logger.Info("host check canceled by shutdown; it counts as neither a pass nor a failure and nothing is published", "branch", branch, "err", err)
+		return ResultCanceled
+	case shutdown.IsStopped(err), errors.Is(err, context.Canceled):
+		logger.Warn("withholding publication during shutdown: no check repair starts; the commits stay on the local branch",
 			"branch", branch, "err", err)
 		return ResultCanceled
+	case errors.Is(err, errCheckRepairPaused):
+		logger.Warn("check repair stopped by provider quota; withholding publication; the commits stay on the local branch", "branch", branch, "err", err)
+		return ResultFailed
 	case published.supplied:
 		logger.Error("host checks did not pass on the PR reported by the coder; it needs a human", "pr_url", published.url, "branch", branch, "err", err)
 		return ResultEscalated
