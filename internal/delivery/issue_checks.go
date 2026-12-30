@@ -23,6 +23,7 @@ var (
 	errCheckStateUnconfirmed = errors.New("state before the host checks could not be confirmed")
 	errCheckCanceled         = errors.New("host check canceled by shutdown")
 	errCheckRepairPaused     = errors.New("check repair stopped by provider quota")
+	errCheckApproval         = errors.New("confirm the issue approval before the checks")
 )
 
 type hostChecks struct {
@@ -148,7 +149,7 @@ func (c *hostChecks) verify(ctx context.Context, head string) error {
 	}
 	if c.approve != nil {
 		if err := c.approve(ctx); err != nil {
-			return fmt.Errorf("confirm the issue approval before the checks: %w", err)
+			return fmt.Errorf("%w: %w", errCheckApproval, err)
 		}
 	}
 	return nil

@@ -141,6 +141,27 @@ type ReviewResumeFix struct {
 	AuthorType       string       `json:"author_type"`
 }
 
+type ReviewFixChecks struct {
+	SHA    string        `json:"sha"`
+	Checks []ReviewCheck `json:"checks"`
+}
+
+type ReviewCheck struct {
+	Name string   `json:"name"`
+	Run  []string `json:"run"`
+}
+
+func (c *ReviewFixChecks) clone() *ReviewFixChecks {
+	if c == nil {
+		return nil
+	}
+	out := &ReviewFixChecks{SHA: c.SHA, Checks: make([]ReviewCheck, len(c.Checks))}
+	for i, check := range c.Checks {
+		out.Checks[i] = ReviewCheck{Name: check.Name, Run: slices.Clone(check.Run)}
+	}
+	return out
+}
+
 type ReviewFinding struct {
 	File     string `json:"file,omitempty"`
 	Line     int    `json:"line"`
@@ -181,6 +202,7 @@ type ReviewRecord struct {
 	Verdict             *ReviewVerdict             `json:"verdict,omitempty"`
 	FixSHA              string                     `json:"fix_sha,omitempty"`
 	PreservedFixRef     string                     `json:"preserved_fix_ref,omitempty"`
+	FixChecks           *ReviewFixChecks           `json:"fix_checks,omitempty"`
 	Effects             []ReviewEffect             `json:"effects,omitempty"`
 	Escalation          *ReviewEscalation          `json:"escalation,omitempty"`
 	SuggestionHandoff   *ReviewSuggestionHandoff   `json:"suggestion_handoff,omitempty"`
@@ -210,6 +232,7 @@ func cloneReviewRecord(rec ReviewRecord) ReviewRecord {
 		rec.Verdict = &v
 	}
 	rec.Effects = append([]ReviewEffect(nil), rec.Effects...)
+	rec.FixChecks = rec.FixChecks.clone()
 	rec.ResumeFixes = append([]ReviewResumeFix(nil), rec.ResumeFixes...)
 	if rec.PreviousRepairedFix != nil {
 		p := *rec.PreviousRepairedFix
