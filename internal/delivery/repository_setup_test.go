@@ -39,16 +39,6 @@ func runSetupCommand(c testcmd.Command) int {
 	return 0
 }
 
-func runSetupGit(c testcmd.Command) int {
-	for i, arg := range c.Args {
-		if arg == "remote" && c.Arg(i+1) == "get-url" {
-			fmt.Println("https://github.com/o/r.git")
-			return 0
-		}
-	}
-	return testcmd.Run(os.Getenv("REAL_GIT"), c.Args...)
-}
-
 func runSetupCoder(c testcmd.Command) int {
 	c.Input()
 	testcmd.Append(os.Getenv("SETUP_LOG"), "agent\n")
@@ -77,9 +67,6 @@ func newSetupEnv(t *testing.T, coder string) *setupEnv {
 	writeFixture(t, e.repo, filepath.Join(".git", "info", "exclude"), "node_modules/\n")
 	s := &setupEnv{matrixEnv: e, t: t, bin: t.TempDir(), log: filepath.Join(t.TempDir(), "order"), logs: &syncBuffer{}, tele: startTeleEnv(t, 1, nil)}
 	t.Setenv("SETUP_LOG", s.log)
-	gitBin := t.TempDir()
-	testcmd.Install(t, filepath.Join(gitBin, "git"), "setup-git")
-	t.Setenv("PATH", gitBin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	e.cfg.Coder = config.AgentConfig{Provider: "claude", Binary: testcmd.Install(t, filepath.Join(s.bin, "coder"), "setup-coder", coder)}
 	e.cfg.Repository = &config.RepositoryConfig{}
 	e.wm.AcceptIgnoredFiles(true)
