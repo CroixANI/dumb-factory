@@ -208,7 +208,7 @@ func (r *conflictRepairer) runCI(ctx context.Context, s github.PRSnapshot, f *gi
 		}
 		return conflictAction{}, nil
 	}
-	prompt := prompts.CIRepair{Workflow: r.workflowPrompt, PR: s.URL, Branch: r.branch, Head: s.HeadSHA,
+	prompt := prompts.CIRepair{Workflow: r.task.implement, PR: s.URL, Branch: r.branch, Head: s.HeadSHA,
 		Attempt: b.Attempts, MaxAttempts: maxCIAttempts, RunID: f.RunID, Evidence: f.Evidence}.Render()
 	resp, runErr := r.newCICoder(b.Attempts).Run(ctx, prompt, r.workDir)
 	if shutdown.IsStopped(runErr) && ctx.Err() == nil {

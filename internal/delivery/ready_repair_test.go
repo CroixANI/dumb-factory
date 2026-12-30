@@ -196,7 +196,7 @@ func newRepairableReadyConflict(t *testing.T) *readyRepairFixture {
 		return s, nil
 	}
 	build := f.worker.newRepairer
-	f.worker.newRepairer = func(dir, branch, url, subject, prompt string, l *slog.Logger) *conflictRepairer {
+	f.worker.newRepairer = func(dir, branch, url, subject string, prompt taskPrompts, l *slog.Logger) *conflictRepairer {
 		r := build(dir, branch, url, subject, prompt, l)
 		r.newCoder = func(int) runner.Coder { return f.coder }
 		return r
@@ -216,7 +216,7 @@ func TestReadyConflictReviewsRepairedHead(t *testing.T) {
 	state := f.pending.observer.state
 	var approved string
 	newLoop := f.worker.newReviewLoop
-	f.worker.newReviewLoop = func(issue *github.Issue, prompt, dir, branch, url string, l *slog.Logger) *reviewLoop {
+	f.worker.newReviewLoop = func(issue *github.Issue, prompt taskPrompts, dir, branch, url string, l *slog.Logger) *reviewLoop {
 		loop := newLoop(issue, prompt, dir, branch, url, l)
 		loop.newReviewer = func(int) runner.Reviewer { return &fakeReviewer{results: []*runner.ReviewResult{approve()}} }
 		loop.comment = func(_ context.Context, _, _, body string) error {
@@ -248,7 +248,7 @@ func TestReadyConflictHandsOffAfterReviewExhaustion(t *testing.T) {
 	reviewer := &fakeReviewer{results: []*runner.ReviewResult{requestChanges()}}
 	gh := &fakeGH{}
 	newLoop := f.worker.newReviewLoop
-	f.worker.newReviewLoop = func(issue *github.Issue, prompt, dir, branch, url string, l *slog.Logger) *reviewLoop {
+	f.worker.newReviewLoop = func(issue *github.Issue, prompt taskPrompts, dir, branch, url string, l *slog.Logger) *reviewLoop {
 		loop := newLoop(issue, prompt, dir, branch, url, l)
 		loop.newReviewer = func(int) runner.Reviewer { return reviewer }
 		loop.comment = gh.comment
@@ -470,7 +470,7 @@ func newReadyCIFixture(t *testing.T) *readyRepairFixture {
 		return "", nil
 	})
 	build := f.worker.newRepairer
-	f.worker.newRepairer = func(dir, branch, url, subject, prompt string, l *slog.Logger) *conflictRepairer {
+	f.worker.newRepairer = func(dir, branch, url, subject string, prompt taskPrompts, l *slog.Logger) *conflictRepairer {
 		r := build(dir, branch, url, subject, prompt, l)
 		r.newCICoder = func(int) runner.Coder { return f.coder }
 		return r

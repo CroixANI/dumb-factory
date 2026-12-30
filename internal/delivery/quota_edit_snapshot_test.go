@@ -56,7 +56,7 @@ func TestReviewFixQuotaSnapshotUsesPublishedHead(t *testing.T) {
 				Reviewer: &config.ReviewerConfig{AgentConfig: config.AgentConfig{Provider: "codex"}, MaxRounds: 2},
 			}
 			w := &issueWorker{cfg: cfg, wm: wm, gate: implementationTestGate(nil)}
-			l := w.newReviewLoop(&github.Issue{Number: 7}, "workflow", dir, branch, testPRURL, discardLogger())
+			l := w.newReviewLoop(&github.Issue{Number: 7}, testTask("workflow"), dir, branch, testPRURL, discardLogger())
 			gh := &fakeGH{}
 			l.comment, l.addLabel = gh.comment, gh.addLabelIf
 			var rechecks int

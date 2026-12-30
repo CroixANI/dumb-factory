@@ -76,7 +76,7 @@ func TestAgentSubprocessWiring(t *testing.T) {
 			gate := newConfiguredProviderGate(cfg.Coder, false, logger, nil)
 			w := &issueWorker{cfg: cfg, logDir: "logs", slots: 2, logger: logger, gate: gate}
 			issue := &github.Issue{Number: 1}
-			loop := w.newReviewLoop(issue, "prompt", "dir", "branch", "url", logger)
+			loop := w.newReviewLoop(issue, testTask("prompt"), "dir", "branch", "url", logger)
 			if loop == nil || loop.coderProvider != c.coderProvider {
 				t.Fatalf("review loop fix provider: got %+v, want %q", loop, c.coderProvider)
 			}
@@ -94,13 +94,13 @@ func TestAgentSubprocessWiring(t *testing.T) {
 				t.Errorf("reviewer logging = %+v", r)
 			}
 
-			repair := w.newRepairer(issue, "prompt", "dir", "branch", logger)
+			repair := w.newRepairer(issue, testTask("prompt"), "dir", "branch", logger)
 			published := newPublishedRepair(cfg, "o", "r", "repo", "logs", 2, nil, logger, gate, nil)
-			publishedReview := published.newReviewLoop(issue, "prompt", "dir", "branch", "url", logger)
+			publishedReview := published.newReviewLoop(issue, testTask("prompt"), "dir", "branch", "url", logger)
 			if !publishedReview.newReviewer(1).(gatedReviewer).inner.(*runner.SubprocessReviewer).SuppressStderr {
 				t.Fatal("published PR re-review writes stderr to a shared console")
 			}
-			publishedRepair := published.newRepairer("dir", "spec/archive-milestone-5", "url", "archive", "prompt", logger)
+			publishedRepair := published.newRepairer("dir", "spec/archive-milestone-5", "url", "archive", testTask("prompt"), logger)
 			for _, repairer := range []*conflictRepairer{repair, publishedRepair} {
 				if repairer.provider != c.coderProvider {
 					t.Errorf("conflict resume provider = %q, want %q", repairer.provider, c.coderProvider)

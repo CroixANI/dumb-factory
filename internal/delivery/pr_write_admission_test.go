@@ -98,7 +98,7 @@ func TestRecoveredConflictRevalidatesAfterPreparingWorkspace(t *testing.T) {
 				return prepare(ctx, n, branch)
 			}
 			newRepairer := p.newRepairer
-			p.newRepairer = func(dir, branch, url, subject, prompt string, logger *slog.Logger) *conflictRepairer {
+			p.newRepairer = func(dir, branch, url, subject string, prompt taskPrompts, logger *slog.Logger) *conflictRepairer {
 				r := newRepairer(dir, branch, url, subject, prompt, logger)
 				r.snapshot = func(context.Context, string, string) (github.PRSnapshot, error) { return fresh, nil }
 				return r
@@ -149,7 +149,7 @@ func TestIssueMonitorRevalidatesConflictReports(t *testing.T) {
 				return s, nil
 			}
 			w := &issueWorker{cfg: &config.Config{Repo: r.repo}}
-			m := w.newMonitor(nil, "", r.workDir, r.branch, r.prURL, r, discardLogger())
+			m := w.newMonitor(nil, taskPrompts{}, r.workDir, r.branch, r.prURL, r, discardLogger())
 			m.snapshot = r.snapshot
 			m.checkoutHead = func(context.Context) (string, error) {
 				current.Labels = []string{needsHumanReviewLabel}
@@ -183,7 +183,7 @@ func TestIdleRepairReportsOnItsNewDraft(t *testing.T) {
 		return s, err
 	}
 	newRepairer := p.newRepairer
-	p.newRepairer = func(dir, branch, url, subject, prompt string, logger *slog.Logger) *conflictRepairer {
+	p.newRepairer = func(dir, branch, url, subject string, prompt taskPrompts, logger *slog.Logger) *conflictRepairer {
 		r := newRepairer(dir, branch, url, subject, prompt, logger)
 		r.snapshot = read
 		return r

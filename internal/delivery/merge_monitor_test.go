@@ -502,7 +502,7 @@ func TestSkippedRepairDoesNotExhaustBudgetAtReconciliation(t *testing.T) {
 
 	p, _ := fakePublished(e, false, nil, head)
 	newRepairer := p.newRepairer
-	p.newRepairer = func(dir, branch, url, subject, prompt string, logger *slog.Logger) *conflictRepairer {
+	p.newRepairer = func(dir, branch, url, subject string, prompt taskPrompts, logger *slog.Logger) *conflictRepairer {
 		r := newRepairer(dir, branch, url, subject, prompt, logger)
 		r.newCoder = newCoder
 		return r
@@ -661,8 +661,8 @@ func fakePublished(e *repairEnv, review bool, prepErr error, fetched string) (*p
 			calls = append(calls, "issue")
 			return &github.Issue{Number: n, Title: "Do X"}, nil
 		},
-		workflowPrompt: func(*github.Issue) (string, error) { return "WORKFLOW PROMPT", nil },
-		newRepairer: func(_, branch, prURL, _, _ string, _ *slog.Logger) *conflictRepairer {
+		buildTask: func(*github.Issue) (taskPrompts, error) { return testTask("WORKFLOW PROMPT"), nil },
+		newRepairer: func(_, branch, prURL, _ string, _ taskPrompts, _ *slog.Logger) *conflictRepairer {
 			r := e.repairer(prURL)
 			r.branch = branch
 			e.coderBranch, e.publishedBranch = branch, branch
@@ -673,7 +673,7 @@ func fakePublished(e *repairEnv, review bool, prepErr error, fetched string) (*p
 			e.draft = true
 			return nil
 		},
-		newReviewLoop: func(*github.Issue, string, string, string, string, *slog.Logger) *reviewLoop {
+		newReviewLoop: func(*github.Issue, taskPrompts, string, string, string, *slog.Logger) *reviewLoop {
 			calls = append(calls, "review")
 			return nil
 		},
@@ -854,7 +854,7 @@ func TestConflictReconcilerPreservesFailureOnShutdown(t *testing.T) {
 			published, _ := fakePublished(e, false, nil, head)
 			published.tele = env.tele
 			newRepairer := published.newRepairer
-			published.newRepairer = func(dir, branch, url, subject, prompt string, logger *slog.Logger) *conflictRepairer {
+			published.newRepairer = func(dir, branch, url, subject string, prompt taskPrompts, logger *slog.Logger) *conflictRepairer {
 				r := newRepairer(dir, branch, url, subject, prompt, logger)
 				r.newCoder = func(int) runner.Coder {
 					return gatedCoder{inner: repairCoder{e}, provider: "claude", role: roleConflict}
@@ -1072,7 +1072,7 @@ func TestPublishedRepairLaunchApproval(t *testing.T) {
 				return nil
 			}
 			build := p.newRepairer
-			p.newRepairer = func(dir, branch, url, subject, workflow string, logger *slog.Logger) *conflictRepairer {
+			p.newRepairer = func(dir, branch, url, subject string, workflow taskPrompts, logger *slog.Logger) *conflictRepairer {
 				r := build(dir, branch, url, subject, workflow, logger)
 				r.newCoder = func(int) runner.Coder {
 					return gatedCoder{gate: gate, inner: repairCoder{e}, provider: "codex", role: roleConflict}
@@ -1108,7 +1108,7 @@ func TestPublishedRepairTerminalOutranksEarlierWriteBlock(t *testing.T) {
 			s := snap("CONFLICTING", "OPEN", head)
 			s.Labels = []string{"agent:codex"}
 			build := p.newRepairer
-			p.newRepairer = func(dir, branch, url, subject, prompt string, l *slog.Logger) *conflictRepairer {
+			p.newRepairer = func(dir, branch, url, subject string, prompt taskPrompts, l *slog.Logger) *conflictRepairer {
 				r := build(dir, branch, url, subject, prompt, l)
 				r.failure = prWriteBlocked
 				r.snapshot = func(context.Context, string, string) (github.PRSnapshot, error) {

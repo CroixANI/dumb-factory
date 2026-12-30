@@ -1,9 +1,6 @@
 package config
 
-import (
-	"path"
-	"strings"
-)
+import "strings"
 
 const (
 	SkillImplementIssue   = "implement-issue"
@@ -45,13 +42,6 @@ func (s SkillRef) Explicit() bool {
 	return s.Path != ""
 }
 
-func (s SkillRef) LegacyPath() string {
-	if s.Explicit() {
-		return s.Path
-	}
-	return path.Join(".agents", "skills", s.Name, "SKILL.md")
-}
-
 type WorkerBinding struct {
 	Role     WorkerRole
 	Agent    AgentConfig
@@ -82,7 +72,7 @@ func (c *Config) Worker(role WorkerRole) (WorkerBinding, bool) {
 		}
 		agent := c.Reviewer.ResolvedReviewer()
 		agent.Skill = ""
-		return WorkerBinding{Role: role, Agent: agent, Skill: c.Reviewer.skillRef(), Contract: ContractReviewer}, true
+		return WorkerBinding{Role: role, Agent: agent, Skill: c.Reviewer.ReviewSkill(), Contract: ContractReviewer}, true
 	}
 	return WorkerBinding{}, false
 }
@@ -110,7 +100,7 @@ func (c *Config) coderBinding(role WorkerRole, skill SkillRef) WorkerBinding {
 	return WorkerBinding{Role: role, Agent: agent, Skill: skill, Contract: ContractCoder}
 }
 
-func (r *ReviewerConfig) skillRef() SkillRef {
+func (r *ReviewerConfig) ReviewSkill() SkillRef {
 	if r == nil {
 		return newSkillRef(SkillReviewPR, "")
 	}

@@ -244,7 +244,7 @@ func run() int {
 		"auto_close_features", cfg.AutoCloseFeatures,
 		"auto_close_milestone", cfg.AutoCloseMilestone,
 		"auto_archive_openspec", cfg.AutoArchiveOpenSpec,
-		"archive_skill", cfg.EffectiveArchiveSkill(),
+		"archive_skill", cfg.ArchiveSkill,
 		"compare_archive_plans", cfg.CompareArchivePlans,
 		"debug", *debugFlag,
 	)
@@ -255,7 +255,7 @@ func run() int {
 			"reviewer_provider", reviewer.Provider,
 			"reviewer_model", reviewer.Model,
 			"reviewer_effort", reviewer.Effort,
-			"review_skill", cfg.Reviewer.EffectiveSkill(),
+			"review_skill", cfg.Reviewer.Skill,
 			"max_rounds", cfg.Reviewer.EffectiveMaxRounds(),
 		)
 	}

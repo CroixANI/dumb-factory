@@ -27,7 +27,7 @@ func TestBuildPromptWithMilestone(t *testing.T) {
 		Body:      "do it",
 		Milestone: &github.Milestone{Title: "release/0.0.2"},
 	}
-	got, err := buildPrompt(cfg, dir, issue)
+	got, err := buildPrompt(discardLogger(), cfg, dir, issue)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestBuildPromptWithoutMilestone(t *testing.T) {
 	dir, cfg := writeSkill(t)
 	for name, ms := range map[string]*github.Milestone{"nil": nil, "empty": {Title: "  "}} {
 		t.Run(name, func(t *testing.T) {
-			got, err := buildPrompt(cfg, dir, &github.Issue{Number: 1, Title: "t", Body: "b", Milestone: ms})
+			got, err := buildPrompt(discardLogger(), cfg, dir, &github.Issue{Number: 1, Title: "t", Body: "b", Milestone: ms})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -57,7 +57,7 @@ func TestBuildPromptWithoutMilestone(t *testing.T) {
 }
 
 func TestBuildPromptMissingSkill(t *testing.T) {
-	_, err := buildPrompt(&config.Config{WorkflowSkill: "nope.md"}, t.TempDir(), &github.Issue{Number: 1})
+	_, err := buildPrompt(discardLogger(), &config.Config{WorkflowSkill: "nope.md"}, t.TempDir(), &github.Issue{Number: 1})
 	if err == nil {
 		t.Fatal("expected error for missing skill file")
 	}

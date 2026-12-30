@@ -628,7 +628,7 @@ func TestPublishedRepairResumesInRetainedWorktree(t *testing.T) {
 	s.HeadRefName = github.ArchiveBranchName(5)
 	s.MilestoneNumber = 5
 	archiveSnap := s
-	p.newRepairer = func(dir, branch, prURL, subject, wp string, logger *slog.Logger) *conflictRepairer {
+	p.newRepairer = func(dir, branch, prURL, subject string, wp taskPrompts, logger *slog.Logger) *conflictRepairer {
 		r := newRepairer(dir, branch, prURL, subject, wp, logger)
 		pr = newPausedRepair(e, prURL)
 		pr.branch = r.branch

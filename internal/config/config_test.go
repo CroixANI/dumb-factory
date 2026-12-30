@@ -162,22 +162,23 @@ func TestLoadWithoutSlotsIsBackwardsCompatible(t *testing.T) {
 	}
 }
 
-func TestEffectiveArchiveSkill(t *testing.T) {
+func TestArchiveSkillRef(t *testing.T) {
 	tests := []struct {
 		name  string
 		skill string
 		want  string
 	}{
-		{"empty", "", DefaultArchiveSkill},
-		{"whitespace", "  \t\n", DefaultArchiveSkill},
+		{"empty", "", ""},
+		{"whitespace", "  \t\n", ""},
 		{"custom", "skills/archive.md", "skills/archive.md"},
 		{"trimmed", "  skills/archive.md  ", "skills/archive.md"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := &Config{ArchiveSkill: tc.skill}
-			if got := cfg.EffectiveArchiveSkill(); got != tc.want {
-				t.Errorf("EffectiveArchiveSkill() = %q, want %q", got, tc.want)
+			archive, ok := cfg.Worker(RoleArchive)
+			if !ok || archive.Skill != (SkillRef{Name: SkillArchiveMilestone, Path: tc.want}) {
+				t.Errorf("Worker(archive).Skill = %+v, %v, want path %q", archive.Skill, ok, tc.want)
 			}
 		})
 	}
@@ -206,8 +207,8 @@ func TestLoadWithoutLifecycleFieldsIsBackwardsCompatible(t *testing.T) {
 	if cfg.ArchiveSkill != "" {
 		t.Errorf("ArchiveSkill = %q, want empty when omitted", cfg.ArchiveSkill)
 	}
-	if got := cfg.EffectiveArchiveSkill(); got != DefaultArchiveSkill {
-		t.Errorf("EffectiveArchiveSkill() = %q, want %q", got, DefaultArchiveSkill)
+	if archive, _ := cfg.Worker(RoleArchive); archive.Skill.Explicit() {
+		t.Errorf("Worker(archive).Skill = %+v, want an omitted path", archive.Skill)
 	}
 
 	out := filepath.Join(t.TempDir(), "out.json")

@@ -144,7 +144,7 @@ func TestArchiveMonitorRechecksEscalationWrites(t *testing.T) {
 				prepare: func(context.Context, int, string) (string, string, func(), error) {
 					return dir, pr.HeadSHA, func() {}, tt.prepareErr
 				},
-				newRepairer: func(_, _, prURL, _, _ string, _ *slog.Logger) *conflictRepairer {
+				newRepairer: func(_, _, prURL, _ string, _ taskPrompts, _ *slog.Logger) *conflictRepairer {
 					r := e.repairer(prURL)
 					r.branch = pr.Branch
 					if tt.mergeErr != nil {
@@ -298,7 +298,7 @@ func TestBuildArchivePrompt(t *testing.T) {
 	}
 	now := time.Date(2026, time.December, 29, 23, 59, 59, 0, time.Local)
 	input := []string{"b", "a"}
-	render, err := buildArchivePrompt(&config.Config{}, dir, completeMilestone(), input, now)
+	render, err := buildArchivePrompt(discardLogger(), &config.Config{}, dir, completeMilestone(), input, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +318,7 @@ func TestBuildArchivePrompt(t *testing.T) {
 	if !reflect.DeepEqual(render.assignment, want) || !slices.Equal(input, []string{"b", "a"}) {
 		t.Errorf("assignment = %+v, input = %v; want %+v and the input unchanged", render.assignment, input, want)
 	}
-	if _, err := buildArchivePrompt(&config.Config{ArchiveSkill: "missing.md"}, dir, completeMilestone(), nil, now); err == nil {
+	if _, err := buildArchivePrompt(discardLogger(), &config.Config{ArchiveSkill: "missing.md"}, dir, completeMilestone(), nil, now); err == nil {
 		t.Error("expected error for missing skill file")
 	}
 }

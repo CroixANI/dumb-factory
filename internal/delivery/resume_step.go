@@ -392,7 +392,7 @@ func (s *ResumeStep) fix(ctx context.Context, logger *slog.Logger, in ResumeStep
 		res.stop(ResumeStepRefused, ResumeStepCheckout, err)
 		return
 	}
-	workflow, err := buildPrompt(s.Config, s.RepoRoot, in.Issue)
+	workflow, err := buildRolePrompt(logger, s.Config, s.RepoRoot, config.RoleFix, in.Issue)
 	if err != nil {
 		res.stop(ResumeStepFailed, ResumeStepBadResult, err)
 		return
@@ -503,7 +503,7 @@ func (s *ResumeStep) review(ctx context.Context, logger *slog.Logger, in ResumeS
 	}
 	rc := s.Config.Reviewer
 	provider := rc.ResolvedReviewer().Provider
-	assignment := reviewAssignment{repoRoot: s.RepoRoot, skill: rc.EffectiveSkill(), workDir: wt.Path(),
+	assignment := reviewAssignment{repoRoot: s.RepoRoot, skill: rc.ReviewSkill(), logger: logger, workDir: wt.Path(),
 		issue: in.Issue, prURL: in.PRURL, branch: in.Branch, head: d.HeadSHA, round: d.Round, maxRounds: d.MaxRounds}
 	prepared, err := assignment.prepare(ctx, provider, rc.EffectiveTransport())
 	if ctx.Err() != nil {

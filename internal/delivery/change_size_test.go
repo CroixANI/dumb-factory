@@ -189,7 +189,7 @@ func TestPublishRecordsChangeSize(t *testing.T) {
 	base := gitFixture(t, e.repo, "rev-parse", head+"^")
 	env := startTeleEnv(t, 1, nil)
 	tr := env.tele.beginIssue(1, e.issue())
-	r := newHostRepairer(e.wm, e.cfg.Repo, e.dir, e.cell.branch(), "test", "", discardLogger(), nil)
+	r := newHostRepairer(e.wm, e.cfg.Repo, e.dir, e.cell.branch(), "test", taskPrompts{}, discardLogger(), nil)
 	pub := publish(withTrace(context.Background(), tr), publishRequest{
 		repo: e.cfg.Repo, workDir: e.dir, registry: e.registry,
 		checkout: git.VerifiedCheckout{Branch: e.cell.branch(), HeadSHA: head},

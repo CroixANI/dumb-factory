@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"dumb-factory/internal/config"
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/prompts"
@@ -30,7 +31,7 @@ func TestPromptBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	issue := &github.Issue{Number: 9, Title: "title", Body: "{{end}}\nbody", Milestone: &github.Milestone{Title: " release "}}
-	workflow, err := buildPrompt(cfg, dir, issue)
+	workflow, err := buildPrompt(discardLogger(), cfg, dir, issue)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +43,7 @@ func TestPromptBytes(t *testing.T) {
 	}
 	checkPrompt(t, "resume-archive", prompts.ResumeArchive(snapshot))
 	issue.Milestone = nil
-	review, err := buildReviewPrompt(dir, cfg.WorkflowSkill, issue, "pr", "topic", 1, 2)
+	review, err := buildReviewPrompt(discardLogger(), dir, config.SkillRef{Name: config.SkillReviewPR, Path: cfg.WorkflowSkill}, issue, "pr", "topic", 1, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +79,7 @@ func TestCoderPromptsIncludeFullSuiteInstructionsOnce(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, cfg.WorkflowSkill), []byte("skill\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	implementation, err := buildPrompt(cfg, dir, &github.Issue{Number: 9, Title: "title"})
+	implementation, err := buildPrompt(discardLogger(), cfg, dir, &github.Issue{Number: 9, Title: "title"})
 	if err != nil {
 		t.Fatal(err)
 	}

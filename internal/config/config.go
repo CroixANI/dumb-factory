@@ -227,10 +227,6 @@ func (r *ReviewerConfig) Enabled() bool {
 	return r != nil && !r.IsZero()
 }
 
-func (r *ReviewerConfig) EffectiveSkill() string {
-	return r.skillRef().LegacyPath()
-}
-
 func (r *ReviewerConfig) EffectiveMaxRounds() int {
 	if r == nil || r.MaxRounds <= 0 {
 		return DefaultMaxReviewRounds
@@ -263,14 +259,6 @@ type Config struct {
 	ProviderLimits *ProviderLimitsConfig `json:"provider_limits,omitempty"`
 
 	Repository *RepositoryConfig `json:"repository,omitempty"`
-}
-
-func (c *Config) EffectiveWorkflowSkill() string {
-	return newSkillRef(SkillImplementIssue, c.WorkflowSkill).LegacyPath()
-}
-
-func (c *Config) EffectiveArchiveSkill() string {
-	return newSkillRef(SkillArchiveMilestone, c.ArchiveSkill).LegacyPath()
 }
 
 func (c *Config) EffectivePollInterval() int {

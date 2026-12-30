@@ -308,7 +308,7 @@ func newDrainReady(t *testing.T, f *readyRepairFixture) *drainReady {
 	f.worker.logger = slog.New(slog.NewTextHandler(d.logs, nil))
 	f.worker.reviewEnabled = true
 	newLoop := f.worker.newReviewLoop
-	f.worker.newReviewLoop = func(issue *github.Issue, prompt, dir, branch, url string, l *slog.Logger) *reviewLoop {
+	f.worker.newReviewLoop = func(issue *github.Issue, prompt taskPrompts, dir, branch, url string, l *slog.Logger) *reviewLoop {
 		loop := newLoop(issue, prompt, dir, branch, url, l)
 		loop.records = d.recs
 		loop.newReviewer = func(int) runner.Reviewer {

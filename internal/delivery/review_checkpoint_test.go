@@ -699,7 +699,7 @@ func TestReviewCheckpointWiring(t *testing.T) {
 	t.Run("conflict re-review does not checkpoint", func(t *testing.T) {
 		cfg := &config.Config{Repo: "o/r", Reviewer: &config.ReviewerConfig{AgentConfig: config.AgentConfig{Provider: "codex"}}}
 		w := &issueWorker{cfg: cfg, logger: discardLogger(), records: recs}
-		if l := w.newReviewLoop(&github.Issue{Number: 7}, "p", "dir", "b", testPRURL, discardLogger()); l == nil || l.checkpoint != nil {
+		if l := w.newReviewLoop(&github.Issue{Number: 7}, testTask("p"), "dir", "b", testPRURL, discardLogger()); l == nil || l.checkpoint != nil {
 			t.Fatalf("newReviewLoop = %+v; the ordinary review sets the checkpoint itself", l)
 		}
 	})

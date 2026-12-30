@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -91,7 +89,7 @@ func (a *archiveRunner) runFeature(ctx context.Context, assignment FeatureArchiv
 	if now == nil {
 		now = time.Now
 	}
-	render, err := buildFeatureArchivePrompt(a.cfg, a.repoRoot, assignment.Feature, changes, now())
+	render, err := buildFeatureArchivePrompt(logger, a.cfg, a.repoRoot, assignment.Feature, changes, now())
 	if err != nil {
 		return FeatureArchivePublication{}, err
 	}
@@ -132,7 +130,7 @@ func (a *archiveRunner) runFeature(ctx context.Context, assignment FeatureArchiv
 		},
 		publish: func(ctx context.Context, checkout git.VerifiedCheckout, resp *runner.CoderResult, beforeCreate func(context.Context, string) error) (publication, escalationReason) {
 			subject := "OpenSpec archive for Feature #" + strconv.Itoa(assignment.Feature)
-			repairer := newHostRepairer(a.wm, a.cfg.Repo, dir, checkout.Branch, subject, render.prompt, logger, func(attempt int) runner.Coder {
+			repairer := newHostRepairer(a.wm, a.cfg.Repo, dir, checkout.Branch, subject, archiveTaskPrompts(render.prompt), logger, func(attempt int) runner.Coder {
 				return a.gate.gateCoder(a.newCoder(fmt.Sprintf("%s-conflict-%d", name, attempt), logger), roleConflict)
 			})
 			published := publish(ctx, publishRequest{
@@ -289,19 +287,18 @@ func featureArchivePROptions(feature int, resp *runner.CoderResult, coder *runne
 	}
 }
 
-func buildFeatureArchivePrompt(cfg *config.Config, repoRoot string, feature int, changes []string, now time.Time) (archiveRender, error) {
+func buildFeatureArchivePrompt(logger *slog.Logger, cfg *config.Config, repoRoot string, feature int, changes []string, now time.Time) (archiveRender, error) {
 	if cfg == nil {
 		return archiveRender{}, errors.New("build feature archive prompt: nil config")
 	}
-	skillPath := filepath.Join(repoRoot, cfg.EffectiveArchiveSkill())
-	skill, err := os.ReadFile(skillPath)
+	skill, err := resolveProcedure(logger, cfg, repoRoot, config.RoleArchive)
 	if err != nil {
-		return archiveRender{}, fmt.Errorf("read archive skill file %s: %w", skillPath, err)
+		return archiveRender{}, fmt.Errorf("read archive skill file: %w", err)
 	}
 	assignment := archiveAssignment{date: now.Format("2006-01-02"), changes: slices.Clone(changes)}
 	slices.Sort(assignment.changes)
 	prompt := prompts.FeatureArchive{
-		Skill: string(skill), Number: feature, Branch: github.FeatureArchiveBranchName(feature),
+		Skill: skill, Number: feature, Branch: github.FeatureArchiveBranchName(feature),
 		Date: assignment.date, Changes: assignment.changes,
 	}.Render()
 	return archiveRender{prompt: prompt, assignment: assignment}, nil

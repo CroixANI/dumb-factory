@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -62,7 +60,7 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 		return ResultCanceled
 	}
 
-	prompt, err := buildPrompt(w.cfg, w.repoRoot, &issue)
+	task, err := buildTaskPrompts(logger, w.cfg, w.repoRoot, &issue)
 	if err != nil {
 		return w.launchError(ctx, logger, "failed to build prompt", err)
 	}
@@ -100,12 +98,12 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 				logger.Warn("failed to close issue coder", "err", err)
 			}
 		}()
-		resp, err = session.run(ctx, stepImplement, issue.Number, dir, "", "", prompt, nil)
+		resp, err = session.run(ctx, stepImplement, issue.Number, dir, "", "", task.implement, nil)
 	} else {
 		provider := coder.EffectiveProvider()
 		edits := w.wm.EditSession(w.cfg.Repo, fmt.Sprintf("work/issue-%d-", issue.Number), provider)
 		coder.BeginEdits = edits.Begin
-		resp, err = w.implement(ctx, logger, &issue, prompt, dir, coder, provider, edits.ImplementationSnapshot)
+		resp, err = w.implement(ctx, logger, &issue, task.implement, dir, coder, provider, edits.ImplementationSnapshot)
 	}
 	if err != nil {
 		res := w.launchError(ctx, logger, "coder run failed", err)
@@ -140,7 +138,7 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 	if session != nil {
 		committedHead = session.head
 	}
-	pub, res, stop := w.publishIssue(ctx, logger, &issue, prompt, dir, coder, resp, committedHead)
+	pub, res, stop := w.publishIssue(ctx, logger, &issue, task, dir, coder, resp, committedHead)
 	watchedPR = pub.watched
 	if stop {
 		if pub.prURL == "" {
@@ -153,7 +151,7 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 		return w.leaveForResume(logger, issue.Number, pub)
 	}
 
-	if loop := w.newReviewLoop(&issue, prompt, dir, branch, prURL, logger); loop != nil {
+	if loop := w.newReviewLoop(&issue, task, dir, branch, prURL, logger); loop != nil {
 		loop.conflicts = repairer
 		loop.session = session
 		if loop.checkpoint = newReviewCheckpoint(w.records, issue.Number, prURL, branch, logger); loop.checkpoint != nil {
@@ -180,7 +178,7 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 		return result
 	}
 	endWait := tr.waitMerge()
-	outcome := w.newMonitor(&issue, prompt, dir, branch, prURL, repairer, logger).run(ctx)
+	outcome := w.newMonitor(&issue, task, dir, branch, prURL, repairer, logger).run(ctx)
 	endWait(outcome.String())
 	logger.Info("PR wait completed", "pr_url", prURL, "outcome", outcome)
 	return issueMonitorResult(outcome)
@@ -207,7 +205,7 @@ type issuePublication struct {
 	watched  string
 }
 
-func (w *issueWorker) publishIssue(ctx context.Context, logger *slog.Logger, issue *github.Issue, prompt, dir string,
+func (w *issueWorker) publishIssue(ctx context.Context, logger *slog.Logger, issue *github.Issue, task taskPrompts, dir string,
 	coder *runner.SubprocessCoder, resp *runner.CoderResult, committedHead string,
 ) (pub issuePublication, result Result, stop bool) {
 	tr := traceFrom(ctx)
@@ -239,7 +237,7 @@ func (w *issueWorker) publishIssue(ctx context.Context, logger *slog.Logger, iss
 	pub.branch = branch
 	tr.published("", branch)
 
-	repairer := w.newRepairer(issue, prompt, dir, branch, logger)
+	repairer := w.newRepairer(issue, task, dir, branch, logger)
 	published := publish(ctx, publishRequest{
 		repo: w.cfg.Repo, workDir: dir, registry: w.registry, onPublished: w.onPublished,
 		checkout: checkout, supplied: supplied, draft: draft,
@@ -383,9 +381,9 @@ func reviewWorkResult(loop *reviewLoop, outcome reviewOutcome, prURL string, log
 	return ResultFailed, true
 }
 
-func (w *issueWorker) newRepairer(issue *github.Issue, workflowPrompt, dir, branch string, logger *slog.Logger) *conflictRepairer {
+func (w *issueWorker) newRepairer(issue *github.Issue, task taskPrompts, dir, branch string, logger *slog.Logger) *conflictRepairer {
 	subject := fmt.Sprintf("issue #%d: %s", issue.Number, issue.Title)
-	r := newHostRepairer(w.wm, w.cfg.Repo, dir, branch, subject, workflowPrompt, logger, func(attempt int) runner.Coder {
+	r := newHostRepairer(w.wm, w.cfg.Repo, dir, branch, subject, task, logger, func(attempt int) runner.Coder {
 		return w.gate.gateCoder(w.newCoder(fmt.Sprintf("issue-%d-conflict-%d", issue.Number, attempt), logger), roleConflict)
 	})
 	r.provider = w.cfg.Coder.ResolvedCoder().Provider
@@ -397,7 +395,7 @@ func (w *issueWorker) newRepairer(issue *github.Issue, workflowPrompt, dir, bran
 	return r.resumeAfterPause(w.gate, revalidate)
 }
 
-func (w *issueWorker) newMonitor(issue *github.Issue, workflowPrompt, dir, branch, prURL string, repairer *conflictRepairer, logger *slog.Logger) *mergeMonitor {
+func (w *issueWorker) newMonitor(issue *github.Issue, task taskPrompts, dir, branch, prURL string, repairer *conflictRepairer, logger *slog.Logger) *mergeMonitor {
 	repo := w.cfg.Repo
 	report := newConflictReporter(logger, prWrites{snapshot: repairer.snapshot, comment: github.CommentPR, addLabel: github.AddPRLabelIf})
 	return &mergeMonitor{
@@ -419,7 +417,7 @@ func (w *issueWorker) newMonitor(issue *github.Issue, workflowPrompt, dir, branc
 			if err != nil || f == nil {
 				return conflictAction{}, err
 			}
-			action, err := repairer.recoverCI(ctx, s, f, reviewEnabled(w.cfg), github.DraftPR, func() *reviewLoop { return w.newReviewLoop(issue, workflowPrompt, dir, branch, prURL, logger) })
+			action, err := repairer.recoverCI(ctx, s, f, reviewEnabled(w.cfg), github.DraftPR, func() *reviewLoop { return w.newReviewLoop(issue, task, dir, branch, prURL, logger) })
 			if !action.stop && ctx.Err() == nil {
 				traceFrom(ctx).stage(store.StageWaitingMerge)
 			}
@@ -427,7 +425,7 @@ func (w *issueWorker) newMonitor(issue *github.Issue, workflowPrompt, dir, branc
 		},
 		onConflict: func(ctx context.Context, _ github.PRSnapshot) conflictAction {
 			action := resolvePublishedConflict(ctx, logger, repairer, reviewEnabled(w.cfg), github.DraftPR,
-				func() *reviewLoop { return w.newReviewLoop(issue, workflowPrompt, dir, branch, prURL, logger) })
+				func() *reviewLoop { return w.newReviewLoop(issue, task, dir, branch, prURL, logger) })
 			if !action.stop && ctx.Err() == nil {
 				traceFrom(ctx).stage(store.StageWaitingMerge)
 			}
@@ -459,7 +457,7 @@ func (w *issueWorker) newCoder(runLabel string, logger *slog.Logger) *runner.Sub
 	return coder
 }
 
-func (w *issueWorker) newReviewLoop(issue *github.Issue, workflowPrompt, dir, branch, prURL string, logger *slog.Logger) *reviewLoop {
+func (w *issueWorker) newReviewLoop(issue *github.Issue, task taskPrompts, dir, branch, prURL string, logger *slog.Logger) *reviewLoop {
 	if !reviewEnabled(w.cfg) {
 		return nil
 	}
@@ -473,7 +471,7 @@ func (w *issueWorker) newReviewLoop(issue *github.Issue, workflowPrompt, dir, br
 		prURL:          prURL,
 		branch:         branch,
 		workDir:        dir,
-		workflowPrompt: workflowPrompt,
+		workflowPrompt: task.fix,
 		logger:         logger,
 		newReviewer: func(round int) runner.Reviewer {
 			reviewer := runner.NewSubprocessReviewer(rc.AgentConfig, runner.SubprocessOptions{
@@ -511,21 +509,6 @@ func deref(s *string) string {
 		return ""
 	}
 	return *s
-}
-
-func buildPrompt(cfg *config.Config, repoRoot string, issue *github.Issue) (string, error) {
-	if cfg == nil || issue == nil {
-		return "", errors.New("build prompt: nil config or issue")
-	}
-	skillPath := filepath.Join(repoRoot, cfg.EffectiveWorkflowSkill())
-	skill, err := os.ReadFile(skillPath)
-	if err != nil {
-		return "", fmt.Errorf("read skill file %s: %w", skillPath, err)
-	}
-
-	data := promptIssue(string(skill), issue)
-	data.Checks = promptChecks(cfg.Repository)
-	return data.Render(), nil
 }
 
 func promptChecks(repository *config.RepositoryConfig) []prompts.Check {
