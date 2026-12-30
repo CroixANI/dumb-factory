@@ -263,6 +263,8 @@ type Config struct {
 	ProviderLimits *ProviderLimitsConfig `json:"provider_limits,omitempty"`
 
 	Repository *RepositoryConfig `json:"repository,omitempty"`
+
+	CoderLabelPairs []CoderPair `json:"coder_label_pairs,omitempty"`
 }
 
 func (c *Config) EffectiveWorkflowSkill() string {
@@ -327,6 +329,9 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 	if err := cfg.Repository.validate(); err != nil {
+		return nil, err
+	}
+	if err := validateCoderLabelPairs(cfg.CoderLabelPairs); err != nil {
 		return nil, err
 	}
 	return &cfg, nil
