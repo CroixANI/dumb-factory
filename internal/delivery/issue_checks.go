@@ -23,7 +23,7 @@ var (
 	errCheckStateUnconfirmed = errors.New("state before the host checks could not be confirmed")
 	errCheckCanceled         = errors.New("host check canceled by shutdown")
 	errCheckRepairPaused     = errors.New("check repair stopped by provider quota")
-	errCheckApproval         = errors.New("confirm the issue approval before the checks")
+	errCheckApproval         = errors.New("confirm the issue approval")
 )
 
 type hostChecks struct {
@@ -35,6 +35,7 @@ type hostChecks struct {
 	recovered      bool
 	repairs        int
 	passed         string
+	failedCheck    string
 }
 
 type issueChecks struct {
@@ -45,6 +46,7 @@ type issueChecks struct {
 	branch      string
 	session     *issueCoderSession
 	reviewRound int
+	ciAttempt   int
 }
 
 type checkFailure struct {
@@ -71,6 +73,20 @@ func (w *issueWorker) newReviewChecks(logger *slog.Logger, issue *github.Issue, 
 		return w.wm.VerifyBranchWorktree(ctx, dir, w.cfg.Repo, branch, head)
 	})
 	return &issueChecks{hostChecks: host, w: w, issue: issue, workflow: workflow, branch: branch, session: session, reviewRound: round}
+}
+
+func (w *issueWorker) newCIChecks(logger *slog.Logger, issue *github.Issue, workflow, dir, branch string, attempt int) *issueChecks {
+	if issue == nil || issue.Number <= 0 || attempt <= 0 || len(w.cfg.Repository.DeclaredChecks()) == 0 {
+		return nil
+	}
+	host := w.newHostChecks(logger, dir, func(ctx context.Context, head string) error {
+		return w.wm.VerifyBranchWorktree(ctx, dir, w.cfg.Repo, branch, head)
+	})
+	return &issueChecks{hostChecks: host, w: w, issue: issue, workflow: workflow, branch: branch, ciAttempt: attempt}
+}
+
+func (c *issueChecks) published() bool {
+	return c.reviewRound > 0 || c.ciAttempt > 0
 }
 
 func (w *issueWorker) newHostChecks(logger *slog.Logger, dir string, verifyCheckout func(ctx context.Context, head string) error) *hostChecks {
@@ -133,6 +149,7 @@ func (c *hostChecks) run(ctx context.Context, head string) (*checkFailure, error
 		if res.Output != "" {
 			c.logger.Warn("check output", append(attrs, "output", res.Output, "omitted_bytes", res.OmittedBytes)...)
 		}
+		c.failedCheck = check.Name
 		if len(res.Changed) > 0 || res.Cause != nil {
 			return nil, fmt.Errorf("%w: check %q: %w", errChecksFailed, check.Name, res.Err())
 		}
@@ -149,7 +166,7 @@ func (c *hostChecks) verify(ctx context.Context, head string) error {
 	}
 	if c.approve != nil {
 		if err := c.approve(ctx); err != nil {
-			return fmt.Errorf("%w: %w", errCheckApproval, err)
+			return fmt.Errorf("%w before the checks: %w", errCheckApproval, err)
 		}
 	}
 	return nil
@@ -163,8 +180,11 @@ func (c *hostChecks) verifyWorktree(ctx context.Context, head string) error {
 }
 
 func (c *issueChecks) runLabel() string {
-	if c.reviewRound > 0 {
+	switch {
+	case c.reviewRound > 0:
 		return fmt.Sprintf("issue-%d-review-fix-%d-check-repair-%d", c.issue.Number, c.reviewRound, c.repairs)
+	case c.ciAttempt > 0:
+		return fmt.Sprintf("issue-%d-ci-fix-%d-check-repair-%d", c.issue.Number, c.ciAttempt, c.repairs)
 	}
 	return fmt.Sprintf("issue-%d-check-repair-%d", c.issue.Number, c.repairs)
 }
@@ -180,7 +200,7 @@ func (c *issueChecks) repair(ctx context.Context, head string, failure checkFail
 	c.logger.Info("running coder to repair a failed check", "check", failure.check.Name, "branch", c.branch, "head", head,
 		"check_repair", c.repairs, "max_check_repairs", maxCheckRepairs)
 	resp, err := c.runRepairCoder(ctx, head, prompt)
-	if ctx.Err() == nil && c.reviewRound == 0 {
+	if ctx.Err() == nil && !c.published() {
 		traceFrom(ctx).stage(store.StagePublishingPR)
 	}
 	if err != nil {
