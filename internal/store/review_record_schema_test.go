@@ -52,10 +52,14 @@ func missingFrom(names, other []string) []string {
 	return out
 }
 
-func jsonFieldPaths(t *testing.T, typ reflect.Type, path string) []string {
+func jsonFieldPaths(t *testing.T, typ reflect.Type, path string, active ...reflect.Type) []string {
 	t.Helper()
+	if slices.Contains(active, typ) {
+		return nil
+	}
+	active = append(active, typ)
 	if typ.Kind() == reflect.Pointer {
-		return jsonFieldPaths(t, typ.Elem(), path)
+		return jsonFieldPaths(t, typ.Elem(), path, active...)
 	}
 	if typ == reflect.TypeOf((*time.Time)(nil)).Elem() {
 		return nil
@@ -65,18 +69,18 @@ func jsonFieldPaths(t *testing.T, typ reflect.Type, path string) []string {
 	}
 	switch typ.Kind() {
 	case reflect.Slice, reflect.Array:
-		return jsonFieldPaths(t, typ.Elem(), path+"[]")
+		return jsonFieldPaths(t, typ.Elem(), path+"[]", active...)
 	case reflect.Map:
-		return jsonFieldPaths(t, typ.Elem(), path+"{}")
+		return jsonFieldPaths(t, typ.Elem(), path+"{}", active...)
 	case reflect.Interface:
 		t.Fatalf("%q: the fields of %s are unknown; use a concrete type", path, typ)
 	case reflect.Struct:
-		return jsonStructPaths(t, typ, path)
+		return jsonStructPaths(t, typ, path, active)
 	}
 	return nil
 }
 
-func jsonStructPaths(t *testing.T, typ reflect.Type, path string) []string {
+func jsonStructPaths(t *testing.T, typ reflect.Type, path string, active []reflect.Type) []string {
 	t.Helper()
 	var out []string
 	for i := 0; i < typ.NumField(); i++ {
@@ -91,7 +95,7 @@ func jsonStructPaths(t *testing.T, typ reflect.Type, path string) []string {
 		switch {
 		case tag == "-" || !field.IsExported() && (!field.Anonymous || embedded.Kind() != reflect.Struct):
 		case promoted:
-			out = append(out, jsonStructPaths(t, embedded, path)...)
+			out = append(out, jsonFieldPaths(t, embedded, path, active...)...)
 		default:
 			if name == "" {
 				name = field.Name
@@ -100,7 +104,7 @@ func jsonStructPaths(t *testing.T, typ reflect.Type, path string) []string {
 				name = path + "." + name
 			}
 			out = append(out, name)
-			out = append(out, jsonFieldPaths(t, field.Type, name)...)
+			out = append(out, jsonFieldPaths(t, field.Type, name, active...)...)
 		}
 	}
 	slices.Sort(out)
@@ -124,6 +128,26 @@ type schemaWalkEmbedded struct {
 
 type schemaWalkItem struct {
 	ID string `json:"id"`
+}
+
+type schemaWalkNode struct {
+	*schemaWalkNode
+	Parent   *schemaWalkNode  `json:"parent,omitempty"`
+	Children []schemaWalkNode `json:"children"`
+	Tree     schemaWalkTree   `json:"tree"`
+	Left     schemaWalkItem   `json:"left"`
+	Right    schemaWalkItem   `json:"right"`
+}
+
+type schemaWalkTree []schemaWalkTree
+
+func TestJSONFieldPathsStopsAtRecursiveTypes(t *testing.T) {
+	_ = schemaWalkNode{}.schemaWalkNode
+	got := jsonFieldPaths(t, reflect.TypeOf(schemaWalkNode{}), "")
+	want := []string{"children", "left", "left.id", "parent", "right", "right.id", "tree"}
+	if !slices.Equal(got, want) {
+		t.Errorf("paths = %q\nwant %q", got, want)
+	}
 }
 
 func TestJSONFieldPaths(t *testing.T) {
