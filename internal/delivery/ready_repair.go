@@ -233,6 +233,9 @@ func (o *readyPRObserver) readRepairRequest(ctx context.Context, request readypr
 		}
 		return nil, "", err
 	}
+	if err := o.settleUpdate(ctx, s); err != nil {
+		return nil, "", err
+	}
 	if err := o.pr.admit(s, o.state.expectedHead); err != nil {
 		if terminal, ok := endedPR(err); ok {
 			return nil, terminal.toPROutcome(), nil

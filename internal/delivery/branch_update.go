@@ -27,6 +27,8 @@ type branchUpdate struct {
 	head, main  string
 	attempts    int
 	last        time.Time
+	account     int64
+	issue       int
 	from, until time.Time
 	unverified  int
 }
@@ -35,9 +37,13 @@ func (b branchUpdate) pending(head string) bool {
 	return !b.from.IsZero() && b.head != "" && strings.EqualFold(b.head, head)
 }
 
-func (b *branchUpdate) requested(started, finished time.Time) {
+func (b branchUpdate) awaitsOtherAccount(account int64, now time.Time) bool {
+	return b.account != account && !b.from.IsZero() && !now.After(b.until)
+}
+
+func (b *branchUpdate) requested(account int64, started, finished time.Time) {
 	if started.After(b.until) {
-		b.from = started
+		b.account, b.from = account, started
 	}
 	b.until = finished.Add(branchUpdateSettle)
 }
@@ -125,10 +131,17 @@ func (m *mergeObserver) updateBehind(ctx context.Context, snap github.PRSnapshot
 			return false
 		}
 	}
-	if shutdown.SchedulingStopped(ctx) {
+	account, err := u.client.AccountID(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			logger.Warn("could not read the gh account; leaving the PR branch unchanged", "err", err)
+		}
 		return false
 	}
 	update := &m.state.update
+	if shutdown.SchedulingStopped(ctx) || update.awaitsOtherAccount(account, u.now()) {
+		return false
+	}
 	update.attempts++
 	update.last = u.now()
 	err = u.client.UpdatePRBranch(ctx, m.repo, fresh.Number, head)
@@ -141,7 +154,7 @@ func (m *mergeObserver) updateBehind(ctx context.Context, snap github.PRSnapshot
 		logger.Warn("could not request the PR branch update; retrying later", "attempt", update.attempts, "err", err)
 		return true
 	}
-	update.requested(update.last, u.now())
+	update.requested(account, update.last, u.now())
 	if err != nil {
 		logger.Warn("result of the PR branch update is unknown; reading the PR before another attempt", "attempt", update.attempts, "err", err)
 		return true
@@ -179,7 +192,7 @@ func (m *mergeObserver) settleUpdate(ctx context.Context, snap github.PRSnapshot
 	logger := u.logger.With("pr_url", m.prURL, "previous_head", previous, "head", snap.HeadSHA)
 	err := u.verify(ctx, m.branch, strings.ToLower(previous), snap.HeadSHA)
 	if err == nil {
-		err = u.client.ConfirmBranchUpdate(ctx, m.repo, snap.HeadSHA, m.state.update.from, m.state.update.until)
+		err = u.client.ConfirmBranchUpdate(ctx, m.repo, snap.HeadSHA, m.state.update.account, m.state.update.from, m.state.update.until)
 	}
 	if errors.Is(err, git.ErrNotBranchUpdate) || errors.Is(err, github.ErrUpdateNotRequested) {
 		m.state.update = branchUpdate{}
@@ -188,15 +201,19 @@ func (m *mergeObserver) settleUpdate(ctx context.Context, snap github.PRSnapshot
 	}
 	if err != nil {
 		m.state.update.unverified++
-		if (snap.IsMerged() || snap.IsClosed()) && ctx.Err() == nil && m.state.update.unverified >= branchUpdateAttempts {
+		if (snap.IsMerged() || snap.IsClosed()) && !errors.Is(ctx.Err(), context.Canceled) && m.state.update.unverified >= branchUpdateAttempts {
 			logger.Warn("could not verify the final PR head", "err", err)
 			return nil
 		}
 		return fmt.Errorf("verify the updated PR head: %w", err)
 	}
+	tr := traceFrom(ctx)
+	if tr == nil {
+		tr = m.tele.beginUpdate(snap, m.state.update.issue)
+		defer tr.finish(store.StatusSucceeded, store.StageCompleted, store.SummaryReady)
+	}
 	m.state.recordPush(previous, snap.HeadSHA)
 	m.state.update = branchUpdate{}
-	tr := traceFrom(ctx)
 	tr.recordChangeSize(ctx, u.repoDir, snap.HeadSHA)
 	tr.milestone(store.MilestoneHeadChanged, m.prURL, snap.HeadSHA)
 	if snap.DraftKnown && !snap.IsDraft {

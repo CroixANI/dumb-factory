@@ -21,6 +21,8 @@ import (
 	"dumb-factory/internal/testcmd"
 )
 
+var fakeAccounts = map[string]int{"factory": 7, "person": 8}
+
 type fakeUpdates struct {
 	t             *testing.T
 	now           time.Time
@@ -38,13 +40,15 @@ type fakeUpdates struct {
 	compares      int
 	verified      []string
 	created       time.Time
+	viewer        string
+	accountErr    error
 	author        string
 	unsigned      bool
 	confirmErr    error
 }
 
 func newFakeUpdates(t *testing.T) *fakeUpdates {
-	f := &fakeUpdates{t: t, now: time.Now(), logs: &syncBuffer{}, strict: true, protectionErr: errors.New("gh: Branch not protected (HTTP 404)"), main: publishedSHA(5), author: "factory"}
+	f := &fakeUpdates{t: t, now: time.Now(), logs: &syncBuffer{}, strict: true, protectionErr: errors.New("gh: Branch not protected (HTTP 404)"), main: publishedSHA(5), viewer: "factory", author: "factory"}
 	f.behind = func(head string) int {
 		if head == publishedSHA(0) {
 			return 1
@@ -72,14 +76,16 @@ func (f *fakeUpdates) run(_ context.Context, args ...string) (string, error) {
 		_, head, _ := strings.Cut(call, "expected_head_sha=")
 		f.created = f.now
 		return "{}", f.put(head)
+	case strings.Contains(call, "viewer{databaseId}"):
+		return fmt.Sprintf(`{"data":{"viewer":{"databaseId":%d}}}`, fakeAccounts[f.viewer]), f.accountErr
 	case strings.HasPrefix(call, "api graphql ") && strings.Contains(call, " commit="):
 		_, commit, _ := strings.Cut(call, " commit=")
 		signature := `{"state":"VALID","wasSignedByGitHub":true}`
 		if f.unsigned {
 			signature = "null"
 		}
-		return fmt.Sprintf(`{"data":{"viewer":{"login":"factory"},"repository":{"object":{"oid":"%s","committedDate":"%s","author":{"user":{"login":"%s"}},"signature":%s}}}}`,
-			commit, f.created.UTC().Format(time.RFC3339), f.author, signature), f.confirmErr
+		return fmt.Sprintf(`{"data":{"repository":{"object":{"oid":"%s","committedDate":"%s","author":{"user":{"databaseId":%d}},"signature":%s}}}}`,
+			commit, f.created.UTC().Format(time.RFC3339), fakeAccounts[f.author], signature), f.confirmErr
 	}
 	f.t.Fatalf("unexpected call %q", call)
 	return "", nil
@@ -214,6 +220,9 @@ func TestMergeWaitUpdatesOnlyItsEligiblePR(t *testing.T) {
 		"up to date":   func(u *updateRun) { u.behind = func(string) int { return 0 }; u.pr.MergeStateStatus = "BEHIND" },
 		"compare failed": func(u *updateRun) {
 			u.compareErr = errors.New("gh: Bad Gateway (HTTP 502)")
+		},
+		"account unreadable": func(u *updateRun) {
+			u.accountErr = errors.New("gh: Bad Gateway (HTTP 502)")
 		},
 		"held before the request": func(u *updateRun) {
 			behind := u.behind
@@ -362,6 +371,54 @@ func TestMergeWaitDoesNotAdoptManualUpdate(t *testing.T) {
 	}
 }
 
+func TestMergeWaitJudgesUpdateByTheRequestingAccount(t *testing.T) {
+	for _, author := range []string{"factory", "person"} {
+		t.Run(author, func(t *testing.T) {
+			u := newUpdateRun(t)
+			u.put = func(string) error {
+				u.viewer, u.author, u.pr.HeadSHA = "person", author, publishedSHA(1)
+				return errors.New("gh: Bad Gateway (HTTP 502)")
+			}
+			u.onPoll = func(n int) {
+				if n == 4 {
+					u.pr.Mergeable = "CONFLICTING"
+				}
+			}
+			u.action = func(int, github.PRSnapshot) conflictAction {
+				return conflictAction{stop: true, outcome: monitorHandoff}
+			}
+			want, head, reports := monitorHandoff, publishedSHA(1), 0
+			if author == "person" {
+				want, head, reports = monitorEscalated, publishedSHA(0), 1
+			}
+			if got := u.m.run(context.Background()); got != want || u.puts != 1 || u.m.state.expectedHead != head || len(u.reports) != reports {
+				t.Fatalf("outcome = %v, updates = %d, reports = %v, state = %+v", got, u.puts, u.reports, u.m.state)
+			}
+		})
+	}
+}
+
+func TestMergeWaitKeepsAccountsOfPendingRequestsApart(t *testing.T) {
+	u := newUpdateRun(t)
+	start := u.now
+	var requests []time.Duration
+	u.put = func(string) error {
+		requests = append(requests, u.now.Sub(start))
+		if u.puts == 2 {
+			u.author, u.pr.HeadSHA = "person", publishedSHA(1)
+		}
+		u.viewer = "person"
+		return errors.New("gh: Bad Gateway (HTTP 502)")
+	}
+	u.mergeAfter(20)
+	if got := u.m.run(context.Background()); got != monitorMerged || len(requests) != 2 || u.m.state.expectedHead != publishedSHA(1) {
+		t.Fatalf("outcome = %v, requests at %v, state = %+v", got, requests, u.m.state)
+	}
+	if requests[1]-requests[0] <= branchUpdateSettle {
+		t.Fatalf("requests at %v, want the second account to wait for the first request", requests)
+	}
+}
+
 func TestMergeWaitAdoptsUpdateSeenLate(t *testing.T) {
 	u := newUpdateRun(t)
 	u.put = func(string) error { u.err = errors.New("gh: Bad Gateway (HTTP 502)"); return u.err }
@@ -482,10 +539,15 @@ func TestUpdatedHeadIsNotForeignAfterMergeWait(t *testing.T) {
 	}
 }
 
-func TestArchiveWaitUpdatesABehindBranch(t *testing.T) {
-	pr := testArchivePR(testPRURL, 2)
-	pr.HeadSHA = publishedSHA(0)
-	publish := func(head, state string) {
+func fakeArchiveSnapshots(t *testing.T, pr github.ArchivePR) func(head, state string) {
+	t.Helper()
+	dir := t.TempDir()
+	testcmd.Install(t, filepath.Join(dir, "gh"), "archive-external-head-gh")
+	t.Setenv("PATH", dir)
+	t.Setenv("ARCHIVE_CALLS", filepath.Join(dir, "calls"))
+	t.Setenv("ARCHIVE_VIEWED", filepath.Join(dir, "viewed"))
+	t.Setenv("ARCHIVE_COMMENTED", filepath.Join(dir, "commented"))
+	return func(head, state string) {
 		raw := renderResponse("archive-external-head.json", map[string]any{
 			"Number": pr.Number, "URL": pr.URL, "State": state, "Branch": pr.Branch, "Head": head, "Labels": `[{"name":"agent:claude"}]`,
 		})
@@ -493,12 +555,12 @@ func TestArchiveWaitUpdatesABehindBranch(t *testing.T) {
 		t.Setenv("ARCHIVE_SNAPSHOT", raw)
 		t.Setenv("ARCHIVE_BEFORE_COMMENT", raw)
 	}
-	dir := t.TempDir()
-	testcmd.Install(t, filepath.Join(dir, "gh"), "archive-external-head-gh")
-	t.Setenv("PATH", dir)
-	t.Setenv("ARCHIVE_CALLS", filepath.Join(dir, "calls"))
-	t.Setenv("ARCHIVE_VIEWED", filepath.Join(dir, "viewed"))
-	t.Setenv("ARCHIVE_COMMENTED", filepath.Join(dir, "commented"))
+}
+
+func TestArchiveWaitUpdatesABehindBranch(t *testing.T) {
+	pr := testArchivePR(testPRURL, 2)
+	pr.HeadSHA = publishedSHA(0)
+	publish := fakeArchiveSnapshots(t, pr)
 	publish(publishedSHA(0), "OPEN")
 
 	u := newFakeUpdates(t)
@@ -784,5 +846,57 @@ func TestBranchUpdateIsRecordedAsFactoryWork(t *testing.T) {
 	}
 	if !reflect.DeepEqual(kinds, []string{store.MilestoneHeadChanged, store.MilestoneReady}) {
 		t.Fatalf("milestones of the updated head = %v", kinds)
+	}
+}
+
+func TestIdleBranchUpdateIsRecordedAsFactoryWork(t *testing.T) {
+	e := newUpdatedIssuePR(t)
+	env := startTeleEnv(t, 1, nil)
+	first := env.tele.beginIssue(1, e.in.Issue)
+	first.published(rsPR, rsBranch)
+	first.finishStopped()
+
+	listed := trackedPR(116, e.head)
+	listed.HeadRef = rsBranch
+	c := &conflictReconciler{
+		repo: "o/r", logger: discardLogger(), registry: newPRRegistry(), updates: e.worker.updates, tele: env.tele,
+		listOpen: func(context.Context) ([]github.PullRequest, error) { return []github.PullRequest{listed}, nil },
+		snapshot: func(ctx context.Context, repo, url string) (github.PRSnapshot, error) {
+			s, err := e.snapshot(ctx, repo, url)
+			s.Labels = listed.Labels
+			return s, err
+		},
+		claim: func(_ context.Context, repo string, number int, head string) (github.PRIssueClaim, error) {
+			return github.PRIssueClaim{Repo: repo, PRNumber: number, PRURL: rsPR, HeadRef: rsBranch, HeadSHA: head, IssueNumber: e.in.Issue.Number}, nil
+		},
+	}
+	for i := 0; i < 3; i++ {
+		if res := c.onIdle(context.Background()); res != (IdleResult{}) {
+			t.Fatalf("idle pass %d = %+v, logs = %s", i, res, logText(e.updates.logs))
+		}
+	}
+	updated := e.remoteHead()
+	if e.updates.puts != 1 || updated == e.head {
+		t.Fatalf("updates = %d, head = %s", e.updates.puts, updated)
+	}
+	var accepted store.RunSummary
+	runs := env.runs()
+	for _, r := range runs {
+		if r.RunID != first.sum.RunID {
+			accepted = r
+		}
+	}
+	if len(runs) != 2 || accepted.IssueNumber != e.in.Issue.Number || accepted.Status != store.StatusSucceeded || !accepted.SlotReleased() || len(accepted.Steps) != 0 {
+		t.Fatalf("runs = %+v, want one finished update without a slot", runs)
+	}
+	if len(accepted.ChangeSizes) != 1 || accepted.ChangeSizes[0].HeadSHA != updated || accepted.ChangeSizes[0].Other.Added == 0 {
+		t.Fatalf("change sizes = %+v, want %s", accepted.ChangeSizes, updated)
+	}
+	if got := milestoneKinds(accepted); !reflect.DeepEqual(got, []string{store.MilestoneHeadChanged, store.MilestoneReady}) || accepted.DeliveryMilestones[0].HeadSHA != updated {
+		t.Fatalf("milestones = %+v", accepted.DeliveryMilestones)
+	}
+	outcomes := store.ReduceCycles(runs, nil, time.Now())
+	if len(outcomes) != 1 || outcomes[0].Status != store.TaskWaiting {
+		t.Fatalf("tasks = %+v, want one task that waits for merge", outcomes)
 	}
 }

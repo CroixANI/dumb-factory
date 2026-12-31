@@ -23,7 +23,8 @@ type PendingReadyPR struct {
 }
 
 func (p *PendingReadyPR) Observe(ctx context.Context) readypr.Observation {
-	o := p.observer.observe(withTrace(ctx, p.trace))
+	ctx = withTrace(ctx, p.trace)
+	o := p.observer.observe(ctx)
 	result := readypr.Observation{Terminal: o.terminal, After: o.after, Err: o.err}
 	if o.terminal == PRMerged {
 		p.trace.observeMerge(o.snapshot)
@@ -38,6 +39,9 @@ func (p *PendingReadyPR) Observe(ctx context.Context) readypr.Observation {
 		result.Repair = readypr.Repair{Head: o.snapshot.HeadSHA, Failed: o.failed}
 	}
 	p.lastCI = github.FailedRunAttempt{}
+	if o.clean && result.Repair.Head == "" && p.observer.updateBehind(ctx, o.snapshot) {
+		result.After = p.observer.delay(true)
+	}
 	return result
 }
 
@@ -117,10 +121,11 @@ func (w *issueWorker) transferReady(ctx context.Context, issue int, pr published
 	}
 	tr := traceFrom(ctx)
 	tr.releaseSlot()
+	client := github.NewClient(nil)
 	handoff.PR = id
 	handoff.Monitor = &PendingReadyPR{
 		repair:   w.repairReady,
-		observer: newReadyPRObserver(pr, state, w.poll, github.NewClient(nil)),
+		observer: newReadyPRObserver(pr, state, w.poll, client).updateWith(w.updates, client.VerifyPRIssueClaim, issue),
 		issue:    issue, registry: w.registry, trace: tr,
 	}
 	return ResultTransferred, true

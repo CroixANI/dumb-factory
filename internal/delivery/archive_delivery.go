@@ -44,12 +44,13 @@ func waitForArchiveMerge(ctx context.Context, repo string, pr github.ArchivePR, 
 	} else {
 		state = &prRepairState{}
 	}
-	if state.externalHead == "" && state.expectedHead != "" && !state.isExpectedHead(pr.HeadSHA) {
+	updating := state.update.pending(state.expectedHead)
+	if state.externalHead == "" && state.expectedHead != "" && !state.isExpectedHead(pr.HeadSHA) && !updating {
 		logger.Warn("lifecycle: discovered archive head differs from the tracked head", "pr_url", pr.URL,
 			"expected", state.expectedHead, "discovered", pr.HeadSHA)
 		return PRClosed
 	}
-	if state.externalHead == "" {
+	if state.externalHead == "" && !updating {
 		state.expectedHead = pr.HeadSHA
 	}
 	mon := &mergeMonitor{

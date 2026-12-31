@@ -387,6 +387,9 @@ type conflictReconciler struct {
 	report       func(ctx context.Context, snap github.PRSnapshot, reason escalationReason, external bool) bool
 	sleep        func(ctx context.Context, d time.Duration) error
 	unknownRetry time.Duration
+	updates      *branchUpdater
+	claim        claimReader
+	tele         *Telemetry
 
 	attempted map[string]string
 }
@@ -396,7 +399,29 @@ const (
 	reconcileUnknownRetry = 5 * time.Second
 )
 
-func (c *conflictReconciler) settledSnapshot(ctx context.Context, logger *slog.Logger, pr github.PullRequest, state *prRepairState) (github.PRSnapshot, error) {
+func (c *conflictReconciler) observer(pr github.PullRequest, state *prRepairState) *mergeObserver {
+	return &mergeObserver{
+		repo: c.repo, prURL: pr.URL, branch: pr.HeadRef, state: state, snapshot: c.snapshot, updates: c.updates, tele: c.tele,
+		updatable: func(snap github.PRSnapshot) bool { return eligibleForIdleRepair(pr, snap) },
+		claimed: func(ctx context.Context, snap github.PRSnapshot) error {
+			if isArchiveBranch(snap.HeadRefName) {
+				return nil
+			}
+			issue, err := claimedIssue(ctx, c.claim, c.repo, snap)
+			if err != nil {
+				return err
+			}
+			if hint := issueFromBranch(snap.HeadRefName); hint != 0 && hint != issue {
+				return github.ErrUnverifiedClaim
+			}
+			state.update.issue = issue
+			return nil
+		},
+	}
+}
+
+func (c *conflictReconciler) settledSnapshot(ctx context.Context, logger *slog.Logger, pr github.PullRequest, observer *mergeObserver) (github.PRSnapshot, error) {
+	state := observer.state
 	baseSleep := c.sleep
 	if baseSleep == nil {
 		baseSleep = sleepCtx
@@ -420,13 +445,13 @@ func (c *conflictReconciler) settledSnapshot(ctx context.Context, logger *slog.L
 		if err != nil || ctx.Err() != nil || !matchesSource(snap) {
 			return snap, err
 		}
+		if err := observer.settleUpdate(ctx, snap); err != nil {
+			return snap, err
+		}
 		state.confirmHead(snap.HeadSHA)
 		if !eligibleForIdleRepair(pr, snap) ||
 			state.externalHead != "" || compareIdleHeads(pr.HeadSHA, snap.HeadSHA, state.expectedHead) != idleHeadMatches {
 			return snap, nil
-		}
-		if state.expectedHead == "" {
-			state.expectedHead = snap.HeadSHA
 		}
 		if snap.MergeableKnown() || read >= reconcileUnknownReads {
 			return snap, nil
@@ -498,7 +523,11 @@ func (c *conflictReconciler) reconcilePR(ctx context.Context, logger *slog.Logge
 		return conflictAction{}, nil
 	}
 	defer c.registry.release(pr.URL)
-	snap, err := c.settledSnapshot(ctx, logger, pr, state)
+	if state.expectedHead == "" && state.externalHead == "" {
+		state.expectedHead = pr.HeadSHA
+	}
+	observer := c.observer(pr, state)
+	snap, err := c.settledSnapshot(ctx, logger, pr, observer)
 	if err != nil {
 		return conflictAction{}, err
 	}
@@ -541,10 +570,19 @@ func (c *conflictReconciler) reconcilePR(ctx context.Context, logger *slog.Logge
 		logger.Info("conflict monitor: PR mergeability still unknown; deferring", "mergeable", snap.Mergeable)
 		return conflictAction{}, nil
 	}
+	settling := observer.updateSettling()
 	if !snap.Conflicting() {
-		if c.onCI != nil {
-			return c.onCI(ctx, snap, state)
+		var action conflictAction
+		if c.onCI != nil && !settling {
+			action, err = c.onCI(ctx, snap, state)
 		}
+		if !action.stop && action.head == "" {
+			observer.updateBehind(ctx, snap)
+		}
+		return action, err
+	}
+	if settling {
+		logger.Info("conflict monitor: waiting for the requested branch update", "head", snap.HeadSHA)
 		return conflictAction{}, nil
 	}
 	key := registryKey(pr.URL)

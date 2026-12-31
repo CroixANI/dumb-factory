@@ -40,6 +40,7 @@ type mergeObserver struct {
 	poll, minRetry, retry time.Duration
 	previousReads         int
 	updates               *branchUpdater
+	tele                  *Telemetry
 	updatable             func(github.PRSnapshot) bool
 	claimed               func(context.Context, github.PRSnapshot) error
 }
@@ -165,6 +166,7 @@ type readyPRObserver struct {
 type readyPRObservation struct {
 	snapshot github.PRSnapshot
 	terminal PROutcome
+	clean    bool
 	conflict bool
 	failed   *github.FailedRunAttempt
 	ci       github.CIStatus
@@ -180,6 +182,15 @@ func newReadyPRObserver(pr publishedPR, state *prRepairState, poll time.Duration
 		},
 		pr: pr, ciStatus: client.CIStatus,
 	}
+}
+
+func (m *readyPRObserver) updateWith(updates *branchUpdater, claim claimReader, issue int) *readyPRObserver {
+	m.updates = updates
+	m.updatable = func(snap github.PRSnapshot) bool { return m.pr.admit(snap, snap.HeadSHA) == nil }
+	m.claimed = func(ctx context.Context, snap github.PRSnapshot) error {
+		return verifyRepairClaim(ctx, claim, m.repo, issue, snap)
+	}
+	return m
 }
 
 func (m *readyPRObserver) observe(ctx context.Context) readyPRObservation {
@@ -204,12 +215,16 @@ func (m *readyPRObserver) observe(ctx context.Context) readyPRObservation {
 			result.err, result.after = err, m.delay(true)
 			return result
 		}
+		settling := m.updateSettling()
+		result.clean = merge.kind == observedClean
 		if merge.kind == observedConflict {
-			result.conflict = strings.EqualFold(previousConflict, snap.HeadSHA)
+			result.conflict = !settling && strings.EqualFold(previousConflict, snap.HeadSHA)
 			m.conflictHead = snap.HeadSHA
 		}
 		result.ci, result.err = m.ciStatus(ctx, m.repo, snap)
-		result.failed = result.ci.Failed
+		if !settling {
+			result.failed = result.ci.Failed
+		}
 		if ctx.Err() != nil {
 			return readyPRObservation{terminal: PRCanceled}
 		}

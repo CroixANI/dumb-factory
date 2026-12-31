@@ -65,6 +65,9 @@ func TestVerifiedReadyWorkerHandoff(t *testing.T) {
 			e, w, bin := retainedWorker(t)
 			env := startTeleEnv(t, 1, nil)
 			w.tele, w.logDir = env.tele, e.logDir
+			updates := newFakeUpdates(t)
+			updates.strict = false
+			w.updates = updates.updater()
 			if name == "with review" {
 				t.Setenv("FIXTURE_DRAFT", "true")
 				w.cfg.Reviewer = &config.ReviewerConfig{AgentConfig: config.AgentConfig{
@@ -107,6 +110,9 @@ func TestVerifiedReadyWorkerHandoff(t *testing.T) {
 				t.Fatal("worker failed to transfer exclusive ownership")
 			}
 			pending := handoff.Monitor.(*PendingReadyPR)
+			if pending.observer.updates != w.updates || pending.observer.claimed == nil {
+				t.Fatal("pending PR cannot update its branch")
+			}
 			head := gitFixture(t, e.remote, "rev-parse", "refs/heads/"+fixtureBranch())
 			if name == "canceled before activation" {
 				cancel()

@@ -311,7 +311,7 @@ Before resuming after a quota pause and before staging, the host rechecks worktr
 
 While a PR is open, the monitor checks its identity, head, state, labels and mergeability. With review configured, a verified conflict on an eligible Ready issue PR returns the PR to Draft for repair and re-review. Eligible archive PRs use the same conflict gate and monitor. Idle reconciliation can repair eligible Ready factory PRs that have no active owner.
 
-If `main` requires up-to-date branches, the monitor also updates a clean branch that is behind it. See [updating a branch behind main](#updating-a-branch-behind-main).
+If `main` requires up-to-date branches, the monitor and idle reconciliation also update a clean branch that is behind it. See [updating a branch behind main](#updating-a-branch-behind-main).
 
 Escalations separate a changed PR or remote branch from a rejected coder edit, a local checkout that was not ready, a changed local merge state, a resolution that failed verification, an unsupported conflict and diverged local and PR branches. The host keeps the rejected work in its worktree or branch. These stops need a person:
 
@@ -329,16 +329,20 @@ Ambiguous ownership blocks writes. An external head change blocks repair and pus
 
 The merge monitor compares the PR head with `main` through the GitHub compare API. It does not rely on `mergeStateStatus`, which holds one state and can name another obstacle. It sends the update-branch request with the expected head SHA, so GitHub rejects it if the head changed. The request is asynchronous. A later PR read confirms the new head.
 
-For a PR continued with `resume`, the host verifies the exclusive issue claim again before the request. If it cannot, it sends nothing.
+The same rules apply to a worker that waits for merge, a PR that released its slot and idle reconciliation. For an issue PR that was continued with `resume`, released its slot or is tracked by idle reconciliation, the host verifies the exclusive issue claim again before the request. If it cannot, it sends nothing.
 
 The host fetches the new head and accepts it as its own only under these conditions:
 
 - It is a merge commit with exactly two parents in order: the previous factory head and a commit on `origin/main`.
 - Its tree equals the result of `git merge-tree --write-tree` for these two commits.
-- GitHub reports the `gh` account as its author, and its commit date lies between the start of a request and one minute after its answer, with a tolerance of 5 seconds. A request that GitHub rejected, or that never reached GitHub, does not count.
+- GitHub reports the `gh` account that sent the request as its author, and its commit date lies between the start of a request and one minute after its answer, with a tolerance of 5 seconds. A request that GitHub rejected, or that never reached GitHub, does not count.
 - GitHub reports a valid signature made with its own key. A merge made locally does not have one, even if its author and date match.
 
-Any other head is an external change. If a fetch or check fails, or GitHub cannot check the signature at the moment, the monitor reads the PR and tries again. The update runs without a coder, a reviewer or a conflict repair. The host records the change size of the accepted head and does not count it as an external push. The local checkout moves to the accepted head by fast-forward before a CI or conflict repair. The fast-forward needs a clean checkout under the [policy for ignored files](operations.md#files-left-by-commands). Otherwise the checkout stays unchanged and no repair starts.
+Any other head is an external change. If a fetch or check fails, or GitHub cannot check the signature at the moment, the monitor reads the PR and tries again. The host reads the ID of the `gh` account right before each request and keeps it with the pending request. It sends no request from another account while that request can still land.
+
+Pending requests are kept in memory. After a restart, a head that appears later than the first read has no known request, so it is an external change.
+
+The update runs without a coder, a reviewer, a slot or a conflict repair. The host records the change size of the accepted head and does not count it as an external push. The local checkout moves to the accepted head by fast-forward before a CI or conflict repair. The fast-forward needs a clean checkout under the [policy for ignored files](operations.md#files-left-by-commands). Otherwise the checkout stays unchanged and no repair starts.
 
 See [branch update](../internal/delivery/branch_update.go), [head verification](../internal/git/branch_update.go) and [operator behavior](operations.md#branches-behind-main).
 

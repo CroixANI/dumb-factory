@@ -141,15 +141,16 @@ func TestConfirmBranchUpdate(t *testing.T) {
 	commit := strings.Repeat("c", 40)
 	from := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
 	until := from.Add(time.Minute)
-	signedResponse := func(viewer, author, date, signature string) string {
-		return `{"data":{"viewer":{"login":"` + viewer + `"},"repository":{"object":{"oid":"` + commit + `","committedDate":"` + date + `","author":{"user":` + author + `},"signature":` + signature + `}}}}`
+	signedResponse := func(author, date, signature string) string {
+		return `{"data":{"repository":{"object":{"oid":"` + commit + `","committedDate":"` + date + `","author":{"user":` + author + `},"signature":` + signature + `}}}}`
 	}
-	response := func(viewer, author, date string) string {
-		return signedResponse(viewer, author, date, `{"state":"VALID","wasSignedByGitHub":true}`)
+	response := func(author, date string) string {
+		return signedResponse(author, date, `{"state":"VALID","wasSignedByGitHub":true}`)
 	}
-	factory := `{"login":"Factory"}`
+	const account = 7
+	factory := `{"databaseId":7}`
 	signedBy := func(signature string) string {
-		return signedResponse("factory", factory, "2026-12-31T10:00:20Z", signature)
+		return signedResponse(factory, "2026-12-31T10:00:20Z", signature)
 	}
 	for name, tc := range map[string]struct {
 		out     string
@@ -157,19 +158,19 @@ func TestConfirmBranchUpdate(t *testing.T) {
 		want    error
 		failure bool
 	}{
-		"requested":              {out: response("factory", factory, "2026-12-31T10:00:20Z")},
-		"clock tolerance":        {out: response("factory", factory, "2026-12-31T09:59:56Z")},
-		"later":                  {out: response("factory", factory, "2026-12-31T11:00:00Z"), want: ErrUpdateNotRequested},
-		"earlier":                {out: response("factory", factory, "2026-12-31T09:59:00Z"), want: ErrUpdateNotRequested},
-		"another account":        {out: response("factory", `{"login":"person"}`, "2026-12-31T10:00:20Z"), want: ErrUpdateNotRequested},
-		"unknown account":        {out: response("factory", "null", "2026-12-31T10:00:20Z"), want: ErrUpdateNotRequested},
+		"requested":              {out: response(factory, "2026-12-31T10:00:20Z")},
+		"clock tolerance":        {out: response(factory, "2026-12-31T09:59:56Z")},
+		"later":                  {out: response(factory, "2026-12-31T11:00:00Z"), want: ErrUpdateNotRequested},
+		"earlier":                {out: response(factory, "2026-12-31T09:59:00Z"), want: ErrUpdateNotRequested},
+		"another account":        {out: response(`{"databaseId":8}`, "2026-12-31T10:00:20Z"), want: ErrUpdateNotRequested},
+		"unknown account":        {out: response("null", "2026-12-31T10:00:20Z"), want: ErrUpdateNotRequested},
 		"unsigned local merge":   {out: signedBy("null"), want: ErrUpdateNotRequested},
 		"signed by a person":     {out: signedBy(`{"state":"VALID","wasSignedByGitHub":false}`), want: ErrUpdateNotRequested},
 		"invalid signature":      {out: signedBy(`{"state":"INVALID","wasSignedByGitHub":true}`), want: ErrUpdateNotRequested},
 		"signature check down":   {out: signedBy(`{"state":"GPGVERIFY_UNAVAILABLE","wasSignedByGitHub":false}`), want: ErrIncomplete},
 		"signature check failed": {out: signedBy(`{"state":"GPGVERIFY_ERROR","wasSignedByGitHub":true}`), want: ErrIncomplete},
-		"no viewer":              {out: response("", factory, "2026-12-31T10:00:20Z"), want: ErrIncomplete},
-		"no commit":              {out: `{"data":{"viewer":{"login":"factory"},"repository":{"object":null}}}`, want: ErrIncomplete},
+		"author without an id":   {out: response("{}", "2026-12-31T10:00:20Z"), want: ErrUpdateNotRequested},
+		"no commit":              {out: `{"data":{"repository":{"object":null}}}`, want: ErrIncomplete},
 		"read failure":           {fail: errors.New("gh: Bad Gateway (HTTP 502)"), failure: true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -180,15 +181,43 @@ func TestConfirmBranchUpdate(t *testing.T) {
 				}
 				return tc.out, tc.fail
 			})
-			err := c.ConfirmBranchUpdate(context.Background(), "o/r", commit, from, until)
+			err := c.ConfirmBranchUpdate(context.Background(), "o/r", commit, account, from, until)
 			if !tc.failure && !errors.Is(err, tc.want) || (err != nil) != (tc.failure || tc.want != nil) ||
 				tc.failure && errors.Is(err, ErrUpdateNotRequested) {
 				t.Fatalf("confirm = %v, want %v", err, tc.want)
 			}
 		})
 	}
-	if err := NewClient(okRunner(t)).ConfirmBranchUpdate(context.Background(), "o/r", commit, time.Time{}, until); err == nil {
+	if err := NewClient(okRunner(t)).ConfirmBranchUpdate(context.Background(), "o/r", commit, account, time.Time{}, until); err == nil {
 		t.Fatal("confirmed an update without a request")
+	}
+	if err := NewClient(okRunner(t)).ConfirmBranchUpdate(context.Background(), "o/r", commit, 0, from, until); err == nil {
+		t.Fatal("confirmed an update without a requesting account")
+	}
+}
+
+func TestAccountID(t *testing.T) {
+	for name, tc := range map[string]struct {
+		out  string
+		fail error
+		want int64
+	}{
+		"known":        {out: `{"data":{"viewer":{"databaseId":7}}}`, want: 7},
+		"missing":      {out: `{"data":{"viewer":{"databaseId":null}}}`},
+		"partial":      {out: `{"data":{"viewer":{"databaseId":7}},"errors":[{"message":"timeout"}]}`},
+		"read failure": {fail: errors.New("gh: Bad Gateway (HTTP 502)")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := NewClient(func(_ context.Context, args ...string) (string, error) {
+				if !hasSeq(args, "--hostname", "github.com", "graphql", "-f", "query="+accountQuery) {
+					t.Fatalf("call = %q", args)
+				}
+				return tc.out, tc.fail
+			})
+			if got, err := c.AccountID(context.Background()); got != tc.want || (err == nil) != (tc.want != 0) {
+				t.Fatalf("account = %d, %v, want %d", got, err, tc.want)
+			}
+		})
 	}
 }
 

@@ -213,16 +213,34 @@ func (a *ArchiveTrace) ConfirmNoWork() {
 	a.tr.confirmNoWork()
 }
 
+func publishedRun(snap github.PRSnapshot, issue int) (string, store.RunSummary) {
+	r := store.RunSummary{PRURL: snap.URL, Branch: snap.HeadRefName}
+	if isArchiveBranch(snap.HeadRefName) {
+		r.Kind = store.KindArchive
+		return store.BlueprintArchive, r
+	}
+	if issue == 0 {
+		issue = issueFromBranch(snap.HeadRefName)
+	}
+	r.Kind, r.IssueNumber = store.KindIssue, issue
+	return store.BlueprintIssue, r
+}
+
+func (t *Telemetry) beginUpdate(snap github.PRSnapshot, issue int) *runTrace {
+	if t == nil {
+		return nil
+	}
+	blueprint, r := publishedRun(snap, issue)
+	r.Stage, r.StartedAt = store.StageWaitingMerge, t.w.Now()
+	r.SlotTransitions = []store.SlotTransition{{Time: r.StartedAt}}
+	return t.begin(blueprint, r)
+}
+
 func (t *Telemetry) beginRepair(snap github.PRSnapshot) *runTrace {
 	if t == nil {
 		return nil
 	}
-	r := store.RunSummary{Kind: store.KindIssue, IssueNumber: issueFromBranch(snap.HeadRefName), PRURL: snap.URL, Branch: snap.HeadRefName}
-	blueprint := store.BlueprintIssue
-	if isArchiveBranch(snap.HeadRefName) {
-		r.Kind, r.IssueNumber, blueprint = store.KindArchive, 0, store.BlueprintArchive
-	}
-	tr := t.begin(blueprint, r)
+	tr := t.begin(publishedRun(snap, 0))
 	if tr != nil {
 		tr.mu.Lock()
 		if snap.DraftKnown && !snap.IsDraft && strings.EqualFold(snap.State, "OPEN") && !snap.IsMerged() {
