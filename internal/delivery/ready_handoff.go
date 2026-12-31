@@ -144,27 +144,27 @@ func (w *issueWorker) watchReady(ctx context.Context, handoff *readypr.Handoff, 
 	}
 }
 
-func (w *issueWorker) transferHeld(ctx context.Context, logger *slog.Logger, issue int, repairer *conflictRepairer, cleanup func() error) func(github.PRSnapshot) bool {
+func (w *issueWorker) transferHeld(ctx context.Context, logger *slog.Logger, issue int, repairer *conflictRepairer, cleanup func() error) func(github.PRSnapshot) heldTransfer {
 	handoff := readypr.FromContext(ctx)
 	if handoff == nil || handoff.AcceptHeld == nil || w.repairReady == nil || w.registry == nil {
 		return nil
 	}
 	reported := false
-	return func(snap github.PRSnapshot) bool {
+	return func(snap github.PRSnapshot) heldTransfer {
 		pr := repairer.publication()
 		pr.draft = false
 		id := readypr.Identify(pr.repo, snap.Number)
 		if pr.verifyIdentity(snap) != nil || !handoff.AcceptHeld(id) {
-			return false
+			return heldTransferRefused
 		}
 		if err := cleanup(); err != nil {
 			if !reported {
 				logger.Warn("PR waits for a person but keeps its slot: the worktree could not be cleaned up", "pr_url", pr.url, "err", err)
 				reported = true
 			}
-			return false
+			return heldTransferRetry
 		}
 		w.watchReady(ctx, handoff, id, issue, pr, repairer.prRepairState)
-		return true
+		return heldTransferDone
 	}
 }

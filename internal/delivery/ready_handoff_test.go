@@ -16,6 +16,7 @@ import (
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/readypr"
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/shutdown"
 	"dumb-factory/internal/store"
 	"dumb-factory/internal/testcmd"
 )
@@ -262,18 +263,18 @@ func TestHeldPRKeepsItsSlotUntilTheWorktreeIsRemoved(t *testing.T) {
 	leave := w.transferHeld(ctx, discardLogger(), 7, repairer, cleanup)
 	held := snap("MERGEABLE", "OPEN", publishedSHA(0))
 	held.IsDraft = true
-	if leave(held) || cleanups != 0 {
+	if leave(held) != heldTransferRefused || cleanups != 0 {
 		t.Fatal("cleaned up a PR that the pool did not accept")
 	}
 	accepted = true
-	if leave(held) || cleanups != 1 || handoff.Monitor != nil {
+	if leave(held) != heldTransferRetry || cleanups != 1 || handoff.Monitor != nil {
 		t.Fatal("left the slot with the worktree in place")
 	}
-	if leave(held) || cleanups != 2 {
+	if leave(held) != heldTransferRetry || cleanups != 2 {
 		t.Fatal("did not repeat the failed cleanup")
 	}
 	cleanupErr = nil
-	if !leave(held) || cleanups != 3 || handoff.Monitor == nil {
+	if leave(held) != heldTransferDone || cleanups != 3 || handoff.Monitor == nil {
 		t.Fatal("kept the slot after the cleanup")
 	}
 	if err := cleanup(); err != nil || cleanups != 3 {
@@ -281,6 +282,85 @@ func TestHeldPRKeepsItsSlotUntilTheWorktreeIsRemoved(t *testing.T) {
 	}
 	if w.transferHeld(context.Background(), discardLogger(), 7, repairer, nil) != nil {
 		t.Fatal("a pool without held handoffs changed its behavior")
+	}
+}
+
+func TestConflictingHeldPRWaitsForTheWorktreeCleanup(t *testing.T) {
+	head := publishedSHA(0)
+	draft := snap("CONFLICTING", "OPEN", head)
+	draft.IsDraft = true
+	labelled := snap("CONFLICTING", "OPEN", head)
+	labelled.Labels = []string{needsHumanReviewLabel}
+	foreign := draft
+	foreign.HeadSHA = publishedSHA(1)
+	accept := &readypr.Handoff{AcceptHeld: func(readypr.Identity) bool { return true }}
+	refuse := &readypr.Handoff{AcceptHeld: func(readypr.Identity) bool { return false }}
+	for _, tc := range []struct {
+		name      string
+		handoff   *readypr.Handoff
+		snaps     []github.PRSnapshot
+		external  string
+		onSleep   func(*shutdown.Controller)
+		want      monitorOutcome
+		cleanups  int
+		conflicts int
+		waits     int
+	}{
+		{name: "draft", handoff: accept, snaps: []github.PRSnapshot{draft}, want: monitorTransferred, cleanups: 3, waits: 2},
+		{name: "hold label", handoff: accept, snaps: []github.PRSnapshot{labelled}, want: monitorTransferred, cleanups: 3, waits: 2},
+		{name: "foreign head", handoff: accept, snaps: []github.PRSnapshot{foreign}, external: foreign.HeadSHA, want: monitorTransferred, cleanups: 3, waits: 2},
+		{name: "merged", handoff: accept, snaps: []github.PRSnapshot{draft, snap("", "MERGED", head)}, want: monitorMerged, cleanups: 1, waits: 1},
+		{name: "closed", handoff: accept, snaps: []github.PRSnapshot{draft, snap("", "CLOSED", head)}, want: monitorClosed, cleanups: 1, waits: 1},
+		{name: "returned", handoff: accept, snaps: []github.PRSnapshot{draft, snap("CONFLICTING", "OPEN", head)}, want: monitorEscalated, cleanups: 1, conflicts: 1, waits: 1},
+		{name: "first signal", handoff: accept, snaps: []github.PRSnapshot{draft}, onSleep: func(c *shutdown.Controller) { c.Stop() }, want: monitorCanceled, cleanups: 1, waits: 1},
+		{name: "second signal", handoff: accept, snaps: []github.PRSnapshot{draft}, onSleep: (*shutdown.Controller).Force, want: monitorCanceled, cleanups: 1, waits: 1},
+		{name: "refused transfer", handoff: refuse, snaps: []github.PRSnapshot{draft}, want: monitorEscalated, conflicts: 1},
+		{name: "no held transfers", handoff: &readypr.Handoff{}, snaps: []github.PRSnapshot{draft}, want: monitorEscalated, conflicts: 1},
+		{name: "no handoff", snaps: []github.PRSnapshot{draft}, want: monitorEscalated, conflicts: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parent, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			controller := shutdown.New(parent)
+			ctx := controller.Execution()
+			if tc.handoff != nil {
+				handoff := *tc.handoff
+				ctx = readypr.WithHandoff(ctx, &handoff)
+			}
+			s := &scriptedMonitor{snaps: tc.snaps, action: func(int, github.PRSnapshot) conflictAction {
+				return conflictAction{stop: true, outcome: monitorEscalated}
+			}}
+			m := s.monitor(head)
+			m.state.externalHead = tc.external
+			m.sleep = func(ctx context.Context, d time.Duration) error {
+				s.sleeps = append(s.sleeps, d)
+				if tc.onSleep == nil {
+					return ctx.Err()
+				}
+				tc.onSleep(controller)
+				return sleepCtx(ctx, d)
+			}
+			w := &issueWorker{registry: newPRRegistry(), repairReady: unexpectedReadyRepair(t)}
+			repairer := &conflictRepairer{repo: "o/r", prURL: testPRURL, branch: m.branch, prRepairState: m.state}
+			cleanups := 0
+			m.onHold = w.transferHeld(ctx, discardLogger(), 7, repairer, func() error {
+				if cleanups++; cleanups < 3 {
+					return errors.New("worktree is locked")
+				}
+				return nil
+			})
+			got := m.run(ctx)
+			if got != tc.want || cleanups != tc.cleanups || s.conflicts != tc.conflicts || len(s.reports) != 0 {
+				t.Fatalf("outcome %s after %d cleanups, %d conflict repairs and reports %v, want %s, %d and %d",
+					got, cleanups, s.conflicts, s.reports, tc.want, tc.cleanups, tc.conflicts)
+			}
+			if len(s.sleeps) != tc.waits || slices.ContainsFunc(s.sleeps, func(d time.Duration) bool { return d != m.poll }) {
+				t.Fatalf("waits = %v, want %d of %s", s.sleeps, tc.waits, m.poll)
+			}
+			if parent.Err() != nil {
+				t.Fatal("the signal did not end the wait")
+			}
+		})
 	}
 }
 

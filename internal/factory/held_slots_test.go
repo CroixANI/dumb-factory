@@ -663,6 +663,129 @@ func TestPRReturnedBetweenReadsPrecedesANewIssue(t *testing.T) {
 	}
 }
 
+func TestCleanReturnedPRDoesNotTakeTheSlotOfAnUnreadReturnedPR(t *testing.T) {
+	f := newHeldSlotsTest(t, 1, &heldPR{number: 20, issue: 10}, &heldPR{number: 21, issue: 11})
+	f.issues, f.holdDelay = nil, time.Hour
+	f.p.Work = finishingWork(f)
+	f.start()
+	f.waitEvents("#20 in 1")
+	f.set(20, personalPR)
+	f.waitEvents("#20 in 1", "#20 in 0", "#21 in 1")
+	f.mu.Lock()
+	f.issues = []int{40, 41}
+	f.mu.Unlock()
+	f.set(21, personalPR)
+	events := []string{"#20 in 1", "#20 in 0", "#21 in 1", "#21 in 0", "issue 40 in 1"}
+	f.waitEvents(events...)
+
+	f.mu.Lock()
+	f.prs[0].state, f.prs[1].state = readypr.Observation{}, conflictedPR
+	var order []int
+	f.onRead = func(pr *heldPR) { order = append(order, pr.number) }
+	f.mu.Unlock()
+	f.finishWork(40)
+	events = append(events, "#21 in 1", "repair #21 in 1")
+	f.waitEvents(events...)
+	f.mu.Lock()
+	if len(order) == 0 || order[0] != 20 {
+		t.Errorf("read the returned PRs in order %v, want the clean PR first", order)
+	}
+	f.mu.Unlock()
+	f.set(21, mergedPR)
+	f.waitEvents(append(events, "#21 merged", "#20 in 1")...)
+}
+
+type returnedPRs struct {
+	*readyWatchers
+	taken []int
+	at    time.Time
+}
+
+func newReturnedPRs(slots int, states ...readypr.Observation) *returnedPRs {
+	claims := newSlotClaims(slots)
+	claims.keepSlots = true
+	w := &returnedPRs{readyWatchers: &readyWatchers{claims: claims}, at: time.Now()}
+	var listed []github.OpenPRClaim
+	for i := range states {
+		number, state := 20+i, states[i]
+		pr := readypr.Identify("o/r", number)
+		watch := w.add(claims.reserve(number, 0, 0, false, pr), pr, &testReadyMonitor{
+			observe: func(context.Context) readypr.Observation { return state },
+			assign:  func(int) { w.taken = append(w.taken, number) },
+		})
+		w.setHeld(watch, true, discardLogger())
+		listed = append(listed, openPR(number, number))
+	}
+	w.recheckReturned(listed)
+	return w
+}
+
+func (w *returnedPRs) read(count int) {
+	for i := 0; i < count; i++ {
+		w.poll(context.Background(), discardLogger(), func() time.Time { return w.at })
+	}
+}
+
+func (w *returnedPRs) fill() []int {
+	w.fillSlots(context.Background(), false, discardLogger())
+	return w.taken
+}
+
+func TestSlotsForReturnedPRs(t *testing.T) {
+	clean := readypr.Observation{Hold: readypr.HoldAbsent, After: time.Hour}
+	conflicted := conflictedPR
+	conflicted.Hold, conflicted.After = readypr.HoldAbsent, time.Hour
+	held := personalPR
+	unreadable := readypr.Observation{Err: errors.New("gh: Bad Gateway (HTTP 502)"), Provisional: true}
+
+	t.Run("enough slots", func(t *testing.T) {
+		w := newReturnedPRs(2, clean, unreadable)
+		w.read(1)
+		if got := w.fill(); !slices.Equal(got, []int{20}) {
+			t.Fatalf("slots went to %v while one slot per PR was free, want #20", got)
+		}
+	})
+	t.Run("confirmed repair", func(t *testing.T) {
+		w := newReturnedPRs(1, conflicted, unreadable)
+		w.read(1)
+		if got := w.fill(); !slices.Equal(got, []int{20}) {
+			t.Fatalf("slots went to %v, want the confirmed repair #20", got)
+		}
+	})
+	for name, state := range map[string]readypr.Observation{"still held": held, "unreadable": unreadable} {
+		t.Run(name, func(t *testing.T) {
+			w := newReturnedPRs(1, clean, state)
+			w.read(1)
+			for reads := 0; reads < maxProvisionalReads; reads++ {
+				if got := w.fill(); len(got) != 0 {
+					t.Fatalf("slot went to %v after %d reads of #21", got, reads)
+				}
+				w.read(1)
+			}
+			if got := w.fill(); !slices.Equal(got, []int{20}) {
+				t.Fatalf("slots went to %v after %d reads of #21, want #20", got, maxProvisionalReads)
+			}
+		})
+	}
+	t.Run("another slot is released", func(t *testing.T) {
+		w := newReturnedPRs(2, clean, clean, conflicted)
+		worker := w.claims.reserve(9, 1, 0, false, readypr.Identity{})
+		w.read(2)
+		if got := w.fill(); len(got) != 0 {
+			t.Fatalf("slots went to %v before #22 was read", got)
+		}
+		w.claims.retire(worker, false)
+		w.recheckPending()
+		if got := w.fill(); len(got) != 0 {
+			t.Fatalf("slots went to %v before #22 was read", got)
+		}
+		w.read(3)
+		if got := w.fill(); !slices.Equal(got, []int{22, 20}) {
+			t.Fatalf("slots went to %v, want the repair #22 and then #20", got)
+		}
+	})
+}
+
 func TestHoldThatOnlyTheReadShowsDelaysNewIssuesBriefly(t *testing.T) {
 	unreadable := readypr.Observation{Err: errors.New("gh: Bad Gateway (HTTP 502)"), Provisional: true}
 	for name, state := range map[string]readypr.Observation{"held": personalPR, "unreadable": unreadable} {

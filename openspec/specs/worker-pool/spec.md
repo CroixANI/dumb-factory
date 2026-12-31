@@ -64,12 +64,17 @@ In continuous mode the factory SHALL recover its open Ready PRs before it starts
 #### Scenario: Person takes over a PR that waits for merge
 - **WHEN** a recovered PR or the PR of the worker that opened it waits for merge in a slot without a PR limit and returns to Draft or gets `automation-stopped` or `needs-human-review`
 - **THEN** it leaves the slot after its worktree is removed, stays observed and waits for a slot again after the hold is removed
-- **AND** if the worktree cannot be removed, the PR keeps the slot and each later check of the held PR repeats the removal
+- **AND** if the worktree cannot be removed, the PR keeps the slot and each later check of the held PR repeats the removal, also when the PR conflicts with `main`
 
 #### Scenario: Person returns a PR while the last slot is busy
 - **WHEN** the hold of an observed PR is removed and a slot becomes free before the next read of that PR
 - **THEN** the PR is read again before a new issue starts and takes the slot
 - **AND** if three reads do not confirm that the hold is gone, new issues start
+
+#### Scenario: Person returns more PRs than slots are free
+- **WHEN** the list of open PRs shows that several observed PRs lost their holds and fewer slots are free
+- **THEN** a PR without a repair takes a slot only after every returned PR has been read or three reads did not confirm that its hold is gone
+- **AND** a PR with a confirmed repair takes a free slot without waiting for these reads
 
 #### Scenario: Person returns a PR that was held at the restart
 - **WHEN** a PR that was a Draft or held when the factory started becomes Ready without a hold label

@@ -139,7 +139,7 @@ func (w *readyWatchers) leaveSlot(watch *readyWatch, logger *slog.Logger) {
 func (w *readyWatchers) recheckPending() {
 	for _, watch := range w.rotation {
 		if watch.held {
-			watch.rechecked = false
+			watch.rechecked = watch.awaitsReturn()
 		} else if w.claims.slotOf(watch.owner) == 0 {
 			watch.readAgain()
 		}
@@ -168,10 +168,22 @@ func (w *readyWatchers) recheckReturned(prs []github.OpenPRClaim) {
 	}
 }
 
+func (w *readyWatch) awaitsReturn() bool {
+	return w.rechecked && w.reads < maxProvisionalReads
+}
+
 func (w *readyWatchers) awaitsReturned() bool {
-	return slices.ContainsFunc(w.rotation, func(watch *readyWatch) bool {
-		return watch.rechecked && watch.reads < maxProvisionalReads
-	})
+	return w.returning() != 0
+}
+
+func (w *readyWatchers) returning() int {
+	count := 0
+	for _, watch := range w.rotation {
+		if watch.awaitsReturn() {
+			count++
+		}
+	}
+	return count
 }
 
 func (w *readyWatchers) candidates() (repairs, waiting []*readyWatch) {
@@ -194,14 +206,15 @@ func (w *readyWatchers) candidates() (repairs, waiting []*readyWatch) {
 
 func (w *readyWatchers) fillSlots(ctx context.Context, unread bool, logger *slog.Logger) bool {
 	repairs, waiting := w.candidates()
-	contested := unread || len(repairs)+len(waiting) > w.claims.free()
+	returning := w.returning()
+	contested := unread || len(repairs)+len(waiting)+returning > w.claims.free()
 	unsettled := func(watch *readyWatch) bool { return !watch.settled }
 	for _, watch := range repairs {
 		if contested && unsettled(watch) || !w.holdSlot(ctx, watch, logger) {
 			return true
 		}
 	}
-	if contested && len(waiting) != 0 && (unread || slices.ContainsFunc(waiting, unsettled)) {
+	if contested && len(waiting) != 0 && (unread || returning != 0 || slices.ContainsFunc(waiting, unsettled)) {
 		return true
 	}
 	for _, watch := range waiting {
