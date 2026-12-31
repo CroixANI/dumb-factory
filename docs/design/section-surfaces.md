@@ -59,7 +59,7 @@ A limit row keeps the name, the percentages, the meter and one short line: the n
 
 ## Deviations of the implementation
 
-- Waiting PRs, which the table above does not list, is a section on `--bg`. Its cards are `--tile` tiles, not `--warn-bg`: they occupy no slot. On phones a card with a name instead of an issue number keeps its chip on the first line and moves the pull request link below the name.
+- Waiting PRs, which the table above does not list, is a section on `--bg`. Merge-wait cards are `--tile` tiles, not `--warn-bg`: they occupy no slot. Cards of PRs that need the owner come first, on `--warn-bg` with a `--warn` left border. On phones a card with a name instead of an issue number keeps its chip on the first line and moves the pull request link below the name.
 - Desktop cards keep the stage rail, which the prototype does not have, and show the name of a review fix or conflict repair. Phones hide both.
 - The `No PR yet · opens after coding` line appears only for an issue task before its pull request step, not for an archive, a repair or a task that is publishing.
 - Work without a slot, such as a release archive, has a card on `--tile` labelled `Release archive · outside slots`, and the count adds `+ 1 outside slots`. The prototype does not cover it.

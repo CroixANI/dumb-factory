@@ -307,6 +307,9 @@ func ProjectWaiting(snap *Snapshot) []WaitingCard {
 		}
 	}
 	for _, c := range snap.Tasks.Waiting {
+		if snap.OwnerPRs.Includes(c.PRURL) {
+			continue
+		}
 		card := WaitingCard{
 			CycleID: c.CycleID, Workflow: c.Rail.Workflow, IssueNumber: c.IssueNumber,
 			Title: c.Title, PRURL: c.PRURL, Rail: cloneStageRail(c.Rail),

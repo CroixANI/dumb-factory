@@ -62,6 +62,7 @@ type FactoryState struct {
 	BusySlots     int                    `json:"busy_slots"`
 	SlotActivity  []SlotState            `json:"slot_activity"`
 	Waiting       []WaitingPR            `json:"waiting,omitempty"`
+	OwnerPRs      *OwnerPRs              `json:"owner_prs,omitempty"`
 	Providers     []ProviderAvailability `json:"providers,omitempty"`
 	DashboardAddr string                 `json:"dashboard_addr,omitempty"`
 	Today         *DaySummary            `json:"today,omitempty"`
@@ -121,6 +122,7 @@ func buildState(info FactoryState, snap *Snapshot, stageSince map[string]time.Ti
 	if len(snap.Availability) > 0 {
 		st.Providers = cloneAvailability(snap.Availability)
 	}
+	st.OwnerPRs = snap.OwnerPRs.Clone()
 	pausedBy := pausedSlots(snap.Availability)
 	bySlot := map[int]SlotState{}
 	maxSlot := st.Slots

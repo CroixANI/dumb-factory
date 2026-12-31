@@ -55,6 +55,7 @@ type Status struct {
 	Draining    *time.Time            `json:"draining_since,omitempty"`
 	Slots       int                   `json:"slots"`
 	SlotCards   []store.SlotCard      `json:"slot_cards"`
+	OwnerPRs    *store.OwnerPRs       `json:"owner_prs,omitempty"`
 	WaitingPRs  []store.WaitingCard   `json:"waiting_prs"`
 	Active      []store.RunSummary    `json:"active"`
 	Waiting     []store.RunSummary    `json:"waiting"`
@@ -193,6 +194,7 @@ func newStatus(in Input, instanceID string, version uint64) Status {
 			recent = recent[:in.HistoryLimit]
 		}
 		st.Recent = append(st.Recent, recent...)
+		st.OwnerPRs = snap.OwnerPRs.Clone()
 		st.Aggregates = snap.Aggregates
 		st.Telemetry = snap.Health
 		st.ProviderLimits = store.CloneProviderLimits(snap.ProviderLimits)

@@ -282,6 +282,7 @@ func run() int {
 		ReviewRecords: reviewRecords,
 	})
 
+	ownerPRs := tele.ownerPRs(owner, repo, reviewRecords, cfg.Reviewer.EffectiveMaxRounds())
 	merged := make(map[int]int)
 	p := &factory.Pool{
 		HoldFailedIssues: cfg.HoldFailedIssues,
@@ -292,9 +293,7 @@ func run() int {
 		Poll:             poll,
 		Once:             *onceFlag,
 		Logger:           logger,
-		FetchClaims: func(ctx context.Context) ([]github.OpenPRClaim, error) {
-			return github.OpenPRClaims(ctx, owner, repo)
-		},
+		FetchClaims:      ownerPRs.Claims,
 		FetchIssues: func(ctx context.Context, exclude map[int]bool, limit int) ([]github.Issue, error) {
 			client := github.NewClient(nil)
 			required, err := client.PublicApprovalRequired(ctx, owner, repo)
@@ -325,7 +324,7 @@ func run() int {
 	if !*onceFlag {
 		p.Resume = resumeOptions(ownership, d, logger)
 	}
-	p.SettleOutcomes = tele.outcomeSettler(cfg.Repo, cfg.HumanReviewLogins, tele.publicationCollector(owner, repo))
+	p.SettleOutcomes = tele.outcomeSettler(cfg.Repo, cfg.HumanReviewLogins, tele.publicationCollector(owner, repo), ownerPRs)
 	idle := []func(context.Context) factory.IdleResult{
 		func(ctx context.Context) factory.IdleResult { return idleResult(d.ReconcileIdle(ctx)) },
 	}
@@ -348,6 +347,9 @@ func run() int {
 		defer tele.collectLimits(sched, cfg, repoRoot, runner.SystemClock{})()
 	}
 	res = runPool(ctx, p, tele)
+	if !shutdown.Forced(ctx) {
+		ownerPRs.Final()
+	}
 	if res.Report == nil {
 		logger.Info("shutting down")
 	}
@@ -586,7 +588,7 @@ func (t *telemetry) recorder() *delivery.Telemetry {
 	return t.rec
 }
 
-func (t *telemetry) outcomeSettler(repo string, humanReviewLogins []string, publications *release.PublicationCollector) func(context.Context) {
+func (t *telemetry) outcomeSettler(repo string, humanReviewLogins []string, publications *release.PublicationCollector, ownerPRs *delivery.OwnerPRCollector) func(context.Context) {
 	if t == nil {
 		return nil
 	}
@@ -597,7 +599,19 @@ func (t *telemetry) outcomeSettler(repo string, humanReviewLogins []string, publ
 		o.Reconcile(ctx)
 		reviews.Collect(ctx)
 		refreshPublications(ctx, publications, t.logger)
+		ownerPRs.Refresh(ctx)
 	}
+}
+
+func (t *telemetry) ownerPRs(owner, repo string, records *store.ReviewRecords, maxRounds int) *delivery.OwnerPRCollector {
+	opts := delivery.OwnerPROptions{
+		Repo: owner + "/" + repo, Records: records, MaxRounds: maxRounds,
+		List: func(ctx context.Context) (github.OpenPRList, error) { return github.OpenPRs(ctx, owner, repo) },
+	}
+	if t != nil {
+		opts.Ledger, opts.Logger = t.w, t.logger
+	}
+	return delivery.NewOwnerPRCollector(opts)
 }
 
 func (t *telemetry) publicationCollector(owner, repo string) *release.PublicationCollector {

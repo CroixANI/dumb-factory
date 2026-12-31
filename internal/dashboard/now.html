@@ -14,7 +14,8 @@
 {{define "attention"}}<section id="attention" aria-labelledby="attention-title">
 <h3 id="attention-title"><span aria-hidden="true">⚠</span> Needs attention</h3>
 <ul>
-{{range .Slots}}<li data-attention="slot" data-slot="{{.Slot}}" data-key="attention:slot:{{.Slot}}:{{.CycleID}}">{{if .TaskLink}}<a class="mono" href="#task={{.CycleID}}" data-task-link="attention:{{.TaskLink}}">{{.Target}}</a>{{else}}<span class="mono">{{.Target}}</span>{{end}} waiting on {{.Wait.Provider}} · {{.Wait.ReasonLabel}} · <span class="attention-time">{{template "slot-resumes" .Wait}}</span></li>
+{{with .Owner}}<li data-attention="owner-prs" data-count="{{len .PRs}}"><strong>{{template "owner-count" .}}</strong>{{range .PRs}} · {{template "row-pr-link" .}}{{end}}</li>
+{{end}}{{range .Slots}}<li data-attention="slot" data-slot="{{.Slot}}" data-key="attention:slot:{{.Slot}}:{{.CycleID}}">{{if .TaskLink}}<a class="mono" href="#task={{.CycleID}}" data-task-link="attention:{{.TaskLink}}">{{.Target}}</a>{{else}}<span class="mono">{{.Target}}</span>{{end}} waiting on {{.Wait.Provider}} · {{.Wait.ReasonLabel}} · <span class="attention-time">{{template "slot-resumes" .Wait}}</span></li>
 {{end}}{{range .Ahead}}<li data-attention="limit"><span class="mono">{{.Name}}</span> {{.Window}} at {{.Percent}} · <span class="attention-time">limit ~{{template "clock" .LimitAt}} at this pace</span></li>
 {{end}}</ul>
 </section>{{end}}
@@ -24,13 +25,23 @@
 {{range .SlotCards}}{{template "slot" .}}
 {{end}}</div>
 {{end}}</section>{{end}}
-{{define "waiting"}}{{if .WaitingPRs}}<section id="waiting" aria-labelledby="waiting-title">
+{{define "waiting"}}{{if or .OwnerPRs .WaitingPRs}}<section id="waiting" aria-labelledby="waiting-title">
 <div class="block-head"><h3 id="waiting-title">Waiting PRs</h3></div>
-<p class="muted">{{template "prs" (len .WaitingPRs)}} waiting for merge. The slots of waiting PRs are free for other work.</p>
+{{with .OwnerPRs}}<p class="owner-note"><strong>{{template "owner-count" .}}</strong> · {{if .Read.ISO}}read from GitHub {{template "clock" .Read}}{{else}}GitHub read time <span class="unknown">unknown</span>{{end}}{{if .Failed.ISO}}<span class="owner-stale" data-stale> · ⚠ GitHub read failed {{template "clock" .Failed}}, the list can be out of date</span>{{end}}</p>
+<div class="slots waiting-prs owner-prs">
+{{range .PRs}}{{template "owner-pr" .}}
+{{end}}</div>
+{{end}}{{if .WaitingPRs}}<p class="muted">{{template "prs" (len .WaitingPRs)}} waiting for merge. The slots of waiting PRs are free for other work.</p>
 <div class="slots waiting-prs">
 {{range .WaitingPRs}}{{template "waiting-pr" .}}
 {{end}}</div>
-</section>{{end}}{{end}}
+{{end}}</section>{{end}}{{end}}
+{{define "owner-count"}}{{if eq (len .PRs) 1}}1 PR needs you{{else}}{{len .PRs}} PRs need you{{end}}{{end}}
+{{define "owner-pr"}}<article class="slot owner-pr" data-owner-pr="{{.Number}}" data-status="{{.Status}}" data-key="owner-pr:{{.Number}}">
+<div class="slot-head"><span class="label">Needs you</span>{{if .IssueURL}}<span class="row-pr"><a class="mono" href="{{.IssueURL}}" target="_blank" rel="noopener">Issue #{{.Issue}} <span aria-hidden="true">↗</span></a></span>{{end}}<span class="row-pr">{{template "row-pr-link" .}}</span><span class="chip is-escalated"><span aria-hidden="true">!</span>{{.StatusLabel}}</span></div>
+{{with .Title}}<p class="text-2 owner-title">{{.}}</p>
+{{end}}<p class="owner-reason">Reason: {{if .Reason}}{{.Reason}}{{else}}<span class="unknown">unknown</span>{{end}}</p>
+<p class="owner-hint">{{if .Resumable}}Run <code>dumb-factory resume --pr {{.Number}}</code> to continue the automated review, or fix the PR by hand.{{else}}Fix the PR by hand.{{end}}</p></article>{{end}}
 {{define "prs"}}{{.}} {{if eq . 1}}PR{{else}}PRs{{end}}{{end}}
 {{define "row-task"}}{{if .TaskLink}}<a class="mono row-task" href="#task={{.CycleID}}" data-task-link="row:{{.TaskLink}}">{{.Target}}</a>{{else}}<span class="mono row-task">{{.Target}}</span>{{end}}{{end}}
 {{define "row-pr-link"}}<a class="mono" href="{{.PRURL}}" target="_blank" rel="noopener">{{.PRLabel}} <span aria-hidden="true">↗</span></a>{{end}}

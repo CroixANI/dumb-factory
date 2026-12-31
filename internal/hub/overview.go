@@ -64,6 +64,7 @@ type rowView struct {
 	Slots   slotsView
 	Runs    *runsView
 	Cost    costView
+	Owner   string
 	Pauses  []pauseView
 	Limits  []limitAlertView
 }
@@ -208,6 +209,9 @@ func newRow(repo fleet.Repository, labels panel.GroupLabels, home string, at tim
 		if runs := repo.Today.Runs; runs.Total > 0 {
 			row.Runs = &runsView{Text: count(runs.Total, "run", "runs"), Any: true, Succeeded: runs.Succeeded}
 		}
+	}
+	if repo.OwnerPRs > 0 {
+		row.Owner = count(repo.OwnerPRs, "PR needs you", "PRs need you")
 	}
 	for _, pause := range repo.Pauses {
 		v := pauseView{Name: labels.Name(pause.Provider, pause.Groups)}

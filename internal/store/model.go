@@ -172,6 +172,7 @@ type RunSummary struct {
 
 	FailureCause       string              `json:"failure_cause,omitempty"`
 	FailureStage       Stage               `json:"failure_stage,omitempty"`
+	EscalationReason   string              `json:"escalation_reason,omitempty"`
 	RetryCause         string              `json:"retry_cause,omitempty"`
 	RetryStage         Stage               `json:"retry_stage,omitempty"`
 	DeliveryMilestones []DeliveryMilestone `json:"delivery_milestones,omitempty"`

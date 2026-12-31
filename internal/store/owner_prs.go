@@ -1,0 +1,163 @@
+package store
+
+import (
+	"cmp"
+	"slices"
+	"time"
+)
+
+const MaxOwnerPRReasonBytes = 256
+
+const LabelAutomationStopped = "automation-stopped"
+
+type OwnerPRStatus string
+
+const (
+	OwnerPRHumanReview OwnerPRStatus = "human_review_required"
+	OwnerPRResume      OwnerPRStatus = "resume_required"
+)
+
+type OwnerPR struct {
+	Number      int           `json:"number"`
+	URL         string        `json:"url"`
+	Title       string        `json:"title,omitempty"`
+	IssueNumber int           `json:"issue_number,omitempty"`
+	Status      OwnerPRStatus `json:"status"`
+	Reason      string        `json:"reason,omitempty"`
+	HoldLabels  []string      `json:"hold_labels,omitempty"`
+	Resumable   bool          `json:"resumable,omitempty"`
+}
+
+func (p OwnerPR) Held() bool { return len(p.HoldLabels) > 0 }
+
+type OwnerPRs struct {
+	ObservedAt *time.Time `json:"observed_at,omitempty"`
+	FailedAt   *time.Time `json:"failed_at,omitempty"`
+	PRs        []OwnerPR  `json:"prs"`
+}
+
+func (o *OwnerPRs) Clone() *OwnerPRs {
+	if o == nil {
+		return nil
+	}
+	out := &OwnerPRs{ObservedAt: utcPtr(o.ObservedAt), FailedAt: utcPtr(o.FailedAt), PRs: make([]OwnerPR, len(o.PRs))}
+	for i, pr := range o.PRs {
+		pr.HoldLabels = slices.Clone(pr.HoldLabels)
+		out.PRs[i] = pr
+	}
+	return out
+}
+
+func (o *OwnerPRs) Includes(prURL string) bool {
+	return o != nil && prURL != "" && slices.ContainsFunc(o.PRs, func(pr OwnerPR) bool { return SamePR(pr.URL, prURL) })
+}
+
+func (o *OwnerPRs) newerThan(at time.Time) bool {
+	return o != nil && (o.ObservedAt != nil && o.ObservedAt.After(at) || o.FailedAt != nil && o.FailedAt.After(at))
+}
+
+type ownerPRsUpdate struct {
+	at     time.Time
+	failed bool
+	prs    []OwnerPR
+}
+
+func (w *Writer) RecordOwnerPRs(at time.Time, prs []OwnerPR) bool {
+	list := (&OwnerPRs{PRs: prs}).Clone().PRs
+	for i := range list {
+		list[i].Title = boundIssueTitle(list[i].Title)
+		list[i].Reason = truncateUTF8(list[i].Reason, MaxOwnerPRReasonBytes)
+	}
+	slices.SortStableFunc(list, func(a, b OwnerPR) int { return cmp.Compare(a.Number, b.Number) })
+	return w.sendUpdate(update{ownerPRs: &ownerPRsUpdate{at: at.UTC(), prs: list}})
+}
+
+func (w *Writer) RecordOwnerPRsFailure(at time.Time) bool {
+	return w.sendUpdate(update{ownerPRs: &ownerPRsUpdate{at: at.UTC(), failed: true}})
+}
+
+func (w *Writer) applyOwnerPRs(u ownerPRsUpdate) {
+	if w.ownerPRs.newerThan(u.at) {
+		return
+	}
+	next := &OwnerPRs{ObservedAt: &u.at, PRs: u.prs}
+	if u.failed {
+		if next = w.ownerPRs.Clone(); next == nil {
+			next = &OwnerPRs{}
+		}
+		next.FailedAt = &u.at
+	}
+	if !sameOwnerPRs(w.ownerPRs, next) {
+		w.changed, w.stateDirty = true, true
+	}
+	w.ownerPRs = next
+}
+
+func sameOwnerPRs(a, b *OwnerPRs) bool {
+	return a != nil && b != nil && (a.FailedAt == nil) == (b.FailedAt == nil) && slices.EqualFunc(a.PRs, b.PRs, func(x, y OwnerPR) bool {
+		return x.Number == y.Number && x.URL == y.URL && x.Title == y.Title && x.IssueNumber == y.IssueNumber &&
+			x.Status == y.Status && x.Reason == y.Reason && x.Resumable == y.Resumable && slices.Equal(x.HoldLabels, y.HoldLabels)
+	})
+}
+
+func projectOwnerPRs(observed *OwnerPRs, runs map[string]*runState) *OwnerPRs {
+	out := observed.Clone()
+	if out == nil || len(out.PRs) == 0 {
+		return out
+	}
+	byPR := map[string][]*RunSummary{}
+	for _, pr := range out.PRs {
+		byPR[canonicalPRURL(pr.URL)] = nil
+	}
+	for _, rs := range runs {
+		key := canonicalPRURL(rs.sum.PRURL)
+		if _, listed := byPR[key]; listed {
+			byPR[key] = append(byPR[key], &rs.sum)
+		}
+	}
+	var at time.Time
+	if out.ObservedAt != nil {
+		at = *out.ObservedAt
+	}
+	out.PRs = slices.DeleteFunc(out.PRs, func(pr OwnerPR) bool {
+		return slices.ContainsFunc(byPR[canonicalPRURL(pr.URL)], func(r *RunSummary) bool { return pr.handledBy(r, at) })
+	})
+	for i := range out.PRs {
+		pr := &out.PRs[i]
+		if !slices.Contains(pr.HoldLabels, LabelAutomationStopped) {
+			continue
+		}
+		if reason := lastEscalation(byPR[canonicalPRURL(pr.URL)]); reason != "" {
+			pr.Reason = reason
+		}
+	}
+	return out
+}
+
+func (p OwnerPR) handledBy(r *RunSummary, observedAt time.Time) bool {
+	switch {
+	case r.Status == StatusRunning && r.SlotReleased():
+		return !p.Held() || !observedAt.After(r.WaitingSince())
+	case r.Status == StatusRunning:
+		return true
+	case r.Delivery != nil && r.Delivery.Kind == DeliveryMerged && SamePR(r.Delivery.PRURL, p.URL):
+		return true
+	case r.PRClosure != nil && r.PRClosure.At.After(observedAt) && SamePR(r.PRClosure.PRURL, p.URL):
+		return true
+	default:
+		return r.Status == StatusSucceeded && r.FinishedAt != nil && r.FinishedAt.After(observedAt)
+	}
+}
+
+func lastEscalation(runs []*RunSummary) string {
+	if len(runs) == 0 {
+		return ""
+	}
+	last := slices.MaxFunc(runs, func(a, b *RunSummary) int {
+		if order := a.StartedAt.Compare(b.StartedAt); order != 0 {
+			return order
+		}
+		return cmp.Compare(a.RunID, b.RunID)
+	})
+	return last.EscalationReason
+}

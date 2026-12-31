@@ -325,7 +325,7 @@ Both views SHALL offer one navigation element with links to Now, History and Usa
 - **THEN** the bar stays visible at the bottom, the last entry is fully readable above it and each item is at least 44 CSS pixels high
 
 ### Requirement: Needs attention
-Now SHALL start with a needs-attention block when at least one slot waits for a provider or at least one provider limit window is ahead of pace. Each entry SHALL name the slot's task or the provider and its model group, the reason, and the time work resumes or the projected limit time when known. Without a reason the block SHALL be absent. Uncollected values and windows that are out of date SHALL never cause an entry.
+Now SHALL start with a needs-attention block when at least one PR needs the owner, at least one slot waits for a provider or at least one provider limit window is ahead of pace. The first entry SHALL state how many PRs need the owner and link to each of them. Each other entry SHALL name the slot's task or the provider and its model group, the reason, and the time work resumes or the projected limit time when known. Without a reason the block SHALL be absent. Uncollected values and windows that are out of date SHALL never cause an entry.
 
 #### Scenario: Waiting slot
 - **WHEN** a slot waits for a paused provider with a known next attempt
@@ -336,8 +336,31 @@ Now SHALL start with a needs-attention block when at least one slot waits for a 
 - **THEN** the block names the provider and window and shows the projected time of reaching the limit
 
 #### Scenario: Nothing to report
-- **WHEN** no slot waits and no window is ahead of pace
+- **WHEN** no PR needs the owner, no slot waits and no window is ahead of pace
 - **THEN** the block is not rendered
+
+### Requirement: PRs that need the owner
+Waiting PRs on Now SHALL show every open factory PR with the `automation-stopped` or `needs-human-review` label and every Draft that the factory left for `resume`, before the PRs that wait for merge and visibly distinct from them. PRs of other authors or from forks and PRs without an agent label or review record SHALL be left out. A PR SHALL NOT appear twice, also when it occupies a slot or waits for its merge. Each card SHALL show a status, the reason in words, the links to the issue, when known, and to the PR, and the next step. It SHALL name `dumb-factory resume --pr N` only when the review record allows a resume. A reason that the factory did not record SHALL read as unknown. The list SHALL survive a restart. A failed GitHub read SHALL keep the last list and mark it as not current. The live dashboard, the offline report and the status API SHALL show the same list, with every setting of `max_open_issue_prs`.
+
+#### Scenario: Review limit reached
+- **WHEN** the reviewer still requests changes in round 3 of 3 and the factory stops with a labelled Draft
+- **THEN** its card is the first in Waiting PRs, reads `Human review required` and `review limit reached (3/3)`, and offers no resume command
+
+#### Scenario: Draft left at shutdown
+- **WHEN** a shutdown leaves an unlabelled Draft whose review record allows a resume
+- **THEN** its card reads `Resume required` and names `dumb-factory resume --pr N`
+
+#### Scenario: Label set by a person
+- **WHEN** a person adds `needs-human-review` to a factory PR
+- **THEN** its card shows an unknown reason
+
+#### Scenario: Automation continues
+- **WHEN** the PR is merged or closed, its label is removed or a resume runs
+- **THEN** its card disappears
+
+#### Scenario: GitHub read fails
+- **WHEN** the open PRs cannot be read
+- **THEN** the last list stays with the time of its read and a note about the failure
 
 ### Requirement: Provider limits
 Now SHALL show one row per configured provider, or one row per model group when a provider reports separate quotas. On screens wider than 700 CSS pixels a row SHALL show the used percentages of the five-hour and weekly windows that its reading contains, a bar with a mark for the elapsed time of the five-hour window, or of the weekly window when the reading has no five-hour window, and one line with the reset times and the projected limit time of a window ahead of pace. The observation time SHALL be in the tooltip of the row. A row without a reading of a known window SHALL show both windows. On screens up to 700 CSS pixels wide a row SHALL keep its name, percentages, bar and one short line with the reset time of the five-hour window, or of the weekly window when the reading has no five-hour window or its reset time is unknown. A window ahead of pace SHALL replace it with its own reset and projected limit time. Stale, out-of-date, ended-window and `no data yet` marks SHALL stay visible there, and the other facts of the row SHALL be hidden.

@@ -35,7 +35,8 @@
 <div class="repo-slots"><span class="sr-only">Slots </span>{{template "slots" .Slots}}</div>
 <div class="repo-runs"><span class="field">Today </span>{{with .Runs}}<span>{{.Text}}{{if .Any}} · {{.Succeeded}}&nbsp;<span aria-hidden="true">✓</span><span class="sr-only">succeeded</span>{{end}}</span>{{else}}<span class="unknown">unknown</span>{{end}}</div>
 <div class="repo-cost"><span class="field">Cost </span><span class="{{.Cost.State}}">{{.Cost.Text}}</span>{{if .Cost.Note}}<span class="note">{{.Cost.Note}}</span>{{end}}</div>
-{{range .Pauses}}<p class="repo-alert"><span aria-hidden="true">! </span>{{.Name}} paused · {{if .NextAttempt.ISO}}resumes {{template "clock" .NextAttempt}}{{else}}next attempt unknown{{end}}</p>
+{{with .Owner}}<p class="repo-alert" data-owner-prs><span aria-hidden="true">! </span>{{.}}</p>
+{{end}}{{range .Pauses}}<p class="repo-alert"><span aria-hidden="true">! </span>{{.Name}} paused · {{if .NextAttempt.ISO}}resumes {{template "clock" .NextAttempt}}{{else}}next attempt unknown{{end}}</p>
 {{end}}{{range .Limits}}<p class="repo-alert"><span aria-hidden="true">! </span>{{.Name}} at {{.Percent}}{{if .LimitAt.ISO}} · limit ~{{template "clock" .LimitAt}} at this pace{{end}}</p>
 {{end}}{{if .State.ReportedAt.ISO}}<p class="repo-alert"><span aria-hidden="true">⚠ </span>Last snapshot {{template "clock" .State.ReportedAt}}</p>
 {{end}}</li>{{end}}

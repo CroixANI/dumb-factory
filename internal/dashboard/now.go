@@ -22,6 +22,7 @@ type aheadView struct {
 }
 
 type attentionView struct {
+	Owner *ownerPRsView
 	Slots []slotView
 	Ahead []aheadView
 }
@@ -55,7 +56,7 @@ func withLivePauses(snap *store.Snapshot, entries []providerEntry) *store.Snapsh
 	return &resolved
 }
 
-func newNow(snap *store.Snapshot, cards []slotView, entries []providerEntry, live bool) nowView {
+func newNow(snap *store.Snapshot, cards []slotView, entries []providerEntry, owner *ownerPRsView, live bool) nowView {
 	limits := store.CloneProviderLimits(snap.ProviderLimits)
 	labels := panel.NewGroupLabels(limits)
 	addSlotWaits(cards, entries, labels, snap.GeneratedAt, live)
@@ -63,7 +64,7 @@ func newNow(snap *store.Snapshot, cards []slotView, entries []providerEntry, liv
 		Limits: newLimitRows(limits, entries, snap.GeneratedAt, live),
 		Today:  newToday(snap.Aggregates.ByDay, snap.GeneratedAt),
 	}
-	now.Attention = newAttention(cards, now.Limits)
+	now.Attention = newAttention(owner, cards, now.Limits)
 	return now
 }
 
@@ -90,8 +91,8 @@ func addSlotWaits(cards []slotView, entries []providerEntry, labels panel.GroupL
 	}
 }
 
-func newAttention(cards []slotView, rows []limitRowView) *attentionView {
-	var v attentionView
+func newAttention(owner *ownerPRsView, cards []slotView, rows []limitRowView) *attentionView {
+	v := attentionView{Owner: owner}
 	for _, c := range cards {
 		if c.Wait != nil {
 			v.Slots = append(v.Slots, c)
@@ -104,7 +105,7 @@ func newAttention(cards []slotView, rows []limitRowView) *attentionView {
 			}
 		}
 	}
-	if len(v.Slots) == 0 && len(v.Ahead) == 0 {
+	if v.Owner == nil && len(v.Slots) == 0 && len(v.Ahead) == 0 {
 		return nil
 	}
 	return &v

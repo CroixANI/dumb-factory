@@ -69,6 +69,7 @@ type Repository struct {
 	Slots          Slots
 	Outside        []OutsideWork
 	WaitingPRs     int
+	OwnerPRs       int
 	Pauses         []Pause
 	LimitAlerts    []LimitAlert
 	Today          *store.DaySummary
@@ -151,7 +152,10 @@ func buildRepository(name string, rec *record, now time.Time) Repository {
 	repo.DashboardAddr = st.DashboardAddr
 	repo.Slots = countSlots(st)
 	repo.Outside = outsideWork(st)
-	repo.WaitingPRs = len(st.Waiting)
+	repo.WaitingPRs = mergeWaits(st)
+	if st.OwnerPRs != nil {
+		repo.OwnerPRs = len(st.OwnerPRs.PRs)
+	}
 	if repo.State != StateStopped {
 		repo.Pauses = pausedProviders(st.Providers)
 	}
@@ -159,7 +163,7 @@ func buildRepository(name string, rec *record, now time.Time) Repository {
 		repo.LimitAlerts = limitAlerts(rec.limits, repo.Pauses, now)
 	}
 	repo.Today = currentDay(st.Today, repo.State, now)
-	repo.NeedsAttention = repo.State == StateNoSignal || repo.Slots.Waiting > 0 || repo.WaitingPRs > 0 || len(repo.Pauses) > 0 || len(repo.LimitAlerts) > 0
+	repo.NeedsAttention = repo.State == StateNoSignal || repo.Slots.Waiting > 0 || repo.WaitingPRs > 0 || repo.OwnerPRs > 0 || len(repo.Pauses) > 0 || len(repo.LimitAlerts) > 0
 	return repo
 }
 
@@ -201,6 +205,16 @@ func countSlots(st store.FactoryState) Slots {
 		}
 	}
 	return slots
+}
+
+func mergeWaits(st store.FactoryState) int {
+	waits := 0
+	for _, pr := range st.Waiting {
+		if !st.OwnerPRs.Includes(pr.PRURL) {
+			waits++
+		}
+	}
+	return waits
 }
 
 func outsideWork(st store.FactoryState) []OutsideWork {
