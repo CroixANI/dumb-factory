@@ -7,7 +7,7 @@ Defines how the use of AI in sessions outside factories is recorded and shown ne
 ## ADDED Requirements
 
 ### Requirement: Session skill
-The repository SHALL provide a skill `record-session` for Claude Code, Codex and Antigravity. The skill SHALL let the agent choose one category from `planning`, `orchestration`, `coding`, `review`, `operations` and `other`, use the operator's choice if there is one, and run the command. The skill SHALL NOT let the agent supply or estimate usage figures.
+The repository SHALL provide a skill `record-session` for Claude Code and Codex. The skill SHALL let the agent choose one category from `planning`, `orchestration`, `coding`, `review`, `operations` and `other`, use the operator's choice if there is one, and run the command. The skill SHALL NOT let the agent supply or estimate usage figures.
 
 #### Scenario: End of a planning session
 - **WHEN** the operator runs the skill in a session that prepared a release
@@ -123,10 +123,6 @@ The record SHALL be marked as partial if a total falls, if a Claude Code log has
 - **WHEN** a Claude Code total covers messages before and after midnight UTC
 - **THEN** its usage counts on the second day and the record says `approximate days`
 
-#### Scenario: Call without a time
-- **WHEN** an Antigravity call has no time and the calls before and after it are on two days
-- **THEN** the record leaves it out and is partial
-
 #### Scenario: Context compaction in Codex
 - **WHEN** Codex uses 20 tokens to compact the context
 - **THEN** the record includes them
@@ -134,29 +130,6 @@ The record SHALL be marked as partial if a total falls, if a Claude Code log has
 #### Scenario: Subagent log that cannot be read
 - **WHEN** a session is recorded again after Codex compressed the log of its subagent
 - **THEN** the record keeps at least the usage of the earlier one and is partial
-
-#### Scenario: Harness without totals
-- **WHEN** all calls of an Antigravity session have verified values and times
-- **THEN** the record is not partial
-
-### Requirement: Consistent reading of a running Antigravity session
-The command SHALL use one committed state of the conversation file and its write-ahead log. If the files keep changing or the log is damaged, it SHALL fail after a few attempts and keep an earlier record. It SHALL NOT read columns with prompts, answers or tool results. An entry whose token counts cannot be verified SHALL NOT count as zero.
-
-#### Scenario: Usage in the write-ahead log
-- **WHEN** the latest usage is still in the write-ahead log
-- **THEN** the record includes it, its cost is unknown, and the files of the session stay unchanged
-
-#### Scenario: Log reused during reading
-- **WHEN** Antigravity moves the log into the main file and writes new frames of the same size while the command reads
-- **THEN** the command does not mix the two states: it reads again or fails
-
-#### Scenario: Damaged log
-- **WHEN** a commit is already in the main file and its frames in the log are damaged or missing
-- **THEN** the command fails and does not combine earlier frames with the newer file
-
-#### Scenario: Missing token fields
-- **WHEN** a new version stores the input or the output tokens of all calls in other fields
-- **THEN** the command fails and stores nothing, instead of recording zero tokens
 
 ### Requirement: One record per session
 Recording a session again SHALL replace its record, but never its usage with a smaller one. Without `--cwd`, a repetition without a category SHALL keep the stored one, and a first record without a category SHALL exit with code `2`. A second command for the same session SHALL fail while the first one works.

@@ -105,11 +105,10 @@ Verify scoped MCP, turn cancellation, review isolation, tool events and cumulati
 [Session usage](../openspec/changes/session-usage/proposal.md) adds a skill that you run in a Claude Code or Codex session, such as one that plans a release. It records the tokens and reported cost of the session. An orchestrator can also record the threads it started and label them with their pull request or release. The existing [statistics page](statistics.md) of the hub shows them apart from factory work, with a total for each label. This part does not depend on Codex App Server.
 
 - [ ] Document the skill, its installation, the recorded data, the labels and its limits. Verify an example against the usage that the harness reports.
-- [ ] Before the issues are created, move the Antigravity tasks to [a change of their own](../openspec/changes/session-usage/design.md#release-in-two-parts).
 
 ### 0.0.14 — Usage of Antigravity sessions
 
-Extend [session usage](../openspec/changes/session-usage/proposal.md) to Antigravity. The maintainer first checks real session files. The implementation then needs a small read-only SQLite reader in Go.
+[Antigravity session usage](../openspec/changes/session-usage-antigravity/proposal.md) extends the recorded sessions of 0.0.13 to Antigravity. The maintainer first checks real session files. The implementation then needs a small read-only SQLite reader in Go.
 
 - [ ] Document Antigravity sessions and their limits. Verify an example against the usage that the harness reports.
 
