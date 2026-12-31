@@ -148,6 +148,8 @@ func New(opts Options) *Delivery {
 			branchHead: fetchBranchHead,
 			repair:     recovered.repair,
 			onCI:       recovered.checkCI,
+			updates:    worker.updates,
+			claim:      github.NewClient(nil).VerifyPRIssueClaim,
 			report:     reconcilerReport(logger, cfg.Repo, recovered.report, writes),
 		},
 	}

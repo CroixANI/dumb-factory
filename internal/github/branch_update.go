@@ -127,12 +127,34 @@ func (c *Client) UpdatePRBranch(ctx context.Context, repo string, number int, ex
 	return fmt.Errorf("update branch of %s#%d: %w", repo, number, err)
 }
 
-func (c *Client) ConfirmBranchUpdate(ctx context.Context, repo, commit string, from, until time.Time) error {
+func (c *Client) AccountID(ctx context.Context) (int64, error) {
+	out, err := c.run(ctx, "api", "--hostname", "github.com", "graphql", "-f", "query="+accountQuery)
+	if err != nil {
+		return 0, fmt.Errorf("read the gh account: %w", classifyAPIError(err))
+	}
+	var resp struct {
+		Errors []json.RawMessage `json:"errors"`
+		Data   struct {
+			Viewer struct {
+				ID int64 `json:"databaseId"`
+			} `json:"viewer"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(out), &resp); err != nil {
+		return 0, fmt.Errorf("decode the gh account: %w", err)
+	}
+	if len(resp.Errors) > 0 || resp.Data.Viewer.ID <= 0 {
+		return 0, fmt.Errorf("read the gh account: %w", ErrIncomplete)
+	}
+	return resp.Data.Viewer.ID, nil
+}
+
+func (c *Client) ConfirmBranchUpdate(ctx context.Context, repo, commit string, account int64, from, until time.Time) error {
 	owner, name, err := repoid.ParsePath(repo)
 	if err != nil {
 		return err
 	}
-	if !git.IsFullCommitSHA(commit) || from.IsZero() || until.Before(from) {
+	if !git.IsFullCommitSHA(commit) || account <= 0 || from.IsZero() || until.Before(from) {
 		return errors.New("confirm branch update: incomplete expectation")
 	}
 	out, err := c.run(ctx, "api", "graphql", "-f", "query="+branchUpdateQuery,
@@ -143,16 +165,13 @@ func (c *Client) ConfirmBranchUpdate(ctx context.Context, repo, commit string, f
 	var resp struct {
 		Errors []json.RawMessage `json:"errors"`
 		Data   struct {
-			Viewer struct {
-				Login string `json:"login"`
-			} `json:"viewer"`
 			Repository struct {
 				Object struct {
 					OID           string    `json:"oid"`
 					CommittedDate time.Time `json:"committedDate"`
 					Author        *struct {
 						User *struct {
-							Login string `json:"login"`
+							ID int64 `json:"databaseId"`
 						} `json:"user"`
 					} `json:"author"`
 					Signature *struct {
@@ -166,11 +185,11 @@ func (c *Client) ConfirmBranchUpdate(ctx context.Context, repo, commit string, f
 	if err := json.Unmarshal([]byte(out), &resp); err != nil {
 		return fmt.Errorf("decode branch update commit: %w", err)
 	}
-	viewer, got := resp.Data.Viewer.Login, resp.Data.Repository.Object
-	if len(resp.Errors) > 0 || viewer == "" || !strings.EqualFold(got.OID, commit) || got.CommittedDate.IsZero() || got.Author == nil {
+	got := resp.Data.Repository.Object
+	if len(resp.Errors) > 0 || !strings.EqualFold(got.OID, commit) || got.CommittedDate.IsZero() || got.Author == nil {
 		return fmt.Errorf("confirm branch update: %w", ErrIncomplete)
 	}
-	if got.Author.User == nil || !strings.EqualFold(got.Author.User.Login, viewer) {
+	if got.Author.User == nil || got.Author.User.ID != account {
 		return fmt.Errorf("%w: another account created %s", ErrUpdateNotRequested, commit)
 	}
 	if got.CommittedDate.Before(from.Add(-PRWriteTimeTolerance)) || got.CommittedDate.After(until.Add(PRWriteTimeTolerance)) {

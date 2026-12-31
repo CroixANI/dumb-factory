@@ -6,5 +6,5 @@
 
 ## 2. PRs without a worker
 
-- [ ] 2.1 (Blocked by 1.1) Connect the shared updater to Ready PRs that released their slot and to idle reconciliation, also after a restart. Use no slot for an update. Remove the planned note from `docs/operations.md`. Test handoff, a queued repair during an update, recovery after a restart and idle reconciliation, and run all `AGENTS.md` checks.
-- [ ] 2.2 (Blocked by 2.1) Archive this change in the same pull request as 2.1.
+- [x] 2.1 (Blocked by 1.1) Connect the shared updater to Ready PRs that released their slot and to idle reconciliation, also after a restart. Use no slot for an update. Keep the requesting `gh` account with each pending request and compare the commit author with it. Remove the planned note from `docs/operations.md`. Test handoff, a queued repair during an update, recovery after a restart, idle reconciliation and a changed `gh` account, and run all `AGENTS.md` checks.
+- [x] 2.2 (Blocked by 2.1) Archive this change in the same pull request as 2.1.

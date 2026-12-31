@@ -66,8 +66,9 @@ func (d *Delivery) recoverReady(ctx context.Context, gh *github.Client, listed g
 	return &readypr.Recovered{
 		Issue: github.Issue{Number: claim.IssueNumber, ReopenCount: reopens, PublicApprovalRequired: public},
 		Monitor: &PendingReadyPR{
-			observer: newReadyPRObserver(pr, state, d.poll, gh), repair: d.worker.repairReady,
-			issue: claim.IssueNumber, registry: d.registry, trace: d.worker.tele.beginRecovered(claim),
+			observer: newReadyPRObserver(pr, state, d.poll, gh).updateWith(d.worker.updates, gh.VerifyPRIssueClaim, claim.IssueNumber),
+			repair:   d.worker.repairReady,
+			issue:    claim.IssueNumber, registry: d.registry, trace: d.worker.tele.beginRecovered(claim),
 		},
 	}, nil
 }

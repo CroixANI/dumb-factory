@@ -402,7 +402,7 @@ func TestUnknownMergeabilityRetryEndsOnFirstStep(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, err := r.settledSnapshot(c.Execution(), discardLogger(), pr, &prRepairState{})
+		_, err := r.settledSnapshot(c.Execution(), discardLogger(), pr, r.observer(pr, &prRepairState{}))
 		done <- err
 	}()
 	select {

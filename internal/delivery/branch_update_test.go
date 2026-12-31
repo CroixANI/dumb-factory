@@ -21,6 +21,8 @@ import (
 	"dumb-factory/internal/testcmd"
 )
 
+var fakeAccounts = map[string]int{"factory": 7, "person": 8}
+
 type fakeUpdates struct {
 	t             *testing.T
 	now           time.Time
@@ -38,13 +40,15 @@ type fakeUpdates struct {
 	compares      int
 	verified      []string
 	created       time.Time
+	viewer        string
+	accountErr    error
 	author        string
 	unsigned      bool
 	confirmErr    error
 }
 
 func newFakeUpdates(t *testing.T) *fakeUpdates {
-	f := &fakeUpdates{t: t, now: time.Now(), logs: &syncBuffer{}, strict: true, protectionErr: errors.New("gh: Branch not protected (HTTP 404)"), main: publishedSHA(5), author: "factory"}
+	f := &fakeUpdates{t: t, now: time.Now(), logs: &syncBuffer{}, strict: true, protectionErr: errors.New("gh: Branch not protected (HTTP 404)"), main: publishedSHA(5), viewer: "factory", author: "factory"}
 	f.behind = func(head string) int {
 		if head == publishedSHA(0) {
 			return 1
@@ -72,14 +76,16 @@ func (f *fakeUpdates) run(_ context.Context, args ...string) (string, error) {
 		_, head, _ := strings.Cut(call, "expected_head_sha=")
 		f.created = f.now
 		return "{}", f.put(head)
+	case strings.Contains(call, "viewer{databaseId}"):
+		return fmt.Sprintf(`{"data":{"viewer":{"databaseId":%d}}}`, fakeAccounts[f.viewer]), f.accountErr
 	case strings.HasPrefix(call, "api graphql ") && strings.Contains(call, " commit="):
 		_, commit, _ := strings.Cut(call, " commit=")
 		signature := `{"state":"VALID","wasSignedByGitHub":true}`
 		if f.unsigned {
 			signature = "null"
 		}
-		return fmt.Sprintf(`{"data":{"viewer":{"login":"factory"},"repository":{"object":{"oid":"%s","committedDate":"%s","author":{"user":{"login":"%s"}},"signature":%s}}}}`,
-			commit, f.created.UTC().Format(time.RFC3339), f.author, signature), f.confirmErr
+		return fmt.Sprintf(`{"data":{"repository":{"object":{"oid":"%s","committedDate":"%s","author":{"user":{"databaseId":%d}},"signature":%s}}}}`,
+			commit, f.created.UTC().Format(time.RFC3339), fakeAccounts[f.author], signature), f.confirmErr
 	}
 	f.t.Fatalf("unexpected call %q", call)
 	return "", nil
@@ -214,6 +220,9 @@ func TestMergeWaitUpdatesOnlyItsEligiblePR(t *testing.T) {
 		"up to date":   func(u *updateRun) { u.behind = func(string) int { return 0 }; u.pr.MergeStateStatus = "BEHIND" },
 		"compare failed": func(u *updateRun) {
 			u.compareErr = errors.New("gh: Bad Gateway (HTTP 502)")
+		},
+		"account unreadable": func(u *updateRun) {
+			u.accountErr = errors.New("gh: Bad Gateway (HTTP 502)")
 		},
 		"held before the request": func(u *updateRun) {
 			behind := u.behind
@@ -359,6 +368,54 @@ func TestMergeWaitDoesNotAdoptManualUpdate(t *testing.T) {
 				t.Fatalf("updates = %d, verified = %v, reports = %v, state = %+v", u.puts, u.verified, u.reports, u.m.state)
 			}
 		})
+	}
+}
+
+func TestMergeWaitJudgesUpdateByTheRequestingAccount(t *testing.T) {
+	for _, author := range []string{"factory", "person"} {
+		t.Run(author, func(t *testing.T) {
+			u := newUpdateRun(t)
+			u.put = func(string) error {
+				u.viewer, u.author, u.pr.HeadSHA = "person", author, publishedSHA(1)
+				return errors.New("gh: Bad Gateway (HTTP 502)")
+			}
+			u.onPoll = func(n int) {
+				if n == 4 {
+					u.pr.Mergeable = "CONFLICTING"
+				}
+			}
+			u.action = func(int, github.PRSnapshot) conflictAction {
+				return conflictAction{stop: true, outcome: monitorHandoff}
+			}
+			want, head, reports := monitorHandoff, publishedSHA(1), 0
+			if author == "person" {
+				want, head, reports = monitorEscalated, publishedSHA(0), 1
+			}
+			if got := u.m.run(context.Background()); got != want || u.puts != 1 || u.m.state.expectedHead != head || len(u.reports) != reports {
+				t.Fatalf("outcome = %v, updates = %d, reports = %v, state = %+v", got, u.puts, u.reports, u.m.state)
+			}
+		})
+	}
+}
+
+func TestMergeWaitKeepsAccountsOfPendingRequestsApart(t *testing.T) {
+	u := newUpdateRun(t)
+	start := u.now
+	var requests []time.Duration
+	u.put = func(string) error {
+		requests = append(requests, u.now.Sub(start))
+		if u.puts == 2 {
+			u.author, u.pr.HeadSHA = "person", publishedSHA(1)
+		}
+		u.viewer = "person"
+		return errors.New("gh: Bad Gateway (HTTP 502)")
+	}
+	u.mergeAfter(20)
+	if got := u.m.run(context.Background()); got != monitorMerged || len(requests) != 2 || u.m.state.expectedHead != publishedSHA(1) {
+		t.Fatalf("outcome = %v, requests at %v, state = %+v", got, requests, u.m.state)
+	}
+	if requests[1]-requests[0] <= branchUpdateSettle {
+		t.Fatalf("requests at %v, want the second account to wait for the first request", requests)
 	}
 }
 
