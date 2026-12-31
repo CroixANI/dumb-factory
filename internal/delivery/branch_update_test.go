@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -850,10 +851,31 @@ func TestBranchUpdateIsRecordedAsFactoryWork(t *testing.T) {
 }
 
 func TestIdleBranchUpdateIsRecordedAsFactoryWork(t *testing.T) {
+	for name, tc := range map[string]struct {
+		draft      bool
+		milestones []string
+		phases     []string
+		afterReady time.Duration
+	}{
+		"ready": {false, []string{store.MilestoneHeadChanged, store.MilestoneReady}, []string{store.ReadyConfirmed}, 13 * time.Hour},
+		"draft": {true, []string{store.MilestoneHeadChanged}, []string{store.DraftObserved}, time.Hour},
+	} {
+		t.Run(name, func(t *testing.T) {
+			checkIdleBranchUpdateRecord(t, tc.draft, tc.milestones, tc.phases, tc.afterReady)
+		})
+	}
+}
+
+func checkIdleBranchUpdateRecord(t *testing.T, draft bool, milestones, phases []string, afterReady time.Duration) {
 	e := newUpdatedIssuePR(t)
-	env := startTeleEnv(t, 1, nil)
+	start := time.Now()
+	var elapsed atomic.Int64
+	clock := func() time.Time { return start.Add(time.Duration(elapsed.Load())) }
+	env := startTeleEnv(t, 1, clock)
 	first := env.tele.beginIssue(1, e.in.Issue)
 	first.published(rsPR, rsBranch)
+	first.phaseMilestone(store.MilestoneReady, rsPR, e.head, store.ReadyConfirmed)
+	elapsed.Store(int64(time.Hour))
 	first.finishStopped()
 
 	listed := trackedPR(116, e.head)
@@ -864,6 +886,7 @@ func TestIdleBranchUpdateIsRecordedAsFactoryWork(t *testing.T) {
 		snapshot: func(ctx context.Context, repo, url string) (github.PRSnapshot, error) {
 			s, err := e.snapshot(ctx, repo, url)
 			s.Labels = listed.Labels
+			s.IsDraft = draft && e.updates.puts > 0
 			return s, err
 		},
 		claim: func(_ context.Context, repo string, number int, head string) (github.PRIssueClaim, error) {
@@ -892,11 +915,33 @@ func TestIdleBranchUpdateIsRecordedAsFactoryWork(t *testing.T) {
 	if len(accepted.ChangeSizes) != 1 || accepted.ChangeSizes[0].HeadSHA != updated || accepted.ChangeSizes[0].Other.Added == 0 {
 		t.Fatalf("change sizes = %+v, want %s", accepted.ChangeSizes, updated)
 	}
-	if got := milestoneKinds(accepted); !reflect.DeepEqual(got, []string{store.MilestoneHeadChanged, store.MilestoneReady}) || accepted.DeliveryMilestones[0].HeadSHA != updated {
+	if got := milestoneKinds(accepted); !reflect.DeepEqual(got, milestones) || accepted.DeliveryMilestones[0].HeadSHA != updated {
 		t.Fatalf("milestones = %+v", accepted.DeliveryMilestones)
+	}
+	var kinds []string
+	for _, event := range accepted.Phases.Events {
+		if event.HeadSHA == updated {
+			kinds = append(kinds, event.Kind)
+		}
+	}
+	if !reflect.DeepEqual(kinds, phases) || len(accepted.Phases.Events) != len(phases) {
+		t.Fatalf("phase events = %+v, want %v at %s", accepted.Phases.Events, phases, updated)
 	}
 	outcomes := store.ReduceCycles(runs, nil, time.Now())
 	if len(outcomes) != 1 || outcomes[0].Status != store.TaskWaiting {
 		t.Fatalf("tasks = %+v, want one task that waits for merge", outcomes)
+	}
+	elapsed.Store(int64(13 * time.Hour))
+	env = startTeleEnvAt(t, env.root, 1, clock)
+	if !env.w.SettleCycle(accepted.CycleID, store.DeliveryEvidence{Kind: store.DeliveryMerged, PRURL: rsPR, At: env.w.Now(), HeadSHA: updated}) {
+		t.Fatal("merge was not recorded")
+	}
+	env.close(5 * time.Second)
+	file, err := store.ReadTasks(env.store().TasksPath())
+	if err != nil || len(file.Tasks) != 1 {
+		t.Fatalf("tasks = %+v, %v", file, err)
+	}
+	if p := file.Tasks[0].Phases; p == nil || p.AfterReady != afterReady {
+		t.Fatalf("phases = %+v, want %s after Ready", p, afterReady)
 	}
 }
