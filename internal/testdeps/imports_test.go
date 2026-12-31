@@ -57,6 +57,25 @@ func TestProductionImportPatterns(t *testing.T) {
 	}
 }
 
+func TestAllowedInternalImports(t *testing.T) {
+	files := fstest.MapFS{
+		"ok.go":      {Data: []byte("package demo\nimport (\n\"os/exec\"\n\"dumb-factory/internal/store\"\n)")},
+		"ok_test.go": {Data: []byte("package demo\nimport _ \"dumb-factory/internal/factory\"")},
+	}
+	if err := checkInternalImports(files, "dumb-factory/internal/store"); err != nil {
+		t.Fatal(err)
+	}
+
+	files["a_linux.go"] = &fstest.MapFile{Data: []byte("//go:build linux\n\npackage demo\nimport _ \"dumb-factory/internal/store/nested\"")}
+	files["b_windows.go"] = &fstest.MapFile{Data: []byte("//go:build windows\n\npackage demo\nimport _ \"dumb-factory/internal/new\"")}
+	const want = "a_linux.go imports dumb-factory/internal/store/nested; it is not an allowed internal import of demo\n" +
+		"b_windows.go imports dumb-factory/internal/new; it is not an allowed internal import of demo"
+	err := checkInternalImports(files, "dumb-factory/internal/store")
+	if err == nil || err.Error() != want {
+		t.Fatalf("got %v, want %s", err, want)
+	}
+}
+
 func TestImportScanErrors(t *testing.T) {
 	files := fstest.MapFS{}
 	if err := checkImports(files, AllFiles, "blocked"); err == nil || !strings.Contains(err.Error(), "no Go files") {

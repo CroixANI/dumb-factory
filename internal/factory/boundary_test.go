@@ -7,8 +7,13 @@ import (
 )
 
 func TestDependencyDirection(t *testing.T) {
-	testdeps.ForbidImports(t, testdeps.ProductionOnly,
-		"dumb-factory/internal/delivery",
-		"dumb-factory/internal/release",
+	testdeps.AllowInternalImports(t,
+		"dumb-factory/internal/config",
+		"dumb-factory/internal/github",
+		"dumb-factory/internal/launch",
+		"dumb-factory/internal/readypr",
+		"dumb-factory/internal/scheduling",
+		"dumb-factory/internal/shutdown",
+		"dumb-factory/internal/store",
 	)
 }

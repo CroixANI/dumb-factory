@@ -1,0 +1,15 @@
+package github
+
+import (
+	"testing"
+
+	"dumb-factory/internal/testdeps"
+)
+
+func TestDependencyDirection(t *testing.T) {
+	testdeps.AllowInternalImports(t,
+		"dumb-factory/internal/git",
+		"dumb-factory/internal/hostcmd",
+		"dumb-factory/internal/repoid",
+	)
+}
