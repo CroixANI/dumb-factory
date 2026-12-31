@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"dumb-factory/internal/github"
 	"dumb-factory/internal/readypr"
 )
 
@@ -23,6 +24,8 @@ type readyWatch struct {
 	reads   int
 	settled bool
 	held    bool
+
+	rechecked bool
 }
 
 type readyWatchers struct {
@@ -111,6 +114,7 @@ func (w *readyWatchers) observe(ctx context.Context, watch *readyWatch, logger *
 
 func (w *readyWatchers) setHeld(watch *readyWatch, held bool, logger *slog.Logger) {
 	watch.held = held
+	watch.rechecked = watch.rechecked && held
 	if held {
 		w.leaveSlot(watch, logger)
 	}
@@ -134,10 +138,40 @@ func (w *readyWatchers) leaveSlot(watch *readyWatch, logger *slog.Logger) {
 
 func (w *readyWatchers) recheckPending() {
 	for _, watch := range w.rotation {
-		if !watch.held && w.claims.slotOf(watch.owner) == 0 {
-			watch.due, watch.reads, watch.settled = time.Time{}, 0, false
+		if watch.held {
+			watch.rechecked = false
+		} else if w.claims.slotOf(watch.owner) == 0 {
+			watch.readAgain()
 		}
 	}
+}
+
+func (w *readyWatch) readAgain() {
+	w.due, w.reads, w.settled = time.Time{}, 0, false
+}
+
+func (w *readyWatchers) recheckReturned(prs []github.OpenPRClaim) {
+	if !w.claims.keepSlots {
+		return
+	}
+	returned := make(map[readypr.Identity]bool, len(prs))
+	for _, pr := range prs {
+		returned[readypr.Identify(pr.Repo, pr.Number)] = !pr.Held
+	}
+	for _, watch := range w.rotation {
+		if !watch.held || !returned[watch.pr] {
+			watch.rechecked = false
+		} else if !watch.rechecked {
+			watch.rechecked = true
+			watch.readAgain()
+		}
+	}
+}
+
+func (w *readyWatchers) awaitsReturned() bool {
+	return slices.ContainsFunc(w.rotation, func(watch *readyWatch) bool {
+		return watch.rechecked && watch.reads < maxProvisionalReads
+	})
 }
 
 func (w *readyWatchers) candidates() (repairs, waiting []*readyWatch) {

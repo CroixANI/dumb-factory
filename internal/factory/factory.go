@@ -302,7 +302,7 @@ func (p *Pool) Run(ctx context.Context) Result {
 			p.UpdateArchives(sched)
 			nextArchives = now().Add(p.Poll)
 		}
-		pendingPRs := !stopping && run.watchers.fillSlots(sched, blocked, logger)
+		pendingPRs := !stopping && (run.watchers.fillSlots(sched, blocked, logger) || run.watchers.awaitsReturned())
 
 		var pauseChanged <-chan struct{}
 		var pauseUntil time.Time
@@ -586,8 +586,9 @@ func (p *Pool) dispatch(
 
 	if run.recovery != nil {
 		p.watchReady(sched, run, prs, logger, now)
+		run.watchers.recheckReturned(prs)
 		repairs, waiting := run.watchers.candidates()
-		if len(repairs)+len(waiting) != 0 || run.awaitsRecovery() {
+		if len(repairs)+len(waiting) != 0 || run.awaitsRecovery() || run.watchers.awaitsReturned() {
 			return 0, false
 		}
 	}

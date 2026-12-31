@@ -3,6 +3,8 @@ package delivery
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -202,6 +204,52 @@ func TestWorkerLeavesTheSlotWhenItsPRWaitsForAPerson(t *testing.T) {
 	}
 }
 
+func TestWorkerRetriesTheWorktreeCleanupOfAHeldPR(t *testing.T) {
+	for name, cleared := range map[string]bool{"cleared": true, "still blocked": false} {
+		t.Run(name, func(t *testing.T) {
+			e, w, bin := retainedWorker(t)
+			logs := &syncBuffer{}
+			w.logDir, w.logger = e.logDir, slog.New(slog.NewTextHandler(logs, nil))
+			w.repairReady = unexpectedReadyRepair(t)
+			updates := newFakeUpdates(t)
+			updates.strict = false
+			w.updates = updates.updater()
+			t.Setenv("FIXTURE_HELD_AFTER_CLOSE", filepath.Join(bin, "closed"))
+			t.Setenv("FIXTURE_HELD_DRAFT", "true")
+			t.Setenv("FIXTURE_HELD_LABELS", "[]")
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			blocker := filepath.Join(e.dir, "partial.txt")
+			handoff := &readypr.Handoff{AcceptHeld: func(readypr.Identity) bool {
+				testcmd.Write(blocker, "unfinished")
+				return true
+			}}
+			result := make(chan Result, 1)
+			go func() { result <- w.run(readypr.WithHandoff(ctx, handoff), 1, *e.issue()) }()
+			for !strings.Contains(logText(logs), "keeps its slot") {
+				if ctx.Err() != nil {
+					t.Fatalf("the cleanup did not fail:\n%s", logText(logs))
+				}
+				time.Sleep(time.Millisecond)
+			}
+			if cleared {
+				if err := os.Remove(blocker); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cancel()
+			if got := <-result; got != ResultCanceled || handoff.Monitor != nil {
+				t.Fatalf("worker returned %s with monitor %v", got, handoff.Monitor)
+			}
+			text := logText(logs)
+			removed, failed := strings.Count(text, "removed worktree"), strings.Count(text, "failed to clean up worktree")
+			if testcmd.Exists(e.dir) == cleared || cleared != (removed == 1) || cleared != (failed == 0) || removed+failed != 1 {
+				t.Fatalf("checkout exists %v, logged %d removals and %d failures:\n%s", testcmd.Exists(e.dir), removed, failed, text)
+			}
+		})
+	}
+}
+
 func TestHeldPRKeepsItsSlotUntilTheWorktreeIsRemoved(t *testing.T) {
 	cleanupErr := errors.New("worktree is locked")
 	accepted := false
@@ -210,7 +258,8 @@ func TestHeldPRKeepsItsSlotUntilTheWorktreeIsRemoved(t *testing.T) {
 	w := &issueWorker{registry: newPRRegistry(), repairReady: unexpectedReadyRepair(t)}
 	repairer := &conflictRepairer{repo: "o/r", prURL: testPRURL, branch: "feat/issue-7-x", prRepairState: &prRepairState{expectedHead: publishedSHA(0)}}
 	cleanups := 0
-	leave := w.transferHeld(ctx, discardLogger(), 7, repairer, func() error { cleanups++; return cleanupErr })
+	cleanup := untilDone(func() error { cleanups++; return cleanupErr })
+	leave := w.transferHeld(ctx, discardLogger(), 7, repairer, cleanup)
 	held := snap("MERGEABLE", "OPEN", publishedSHA(0))
 	held.IsDraft = true
 	if leave(held) || cleanups != 0 {
@@ -220,9 +269,15 @@ func TestHeldPRKeepsItsSlotUntilTheWorktreeIsRemoved(t *testing.T) {
 	if leave(held) || cleanups != 1 || handoff.Monitor != nil {
 		t.Fatal("left the slot with the worktree in place")
 	}
+	if leave(held) || cleanups != 2 {
+		t.Fatal("did not repeat the failed cleanup")
+	}
 	cleanupErr = nil
-	if !leave(held) || handoff.Monitor == nil {
+	if !leave(held) || cleanups != 3 || handoff.Monitor == nil {
 		t.Fatal("kept the slot after the cleanup")
+	}
+	if err := cleanup(); err != nil || cleanups != 3 {
+		t.Fatalf("cleaned up again after the PR left its slot: %d cleanups, %v", cleanups, err)
 	}
 	if w.transferHeld(context.Background(), discardLogger(), 7, repairer, nil) != nil {
 		t.Fatal("a pool without held handoffs changed its behavior")
