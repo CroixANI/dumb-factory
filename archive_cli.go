@@ -154,7 +154,7 @@ func runArchiveCommand(ctx context.Context, logger *slog.Logger, cfgPath string,
 		return code
 	}
 	var pending *store.Writer
-	defer func() { releaseOwnership(logger, lock, pending) }()
+	defer func() { releaseOwnership(ctx, logger, lock, pending, telemetryExitTimeout) }()
 
 	session, err := env.open(ctx, logger, cfgPath, cfg, lock)
 	if err != nil {

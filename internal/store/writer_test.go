@@ -525,6 +525,11 @@ func TestWriterCloseDrainsQueue(t *testing.T) {
 
 	be.set(func(f *fakeBackend) { close(f.gate); f.gate = nil })
 	closeWriter(t, w)
+	for i := 0; i < 50; i++ {
+		if err := w.Close(ctx); err != nil {
+			t.Fatalf("Close of a drained writer with an expired context = %v", err)
+		}
+	}
 	for _, r := range runs {
 		got, ok := be.summary(r.RunID)
 		if !ok || got.Status != StatusFailed {

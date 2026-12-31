@@ -6,7 +6,7 @@ Defines durable local history for parallel runs, progress, costs and timings acr
 
 ## Design rationale
 
-The writer admits ordinary updates and terminal summaries against separate limits in one FIFO queue. A burst of progress events cannot consume the slots reserved for final summaries, and an accepted summary cannot overtake earlier updates. Readers share immutable snapshots. A shutdown timeout can leave the writer draining, so repository ownership must outlive the writer. Releasing the lock early would allow two processes to update the same history.
+The writer admits ordinary updates and terminal summaries against separate limits in one FIFO queue. A burst of progress events cannot consume the slots reserved for final summaries, and an accepted summary cannot overtake earlier updates. Readers share immutable snapshots. A shutdown timeout can leave the writer draining, so repository ownership lasts until the writer finishes or the process exits. Releasing the lock early would allow two processes to update the same history.
 
 ## Requirements
 
@@ -43,8 +43,10 @@ The system SHALL use one writer per factory for shared telemetry under `<stateDi
 
 #### Scenario: Shutdown while the writer is stuck
 - **WHEN** the writer has not finished within the shutdown timeout
-- **THEN** shutdown stays bounded and logs a warning, and the repository lock is not released until the writer has finished and the worktree cleanup is done
-- **AND** a process that stays alive releases the lock from a single background waiter, and a restart afterwards recovers unfinished runs as interrupted
+- **THEN** the factory logs a warning, finishes the worktree cleanup and waits for the writer once more for a fixed time, which a second signal skips or ends
+- **AND** if the writer finishes in that time, the `stopped` state is published before the lock is released
+- **AND** otherwise the log says that telemetry was cut short, and the process exits without releasing the lock while the writer runs, so the lock ends with the process
+- **AND** a restart afterwards recovers unfinished runs as interrupted
 
 #### Scenario: Cross-platform zero-CGO compilation preserved
 - **WHEN** building release binaries with `CGO_ENABLED=0` for `linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64`, and `windows/amd64`
