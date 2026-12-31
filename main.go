@@ -289,6 +289,7 @@ func run() int {
 		HoldFailedIssues: cfg.HoldFailedIssues,
 		MaxOpenIssuePRs:  cfg.MaxOpenIssuePRs,
 		RecoverReady:     d.RecoverReady,
+		UpdateArchives:   d.UpdateArchives,
 		Merged:           merged,
 		Slots:            slots,
 		Poll:             poll,

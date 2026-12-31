@@ -90,7 +90,7 @@ dumb-factory archive --feature 614 --change add-thing  # archive a completed Fea
 | `resume --pr <n>` | Continues an interrupted review through verified Ready. | [Resume](docs/operations.md#resume-an-interrupted-review) |
 | `archive --feature <n>` | Opens one archive PR for the OpenSpec changes of a completed Feature without a release Milestone. Stop the running factory first. | [Feature archive](docs/operations.md#archive-a-completed-feature) |
 
-By default each worker keeps its slot while its PR waits for merge. To free the slot after a verified Ready handoff, set `"slots": 2` and `"max_open_issue_prs": 3`. See [bounded Ready handoff](docs/operations.md#bounded-ready-handoff).
+By default each PR keeps its slot until it is merged or closed. After a restart, open Ready PRs of the factory [take slots](docs/operations.md#ready-prs-and-slots) before new issues. To free the slot after a verified Ready handoff, set `"slots": 2` and `"max_open_issue_prs": 3`. See [bounded Ready handoff](docs/operations.md#bounded-ready-handoff).
 
 ## Stopping the factory
 

@@ -234,7 +234,7 @@ func TestFreeSlotLimitDuringRecovery(t *testing.T) {
 			finish:  func(readypr.Outcome) {},
 		}}, nil
 	}
-	if err := p.recoverMonitors(ctx, &run, map[readypr.Identity]bool{}); err != nil {
+	if err := p.recoverMonitors(ctx, &run, newReadyRecovery()); err != nil {
 		t.Fatal(err)
 	}
 	event := run.watchers.poll(ctx, p.Logger, time.Now)

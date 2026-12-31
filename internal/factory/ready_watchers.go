@@ -1,6 +1,7 @@
 package factory
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"slices"
@@ -9,11 +10,16 @@ import (
 	"dumb-factory/internal/readypr"
 )
 
+const maxProvisionalReads = 3
+
 type readyWatch struct {
 	owner   claimOwner
 	pr      readypr.Identity
 	monitor readypr.Monitor
 	due     time.Time
+	reads   int
+	settled bool
+	held    bool
 }
 
 type readyWatchers struct {
@@ -80,12 +86,93 @@ func (w *readyWatchers) observe(ctx context.Context, watch *readyWatch, logger *
 		logger.Warn("Ready PR observation incomplete", "repo", watch.pr.Repo, "pr", watch.pr.Number, "err", o.Err)
 	}
 	watch.due = now().Add(o.After)
+	watch.reads++
+	watch.settled = watch.settled || !o.Provisional || watch.reads >= maxProvisionalReads
+	if o.Hold != readypr.HoldUnknown {
+		watch.held = o.Hold == readypr.HoldPresent
+	}
 	if o.Repair.Head == "" {
 		w.queue = removeWatch(w.queue, watch)
 	} else if !slices.Contains(w.queue, watch) {
 		w.queue = append(w.queue, watch)
 	}
+	if watch.held && o.Terminal == "" {
+		w.leaveSlot(watch, logger)
+	}
 	return o
+}
+
+func (w *readyWatchers) leaveSlot(watch *readyWatch, logger *slog.Logger) {
+	slot := w.claims.slotOf(watch.owner)
+	if slot == 0 {
+		return
+	}
+	pending, ok := w.claims.transferToPending(watch.owner, watch.pr)
+	if !ok {
+		return
+	}
+	watch.owner = pending
+	watch.monitor.Assign(0)
+	w.recheckPending()
+	logger.Info("PR left its slot: it is a Draft or waits for a person", "slot", slot, "issue", pending.issue, "pr", watch.pr.Number)
+}
+
+func (w *readyWatchers) recheckPending() {
+	for _, watch := range w.rotation {
+		if !watch.held && w.claims.slotOf(watch.owner) == 0 {
+			watch.due, watch.reads, watch.settled = time.Time{}, 0, false
+		}
+	}
+}
+
+func (w *readyWatchers) fillSlots(ctx context.Context, logger *slog.Logger) bool {
+	if !w.claims.keepSlots {
+		return false
+	}
+	var repairs, waiting []*readyWatch
+	for _, watch := range w.queue {
+		if w.claims.slotOf(watch.owner) == 0 {
+			repairs = append(repairs, watch)
+		}
+	}
+	provisional := false
+	for _, watch := range w.rotation {
+		if !watch.held && w.claims.slotOf(watch.owner) == 0 && !slices.Contains(repairs, watch) {
+			waiting = append(waiting, watch)
+			provisional = provisional || !watch.settled
+		}
+	}
+	slices.SortFunc(waiting, func(a, b *readyWatch) int { return cmp.Compare(a.pr.Number, b.pr.Number) })
+	pending := append(repairs, waiting...)
+	if provisional && len(pending) > w.claims.free() {
+		pending = repairs
+	}
+	for _, watch := range pending {
+		if !w.holdSlot(ctx, watch, logger) {
+			return true
+		}
+	}
+	return len(pending) < len(repairs)+len(waiting)
+}
+
+func (w *readyWatchers) holdSlot(ctx context.Context, watch *readyWatch, logger *slog.Logger) bool {
+	slot, owner := w.claims.assignSlot(ctx, watch.owner)
+	if slot == 0 {
+		return false
+	}
+	watch.owner = owner
+	watch.monitor.Assign(slot)
+	logger.Info("Ready PR holds a slot until it is merged or closed", "slot", slot, "issue", owner.issue, "pr", watch.pr.Number)
+	return true
+}
+
+func (w *readyWatchers) nextRepair() *readyWatch {
+	for _, watch := range w.queue {
+		if w.claims == nil || !w.claims.keepSlots || w.claims.slotOf(watch.owner) != 0 {
+			return watch
+		}
+	}
+	return nil
 }
 
 func (w *readyWatchers) remove(watch *readyWatch) {
@@ -101,7 +188,10 @@ func (w *readyWatchers) finish(watch *readyWatch, outcome readypr.Outcome) *clai
 
 func (p *Pool) admitRepair(ctx, sched context.Context, run *poolRun, logger *slog.Logger, now func() time.Time, done chan<- claimCompletion) bool {
 	w := &run.watchers
-	watch := w.queue[0]
+	watch := w.nextRepair()
+	if watch == nil {
+		return false
+	}
 	o := w.observe(sched, watch, logger, now)
 	if o.Terminal != "" {
 		p.finish(run, *w.finish(watch, o.Terminal), logger, now)
@@ -113,7 +203,10 @@ func (p *Pool) admitRepair(ctx, sched context.Context, run *poolRun, logger *slo
 	if ready, _, _ := p.dispatchReady(); !ready {
 		return false
 	}
-	slot, owner := run.claims.assignRepair(sched, watch.owner)
+	slot, owner := run.claims.slotOf(watch.owner), watch.owner
+	if slot == 0 {
+		slot, owner = run.claims.assignSlot(sched, watch.owner)
+	}
 	if slot == 0 {
 		return false
 	}
@@ -121,7 +214,10 @@ func (p *Pool) admitRepair(ctx, sched context.Context, run *poolRun, logger *slo
 	go func() {
 		outcome := readypr.Canceled
 		if ctx.Err() == nil {
-			repairCtx := readypr.WithHandoff(ctx, &readypr.Handoff{Quarantine: func(err error) { run.claims.quarantine(owner, err) }})
+			repairCtx := ctx
+			if run.claims.stopDispatch != nil {
+				repairCtx = readypr.WithHandoff(ctx, &readypr.Handoff{Quarantine: func(err error) { run.claims.quarantine(owner, err) }})
+			}
 			outcome = watch.monitor.Repair(repairCtx, slot, o.Repair)
 		}
 		event := claimCompletion{owner: owner}

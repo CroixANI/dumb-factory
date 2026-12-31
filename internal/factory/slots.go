@@ -28,6 +28,7 @@ type slotClaims struct {
 	freeSlots      freeSlots
 	launchFailures launchFailures
 	stopDispatch   func(error)
+	keepSlots      bool
 	nextRunID      uint64
 	mu             sync.Mutex
 	issues         map[int]issueClaim
@@ -133,7 +134,19 @@ func (s *slotClaims) acceptReady(owner claimOwner, pr readypr.Identity) bool {
 	return true
 }
 
-func (s *slotClaims) assignRepair(ctx context.Context, pending claimOwner) (int, claimOwner) {
+func (s *slotClaims) slotOf(owner claimOwner) int {
+	if s == nil {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if claim, ok := s.issues[owner.issue]; ok && claim.owner == owner {
+		return claim.slot
+	}
+	return 0
+}
+
+func (s *slotClaims) assignSlot(ctx context.Context, pending claimOwner) (int, claimOwner) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	claim, ok := s.issues[pending.issue]
@@ -160,6 +173,18 @@ func (s *slotClaims) transferToPending(owner claimOwner, pr readypr.Identity) (c
 	claim.slot = 0
 	if claim.watch == readypr.Unwatched {
 		claim.watch = readypr.WatchUnknown
+	}
+	claim.owner.generation++
+	s.issues[owner.issue] = claim
+	return claim.owner, true
+}
+
+func (s *slotClaims) retainSlot(owner claimOwner) (claimOwner, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	claim, ok := s.issues[owner.issue]
+	if !ok || claim.owner != owner || claim.slot == 0 || claim.quarantined {
+		return claimOwner{}, false
 	}
 	claim.owner.generation++
 	s.issues[owner.issue] = claim

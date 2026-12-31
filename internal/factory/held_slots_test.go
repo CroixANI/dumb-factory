@@ -1,0 +1,392 @@
+package factory
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"dumb-factory/internal/github"
+	"dumb-factory/internal/readypr"
+)
+
+type heldPR struct {
+	number, issue int
+	unreadable    int
+	slot          int
+	reads         int
+	state         readypr.Observation
+	finished      readypr.Outcome
+}
+
+type heldSlotsTest struct {
+	t      *testing.T
+	p      *Pool
+	ctx    context.Context
+	stop   context.CancelFunc
+	logs   *syncBuffer
+	mu     sync.Mutex
+	prs    []*heldPR
+	issues []int
+	events []string
+}
+
+func newHeldSlotsTest(t *testing.T, slots int, prs ...*heldPR) *heldSlotsTest {
+	t.Helper()
+	ctx, stop := context.WithTimeout(context.Background(), 20*time.Second)
+	t.Cleanup(stop)
+	f := &heldSlotsTest{t: t, ctx: ctx, stop: stop, prs: prs, issues: []int{40}}
+	f.p = &Pool{Slots: slots, Poll: time.Millisecond, FetchClaims: f.claims, RecoverReady: f.recover, FetchIssues: f.discover, Work: f.work}
+	f.logs, f.p.Logger = capturePool(f.p)
+	return f
+}
+
+func (f *heldSlotsTest) recordLocked(format string, args ...any) {
+	f.events = append(f.events, fmt.Sprintf(format, args...))
+}
+
+func (f *heldSlotsTest) claims(context.Context) ([]github.OpenPRClaim, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var open []github.OpenPRClaim
+	for _, pr := range f.prs {
+		if pr.state.Terminal == "" {
+			open = append(open, openPR(pr.number, pr.issue))
+		}
+	}
+	return open, nil
+}
+
+func (f *heldSlotsTest) recover(_ context.Context, listed github.OpenPRClaim) (*readypr.Recovered, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	pr := f.prs[slices.IndexFunc(f.prs, func(pr *heldPR) bool { return pr.number == listed.Number })]
+	if pr.unreadable != 0 {
+		pr.unreadable--
+		return nil, github.ErrIncomplete
+	}
+	return &readypr.Recovered{Issue: github.Issue{Number: pr.issue}, Monitor: &testReadyMonitor{
+		observe: func(ctx context.Context) readypr.Observation {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if ctx.Err() != nil {
+				return readypr.Observation{Terminal: readypr.Canceled}
+			}
+			pr.reads++
+			o := pr.state
+			o.After = time.Millisecond
+			if o.Hold == readypr.HoldUnknown {
+				o.Hold = readypr.HoldAbsent
+			}
+			return o
+		},
+		assign: func(slot int) {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			pr.slot = slot
+			f.recordLocked("#%d in %d", pr.number, slot)
+		},
+		repair: func(_ context.Context, slot int, _ readypr.Repair) readypr.Outcome {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			pr.state = readypr.Observation{}
+			f.recordLocked("repair #%d in %d", pr.number, slot)
+			return ""
+		},
+		finish: func(outcome readypr.Outcome) {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			pr.finished = outcome
+			f.recordLocked("#%d %s", pr.number, outcome)
+		},
+	}}, nil
+}
+
+func (f *heldSlotsTest) discover(_ context.Context, exclude map[int]bool, limit int) ([]github.Issue, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var found []github.Issue
+	for _, n := range f.issues {
+		if !exclude[n] && len(found) < limit {
+			found = append(found, github.Issue{Number: n})
+		}
+	}
+	return found, nil
+}
+
+func (f *heldSlotsTest) work(ctx context.Context, slot int, issue github.Issue, _ func(string)) WorkResult {
+	f.mu.Lock()
+	f.recordLocked("issue %d in %d", issue.Number, slot)
+	f.mu.Unlock()
+	<-ctx.Done()
+	return WorkCanceled
+}
+
+func (f *heldSlotsTest) start() <-chan struct{} {
+	f.t.Helper()
+	done := runPool(f.ctx, f.t, f.p)
+	f.t.Cleanup(func() {
+		f.stop()
+		waitDone(f.t, done)
+	})
+	return done
+}
+
+func (f *heldSlotsTest) set(number int, state readypr.Observation) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, pr := range f.prs {
+		if pr.number == number {
+			pr.state = state
+		}
+	}
+}
+
+func (f *heldSlotsTest) wait(what string, condition func() bool) {
+	f.t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+		f.mu.Lock()
+		met, events := condition(), slices.Clone(f.events)
+		f.mu.Unlock()
+		if met {
+			return
+		}
+		if time.Now().After(deadline) {
+			f.t.Fatalf("timed out waiting for %s; events %v\n%s", what, events, logText(f.logs))
+		}
+	}
+}
+
+func (f *heldSlotsTest) waitEvents(want ...string) {
+	f.t.Helper()
+	f.wait(fmt.Sprintf("events %v", want), func() bool { return len(f.events) >= len(want) })
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !slices.Equal(f.events, want) {
+		f.t.Fatalf("events = %v, want %v", f.events, want)
+	}
+}
+
+func (f *heldSlotsTest) waitReads(number, more int) {
+	f.t.Helper()
+	pr := f.prs[slices.IndexFunc(f.prs, func(pr *heldPR) bool { return pr.number == number })]
+	f.mu.Lock()
+	reads := pr.reads
+	f.mu.Unlock()
+	f.wait(fmt.Sprintf("%d more reads of #%d", more, number), func() bool { return pr.reads >= reads+more })
+}
+
+var (
+	mergedPR     = readypr.Observation{Terminal: readypr.Merged}
+	conflictedPR = readypr.Observation{Repair: readypr.Repair{Head: "current", Conflict: true}}
+	personalPR   = readypr.Observation{Hold: readypr.HoldPresent}
+)
+
+func TestRestartReturnsReadyPRToItsSlot(t *testing.T) {
+	t.Run("one slot", func(t *testing.T) {
+		f := newHeldSlotsTest(t, 1, &heldPR{number: 20, issue: 10})
+		f.start()
+		f.waitReads(20, 5)
+		f.waitEvents("#20 in 1")
+		f.set(20, mergedPR)
+		f.waitEvents("#20 in 1", "#20 merged", "issue 40 in 1")
+	})
+	t.Run("two slots", func(t *testing.T) {
+		f := newHeldSlotsTest(t, 2, &heldPR{number: 20, issue: 10})
+		f.issues = []int{40, 41}
+		f.start()
+		f.waitReads(20, 5)
+		f.waitEvents("#20 in 1", "issue 40 in 2")
+		f.set(20, mergedPR)
+		f.waitEvents("#20 in 1", "issue 40 in 2", "#20 merged", "issue 41 in 1")
+	})
+}
+
+func TestReadyPRsTakeFreedSlotsBeforeNewIssues(t *testing.T) {
+	f := newHeldSlotsTest(t, 1, &heldPR{number: 22, issue: 12}, &heldPR{number: 20, issue: 10}, &heldPR{number: 21, issue: 11})
+	f.start()
+	f.waitReads(22, 3)
+	events := []string{"#20 in 1"}
+	f.waitEvents(events...)
+
+	f.set(22, conflictedPR)
+	f.waitReads(22, 5)
+	f.waitEvents(events...)
+	f.set(20, mergedPR)
+	events = append(events, "#20 merged", "#22 in 1", "repair #22 in 1")
+	f.waitEvents(events...)
+	f.waitReads(22, 5)
+	f.waitReads(21, 5)
+	f.waitEvents(events...)
+
+	f.set(22, mergedPR)
+	f.set(21, conflictedPR)
+	events = append(events, "#22 merged", "#21 in 1", "repair #21 in 1")
+	f.waitEvents(events...)
+	f.set(21, mergedPR)
+	f.waitEvents(append(events, "#21 merged", "issue 40 in 1")...)
+}
+
+func TestRepairInAHeldSlotRunsBesideAnotherWorker(t *testing.T) {
+	f := newHeldSlotsTest(t, 2, &heldPR{number: 20, issue: 10})
+	f.start()
+	f.waitEvents("#20 in 1", "issue 40 in 2")
+	f.set(20, conflictedPR)
+	f.waitEvents("#20 in 1", "issue 40 in 2", "repair #20 in 1")
+	f.waitReads(20, 5)
+	f.waitEvents("#20 in 1", "issue 40 in 2", "repair #20 in 1")
+}
+
+func TestPRForAPersonLeavesItsSlot(t *testing.T) {
+	f := newHeldSlotsTest(t, 1, &heldPR{number: 20, issue: 10}, &heldPR{number: 21, issue: 11})
+	f.start()
+	f.waitEvents("#20 in 1")
+	f.set(20, personalPR)
+	f.waitEvents("#20 in 1", "#20 in 0", "#21 in 1")
+	f.set(20, readypr.Observation{})
+	f.waitReads(20, 5)
+	f.waitEvents("#20 in 1", "#20 in 0", "#21 in 1")
+	f.set(21, mergedPR)
+	f.waitEvents("#20 in 1", "#20 in 0", "#21 in 1", "#21 merged", "#20 in 1")
+	f.set(20, personalPR)
+	f.waitEvents("#20 in 1", "#20 in 0", "#21 in 1", "#21 merged", "#20 in 1", "#20 in 0", "issue 40 in 1")
+}
+
+func TestUnsettledPRsWaitForASecondReadBeforeTheySplitSlots(t *testing.T) {
+	provisional := readypr.Observation{Provisional: true}
+	f := newHeldSlotsTest(t, 1, &heldPR{number: 20, issue: 10}, &heldPR{number: 21, issue: 11, state: provisional})
+	reads := 0
+	recovered := f.p.RecoverReady
+	f.p.RecoverReady = func(ctx context.Context, pr github.OpenPRClaim) (*readypr.Recovered, error) {
+		watch, err := recovered(ctx, pr)
+		if err == nil && pr.Number == 21 {
+			monitor := watch.Monitor.(*testReadyMonitor)
+			observe := monitor.observe
+			monitor.observe = func(ctx context.Context) readypr.Observation {
+				if reads++; reads == 2 {
+					f.set(21, conflictedPR)
+				}
+				return observe(ctx)
+			}
+		}
+		return watch, err
+	}
+	f.start()
+	f.waitEvents("#21 in 1", "repair #21 in 1")
+}
+
+func TestUnreadableClaimListBlocksNewIssues(t *testing.T) {
+	f := newHeldSlotsTest(t, 1, &heldPR{number: 20, issue: 10})
+	listings := 0
+	f.p.FetchClaims = func(ctx context.Context) ([]github.OpenPRClaim, error) {
+		if listings++; listings <= 3*maxRecoveryReads {
+			return nil, errors.New("gh: Bad Gateway (HTTP 502)")
+		}
+		return f.claims(ctx)
+	}
+	f.start()
+	f.waitReads(20, 2)
+	f.waitEvents("#20 in 1")
+	if text := logText(f.logs); !strings.Contains(text, "Ready PR recovery incomplete") {
+		t.Fatalf("logs = %s", text)
+	}
+}
+
+func TestUnreadablePRDoesNotStopTheFactory(t *testing.T) {
+	for _, limit := range []int{0, 3} {
+		t.Run(fmt.Sprintf("limit %d", limit), func(t *testing.T) {
+			f := newHeldSlotsTest(t, 2, &heldPR{number: 20, issue: 10}, &heldPR{number: 21, issue: 11, unreadable: 2 * maxRecoveryReads})
+			f.p.MaxOpenIssuePRs = limit
+			f.issues = []int{10, 11, 40}
+			var attempts int
+			discover := f.p.FetchIssues
+			f.p.FetchIssues = func(ctx context.Context, exclude map[int]bool, free int) ([]github.Issue, error) {
+				f.mu.Lock()
+				if attempts == 0 {
+					attempts = 2*maxRecoveryReads - f.prs[1].unreadable
+				}
+				f.mu.Unlock()
+				if !exclude[10] || !exclude[11] {
+					t.Errorf("selected issues with claims %v", exclude)
+				}
+				return discover(ctx, exclude, free)
+			}
+			f.start()
+			f.wait("a new issue", func() bool {
+				return slices.ContainsFunc(f.events, func(e string) bool { return strings.HasPrefix(e, "issue 40") })
+			})
+			f.waitReads(21, 2)
+			if attempts < maxRecoveryReads || attempts == 2*maxRecoveryReads {
+				t.Fatalf("dispatch started after %d reads of the unreadable PR", attempts)
+			}
+			if text := logText(f.logs); !strings.Contains(text, "dispatch continues without the Ready PRs that cannot be read") {
+				t.Fatalf("logs = %s", text)
+			}
+		})
+	}
+}
+
+func TestProviderPauseKeepsTheHeldSlot(t *testing.T) {
+	f := newHeldSlotsTest(t, 1, &heldPR{number: 20, issue: 10, state: conflictedPR})
+	gate := newFakeGate(false)
+	f.p.Gate = gate
+	f.start()
+	f.waitReads(20, 5)
+	f.waitEvents("#20 in 1")
+	gate.resume()
+	f.waitEvents("#20 in 1", "repair #20 in 1")
+}
+
+func TestShutdownReleasesHeldSlots(t *testing.T) {
+	f := newHeldSlotsTest(t, 1, &heldPR{number: 20, issue: 10}, &heldPR{number: 21, issue: 11})
+	done := f.start()
+	f.waitEvents("#20 in 1")
+	f.stop()
+	waitDone(t, done)
+	for _, pr := range f.prs {
+		if pr.finished != readypr.Canceled {
+			t.Fatalf("PR #%d finished with %q", pr.number, pr.finished)
+		}
+	}
+}
+
+func TestOnceDoesNotRecoverReadyPRs(t *testing.T) {
+	f := newHeldSlotsTest(t, 1, &heldPR{number: 20, issue: 10})
+	f.p.Once = true
+	f.p.RecoverReady = func(context.Context, github.OpenPRClaim) (*readypr.Recovered, error) {
+		t.Error("--once recovered a Ready PR")
+		return nil, nil
+	}
+	f.p.UpdateArchives = func(context.Context) { t.Error("--once updated archive PRs") }
+	f.p.Work = func(context.Context, int, github.Issue, func(string)) WorkResult { return WorkMerged }
+	if res := f.p.Run(f.ctx); res.Report == nil || res.Report.Dispatched != 1 {
+		t.Fatalf("result = %+v", res)
+	}
+}
+
+func TestArchivePRsAreUpdatedWhileSlotsAreBusy(t *testing.T) {
+	for name, prs := range map[string][]*heldPR{"worker": nil, "waiting PR": {{number: 20, issue: 10, unreadable: 2}}} {
+		t.Run(name, func(t *testing.T) {
+			f := newHeldSlotsTest(t, 1, prs...)
+			updates := 0
+			f.p.UpdateArchives = func(context.Context) {
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				if len(prs) != 0 && prs[0].unreadable != 0 {
+					t.Error("updated archive PRs before Ready PR recovery")
+				}
+				updates++
+			}
+			f.p.OnIdle = func(context.Context) IdleResult {
+				t.Error("ran idle work with a busy slot")
+				return IdleResult{}
+			}
+			f.start()
+			f.wait("three archive passes", func() bool { return updates >= 3 })
+		})
+	}
+}

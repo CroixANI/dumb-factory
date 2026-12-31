@@ -108,6 +108,57 @@ func TestWaitingRunUsesRepairSlotAndCountsIntervalsOnce(t *testing.T) {
 	}
 }
 
+func TestRecoveredRunWaitsAndIsRepairedInItsSlot(t *testing.T) {
+	env := startTeleEnv(t, 2, nil)
+	tr := env.tele.beginRecovered(github.PRIssueClaim{IssueNumber: 7, PRURL: testPRURL, HeadRef: "feat/issue-7"})
+	p := &PendingReadyPR{trace: tr}
+	shown := func(what string, slot int, stage store.Stage) {
+		t.Helper()
+		waitFor(t, what, func() bool {
+			s := env.w.Snapshot()
+			if slot == 0 {
+				return len(s.Active) == 0 && len(s.Waiting) == 1
+			}
+			return len(s.Waiting) == 0 && len(s.Active) == 1 && s.Active[0].CurrentSlot() == slot && s.Active[0].Stage == stage
+		})
+	}
+	shown("recovered run in the background", 0, "")
+	p.Assign(0)
+	p.Assign(2)
+	p.Assign(2)
+	shown("wait in slot 2", 2, store.StageWaitingMerge)
+	tr.assignRepairSlot(1)
+	shown("wait in slot 2 after a repair of another slot", 2, store.StageWaitingMerge)
+	tr.assignRepairSlot(2)
+	shown("repair in slot 2", 2, store.StageFixing)
+	tr.readyAgain(testPRURL, publishedSHA(1), p.slot)
+	shown("wait in slot 2 after the repair", 2, store.StageWaitingMerge)
+	p.Assign(0)
+	shown("wait in the background", 0, "")
+	tr.finishIssue(ResultMerged)
+
+	r := runForIssue(t, env.runs(), 7)
+	var slots []int
+	for _, step := range r.Steps {
+		slots = append(slots, step.Slot)
+	}
+	log, err := env.store().ReadEvents(r.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var events []string
+	for _, e := range log.Events {
+		switch e.Type {
+		case store.EventSlotAssigned, store.EventRepairAssigned, store.EventSlotReleased:
+			events = append(events, e.Type)
+		}
+	}
+	want := []string{store.EventSlotAssigned, store.EventRepairAssigned, store.EventSlotAssigned, store.EventSlotReleased}
+	if r.Status != store.StatusSucceeded || !slices.Equal(slots, []int{0, 2, 2, 0}) || !slices.Equal(events, want) {
+		t.Fatalf("status = %s, step slots = %v, events = %v", r.Status, slots, events)
+	}
+}
+
 func TestContinuousResumeHandoffKeepsOutcomeSeparateFromClosure(t *testing.T) {
 	p := reserveResumeFixture(t, newAuthEnv(t, atReview(t)))
 	root := t.TempDir()

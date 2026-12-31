@@ -166,6 +166,13 @@ func (d *Delivery) ReconcileIdle(ctx context.Context) IdleResult {
 	return d.reconciler.onIdle(ctx)
 }
 
+func (d *Delivery) UpdateArchives(ctx context.Context) {
+	const timeout = 30 * time.Second
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	d.reconciler.updateArchives(ctx)
+}
+
 func (d *Delivery) RunArchive(ctx context.Context, ms github.MilestoneInfo, changes []string, resume ArchiveResumeFunc) (github.ArchivePR, error) {
 	return d.archive.run(ctx, ms, changes, resume)
 }

@@ -19,13 +19,16 @@ type PendingReadyPR struct {
 	trace    *runTrace
 	repair   ReadyRepairFunc
 	lastCI   github.FailedRunAttempt
+	slot     int
 	once     sync.Once
 }
 
 func (p *PendingReadyPR) Observe(ctx context.Context) readypr.Observation {
 	ctx = withTrace(ctx, p.trace)
 	o := p.observer.observe(ctx)
-	result := readypr.Observation{Terminal: o.terminal, After: o.after, Err: o.err}
+	result := readypr.Observation{
+		Terminal: o.terminal, After: o.after, Err: o.err, Hold: o.hold, Provisional: o.provisional || o.err != nil,
+	}
 	if o.terminal == PRMerged {
 		p.trace.observeMerge(o.snapshot)
 	}
@@ -45,6 +48,11 @@ func (p *PendingReadyPR) Observe(ctx context.Context) readypr.Observation {
 	return result
 }
 
+func (p *PendingReadyPR) Assign(slot int) {
+	p.slot = slot
+	p.trace.waitInSlot(slot)
+}
+
 func (p *PendingReadyPR) Repair(ctx context.Context, slot int, request readypr.Repair) readypr.Outcome {
 	p.trace.repairStarted(slot, p.observer.pr.url, request.Head, repairReason(request))
 	outcome := p.repair(ctx, slot, p, request)
@@ -53,7 +61,7 @@ func (p *PendingReadyPR) Repair(ctx context.Context, slot int, request readypr.R
 		if request.Failed != nil && p.observer.state.isExpectedHead(request.Head) {
 			p.lastCI = *request.Failed
 		}
-		p.trace.readyAgain(p.observer.pr.url, p.observer.state.currentHead())
+		p.trace.readyAgain(p.observer.pr.url, p.observer.state.currentHead(), p.slot)
 	}
 	return outcome
 }
