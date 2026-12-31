@@ -439,7 +439,7 @@ All commands run in the target repository clone.
    ```sh
    dumb-factory
    ```
-   The first `Ctrl+C` (`SIGINT`) or `SIGTERM` drains: running agent turns finish and deliver their results, and no new work starts. A second signal stops the agents at once and exits `1`. See [Stopping and resuming](./operations.md#stopping-and-resuming), including service manager settings.
+   The first `Ctrl+C` (`SIGINT`) or `SIGTERM` drains: running agent turns finish and deliver their results, and no new work starts. A second signal while they run stops the agents at once, and the factory exits `1`. See [Stopping and resuming](./operations.md#stopping-and-resuming), including service manager settings.
 3. **Watch progress (optional):** open `dashboard.html` from the repository's state directory (see [Dashboard](./dashboard.md)), or start the factory with a live view:
    ```sh
    dumb-factory --ui 127.0.0.1:8080   # then browse http://127.0.0.1:8080/ or /api/status

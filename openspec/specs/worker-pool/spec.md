@@ -141,7 +141,8 @@ The system SHALL dispatch at most one batch of up to `slots` issues, drain all w
 #### Scenario: Shutdown during a single batch
 - **WHEN** the first signal arrives during discovery or an active batch
 - **THEN** the system skips idle actions and prints the final aggregate after cleanup, with work stopped by the shutdown counted separately from successes and failures
-- **AND** canceled discovery is not a failure, while a failure before the signal or a second signal exits with code 1
+- **AND** canceled discovery is not a failure, while a failure before the signal or a second signal that forces the batch to stop exits with code 1
+- **AND** a second signal that arrives after the batch has ended, during cleanup or the final telemetry wait, does not change the exit code
 
 ### Requirement: Per-slot structured logging and stderr isolation
 The system SHALL include slot and issue identifiers in worker logs and prevent interleaved raw coder stderr output in the terminal when multiple slots are configured.
