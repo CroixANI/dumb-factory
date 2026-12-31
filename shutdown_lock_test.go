@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"strings"
@@ -9,6 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"dumb-factory/internal/config"
+	"dumb-factory/internal/release"
+	"dumb-factory/internal/shutdown"
 	"dumb-factory/internal/store"
 )
 
@@ -116,7 +120,7 @@ func TestShutdownKeepsLockWhileWriterDrainBlocked(t *testing.T) {
 
 			returned := make(chan struct{})
 			go func() {
-				releaseOwnership(tele.logger, lock, pending)
+				releaseOwnership(context.Background(), tele.logger, lock, pending, 20*time.Millisecond)
 				close(returned)
 			}()
 			select {
@@ -124,8 +128,8 @@ func TestShutdownKeepsLockWhileWriterDrainBlocked(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("releaseOwnership blocked on the stuck writer: shutdown is unbounded")
 			}
-			if !strings.Contains(logText(logs), "repository lock stays held until the telemetry writer finishes") {
-				t.Errorf("handoff not reported:\n%s", logText(logs))
+			if out := logText(logs); !strings.Contains(out, telemetryCutShortMessage) || strings.Contains(out, "stays held") {
+				t.Errorf("cut telemetry not reported:\n%s", out)
 			}
 			if tryOwnRepo(t, root) {
 				t.Fatal("repository lock was released while the telemetry writer was still draining")
@@ -169,12 +173,12 @@ func TestShutdownReleasesLockSynchronouslyAfterDrain(t *testing.T) {
 	if tryOwnRepo(t, root) {
 		t.Fatal("lock was free before it was released")
 	}
-	releaseOwnership(tele.logger, lock, pending)
+	releaseOwnership(context.Background(), tele.logger, lock, pending, time.Minute)
 	if !tryOwnRepo(t, root) {
 		t.Fatal("lock still held after a synchronous release")
 	}
-	if out := logText(logs); strings.Contains(out, "stays held") {
-		t.Errorf("graceful shutdown handed off the lock:\n%s", out)
+	if out := logText(logs); strings.Contains(out, telemetryCutShortMessage) || strings.Contains(out, telemetryLateMessage) {
+		t.Errorf("graceful shutdown reported a slow writer:\n%s", out)
 	}
 }
 
@@ -186,9 +190,72 @@ func TestShutdownWithoutTelemetryReleasesLock(t *testing.T) {
 	if pending != nil {
 		t.Fatal("nil telemetry reported a pending writer")
 	}
-	releaseOwnership(discardLogger(), lock, pending)
+	releaseOwnership(context.Background(), discardLogger(), lock, pending, time.Minute)
 	if !tryOwnRepo(t, root) {
 		t.Fatal("lock still held without telemetry")
 	}
-	releaseOwnership(discardLogger(), nil, nil)
+	releaseOwnership(context.Background(), discardLogger(), nil, nil, time.Minute)
+}
+
+func TestShutdownForcedDuringFinalTelemetryWait(t *testing.T) {
+	root := t.TempDir()
+	lock := ownRepo(t, root)
+	logs := &syncBuffer{}
+	tele, gate := gatedTelemetry(t, root, logs)
+	gate.arm()
+	pending := tele.close(0)
+	if pending == nil {
+		t.Fatal("blocked writer reported as drained")
+	}
+
+	c := shutdown.New(context.Background())
+	c.Stop()
+	returned := make(chan struct{})
+	go func() {
+		releaseOwnership(c.Execution(), tele.logger, lock, pending, time.Minute)
+		close(returned)
+	}()
+	select {
+	case <-returned:
+		t.Fatal("the first signal ended the final wait")
+	case <-time.After(20 * time.Millisecond):
+	}
+	c.Force()
+	waitDone(t, returned)
+	if !strings.Contains(logText(logs), telemetryCutShortMessage) {
+		t.Errorf("cut telemetry not reported:\n%s", logText(logs))
+	}
+	if tryOwnRepo(t, root) {
+		t.Error("a forced stop released the lock while the writer was running")
+	}
+	gate.open()
+	waitFor(t, "lock released after the writer finished", func() bool { return tryOwnRepo(t, root) })
+}
+
+func TestArchiveCommandWaitsForLateTelemetry(t *testing.T) {
+	h := newArchiveHarness(t)
+	h.deliver = func(context.Context, int, []string, release.FeatureArchiveRunner) (release.FeatureArchiveResult, error) {
+		return release.FeatureArchiveResult{Kind: release.FeatureArchiveNoWork}, nil
+	}
+	var tele *telemetry
+	h.env.open = func(context.Context, *slog.Logger, string, *config.Config, *store.RepoLock) (featureArchiveSession, error) {
+		var gate *snapshotGate
+		tele, gate = gatedTelemetry(t, h.root, &syncBuffer{})
+		gate.arm()
+		return featureArchiveSession{authority: h, run: h.runner, close: func() *store.Writer {
+			pending := tele.close(0)
+			gate.open()
+			return pending
+		}}, nil
+	}
+	if code := h.run(archiveRequest{feature: 7}); code != exitOK {
+		t.Fatalf("exit = %d:\n%s", code, h.out.String())
+	}
+	if out := h.out.String(); !strings.Contains(out, telemetryLateMessage) || strings.Contains(out, telemetryCutShortMessage) {
+		t.Errorf("late telemetry not reported:\n%s", out)
+	}
+	if st, ok := tele.w.State(); !ok || st.Status != store.ProcessStopped {
+		t.Errorf("the command returned before the stopped state: %+v", st)
+	}
+	h.assertLockReleased()
 }
