@@ -41,6 +41,22 @@ func stoppedReviewIntent(rec store.ReviewRecord) bool {
 	return boundReviewerStop(rec) && rec.HasStoppedReviewIntent()
 }
 
+func continuesReviewerStop(rec store.ReviewRecord) bool {
+	b := rec.ResumeHandoff
+	return reviewerStopRecord(rec) && !hasRecordedRepair(rec) && (b == nil || b.LandedFix == nil && b.LegacyFix == nil)
+}
+
+func boundTimelineInput(in ResumeInput, p *HandoffProof) (ResumeInput, error) {
+	if in.Record.ResumeHandoff != nil {
+		return in, nil
+	}
+	if p == nil || p.LabelEventID == "" {
+		return ResumeInput{}, resumeRefuse(ResumeRefusedHandoff, "the timeline check needs the proven original stop")
+	}
+	in.Record.ResumeHandoff = &store.ReviewResumeHandoff{EscalationCommentID: p.EscalationCommentID, LabelEventID: p.LabelEventID}
+	return in, nil
+}
+
 func absentReviewEffect(rec store.ReviewRecord) (store.ReviewEffect, error) {
 	key, err := ReviewMarker{Repo: rec.Repository, PR: rec.PR, HeadSHA: rec.HeadSHA, Round: rec.Round, Kind: ReviewMarkerReview}.Key()
 	if err != nil {

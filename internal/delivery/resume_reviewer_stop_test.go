@@ -142,6 +142,35 @@ func TestRunResumeReviewerStopReachesReady(t *testing.T) {
 	}
 }
 
+func TestRunResumeReviewerStopKeepsVerdictLocalAtRoundLimits(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		maxRounds      int
+		code           ResumeRefusalCode
+		reviews, fixes int
+		effects        []string
+	}{
+		{"last allowed round", 1, ResumeRefusedRounds, 1, 0, nil},
+		{"second request for changes", 3, ResumeRefusedUnsettled, 2, 1, []string{"comment", "push"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newReviewerStopFixture(t, reviewerStopAt(1), requestChanges(), requestChanges())
+			f.cfg.Reviewer.MaxRounds = tc.maxRounds
+			for attempt := 0; attempt < 2; attempt++ {
+				_, err := f.run(context.Background(), f.work.remoteHead())
+				wantAuthRefusal(t, err, tc.code)
+				rec := f.record()
+				if rec.Phase != store.ReviewPhaseVerdict || rec.Round != tc.reviews || rec.Verdict.Verdict != store.ReviewVerdictRequestChanges ||
+					!f.gh.draft || !slices.Contains(f.gh.labels, automationStoppedLabel) || f.work.reviewer.calls != tc.reviews ||
+					f.work.coder.calls() != tc.fixes || !slices.Equal(f.effects, tc.effects) {
+					t.Fatalf("record = %+v, reviews = %d, fixes = %d, effects = %v", rec, f.work.reviewer.calls, f.work.coder.calls(), f.effects)
+				}
+				reopenLegacyRecords(t, f.authEnv)
+			}
+		})
+	}
+}
+
 func TestRunResumeReviewerStopApprovalRestartsEveryEffect(t *testing.T) {
 	f := newReviewerStopFixture(t, reviewerStopAt(1), approve())
 	f.saveStoppedVerdict(t)
@@ -264,23 +293,112 @@ func TestRunResumeReviewerStopRespectsOtherHolds(t *testing.T) {
 			g.promotionEvents = append(g.promotionEvents, github.PRPromotionEvent{ID: "PRR_1", Type: "PullRequestReview", Actor: handoffMe, At: later(g)})
 		}},
 	}
-	for _, at := range []string{"verdict", "comment"} {
+	for _, at := range []string{"stop", "verdict", "comment", "fix"} {
 		for _, tc := range changes {
 			t.Run(at+"/"+tc.name, func(t *testing.T) {
 				f := newReviewerStopFixture(t, reviewerStopAt(1), approve())
-				f.saveStoppedVerdict(t)
-				if at == "comment" {
+				switch at {
+				case "verdict":
+					f.saveStoppedVerdict(t)
+				case "comment":
+					f.saveStoppedVerdict(t)
 					f.interrupt(t, "comment", f.work.head)
+				case "fix":
+					f.work.reviewer.results = []*runner.ReviewResult{requestChanges(), approve()}
+					f.pauseStoppedFix(t)
 				}
 				effects, before := slices.Clone(f.effects), f.record()
+				reviews, fixes := f.work.reviewer.calls, f.work.coder.calls()
 				f.gh.set(tc.mutate)
 				_, err := f.run(context.Background(), f.work.head)
 				wantAuthRefusal(t, err, tc.code)
 				if !slices.Equal(f.effects, effects) || !f.gh.draft || f.record().Revision != before.Revision {
 					t.Fatalf("a changed hold allowed further work: effects = %v, record = %+v", f.effects, f.record())
 				}
+				if f.work.reviewer.calls != reviews || f.work.coder.calls() != fixes {
+					t.Fatalf("a changed hold started an agent: reviews = %d, want %d; fixes = %d, want %d",
+						f.work.reviewer.calls, reviews, f.work.coder.calls(), fixes)
+				}
 			})
 		}
+	}
+}
+
+func (f *resumeExecutionFixture) pauseStoppedFix(t *testing.T) {
+	t.Helper()
+	fix, wait := f.work.coder.step, f.work.step.WaitProvider
+	f.work.step.WaitProvider = nil
+	f.work.coderDoes(func(int, string, string) (*runner.CoderResult, error) { return nil, quotaErr(time.Time{}) })
+	result, err := f.run(context.Background(), f.work.head)
+	if err == nil {
+		t.Fatal("the quota pause finished the fix")
+	}
+	wantOutcome(t, result.LastStep, ResumeStepPaused, ResumeStepQuota)
+	reopenLegacyRecords(t, f.authEnv)
+	f.work.step.WaitProvider = wait
+	f.work.coderDoes(func(_ int, prompt, dir string) (*runner.CoderResult, error) { return fix(1, prompt, dir) })
+	if rec := f.record(); rec.Phase != store.ReviewPhaseFix || rec.PreservedFixRef != "" || rec.ResumeHandoff == nil ||
+		f.work.coder.calls() != 1 || !slices.Equal(f.effects, []string{"comment"}) {
+		t.Fatalf("paused fix = %+v, effects = %v", rec, f.effects)
+	}
+}
+
+func TestRunResumeReviewerStopContinuesAfterQuotaPause(t *testing.T) {
+	t.Run("review", func(t *testing.T) {
+		f := newReviewerStopFixture(t, reviewerStopAt(1), nil, approve())
+		f.work.reviewer.errs = []error{quotaErr(time.Time{})}
+		wait := f.work.step.WaitProvider
+		f.work.step.WaitProvider = nil
+		result, err := f.run(context.Background(), f.work.head)
+		if err == nil {
+			t.Fatal("the quota pause finished the review")
+		}
+		wantOutcome(t, result.LastStep, ResumeStepPaused, ResumeStepQuota)
+		reopenLegacyRecords(t, f.authEnv)
+		f.work.step.WaitProvider = wait
+		f.verifyStoppedReady(t, 1, 2, 0, "comment", "remove", "ready")
+	})
+	t.Run("fix", func(t *testing.T) {
+		f := newReviewerStopFixture(t, reviewerStopAt(1), requestChanges(), approve())
+		f.pauseStoppedFix(t)
+		f.verifyStoppedReady(t, 2, 2, 2, "comment", "push", "comment", "remove", "ready")
+	})
+}
+
+func TestRunResumeReviewerStopRechecksTimelineAfterQuotaWait(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		results        []*runner.ReviewResult
+		errs           []error
+		reviews, fixes int
+		effects        []string
+	}{
+		{"review", []*runner.ReviewResult{nil, approve()}, []error{quotaErr(time.Time{})}, 1, 0, nil},
+		{"fix", []*runner.ReviewResult{requestChanges(), approve()}, nil, 1, 1, []string{"comment"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newReviewerStopFixture(t, reviewerStopAt(1), tc.results...)
+			f.work.reviewer.errs = tc.errs
+			f.work.coderDoes(func(call int, _, dir string) (*runner.CoderResult, error) {
+				if call == 1 {
+					return nil, quotaErr(time.Time{})
+				}
+				commitFix(t, dir, "resume-fix.txt")
+				return fixSuccess()
+			})
+			f.work.step.WaitProvider = func(ctx context.Context, _ string) error {
+				f.gh.set(func(g *authGH) {
+					at := laterTime(g.events[len(g.events)-1].CreatedAt, g.comments[len(g.comments)-1].CreatedAt)
+					g.promotionEvents = []github.PRPromotionEvent{{ID: "PRR_1", Type: "PullRequestReview", Actor: handoffMe, At: at.Add(time.Second)}}
+				})
+				return ctx.Err()
+			}
+			_, err := f.run(context.Background(), f.work.head)
+			wantAuthRefusal(t, err, ResumeRefusedHandoff)
+			if f.work.reviewer.calls != tc.reviews || f.work.coder.calls() != tc.fixes || !slices.Equal(f.effects, tc.effects) {
+				t.Fatalf("reviews = %d, fixes = %d, effects = %v", f.work.reviewer.calls, f.work.coder.calls(), f.effects)
+			}
+		})
 	}
 }
 

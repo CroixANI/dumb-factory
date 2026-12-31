@@ -199,7 +199,11 @@ func (a *ResumeEvidenceAuthorizer) authorize(ctx context.Context, withIssue bool
 		if d.Action == ResumeActionPromote {
 			approvalID = d.reviewCommentID
 		}
-		if _, err := heldPromotionEvents(in, snap.promotionEvents, approvalID); err != nil {
+		timelineInput, err := boundTimelineInput(in, d.Handoff)
+		if err != nil {
+			return ResumeAuthorization{}, a.final(ctx, err)
+		}
+		if _, err := heldPromotionEvents(timelineInput, snap.promotionEvents, approvalID); err != nil {
 			return ResumeAuthorization{}, a.final(ctx, err)
 		}
 	}
@@ -307,7 +311,7 @@ func (a *ResumeEvidenceAuthorizer) read(ctx context.Context, loadRecord func(int
 }
 
 func needsRecordedHandoffTimeline(rec store.ReviewRecord) bool {
-	if rec.RecordedPreservedHandoff() || stoppedReviewIntent(rec) {
+	if rec.RecordedPreservedHandoff() || continuesReviewerStop(rec) {
 		return true
 	}
 	b := rec.ResumeHandoff
