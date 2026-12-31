@@ -210,7 +210,7 @@ func (m *mergeObserver) settleUpdate(ctx context.Context, snap github.PRSnapshot
 	tr := traceFrom(ctx)
 	if tr == nil {
 		tr = m.tele.beginUpdate(snap, m.state.update.issue)
-		defer tr.finish(store.StatusSucceeded, store.StageCompleted, store.SummaryBranchUpdated)
+		defer tr.finish(store.StatusSucceeded, store.StageCompleted, store.SummaryReady)
 	}
 	m.state.recordPush(previous, snap.HeadSHA)
 	m.state.update = branchUpdate{}

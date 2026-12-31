@@ -366,7 +366,6 @@ const (
 const (
 	SummaryReady            = "ready"
 	SummaryConflictRepaired = "conflict repair finished"
-	SummaryBranchUpdated    = "branch updated from main"
 )
 
 var (

@@ -528,8 +528,15 @@ func TestIdleReconciliationUpdatesAPRClaimedOnlyInItsBody(t *testing.T) {
 			if w.state().expectedHead != publishedSHA(1) {
 				t.Fatalf("state = %+v", w.state())
 			}
-			if got := milestoneKinds(runForIssue(t, env.runs(), 9)); !reflect.DeepEqual(got, []string{store.MilestoneHeadChanged, store.MilestoneReady}) {
+			run := runForIssue(t, env.runs(), 9)
+			if got := milestoneKinds(run); !reflect.DeepEqual(got, []string{store.MilestoneHeadChanged, store.MilestoneReady}) {
 				t.Fatalf("milestones = %v", got)
+			}
+			if run.Status != store.StatusSucceeded || run.Summary != store.SummaryReady {
+				t.Fatalf("status = %q, summary = %q", run.Status, run.Summary)
+			}
+			if tasks := env.w.Snapshot().Tasks; len(tasks.Waiting) != 1 || tasks.Waiting[0].IssueNumber != 9 || len(tasks.History) != 0 {
+				t.Fatalf("waiting = %+v, history = %+v", tasks.Waiting, tasks.History)
 			}
 		})
 	}
