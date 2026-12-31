@@ -194,8 +194,14 @@ func (f *heldSlotsTest) waitEvents(want ...string) {
 
 func (f *heldSlotsTest) waitReads(number, more int) {
 	f.t.Helper()
+	f.waitReadsAfter(number, more, func() {})
+}
+
+func (f *heldSlotsTest) waitReadsAfter(number, more int, change func()) {
+	f.t.Helper()
 	pr := f.prs[slices.IndexFunc(f.prs, func(pr *heldPR) bool { return pr.number == number })]
 	f.mu.Lock()
+	change()
 	reads := pr.reads
 	f.mu.Unlock()
 	f.wait(fmt.Sprintf("%d more reads of #%d", more, number), func() bool { return pr.reads >= reads+more })
@@ -794,17 +800,20 @@ func TestHoldThatOnlyTheReadShowsDelaysNewIssuesBriefly(t *testing.T) {
 			f.issues = nil
 			f.p.Work = finishingWork(f)
 			claims, discover := f.p.FetchClaims, f.p.FetchIssues
-			listings, listed, discovered, cleared := 0, 0, 0, false
+			listings, listed, discovered, returning, cleared := 0, 0, 0, false, false
+			f.onList = func() {
+				listings++
+				if returning {
+					returning, cleared = false, true
+					f.prs[0].state, f.issues, listed = state, []int{40, 41, 42}, f.prs[0].reads
+				}
+			}
 			f.p.FetchClaims = func(ctx context.Context) ([]github.OpenPRClaim, error) {
 				prs, err := claims(ctx)
 				f.mu.Lock()
 				defer f.mu.Unlock()
-				listings++
 				for i := range prs {
 					prs[i].Held = prs[i].Held && !cleared
-				}
-				if cleared && listed == 0 {
-					listed = f.prs[0].reads
 				}
 				return prs, err
 			}
@@ -821,7 +830,7 @@ func TestHoldThatOnlyTheReadShowsDelaysNewIssuesBriefly(t *testing.T) {
 			f.set(20, personalPR)
 			f.waitEvents("#20 in 1", "#20 in 0")
 			f.mu.Lock()
-			f.prs[0].state, f.issues, cleared = state, []int{40, 41, 42}, true
+			returning = true
 			f.mu.Unlock()
 			events := []string{"#20 in 1", "#20 in 0", "issue 40 in 1"}
 			f.waitEvents(events...)
@@ -840,9 +849,8 @@ func TestHoldThatOnlyTheReadShowsDelaysNewIssuesBriefly(t *testing.T) {
 			if listings > 3 {
 				t.Errorf("listed open PRs %d times for one free slot", listings)
 			}
-			f.prs[0].state, f.holdDelay = personalPR, time.Hour
 			f.mu.Unlock()
-			f.waitReads(20, 1)
+			f.waitReadsAfter(20, 1, func() { f.prs[0].state, f.holdDelay = personalPR, time.Hour })
 			f.set(20, conflictedPR)
 			f.finishWork(41)
 			f.waitEvents(append(events, "#20 in 1", "repair #20 in 1")...)
@@ -879,13 +887,28 @@ func TestReturnedPRThatCannotBeReadHoldsBackNewIssuesWithoutALimit(t *testing.T)
 			f.p.MaxOpenIssuePRs, f.issues = limit, nil
 			listings, started := 0, 0
 			f.onList = func() {
-				if listings++; listings == 5 {
+				listings++
+				recoveryPass := listings%2 == 1
+				f.p.Poll = time.Millisecond
+				if limit != 0 && recoveryPass && listings <= 5 {
+					f.p.Poll = time.Hour
+				}
+				if listings == 5 {
 					f.prs[0].state, f.prs[0].unreadable, f.issues = readypr.Observation{}, 4, []int{40}
 				}
 			}
+			discover := f.p.FetchIssues
+			f.p.FetchIssues = func(ctx context.Context, exclude map[int]bool, free int) ([]github.Issue, error) {
+				issues, err := discover(ctx, exclude, free)
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				if len(issues) != 0 {
+					started = f.prs[0].attempts
+				}
+				return issues, err
+			}
 			f.p.Work = func(ctx context.Context, _ int, _ github.Issue, _ func(string)) WorkResult {
 				f.mu.Lock()
-				started = f.prs[0].attempts
 				f.recordLocked("issue")
 				f.mu.Unlock()
 				<-ctx.Done()
@@ -900,8 +923,8 @@ func TestReturnedPRThatCannotBeReadHoldsBackNewIssuesWithoutALimit(t *testing.T)
 			f.waitEvents("issue")
 			f.mu.Lock()
 			defer f.mu.Unlock()
-			if started > 2 {
-				t.Fatalf("the issue waited for %d reads of the PR", started)
+			if started != 2 {
+				t.Fatalf("the issue waited for %d reads of the PR, want 2", started)
 			}
 		})
 	}
