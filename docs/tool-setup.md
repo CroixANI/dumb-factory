@@ -439,7 +439,7 @@ All commands run in the target repository clone.
    ```sh
    dumb-factory
    ```
-   The first `Ctrl+C` (`SIGINT`) or `SIGTERM` drains: running agent turns finish and deliver their results, and no new work starts. A second signal stops the agents at once and exits `1`. See [Stopping and resuming](./operations.md#stopping-and-resuming), including service manager settings.
+   The first `Ctrl+C` (`SIGINT`) or `SIGTERM` drains: running agent turns finish and deliver their results, and no new work starts. A second signal while they run stops the agents at once, and the factory exits `1`. See [Stopping and resuming](./operations.md#stopping-and-resuming), including service manager settings.
 3. **Watch progress (optional):** open `dashboard.html` from the repository's state directory (see [Dashboard](./dashboard.md)), or start the factory with a live view:
    ```sh
    dumb-factory --ui 127.0.0.1:8080   # then browse http://127.0.0.1:8080/ or /api/status
@@ -473,7 +473,7 @@ When the configured harness reports a verified usage limit, `dumb-factory` pause
 - New dispatch and idle reconciliation stop while the coder provider is paused (`dispatch paused: coder provider quota`, then `dispatch resumed after quota pause`). PR merge monitoring continues.
 - The pause lives in memory. A restart loses the timer, and the next call tests the provider again.
 
-**`--once`.** The batch never waits for the reset. The first verified quota failure marks the provider exhausted, later calls to it (including idle reconciliation) are skipped, other work drains, and the run exits `1`. The last line lists `quota_exhausted=<provider>@<reset>`.
+**`--once`.** The batch never waits for the reset. The first verified quota failure marks the provider exhausted, later calls to it (including idle reconciliation) are skipped, other work drains, and the run exits `1`. The last line lists `quota_exhausted=<provider>@<reset>`. A Ready PR that a repair returned to Draft gets a comment with the reason and `automation-stopped`.
 
 Events and logs contain only the fields above. Raw harness output, prompts and transcript paths stay in the local per-run logs. The offline regression `go test -race -run TestTwoSlot ./internal/delivery` runs two slots against fake `claude` scripts and a fake clock. It needs no credentials or network.
 

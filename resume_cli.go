@@ -153,7 +153,7 @@ func runResumeCommand(ctx context.Context, logger *slog.Logger, cfgPath string, 
 	}
 	var pending *store.Writer
 	if lock != nil {
-		defer func() { releaseOwnership(logger, lock, pending) }()
+		defer func() { releaseOwnership(ctx, logger, lock, pending, telemetryExitTimeout) }()
 	}
 
 	sched := schedulingContext(ctx)

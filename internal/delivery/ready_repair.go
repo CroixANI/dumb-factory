@@ -18,6 +18,8 @@ type readyRepairWorker struct {
 	ciPath    func(string, int) (string, error)
 	claim     claimReader
 	authorize func(context.Context, github.Issue) error
+
+	listedClaim listedClaimReader
 }
 
 func (w readyRepairWorker) run(ctx context.Context, slot int, p *PendingReadyPR, request readypr.Repair) readypr.Outcome {
@@ -106,6 +108,7 @@ func (w readyRepairWorker) repairReady(ctx context.Context, logger *slog.Logger,
 	r := w.newRepairer(wt.Path(), pr.branch, pr.url, fmt.Sprintf("issue #%d: %s", issue.Number, issue.Title), task, logger)
 	r.prRepairState, r.recoveredLabels = state, pr.recoveredLabels
 	r.snapshot = w.checkedSnapshot(o, *issue, s.Number)
+	r.reportRead = w.reportSnapshot(o, *issue, s.Number)
 	w.checkCIFixes(r, logger, issue, task, w.authorize)
 	r.checks = w.recoveredChecks(logger, wt.Path(), pr.branch, *issue, w.authorize)
 	fresh, outcome, err := o.readRepairRequest(ctx, request, r.snapshot)
@@ -125,9 +128,7 @@ func (w readyRepairWorker) repairReady(ctx context.Context, logger *slog.Logger,
 		return "", err
 	}
 	if action.escalate != "" {
-		writes := hostPRWrites()
-		writes.snapshot = r.snapshot
-		newConflictReporter(logger, writes)(ctx, r.publication(), state.expectedHead, action.escalate)
+		newConflictReporter(logger, r.reportWrites())(ctx, r.publication(), state.expectedHead, action.escalate)
 	}
 	switch action.outcome {
 	case monitorHandoff:
@@ -223,6 +224,19 @@ func (w readyRepairWorker) checkedSnapshot(o *readyPRObserver, issue github.Issu
 		}
 		return s, err
 	}
+}
+
+func (w readyRepairWorker) reportSnapshot(o *readyPRObserver, issue github.Issue, number int) func(context.Context, string, string) (github.PRSnapshot, error) {
+	return reportSnapshot(o.snapshot, o.state, func(ctx context.Context, s github.PRSnapshot) (string, error) {
+		if !matchesLivePRSource(o.repo, number, o.branch, s) {
+			return s.HeadSHA, nil
+		}
+		listed, err := listedClaimHead(ctx, w.listedClaim, o.pr.repo, issue.Number, s)
+		if err != nil {
+			return "", err
+		}
+		return listed, w.authorize(ctx, issue)
+	})
 }
 
 func (o *readyPRObserver) readRepairRequest(ctx context.Context, request readypr.Repair, read func(context.Context, string, string) (github.PRSnapshot, error)) (*github.PRSnapshot, readypr.Outcome, error) {

@@ -181,7 +181,7 @@ func run() int {
 	if ownership == nil {
 		return code
 	}
-	defer func() { releaseOwnership(logger, ownership, pending) }()
+	defer func() { releaseOwnership(ctx, logger, ownership, pending, telemetryExitTimeout) }()
 
 	repoRoot, err := git.VerifyRepository(sched, "", cfg.Repo)
 	if err != nil {
@@ -492,7 +492,15 @@ func logOnceReport(logger *slog.Logger, r *factory.Report) {
 	)
 }
 
-const telemetryCloseTimeout = 10 * time.Second
+var (
+	telemetryCloseTimeout = 10 * time.Second
+	telemetryExitTimeout  = 5 * time.Second
+)
+
+const (
+	telemetryLateMessage     = "telemetry finished during the final wait before exit"
+	telemetryCutShortMessage = "telemetry was cut short: the process exits before the writer stored every update and the stopped state"
+)
 
 func startTelemetry(logger *slog.Logger, stateRoot func() (string, error), owner, repo, folder string, slots int, continuous bool, providers []string, uiAddr string, now func() time.Time, newTicker func(time.Duration) store.Ticker) *telemetry {
 	root, err := stateRoot()
@@ -667,16 +675,25 @@ func (t *telemetry) close(timeout time.Duration) *store.Writer {
 	return nil
 }
 
-func releaseOwnership(logger *slog.Logger, lock *store.RepoLock, pending *store.Writer) {
+func releaseOwnership(ctx context.Context, logger *slog.Logger, lock *store.RepoLock, pending *store.Writer, timeout time.Duration) {
 	if pending == nil {
 		releaseLock(logger, lock)
 		return
 	}
-	logger.Warn("repository lock stays held until the telemetry writer finishes", "lock", lock.Path())
-	go func() {
-		_ = pending.Close(context.Background())
-		releaseLock(logger, lock)
-	}()
+	wait, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	if err := pending.Close(wait); err != nil {
+		logger.Warn(telemetryCutShortMessage, "timeout", timeout.String(), "err", err)
+		go releaseLockAfterWriter(logger, lock, pending)
+		return
+	}
+	logger.Info(telemetryLateMessage)
+	releaseLock(logger, lock)
+}
+
+func releaseLockAfterWriter(logger *slog.Logger, lock *store.RepoLock, pending *store.Writer) {
+	_ = pending.Close(context.Background())
+	releaseLock(logger, lock)
 }
 
 func releaseLock(logger *slog.Logger, lock *store.RepoLock) {

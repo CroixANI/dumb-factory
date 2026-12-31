@@ -471,6 +471,19 @@ func TestResolvePublishedConflictAcrossPause(t *testing.T) {
 			t.Fatalf("action = %+v, want a stop without escalation", action)
 		}
 	})
+	t.Run("--once reports a Draft left after a pushed repair", func(t *testing.T) {
+		e := newRepairEnv(publishedSHA(0), publishedSHA(0), publishedSHA(1))
+		e.onCoder = func(context.Context) {
+			if len(e.pushes) == 1 {
+				e.coderErr = quotaErr(time.Time{})
+			}
+		}
+		draft := func(context.Context, string, string) error { e.draft = true; return nil }
+		action := resolvePublishedConflict(context.Background(), discardLogger(), e.repairer(testPRURL), true, draft, nil)
+		if action != (conflictAction{stop: true, outcome: monitorEscalated, escalate: repairQuotaExhausted}) || len(e.pushes) != 1 {
+			t.Fatalf("action = %+v, pushes %v", action, e.pushes)
+		}
+	})
 }
 
 func TestArchiveMonitorVerifiesMergeDuringRepairPause(t *testing.T) {

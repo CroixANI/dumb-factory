@@ -691,6 +691,11 @@ func (w *Writer) Close(ctx context.Context) error {
 	case <-w.done:
 		return nil
 	case <-ctx.Done():
+	}
+	select {
+	case <-w.done:
+		return nil
+	default:
 		return ctx.Err()
 	}
 }

@@ -279,11 +279,27 @@ func TestOnceShutdownPreservesCompletedFailure(t *testing.T) {
 	}
 }
 
-const helperRunEnv = "DUMB_FACTORY_HELPER_RUN"
+const (
+	helperRunEnv            = "DUMB_FACTORY_HELPER_RUN"
+	helperTelemetryCloseEnv = "DUMB_FACTORY_HELPER_TELEMETRY_CLOSE"
+	helperTelemetryExitEnv  = "DUMB_FACTORY_HELPER_TELEMETRY_EXIT"
+)
 
 func TestHelperProcessRun(t *testing.T) {
 	if os.Getenv(helperRunEnv) != "1" {
 		t.Skip("helper process only")
+	}
+	for name, target := range map[string]*time.Duration{
+		helperTelemetryCloseEnv: &telemetryCloseTimeout,
+		helperTelemetryExitEnv:  &telemetryExitTimeout,
+	} {
+		if value := os.Getenv(name); value != "" {
+			wait, err := time.ParseDuration(value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			*target = wait
+		}
 	}
 	args := os.Args
 	for i, a := range args {

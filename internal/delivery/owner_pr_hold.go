@@ -177,7 +177,7 @@ func holdReason(h github.PRHistory, label string) string {
 
 type stopNoteFrame struct{ lead, tail string }
 
-var stopNoteFrames = []stopNoteFrame{newStopNoteFrame("conflict-stopped"), newStopNoteFrame("ci-stopped")}
+var stopNoteFrames = []stopNoteFrame{newStopNoteFrame("conflict-stopped"), newStopNoteFrame("ci-stopped"), newStopNoteFrame("repair-stopped")}
 
 func newStopNoteFrame(name string) stopNoteFrame {
 	const slot = "\x00"

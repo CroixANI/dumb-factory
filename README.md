@@ -94,7 +94,7 @@ By default each PR keeps its slot until it is merged or closed. After a restart,
 
 ## Stopping the factory
 
-The first Ctrl+C (`SIGINT`) or `SIGTERM` drains the factory. It starts no new work. Agent turns that already run finish within their usual time limits and deliver their results: finished code becomes a PR (a Draft when a reviewer is configured), a finished review becomes its comment and a finished fix is pushed. A second signal stops the running agents at once and exits with code `1`. Uncommitted edits stay in their worktree and the log names the path. A restart does not continue a Draft that a stop left behind. Use `dumb-factory resume --pr <number>`. See [Stopping and resuming](docs/operations.md#stopping-and-resuming).
+The first Ctrl+C (`SIGINT`) or `SIGTERM` drains the factory. It starts no new work. Agent turns that already run finish within their usual time limits and deliver their results: finished code becomes a PR (a Draft when a reviewer is configured), a finished review becomes its comment and a finished fix is pushed. A second signal during this work stops the running agents at once, and the factory exits with code `1`. Uncommitted edits stay in their worktree and the log names the path. A restart does not continue a Draft that a stop left behind. Use `dumb-factory resume --pr <number>`. See [Stopping and resuming](docs/operations.md#stopping-and-resuming).
 
 ## Exit codes
 
