@@ -66,6 +66,15 @@ func runDeliveryCommand(c testcmd.Command) int {
 			return 1
 		}
 		fmt.Print(env("REVIEWS_PR_" + number))
+	case "agy-quota-reviewer":
+		c.Input()
+		testcmd.Append(c.File("calls"), "review\n")
+		if testcmd.Read(c.File("calls")) == "review\n" {
+			fmt.Print(agyQuotaStdout)
+			fmt.Fprint(os.Stderr, agyQuotaStderr)
+			return 3
+		}
+		fmt.Println(`{"event":"result","result":{"status":"SUCCESS","structured_output":{"verdict":"approve","summary":"ok","comments":[]}}}`)
 	case "approving-reviewer":
 		c.Input()
 		fmt.Println(`{"type":"result","subtype":"success","structured_output":{"verdict":"approve","summary":"ok","comments":[]}}`)

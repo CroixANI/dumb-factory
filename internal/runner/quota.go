@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -81,19 +82,62 @@ func decodeClaudeRateLimit(b []byte) (quotaSignal, bool) {
 }
 
 func detectQuota(provider, role string, run *harnessRun, now time.Time) *QuotaError {
-	if run == nil || run.outputErr != nil {
+	if run == nil {
 		return nil
 	}
+	var resetAt time.Time
+	var ok bool
 	switch provider {
 	case ProviderClaude:
-		resetAt, ok := detectClaudeQuota(run.output, run.quota, now)
-		if !ok {
-			return nil
+		if run.outputErr == nil {
+			resetAt, ok = detectClaudeQuota(run.output, run.quota, now)
 		}
-		return &QuotaError{Provider: provider, Role: role, Reason: QuotaReasonUsageLimit, ResetAt: resetAt, ObservedAt: now, Unreaped: errors.Is(run.runErr, exec.ErrWaitDelay) || run.drainIncomplete}
-	default:
+	case ProviderAntigravity:
+		resetAt, ok = detectAgyQuota(run.stderr, run.runErr, now)
+	}
+	if !ok {
 		return nil
 	}
+	return &QuotaError{Provider: provider, Role: role, Reason: QuotaReasonUsageLimit, ResetAt: resetAt, ObservedAt: now, Unreaped: errors.Is(run.runErr, exec.ErrWaitDelay) || run.drainIncomplete}
+}
+
+const agyErrorPrefix = "AGY_ERROR:"
+
+var agyResetClause = regexp.MustCompile(`(?i)\bresets in ((?:\d+(?:\.\d+)?(?:h|ms|m|s))+)\.?(?:\s|$)`)
+
+func detectAgyQuota(stderr []byte, runErr error, now time.Time) (time.Time, bool) {
+	var exit *exec.ExitError
+	if !errors.As(runErr, &exit) || exit.ExitCode() <= 0 {
+		return time.Time{}, false
+	}
+	stderr = bytes.TrimSpace(stderr)
+	lastLine := stderr[bytes.LastIndexByte(stderr, '\n')+1:]
+	raw, found := bytes.CutPrefix(lastLine, []byte(agyErrorPrefix))
+	if !found {
+		return time.Time{}, false
+	}
+	var failure struct {
+		Message string `json:"short_error"`
+		Status  string `json:"status"`
+		Code    int    `json:"error_code"`
+	}
+	if json.Unmarshal(raw, &failure) != nil || failure.Code != 429 || failure.Status != "RESOURCE_EXHAUSTED" {
+		return time.Time{}, false
+	}
+	return parseAgyReset(failure.Message, now), true
+}
+
+func parseAgyReset(message string, now time.Time) time.Time {
+	clause := agyResetClause.FindStringSubmatch(message)
+	if clause == nil {
+		return time.Time{}
+	}
+	wait, err := time.ParseDuration(clause[1])
+	if err != nil {
+		return time.Time{}
+	}
+	resetAt, _ := credibleDeadline(now.Add(wait), now)
+	return resetAt
 }
 
 func detectClaudeQuota(payload []byte, sig quotaSignal, now time.Time) (time.Time, bool) {

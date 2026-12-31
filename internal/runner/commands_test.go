@@ -95,6 +95,12 @@ func runFixture(c testcmd.Command) int {
 		code, err := strconv.Atoi(c.Data[1])
 		testcmd.Must(err)
 		return code
+	case "agy-failure":
+		fmt.Print(c.Data[0])
+		fmt.Fprint(os.Stderr, c.Data[1])
+		code, err := strconv.Atoi(c.Data[2])
+		testcmd.Must(err)
+		return code
 	case "marker":
 		fmt.Fprintln(os.Stderr, "marker-repo-"+c.Data[0])
 		fmt.Println(coderSuccessJSON)
