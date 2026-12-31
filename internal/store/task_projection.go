@@ -159,7 +159,13 @@ func cycleReviewRounds(runs []*RunSummary) []CycleReviewRound {
 	out := []CycleReviewRound{}
 	for _, r := range runs {
 		for _, rr := range r.ReviewRounds {
-			out = append(out, CycleReviewRound{RunID: r.RunID, ReviewRound: cloneReviewRound(rr)})
+			next := CycleReviewRound{RunID: r.RunID, ReviewRound: cloneReviewRound(rr)}
+			i := slices.IndexFunc(out, func(prev CycleReviewRound) bool { return prev.RunID != r.RunID && sameRound(prev, next) })
+			if i < 0 {
+				out = append(out, next)
+				continue
+			}
+			out[i].ReviewRound = mergeRunRounds(out[i].ReviewRound, next.ReviewRound)
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].StartedAt.Before(out[j].StartedAt) })

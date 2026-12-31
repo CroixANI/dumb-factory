@@ -14,13 +14,13 @@ type roundHistory struct {
 }
 
 type recordedRound struct {
-	open     bool
-	pending  bool
-	observed bool
-	outcome  string
-	worker   string
-	reviews  []store.ReviewAttempt
-	fixes    []store.ReviewAttempt
+	open       bool
+	pending    bool
+	unaccepted bool
+	outcome    string
+	worker     string
+	reviews    []store.ReviewAttempt
+	fixes      []store.ReviewAttempt
 }
 
 func newRoundHistory(c store.CycleOutcome) roundHistory {
@@ -59,35 +59,16 @@ func newRecordedRound(c store.CycleOutcome, i int, groups store.ReviewGroups) re
 	if r.Outcome == store.ReviewRoundPending {
 		v.outcome = ""
 	}
-	if !verdictMissing(r) {
-		return v
-	}
-	for n := len(round.Reviews) - 1; n >= 0; n-- {
-		a := round.Reviews[n]
-		verdict := attemptVerdict(a)
-		if verdict == "" {
-			continue
-		}
-		v.observed = true
-		if v.outcome == "" || a.RunID != r.RunID {
-			v.outcome = verdict
-			if v.worker == "" {
-				v.worker = joinWorker(a.Provider, a.Model)
-			}
-		}
-		break
-	}
+	v.unaccepted = verdictMissing(r) && slices.ContainsFunc(round.Reviews, returnedVerdict)
 	return v
 }
 
-func attemptVerdict(a store.ReviewAttempt) string {
+func returnedVerdict(a store.ReviewAttempt) bool {
 	switch a.Status {
-	case store.ReviewVerdictApprove, store.ReviewRoundApproved:
-		return store.ReviewRoundApproved
-	case store.StepStatusChangesRequested:
-		return store.ReviewRoundChangesRequested
+	case store.ReviewVerdictApprove, store.ReviewRoundApproved, store.StepStatusChangesRequested:
+		return true
 	default:
-		return ""
+		return false
 	}
 }
 
@@ -117,7 +98,7 @@ func roundOpen(c store.CycleOutcome, i int, groups store.ReviewGroups) bool {
 	if !current {
 		return false
 	}
-	if n := len(reviews); n > 0 && attemptVerdict(reviews[n-1]) != "" && !entered {
+	if n := len(reviews); n > 0 && returnedVerdict(reviews[n-1]) && !entered {
 		return false
 	}
 	for j, later := range c.ReviewRounds {

@@ -1,0 +1,5 @@
+{"run_id":"run-2","cycle_id":"cycle-7","run_sequence":2,"repository":"o/r","kind":"resume","issue_number":7,
+"blueprint_id":"issue","slot":1,"stage":"completed","status":"succeeded","pr_url":"https://github.com/o/r/pull/42",
+"started_at":"2026-12-01T10:10:00Z","updated_at":"2026-12-01T10:19:00Z","finished_at":"2026-12-01T10:19:00Z",
+"steps":[{"stage_id":"review","attempt":1,"round":1,"role":"review","provider":"codex","model":"gpt-5",
+"started_at":"2026-12-01T10:11:00Z","finished_at":"2026-12-01T10:15:00Z","duration_ms":240000,"status":"approve"}]}

@@ -50,6 +50,8 @@ type ResumeAuthorization struct {
 	Issue    github.Issue
 	Viewer   github.PRActor
 	Record   store.ReviewRecord
+
+	commentLinks map[string]string
 }
 
 type resumeBinding struct {
@@ -208,7 +210,7 @@ func (a *ResumeEvidenceAuthorizer) authorize(ctx context.Context, withIssue bool
 			return ResumeAuthorization{}, a.final(ctx, err)
 		}
 	}
-	az := ResumeAuthorization{Decision: d, PRURL: snap.ev.URL, Branch: snap.ev.HeadRef, Viewer: snap.ev.Viewer}
+	az := ResumeAuthorization{Decision: d, PRURL: snap.ev.URL, Branch: snap.ev.HeadRef, Viewer: snap.ev.Viewer, commentLinks: commentLinks(snap.history)}
 	if snap.recErr == nil {
 		az.Record = snap.record
 	}
@@ -325,6 +327,14 @@ func commentIDs(h github.PRHistory) []string {
 		ids[i] = c.ID
 	}
 	return ids
+}
+
+func commentLinks(h github.PRHistory) map[string]string {
+	links := make(map[string]string, len(h.Comments))
+	for _, c := range h.Comments {
+		links[c.ID] = c.URL
+	}
+	return links
 }
 
 func closingMatches(h github.PRHistory, c github.PRClosingEvidence, ids []string) bool {

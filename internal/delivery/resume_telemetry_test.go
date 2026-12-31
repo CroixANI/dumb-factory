@@ -155,6 +155,15 @@ func TestContinuousResumeSharesTraceThroughReviewAndMergeConflict(t *testing.T) 
 	checkStep(t, run.Steps[1], store.BlueprintIssue, stageIDFix, workerCoder, string(store.StageFixing), 2, 1, "success")
 	checkStep(t, run.Steps[2], store.BlueprintIssue, stageIDReview, workerReviewer, string(store.StageReviewing), 1, 2, runner.VerdictApprove)
 	checkStep(t, run.Steps[3], store.BlueprintIssue, stageIDMergeWait, workerHost, "waiting_merge", 1, 0, "merged")
+	if len(run.ReviewRounds) != 2 {
+		t.Fatalf("review rounds = %+v", run.ReviewRounds)
+	}
+	first, second := run.ReviewRounds[0], run.ReviewRounds[1]
+	if first.Outcome != store.ReviewRoundChangesRequested || first.FixSHA != f.gh.head || first.Fix.Executions != 2 || first.VerdictAt != nil ||
+		second.Round != 2 || second.HeadSHA != f.gh.head || second.Outcome != store.ReviewRoundApproved || second.VerdictAt == nil ||
+		second.ReviewURL != rsPR+"#issuecomment-3" || second.Review.Executions != 1 {
+		t.Fatalf("review rounds = %+v", run.ReviewRounds)
+	}
 	fix := run.Steps[1]
 	if fix.WaitMS != time.Hour.Milliseconds() || fix.InputTokens == nil || *fix.InputTokens != inputTokens || fix.CostUSD == nil || *fix.CostUSD != cost {
 		t.Fatalf("fix telemetry = %+v", fix)

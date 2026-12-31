@@ -137,6 +137,7 @@ func (f *resumeExecutionFixture) post(body string) {
 			}
 			comment := legacyComment(len(g.comments)+1, g.viewer, body)
 			comment.CreatedAt = at.Add(time.Second)
+			comment.URL = fmt.Sprintf("%s#issuecomment-%d", rsPR, len(g.comments)+1)
 			g.comments = append(g.comments, comment)
 		})
 	}

@@ -266,7 +266,7 @@ func (g *authGH) run(_ context.Context, args ...string) (string, error) {
 				edited = c.LastEditedAt.Format(time.RFC3339)
 			}
 			comments = append(comments, map[string]any{
-				"id": c.ID, "body": c.Body, "createdAt": c.CreatedAt.Format(time.RFC3339), "lastEditedAt": edited, "author": actorJSON(c.Author),
+				"id": c.ID, "url": c.URL, "body": c.Body, "createdAt": c.CreatedAt.Format(time.RFC3339), "lastEditedAt": edited, "author": actorJSON(c.Author),
 			})
 		}
 		for _, e := range g.events {

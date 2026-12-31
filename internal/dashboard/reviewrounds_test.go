@@ -289,6 +289,19 @@ func TestRoundTileCoversResumedRuns(t *testing.T) {
 	unmeasured := approve
 	unmeasured.CostUSD = nil
 	one := []store.ReviewRound{record}
+	reached := func(head string, start, verdict int, result string) store.ReviewRound {
+		at := slotAt(verdict)
+		r := roundRecord(slotPR, 1, head, start, result)
+		r.VerdictAt, r.UpdatedAt, r.Provider, r.Model = &at, at, "codex", "gpt-5"
+		r.Findings, r.Files, r.Severities, r.ReviewURL = 2, 1, store.ReviewSeverities{Minor: 2}, slotPR+"#issuecomment-7"
+		return r
+	}
+	recorded := func(r store.RunSummary, rounds ...store.ReviewRound) store.RunSummary {
+		r.ReviewRounds = rounds
+		return r
+	}
+	const unconfirmed = `<p><span class="unknown">Verdict not confirmed</span></p>`
+	verdict := []string{"codex / gpt-5 · head ", "2 minor findings in 1 file", `href="` + slotPR + `#issuecomment-7"`}
 	const approved, requested, inReview, noVerdict = "approved/approved", "changes requested/changes_requested", "in review/pending", "no verdict/unknown"
 	for name, c := range map[string]struct {
 		runs   []store.RunSummary
@@ -308,15 +321,15 @@ func TestRoundTileCoversResumedRuns(t *testing.T) {
 		"the resumed review waits for a retry": {
 			[]store.RunSummary{first(one, interrupted), resume(2, 30, nil, slotStep("review", 1, 1, 32, 33, store.StepStatusQuota))}, inReview, "4m/complete+", "1 of 1",
 			[]string{` · 2 executions · 4m · `}},
-		"the resumed review approved": {
-			[]store.RunSummary{first(one, interrupted), ready(resume(2, 30, nil, approve))}, approved, "7m/complete", "1 of 1",
-			[]string{`<p class="task-facts">codex / gpt-5 · head `, ` · 2 executions · 7m · <span class="complete" title="$1.0000, 2 of 2 steps measured">$1.00</span></p>`, `<p><span class="unknown">Findings not recorded</span></p>`}},
-		"the resumed review approved without a cost": {
-			[]store.RunSummary{first(one, interrupted), ready(resume(2, 30, nil, unmeasured))}, approved, "7m/complete", "1 of 1",
+		"an older resume approved": {
+			[]store.RunSummary{first(one, interrupted), ready(resume(2, 30, nil, approve))}, noVerdict, "7m/complete", "1 of 1",
+			[]string{`reviewer <span class="unknown">unknown</span> · head `, ` · 2 executions · 7m · <span class="complete" title="$1.0000, 2 of 2 steps measured">$1.00</span></p>`, unconfirmed}},
+		"an older resume approved without a cost": {
+			[]store.RunSummary{first(one, interrupted), ready(resume(2, 30, nil, unmeasured))}, noVerdict, "7m/complete", "1 of 1",
 			[]string{` · 2 executions · 7m · cost <span class="partial" title="$0.5000">$0.50</span> <span class="cov">partial, 1/2 measured</span></p>`}},
-		"the resumed review requested changes and the fix runs": {
-			[]store.RunSummary{first(one, interrupted), resume(2, 30, slotActiveStep("fix", 1, 1, 37), codex(slotStep("review", 1, 1, 32, 36, store.StepStatusChangesRequested)))}, requested, "7m/complete", "1 of 1",
-			[]string{"codex / gpt-5 · head ", "2 executions", "Findings not recorded", `<p class="task-facts" data-fix>fix · 1 running` + pending}},
+		"an older resume requested changes and the fix runs": {
+			[]store.RunSummary{first(one, interrupted), resume(2, 30, slotActiveStep("fix", 1, 1, 37), codex(slotStep("review", 1, 1, 32, 36, store.StepStatusChangesRequested)))}, noVerdict, "7m/complete", "1 of 1",
+			[]string{`reviewer <span class="unknown">unknown</span> · head `, "2 executions", unconfirmed, `<p class="task-facts" data-fix>fix · 1 running` + pending}},
 		"the resumed review was interrupted again": {
 			[]store.RunSummary{first(one, interrupted), end(resume(2, 30, nil, slotStep("review", 1, 1, 32, 34, store.StepStatusInterrupted)), store.StatusInterrupted, store.StageReviewing, 35)}, noVerdict, "5m/complete", "1 of 1",
 			[]string{`reviewer <span class="unknown">unknown</span>`, ` · 2 executions · 5m · `, ">No verdict</span>"}},
@@ -326,14 +339,30 @@ func TestRoundTileCoversResumedRuns(t *testing.T) {
 		"the second resume runs after a failed one": {
 			[]store.RunSummary{first(one, interrupted), end(resume(2, 30, nil, slotStep("review", 1, 1, 32, 34, store.StepStatusFailed)), store.StatusFailed, store.StageFailed, 35), resume(3, 40, slotActiveStep("review", 1, 1, 41))}, inReview, "5m/complete+", "1 of 1",
 			[]string{` · 3 executions · <span class="is-failed">1 failed</span> · 1 running · 5m · cost <span class="partial" title="$1.0000">$1.00</span> <span class="cov">partial, 2/3 measured</span></p>`}},
-		"the second resume approved": {
-			[]store.RunSummary{first(one, interrupted), end(resume(2, 30, nil, slotStep("review", 1, 1, 32, 34, store.StepStatusInterrupted)), store.StatusInterrupted, store.StageReviewing, 35), ready(resume(3, 40, nil, codex(slotStep("review", 1, 1, 41, 45, store.ReviewVerdictApprove))))}, approved, "9m/complete", "1 of 1",
-			[]string{"codex / gpt-5 · head ", ` · 3 executions · 9m · <span class="complete" title="$1.5000, 3 of 3 steps measured">$1.50</span></p>`}},
+		"an older second resume approved": {
+			[]store.RunSummary{first(one, interrupted), end(resume(2, 30, nil, slotStep("review", 1, 1, 32, 34, store.StepStatusInterrupted)), store.StatusInterrupted, store.StageReviewing, 35), ready(resume(3, 40, nil, codex(slotStep("review", 1, 1, 41, 45, store.ReviewVerdictApprove))))}, noVerdict, "9m/complete", "1 of 1",
+			[]string{`reviewer <span class="unknown">unknown</span> · head `, unconfirmed, ` · 3 executions · 9m · <span class="complete" title="$1.5000, 3 of 3 steps measured">$1.50</span></p>`}},
 		"an escalated review runs again": {
 			[]store.RunSummary{escalated(), resume(2, 30, slotActiveStep("review", 1, 1, 32))}, inReview, "3m/complete+", "1 of 1",
 			[]string{` · 2 executions · <span class="is-failed">1 failed</span> · 1 running · 3m · `, "Escalation: technical"}},
-		"an escalated review approved after the resume": {
-			[]store.RunSummary{escalated(), ready(resume(2, 30, nil, approve))}, approved, "7m/complete", "1 of 1", []string{"codex / gpt-5 · head ", "Findings not recorded"}},
+		"an escalated review approved by an older resume": {
+			[]store.RunSummary{escalated(), ready(resume(2, 30, nil, approve))}, "review failed/failed", "7m/complete", "1 of 1", []string{unconfirmed}},
+		"the resumed review approved": {
+			[]store.RunSummary{first(one, interrupted), ready(recorded(resume(2, 30, nil, approve), reached(slotHead, 31, 36, store.ReviewVerdictApprove)))}, approved, "7m/complete", "1 of 1", verdict},
+		"the escalated review approved after the resume": {
+			[]store.RunSummary{escalated(), ready(recorded(resume(2, 30, nil, approve), reached(slotHead, 31, 36, store.ReviewVerdictApprove)))}, approved, "7m/complete", "1 of 1", verdict},
+		"the second resume approved": {
+			[]store.RunSummary{first(one, interrupted), end(recorded(resume(2, 30, nil, slotStep("review", 1, 1, 32, 34, store.StepStatusInterrupted)), roundRecord(slotPR, 1, slotHead, 31, "")), store.StatusInterrupted, store.StageReviewing, 35),
+				ready(recorded(resume(3, 40, nil, codex(slotStep("review", 1, 1, 41, 45, store.ReviewVerdictApprove))), reached(slotHead, 40, 45, store.ReviewVerdictApprove)))}, approved, "9m/complete", "1 of 1", append([]string{" · 3 executions · "}, verdict...)},
+		"the resumed review requested changes and the fix runs": {
+			[]store.RunSummary{first(one, interrupted), recorded(resume(2, 30, slotActiveStep("fix", 1, 1, 37), codex(slotStep("review", 1, 1, 32, 36, store.StepStatusChangesRequested))), reached(slotHead, 31, 36, changes))}, requested, "7m/complete", "1 of 1",
+			append([]string{"2 executions", `<p class="task-facts" data-fix>fix · 1 running` + pending}, verdict...)},
+		"the checkout verification discarded the approval": {
+			[]store.RunSummary{first(one, interrupted), end(recorded(resume(2, 30, nil, approve), roundRecord(slotPR, 1, slotHead, 31, "")), store.StatusFailed, store.StageFailed, 37)}, noVerdict, "7m/complete", "1 of 1",
+			[]string{" · 2 executions · ", unconfirmed}},
+		"the resumed review ran on a repaired head": {
+			[]store.RunSummary{first(one, interrupted, slotStep(store.StageIDConflictRepair, 1, 0, 16, 18, "success")), ready(recorded(resume(2, 30, nil, approve), reached(slotNext, 31, 36, store.ReviewVerdictApprove)))}, noVerdict, "7m/complete", "2 of 2",
+			[]string{">No verdict</span>"}},
 		"an interrupted fix runs again and the next round has no record": {
 			[]store.RunSummary{first([]store.ReviewRound{roundRecord(slotPR, 1, slotHead, 12, changes)}, slotStep("review", 1, 1, 12, 15, changes), slotStep("fix", 1, 1, 16, 18, store.StepStatusInterrupted)),
 				resume(2, 30, slotActiveStep("review", 1, 2, 36), slotStep("fix", 1, 1, 31, 35, "success"))}, requested, "3m/complete+", "1 of 2",
@@ -360,11 +389,17 @@ func TestRoundTileCoversResumedRuns(t *testing.T) {
 		article := taskPage(t, pages["offline"], "cycle-7")
 		tile := between(t, taskBlock(t, article, "reviews"), `<li class="task-tile" data-review-round="1"`, "</li>")
 		requireAll(t, name, tile, c.tile...)
-		if v.Reviews[0].Observed {
-			if strings.Contains(tile, "No findings") || strings.Contains(tile, "No verdict") {
-				t.Errorf("%s: the tile invents review details: %s", name, tile)
+		times := between(t, article, `<tr data-round-times="1">`, "</tr>")
+		if v.Reviews[0].Unaccepted {
+			for _, outcome := range []string{"approved", "changes requested", "No findings", "codex"} {
+				if strings.Contains(tile, outcome) {
+					t.Errorf("%s: the tile shows %q for a verdict no record confirms: %s", name, outcome, tile)
+				}
 			}
-			requireAll(t, name+" times", between(t, article, `<tr data-round-times="1">`, "</tr>"), `</time></td><td class="mono"><span class="unknown">unknown</span></td>`)
+			requireAll(t, name+" times", times, `<span class="cov">no verdict</span>`)
+		}
+		if v.Reviews[0].ReviewURL != "" && (!strings.Contains(times, v.Reviews[0].VerdictAt.ISO) || v.Reviews[0].VerdictAt.ISO == "") {
+			t.Errorf("%s: the verdict time is missing: %s", name, times)
 		}
 	}
 }
@@ -391,17 +426,17 @@ func TestResumeOfAnEvictedRoundKeepsOtherTiles(t *testing.T) {
 		t.Fatalf("rounds = %d with %d details and %d tiles", v.Rounds, v.RoundDetails, len(v.Reviews))
 	}
 	for i, r := range v.Reviews {
-		want, label := 1, "no verdict"
-		if i == len(v.Reviews)-1 {
-			want, label = 2, "approved"
+		want, last := 1, i == len(v.Reviews)-1
+		if last {
+			want = 2
 		}
-		if r.Review.Executions != want || r.Label != label {
+		if r.Review.Executions != want || r.Label != "no verdict" || r.Unaccepted != last {
 			t.Errorf("tile %d = %d executions, %s", i, r.Review.Executions, r.Label)
 		}
 	}
 	run.ReviewRounds = []store.ReviewRound{roundRecord(slotPR, 2, slotNext, 11, store.ReviewVerdictApprove)}
 	for _, r := range newTaskPage(reducedCycle(t, run, resumed)).Reviews {
-		if r.Review.Executions != 0 || r.Label != "approved" || r.Observed {
+		if r.Review.Executions != 0 || r.Label != "approved" || r.Unaccepted {
 			t.Errorf("a tile took the executions of a round whose record is gone: %+v", r)
 		}
 	}

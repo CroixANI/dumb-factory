@@ -112,6 +112,7 @@ func (a *ResumeEvidenceAuthorizer) handoffSuggestions(ctx context.Context, az Re
 			return err
 		}
 	}
+	traceFrom(ctx).recordedRound(rec, az.commentLinks)
 	rec, err := a.confirmSuggestionComment(ctx, az.PRURL, rec, records, commenter)
 	if err != nil {
 		return err
