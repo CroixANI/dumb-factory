@@ -423,6 +423,7 @@ func reviewEnded(err error) (reviewOutcome, bool) {
 }
 
 func (l *reviewLoop) review(ctx context.Context, logger *slog.Logger, round, maxRounds int, provider string, prepared preparedReview, a reviewAssignment) (*runner.ReviewResult, reviewOutcome, bool) {
+	rejected := false
 	for attempt := 1; ; attempt++ {
 		res, err := prepared.run(ctx, a, l.snapshot, l.reviewACP, l.newReviewer)
 		if err == nil {
@@ -434,6 +435,13 @@ func (l *reviewLoop) review(ctx context.Context, logger *slog.Logger, round, max
 		if errors.Is(err, context.Canceled) {
 			return nil, reviewCanceled, false
 		}
+		if runner.IsRejectedAnswer(err) {
+			if outcome, ok := l.retryRejected(ctx, logger, round, maxRounds, a.head, rejected, err); !ok {
+				return nil, outcome, false
+			}
+			rejected = true
+			continue
+		}
 		if !isQuotaPause(err) {
 			logger.Error("reviewer failed", "err", err)
 			return nil, l.escalate(ctx, logger, round, maxRounds, reviewerFailed), false
@@ -443,6 +451,22 @@ func (l *reviewLoop) review(ctx context.Context, logger *slog.Logger, round, max
 		}
 		logger.Info("resuming interrupted review after provider quota pause", "reviewer_provider", provider, "attempt", attempt+1)
 	}
+}
+
+func (l *reviewLoop) retryRejected(ctx context.Context, logger *slog.Logger, round, maxRounds int, head string, again bool, err error) (reviewOutcome, bool) {
+	switch {
+	case ctx.Err() != nil:
+		return reviewCanceled, false
+	case again:
+		logger.Error("reviewer answer rejected again", "err", err)
+		return l.escalate(ctx, logger, round, maxRounds, reviewerRejected), false
+	case shutdown.SchedulingStopped(ctx):
+		logger.Warn("reviewer answer rejected during shutdown", "err", err)
+		l.resumeHint(logger, "the review has no accepted answer; run resume --pr to repeat it")
+		return reviewCanceled, false
+	}
+	logger.Warn("reviewer answer rejected; starting one new attempt in the same round", "err", err)
+	return l.revalidatePR(ctx, logger, round, maxRounds, head, headChanged)
 }
 
 func (l *reviewLoop) fix(ctx context.Context, logger *slog.Logger, round, maxRounds int, res *runner.ReviewResult, publishedSHA, comment string) (reviewOutcome, bool) {
@@ -601,6 +625,7 @@ const (
 	suggestionOnlyVerdict escalationReason = "the reviewer requested changes but reported only suggestions"
 	promptFailed          escalationReason = "could not build the review prompt"
 	reviewerFailed        escalationReason = "the reviewer failed"
+	reviewerRejected      escalationReason = "the reviewer answer was rejected twice as contradictory or unreadable"
 	readyFailed           escalationReason = "the reviewer approved, but marking the PR ready failed"
 	roundsExhausted       escalationReason = "the reviewer still requests changes after the final round"
 	fixFailed             escalationReason = "the coder could not address review findings"
@@ -637,10 +662,10 @@ func (l *reviewLoop) awaitResume(ctx context.Context, logger *slog.Logger, round
 	if err := l.waitProvider(ctx, provider); err != nil || ctx.Err() != nil {
 		return reviewCanceled, false
 	}
-	return l.revalidatePR(ctx, logger, round, maxRounds, publishedSHA)
+	return l.revalidatePR(ctx, logger, round, maxRounds, publishedSHA, pauseHeadMoved)
 }
 
-func (l *reviewLoop) revalidatePR(ctx context.Context, logger *slog.Logger, round, maxRounds int, publishedSHA string) (reviewOutcome, bool) {
+func (l *reviewLoop) revalidatePR(ctx context.Context, logger *slog.Logger, round, maxRounds int, publishedSHA string, moved escalationReason) (reviewOutcome, bool) {
 	delay := l.retryDelay
 	if delay <= 0 {
 		delay = time.Second
@@ -652,14 +677,14 @@ func (l *reviewLoop) revalidatePR(ctx context.Context, logger *slog.Logger, roun
 		case ctx.Err() != nil:
 			return reviewCanceled, false
 		case err != nil:
-			logger.Warn("could not revalidate PR after quota pause; retrying", "err", err, "wait", delay.String())
+			logger.Warn("could not revalidate PR before the next attempt; retrying", "err", err, "wait", delay.String())
 			if shutdown.Sleep(ctx, delay) != nil {
 				return reviewCanceled, false
 			}
 			continue
 		}
 		if err := pr.admit(snap, publishedSHA); err != nil {
-			return l.rejectWrite(ctx, logger, round, maxRounds, pauseHeadMoved, err), false
+			return l.rejectWrite(ctx, logger, round, maxRounds, moved, err), false
 		}
 		return 0, true
 	}

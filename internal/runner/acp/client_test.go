@@ -174,10 +174,15 @@ func TestFakePeer(t *testing.T) {
 					t.Fatal("permission ID mismatch")
 				}
 				decision := "once"
-				if id == "17" && mode == "denied" {
+				if id == "17" && (mode == "denied" || mode == "rejected") {
 					decision = "no"
 				}
 				check(r.Result, object{"outcome": object{"outcome": "selected", "optionId": decision}})
+			}
+			if mode == "rejected" {
+				receive("session/cancel")
+				reply(f, object{"stopReason": "end_turn"})
+				os.Exit(0)
 			}
 			if scopeJSON := os.Getenv("ACP_TEST_SCOPE"); scopeJSON != "" && mode != "denied" {
 				var scope store.AttemptScope

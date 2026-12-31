@@ -28,6 +28,7 @@ const (
 	stopAtHeldIncompleteFix
 	stopAtHeldWrongFixBranch
 	stopAtHeldReview
+	stopAtHeldRejectedReview
 	stopAtHeldGate
 )
 
@@ -82,6 +83,10 @@ func ordinaryRepairedFixAtRound(t *testing.T, round, approvals, after int, stop 
 	if stop == stopAtHeldReview {
 		reviewer.errs = make([]error, round+approvals)
 		reviewer.errs[round+approvals-1] = errors.New("ordinary reviewer failed")
+	}
+	if stop == stopAtHeldRejectedReview {
+		reviewer.errs = make([]error, round+approvals+1)
+		reviewer.errs[round+approvals-1], reviewer.errs[round+approvals] = unreadableAnswer(), unreadableAnswer()
 	}
 	comment := l.comment
 	l.comment = func(ctx context.Context, repo, url, body string) error {

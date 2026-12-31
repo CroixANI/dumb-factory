@@ -147,6 +147,9 @@ func TestClaudeLastTerminalResultDecides(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 					t.Fatalf("result = %+v, error = %v, want %q", res, err, tc.wantErr)
 				}
+				if want := tc.wantErr == "no structured output" || tc.wantErr == "maybe"; IsRejectedAnswer(err) != want {
+					t.Fatalf("rejected answer = %t for %v, want %t", !want, err, want)
+				}
 				return
 			}
 			if err != nil || res.Verdict != tc.verdict {

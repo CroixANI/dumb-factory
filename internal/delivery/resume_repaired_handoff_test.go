@@ -44,9 +44,17 @@ func cancelAfterRepairedHandoffIntent(t *testing.T, k *ckEnv) {
 }
 
 func TestResumeReviewAfterOrdinaryRepairedHandoff(t *testing.T) {
-	k := ordinaryRepairedFix(t, 2, 0, stopAtHeldReview)
+	for reason, stop := range map[escalationReason]repairedFixStop{reviewerFailed: stopAtHeldReview, reviewerRejected: stopAtHeldRejectedReview} {
+		t.Run(string(reason), func(t *testing.T) { resumeReviewAfterRepairedHandoff(t, stop, reason) })
+	}
+}
+
+func resumeReviewAfterRepairedHandoff(t *testing.T, stop repairedFixStop, reason escalationReason) {
+	t.Helper()
+	k := ordinaryRepairedFix(t, 2, 0, stop)
 	k.authorize()
 	before, d := k.record(), k.az.Decision
+	wantEscalation(t, "at the stop", before, store.ReviewEscalationTechnical, reason)
 	if d.Action != ResumeActionReview || d.Round != 1 || d.MaxRounds != 2 || d.RecordedMax != 3 ||
 		d.HeadSHA != k.f.head || d.Handoff == nil || len(d.repairEffects) != 4 {
 		t.Fatalf("same-round decision = %+v", d)

@@ -126,6 +126,10 @@ type submissionShape struct {
 	Enum       []string
 }
 
+func (s submissionShape) allows(value string) bool {
+	return slices.Contains(s.Enum, value) || IsSuggestionSeverity(value) && slices.Contains(s.Enum, SeveritySuggestion)
+}
+
 func (s submissionShape) check(d *json.Decoder) error {
 	token, err := d.Token()
 	if err != nil {
@@ -170,7 +174,7 @@ func (s submissionShape) check(d *json.Decoder) error {
 		if _, ok := token.(json.Delim); ok {
 			return errors.New("expected scalar submission field")
 		}
-		if value, _ := token.(string); s.Enum != nil && !slices.Contains(s.Enum, value) {
+		if value, _ := token.(string); s.Enum != nil && !s.allows(value) {
 			return errors.New("invalid submission enum value")
 		}
 		return nil

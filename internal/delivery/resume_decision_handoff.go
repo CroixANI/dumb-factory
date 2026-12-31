@@ -71,7 +71,7 @@ func proveLandedResumeHandoff(in ResumeInput, label string, rec store.ReviewReco
 	}
 	c.Head, c.Evidence.HeadSHA, c.Claim.HeadSHA, h.HeadSHA = original.HeadSHA, original.HeadSHA, original.HeadSHA, original.HeadSHA
 	proofHistory := h
-	if landed.EscalationReason == string(reviewerFailed) {
+	if reviewerStopReason(landed.EscalationReason) {
 		if proofHistory, err = withoutHeldReview(h, landed.ReviewCommentID, b.LabelEventID); err != nil {
 			return HandoffProof{}, err
 		}

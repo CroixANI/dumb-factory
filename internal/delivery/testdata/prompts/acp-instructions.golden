@@ -9,5 +9,6 @@ git --no-pager --no-optional-locks --no-replace-objects --no-lazy-fetch --litera
 git --no-pager --no-optional-locks --no-replace-objects --no-lazy-fetch --literal-pathspecs -c core.fsmonitor=false show --no-ext-diff --no-textconv HEAD_SHA:PATH --
 Use a single plain path per call. Use native reads for other names. Avoid printing oversized generated files.
 Submit one verdict through this attempt's submit_review with verdict, summary and comments
-(file, line, severity, comment). Request changes for critical, major or minor findings.
+(file, line, severity, comment). Severity is critical, major, minor or suggestion. Report a nit as suggestion.
+Request changes for critical, major or minor findings.
 Approve only after complete inspection with at most suggestion comments.

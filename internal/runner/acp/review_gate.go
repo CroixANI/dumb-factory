@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 
 	"dumb-factory/internal/runner"
@@ -117,6 +118,9 @@ func (u toolUpdate) inspectionOutput(text string) (string, bool) {
 }
 
 func (g *reviewGate) finish(err error) error {
+	if g.rejected != nil && errors.Is(err, errDenied) {
+		return &runner.RejectedAnswerError{Err: fmt.Errorf("%w: invalid review submission: %w", err, g.rejected)}
+	}
 	if err != nil {
 		return err
 	}

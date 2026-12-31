@@ -69,6 +69,12 @@ func TestSubmissionContracts(t *testing.T) {
 			t.Fatalf("severity %s: %+v, %v", severity, got, err)
 		}
 	}
+	for _, severity := range []string{" Nit ", "nit", "Suggestion"} {
+		got, err := reviewer.Parse(reviewer.Name(), []byte(strings.Replace(finding, "major", severity, 1)))
+		if err != nil || got.Review.Comments[0].Severity != SeveritySuggestion {
+			t.Fatalf("severity %s: %+v, %v", severity, got, err)
+		}
+	}
 }
 
 func TestNullableCoderSubmission(t *testing.T) {

@@ -327,7 +327,7 @@ func (s *ResumeStep) verifyClean(ctx context.Context, in ResumeStepInput, wt *gi
 }
 
 func writersStopped(err error) bool {
-	if errors.Is(err, errProviderPaused) {
+	if errors.Is(err, errProviderPaused) || runner.IsRejectedAnswer(err) {
 		return true
 	}
 	qe, ok := runner.AsQuotaError(err)
@@ -396,6 +396,10 @@ func (s *ResumeStep) harness(ctx context.Context, logger *slog.Logger, in Resume
 			return false
 		case ctx.Err() != nil || errors.Is(err, context.Canceled):
 			res.stop(ResumeStepCanceled, ResumeStepStopRequested, err)
+			return false
+		case runner.IsRejectedAnswer(err):
+			logger.Warn("resumed reviewer answer rejected", "err", err)
+			res.stop(ResumeStepFailed, ResumeStepBadResult, fmt.Errorf("the reviewer answer was rejected: %w", err))
 			return false
 		case s.WaitProvider == nil:
 			logger.Warn("resumed step stopped by provider quota; nothing is reported or escalated", "provider", provider, "role", role)
@@ -555,18 +559,28 @@ func (s *ResumeStep) review(ctx context.Context, logger *slog.Logger, in ResumeS
 		return
 	}
 	var verdict *runner.ReviewResult
-	ok := s.harness(ctx, logger, in, res, provider, roleReview, func(ctx context.Context, _ bool) error {
-		var err error
-		verdict, err = prepared.run(ctx, assignment, s.snapshot, s.reviewACP, s.NewReviewer)
-		return err
-	}, func(ctx context.Context, _ bool) error {
-		return s.strict(ctx, in, wt, d.HeadSHA)
-	})
-	if !ok {
-		return
+	ask := func() bool {
+		return s.harness(ctx, logger, in, res, provider, roleReview, func(ctx context.Context, _ bool) error {
+			var err error
+			if verdict, err = prepared.run(ctx, assignment, s.snapshot, s.reviewACP, s.NewReviewer); err != nil {
+				return err
+			}
+			return verdict.ValidateVerdict()
+		}, func(ctx context.Context, _ bool) error {
+			return s.strict(ctx, in, wt, d.HeadSHA)
+		})
 	}
-	if err := verdict.ValidateVerdict(); err != nil {
-		res.stop(ResumeStepFailed, ResumeStepBadResult, err)
+	ok := ask()
+	if !ok && res.Reason == ResumeStepBadResult && runner.IsRejectedAnswer(res.Err) {
+		if err := s.strict(ctx, in, wt, d.HeadSHA); err != nil {
+			res.stop(ResumeStepRefused, ResumeStepCheckout, err)
+			return
+		}
+		logger.Info("starting one new review attempt in the same round after a rejected answer")
+		res.stop("", "", nil)
+		ok = ask()
+	}
+	if !ok {
 		return
 	}
 	if err := s.strict(ctx, in, wt, d.HeadSHA); err != nil {

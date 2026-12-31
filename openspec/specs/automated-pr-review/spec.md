@@ -80,7 +80,7 @@ When a reviewer is configured, the system SHALL open the PR as a Draft, post a s
 - **AND** the factory never assigns `needs-human-review` without an evaluated Change Risk strictly above the configured threshold. Risk scoring is outside this change.
 
 #### Scenario: Exhausted review rounds stop automation
-- **WHEN** the final round (`round == max_rounds`) still returns `verdict: "request_changes"` (or the reviewer fails with a non-quota error)
+- **WHEN** the final round (`round == max_rounds`) still returns `verdict: "request_changes"` (or the reviewer fails with a non-quota error, or its answer is rejected twice)
 - **THEN** the host posts the final review/escalation comment, leaves the PR in Draft state, applies the `automation-stopped` label (creating it if absent, best-effort), and releases the slot without closing the PR or retrying the issue
 
 #### Scenario: Quota reached during review or fix
@@ -96,11 +96,25 @@ The repository SHALL include `.agents/skills/review-pr/SKILL.md` formatted per t
 - **THEN** the skill instructs the reviewer not to modify files, to inspect `git diff origin/main...HEAD`, `AGENTS.md`, and any referenced OpenSpec specs, to reserve `request_changes` for genuine bugs/spec violations/missing tests (approving minor nits), and to return valid `{ verdict, summary, comments }` JSON
 
 ### Requirement: Validated review decisions
-The host SHALL reject error envelopes, incomplete or malformed verdicts and approvals with blocker findings across all supported output formats.
+The host SHALL reject error envelopes, incomplete or malformed verdicts and approvals with blocking findings across all supported output formats. Only `suggestion` and `nit`, compared without letter case and surrounding spaces, SHALL be non-blocking severities. `nit` SHALL have the meaning of `suggestion` in decisions, records and statistics. Every review prompt SHALL name the severities `critical`, `major`, `minor` and `suggestion` and state that an approval carries only `suggestion`.
 
-#### Scenario: Contradictory approval
-- **WHEN** an approval lacks summary or comments, includes a blocker, or appears in an error envelope
-- **THEN** the Draft stays unpromoted and the host escalates using a fixed public message while retaining diagnostics locally
+#### Scenario: Approval with a nit
+- **WHEN** an approval carries only comments with severity `suggestion` or `Nit`
+- **THEN** the host accepts the approval
+
+#### Scenario: Rejected answer gets one new attempt
+- **WHEN** a reviewer run ends without a reported failure, but its answer is unreadable, incomplete or an approval with a critical, major, minor or unknown severity
+- **THEN** the host revalidates the PR and runs the reviewer once more in the same round, also after a provider quota pause
+- **AND** a shutdown that stopped scheduling prevents the new attempt and leaves the review resumable without escalation
+
+#### Scenario: Second rejected answer
+- **WHEN** the new attempt in an ordinary review also returns a rejected answer
+- **THEN** the Draft stays unpromoted and the host escalates with a fixed public reason that the reviewer answer was rejected, while retaining bounded diagnostics locally
+- **AND** `resume` can continue the PR as after a failed reviewer
+
+#### Scenario: Other reviewer failure
+- **WHEN** the reviewer times out, cannot start, exits with an error, returns no output or appears in an error envelope
+- **THEN** the Draft stays unpromoted and the host escalates using a fixed public message without a new attempt while retaining diagnostics locally
 
 ### Requirement: Commit-specific review
 The host SHALL bind each round to the clean worktree HEAD matching the verified open Draft and identify the reviewed SHA in the round comment.

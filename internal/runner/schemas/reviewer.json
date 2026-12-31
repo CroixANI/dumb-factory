@@ -25,7 +25,13 @@
             "type": "integer"
           },
           "severity": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "critical",
+              "major",
+              "minor",
+              "suggestion"
+            ]
           },
           "comment": {
             "type": "string"

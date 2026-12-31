@@ -585,7 +585,7 @@ func (d *claudeDecoder) result() ([]byte, bool, error) {
 	case d.contradiction != "":
 		return nil, false, fmt.Errorf("contradictory claude stream with %d terminal results: %s", d.totals.results, d.contradiction)
 	case d.totals.results > 1 && !d.structured:
-		return nil, false, fmt.Errorf("the last of %d claude terminal results has no structured output", d.totals.results)
+		return nil, false, &RejectedAnswerError{Err: fmt.Errorf("the last of %d claude terminal results has no structured output", d.totals.results)}
 	case d.totals.results > 0:
 		return d.payload, false, nil
 	case !d.sawEvent && d.exceededLimit == 0:

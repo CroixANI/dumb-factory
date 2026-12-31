@@ -182,7 +182,7 @@ func repairedHandoffRecord(rec store.ReviewRecord, escalationID string) (store.R
 	projected := rec
 	projected.Escalation, projected.ResumeHandoff = nil, nil
 	switch escalationReason(rec.Escalation.Reason) {
-	case reviewerFailed:
+	case reviewerFailed, reviewerRejected:
 		if rec.Phase != store.ReviewPhaseReview && (rec.Phase != store.ReviewPhaseVerdict || rec.ResumeHandoff == nil) {
 			return refuse()
 		}
