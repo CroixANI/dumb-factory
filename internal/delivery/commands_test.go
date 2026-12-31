@@ -123,6 +123,17 @@ func runDeliveryCommand(c testcmd.Command) int {
 		return runDetachedCheck(c)
 	case "ci-runs-gh":
 		return runCIRunsGH(c)
+	case "failed-ci-gh":
+		switch call := strings.Join(c.Args, " "); {
+		case strings.HasPrefix(call, "api repos/o/r/actions/runs?"):
+			fmt.Print(env("CI_RUNS"))
+		case strings.Contains(call, "/attempts/2/jobs?"):
+			fmt.Print(ciFailedJobs)
+		case strings.HasSuffix(call, "--log-failed"):
+			fmt.Print("test failed")
+		default:
+			return 1
+		}
 	case "settings-agent":
 		return runSettingsAgent(c)
 	case "retained-edit-quota":

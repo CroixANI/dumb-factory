@@ -171,6 +171,17 @@ While it waits for a Ready factory PR to merge, the host checks completed `pull_
 
 On exhaustion or unsafe recovery, the factory records a handoff in `ci/pr-<number>.json` next to the repository lock, logs `CI recovery needs managing session`, and tries to comment and apply `automation-stopped` after it rechecks ownership. The record holds the PR, head, run ID, workflow attempt, recovery count and reason, and no CI logs. Removing the label does not reset the local budget. Resolve the cause before you clear the hold.
 
+## Branches behind main
+
+GitHub can require a branch to be up to date before merge. The setting is **Require branches to be up to date before merging** in a ruleset or in classic branch protection. If `main` has it, the factory updates its Ready PR when the branch falls behind, in place of the **Update branch** button. Otherwise the factory leaves the branch unchanged.
+
+- **Which PRs.** An open Ready PR that a worker watches until merge: an issue PR, a PR continued with `resume` or a Milestone archive PR. The branch must be in the same repository, target `main` and still have the head that the factory published. A Draft, a PR with `automation-stopped` or `needs-human-review` and a PR with a foreign head stay unchanged.
+- **Not covered yet.** Updates of PRs that wait in the background with `max_open_issue_prs`, and of PRs that only idle reconciliation finds, are planned.
+- **Unreadable rule.** GitHub shows classic branch protection only to repository administrators. If the factory cannot read the rule, it leaves the branch unchanged. It logs `cannot read whether main requires up-to-date branches` once for each reason. Use a ruleset, which needs only read access, or give the `gh` account admin access.
+- **Timing.** The factory reads the rule at most every 10 minutes, or after one minute if a temporary error prevented the read. It sends up to three requests for the same head and `main` commit and then waits 10 minutes. A temporary API error does not escalate the PR.
+- **Result.** The new commit starts CI again. CI and conflict recovery continue on it. The update starts no agent and uses no conflict repair.
+- **Conflict or foreign change.** A branch that conflicts with `main` goes to conflict repair. The factory treats a head as an external change if anyone else moved it, including with the **Update branch** button.
+
 ## Milestone completion retries
 
 With `auto_close_milestone` enabled, a failed attempt to complete a release Milestone leaves it open and delays the next attempt. Failures include a failed archive coder or PR publication, an archive PR closed without merge, OpenSpec changes that remain after the archive, a failed refresh and a failed closure.

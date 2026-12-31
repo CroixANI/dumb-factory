@@ -36,6 +36,7 @@ type issueWorker struct {
 	revalidate  func(ctx context.Context, issue int) error
 	tele        *Telemetry
 	records     *store.ReviewRecords
+	updates     *branchUpdater
 }
 
 func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) Result {
@@ -433,12 +434,11 @@ func (w *issueWorker) newMonitor(issue *github.Issue, task taskPrompts, dir, bra
 	return &mergeMonitor{
 		mergeObserver: mergeObserver{
 			repo: repo, prURL: prURL, branch: branch, poll: w.poll,
-			state: repairer.prRepairState, snapshot: github.FetchPRSnapshot,
+			state: repairer.prRepairState, snapshot: github.FetchPRSnapshot, updates: w.updates,
 		},
 		logger: logger,
 		checkoutHead: func(ctx context.Context) (string, error) {
-			co, err := git.VerifyCheckout(ctx, dir, repo, branch)
-			return co.HeadSHA, err
+			return w.checkoutAt(ctx, logger, dir, branch, repairer.expectedHead)
 		},
 		branchHead: fetchBranchHead,
 		onCI: func(ctx context.Context, s github.PRSnapshot, _ *prRepairState) (conflictAction, error) {
@@ -447,6 +447,9 @@ func (w *issueWorker) newMonitor(issue *github.Issue, task taskPrompts, dir, bra
 			}
 			f, err := observeFailedCI(ctx, github.NewClient(nil), repo, s)
 			if err != nil || f == nil {
+				return conflictAction{}, err
+			}
+			if _, err := w.checkoutAt(ctx, logger, dir, branch, s.HeadSHA); err != nil {
 				return conflictAction{}, err
 			}
 			action, err := repairer.recoverCI(ctx, s, f, reviewEnabled(w.cfg), github.DraftPR, func() *reviewLoop { return w.newReviewLoop(issue, task, dir, branch, prURL, logger) })
@@ -471,6 +474,19 @@ func (w *issueWorker) newMonitor(issue *github.Issue, task taskPrompts, dir, bra
 			return report(ctx, repairer.publication(), head, reason)
 		},
 	}
+}
+
+func (w *issueWorker) checkoutAt(ctx context.Context, logger *slog.Logger, dir, branch, head string) (string, error) {
+	co, err := git.VerifyCheckout(ctx, dir, w.cfg.Repo, branch)
+	if err != nil || strings.EqualFold(co.HeadSHA, head) {
+		return co.HeadSHA, err
+	}
+	if err := w.wm.FastForward(ctx, dir, co.HeadSHA, strings.ToLower(head)); err != nil {
+		logger.Warn("could not advance the checkout to the PR head", "local_head", co.HeadSHA, "head", head, "err", err)
+		return co.HeadSHA, nil
+	}
+	co, err = git.VerifyCheckout(ctx, dir, w.cfg.Repo, branch)
+	return co.HeadSHA, err
 }
 
 func reviewEnabled(cfg *config.Config) bool {

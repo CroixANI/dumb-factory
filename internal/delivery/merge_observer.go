@@ -39,6 +39,8 @@ type mergeObserver struct {
 	validateSnapshot      func(github.PRSnapshot) error
 	poll, minRetry, retry time.Duration
 	previousReads         int
+	updates               *branchUpdater
+	updatable             func(github.PRSnapshot) bool
 }
 
 func (m *mergeObserver) delay(retry bool) time.Duration {
@@ -71,6 +73,9 @@ func (m *mergeObserver) read(ctx context.Context) mergeObservation {
 			reportWatchSnapshot(ctx, snap)
 			m.previousReads++
 			return mergeObservation{kind: observedPrevious, snapshot: snap, after: delay}
+		}
+		if err == nil {
+			err = m.settleUpdate(ctx, snap)
 		}
 	}
 	if err != nil {

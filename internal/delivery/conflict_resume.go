@@ -143,6 +143,7 @@ type publishedRepair struct {
 	newCIChecks   func(logger *slog.Logger, issue *github.Issue, workflow, dir, branch string, attempt int) *issueChecks
 	repository    *config.RepositoryConfig
 	verifyBranch  func(ctx context.Context, path, repo, branch, head string) error
+	updates       *branchUpdater
 
 	tele *Telemetry
 }

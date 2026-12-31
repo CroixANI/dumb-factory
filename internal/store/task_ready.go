@@ -197,8 +197,8 @@ func (p *phaseTimeline) finishReady(runs []*RunSummary, start, end readyEvent) {
 	p.AfterReady += UnionDuration(parts)
 	pass, last := readyCI(start, end.Time, head)
 	if pass.IsZero() {
-		repair := end.Kind == RepairConflict || end.Kind == RepairCI
-		if repair && start.run == end.run && (last == CIFailed || end.Kind == RepairConflict && last == CIPending) {
+		replaced := end.Kind == RepairConflict || end.Kind == ReadyConfirmed
+		if (replaced || end.Kind == RepairCI) && start.run == end.run && (last == CIFailed || replaced && last == CIPending) {
 			return
 		}
 		p.unknownReady(runs, start.run.PRURL, head, start, end.Time)

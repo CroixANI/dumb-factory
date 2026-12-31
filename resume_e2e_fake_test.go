@@ -239,6 +239,10 @@ func releaseE2EResponse(args []string) (string, any) {
 		return "publication-runs", e2eJSON{"total_count": 0, "workflow_runs": []e2eJSON{}}
 	case slices.Equal(args, []string{"api", "repos/o/r/milestones?state=all&per_page=100&page=1"}):
 		return "release-milestones", []e2eJSON{}
+	case slices.Equal(args, []string{"api", "repos/o/r/rules/branches/main?per_page=100&page=1"}):
+		return "main-rules", []e2eJSON{}
+	case slices.Equal(args, []string{"api", "repos/o/r/branches/main/protection/required_status_checks"}):
+		return "main-protection", e2eJSON{"strict": false}
 	}
 	return "unexpected", nil
 }

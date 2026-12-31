@@ -311,6 +311,8 @@ Before resuming after a quota pause and before staging, the host rechecks worktr
 
 While a PR is open, the monitor checks its identity, head, state, labels and mergeability. With review configured, a verified conflict on an eligible Ready issue PR returns the PR to Draft for repair and re-review. Eligible archive PRs use the same conflict gate and monitor. Idle reconciliation can repair eligible Ready factory PRs that have no active owner.
 
+If `main` requires up-to-date branches, the monitor also updates a clean branch that is behind it. See [updating a branch behind main](#updating-a-branch-behind-main).
+
 Escalations separate a changed PR or remote branch from a rejected coder edit, a local checkout that was not ready, a changed local merge state, a resolution that failed verification, an unsupported conflict and diverged local and PR branches. The host keeps the rejected work in its worktree or branch. These stops need a person:
 
 - The conflict involves symlinks, submodules or protected paths, or more than 512 files.
@@ -322,6 +324,19 @@ Escalations separate a changed PR or remote branch from a rejected coder edit, a
 - Two PRs break each other without a textual conflict. The conflict gate reports a clean merge. If CI fails on the merge with main, CI recovery works on the PR branch without main and may not reproduce the failure.
 
 Ambiguous ownership blocks writes. An external head change blocks repair and push. If GitHub confirms a conflict at the current head and the PR remains eligible, the monitor or idle reconciler can post an escalation comment and add `automation-stopped`. Each write requires fresh evidence for that head. Either hold label blocks repair. See [merge monitor](../internal/delivery/merge_monitor.go) and [idle conflict reconciliation](../internal/delivery/conflict_resume.go).
+
+#### Updating a branch behind main
+
+The merge monitor compares the PR head with `main` through the GitHub compare API. It does not rely on `mergeStateStatus`, which holds one state and can name another obstacle. It sends the update-branch request with the expected head SHA, so GitHub rejects it if the head changed. The request is asynchronous. A later PR read confirms the new head.
+
+The host fetches the new head and accepts it as its own only under these conditions:
+
+- It is a merge commit with exactly two parents in order: the previous factory head and a commit on `origin/main`.
+- Its tree equals the result of `git merge-tree --write-tree` for these two commits.
+
+Any other head is an external change. After a failed fetch or check the monitor reads the PR and tries again. The update runs without a coder, a reviewer or a conflict repair. The host records the change size of the accepted head and does not count it as an external push. The local checkout moves to the accepted head by fast-forward before a CI or conflict repair.
+
+See [branch update](../internal/delivery/branch_update.go), [head verification](../internal/git/branch_update.go) and [operator behavior](operations.md#branches-behind-main).
 
 #### Shared publication path
 
