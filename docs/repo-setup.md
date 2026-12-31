@@ -104,6 +104,7 @@ A custom skill should cover:
 - A strictly **read-only** boundary: never edit files, change git state (commit, checkout, stash, push, fetch), or run `gh`. Only reading files and `git diff`/`git log`/`git status`/`git show` are allowed; the host posts the comment, re-runs the coder for fixes, pushes, and promotes the PR.
 - Read the full diff using the commands from the [pinned inventory](architecture.md#reviewer-interface--harness-adapters) when supplied. If the host supplies neither an inventory nor the diff, use `git diff origin/main...HEAD`. Inspect the repository rules, the documents referenced by the issue, tests, concurrency, edge cases and security.
 - Verdict calibration to avoid wasted fix rounds: `request_changes` only for genuine bugs, spec or rule violations, security/race hazards, or missing tests; `approve` (with optional `suggestion` comments) for minor nits.
+- Severity rules for rare and harmless cases, problems that main already has, documented behavior, and outcomes that always block, such as data loss.
 - The exact JSON output contract parsed by `dumb-factory`:
 
 ```json
