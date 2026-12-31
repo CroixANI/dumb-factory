@@ -255,7 +255,7 @@ func (r *conflictRepairer) runCI(ctx context.Context, s github.PRSnapshot, f *gi
 		if err = draft(ctx, r.repo, r.prURL); err != nil {
 			return handoff(ciUnsafe)
 		}
-		r.draft = true
+		r.draft, r.returnedToDraft = true, true
 		traceFrom(ctx).phase(store.RepairDraft, s.HeadSHA)
 	}
 	switch r.pushResolution(ctx, logger, s.HeadSHA, checked) {

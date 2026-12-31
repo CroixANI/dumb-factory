@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"dumb-factory/internal/config"
+	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/readypr"
 	"dumb-factory/internal/runner"
@@ -691,6 +693,244 @@ func TestReadyRepairStoppedDuringReviewOnFirstSignal(t *testing.T) {
 			}
 			if tc.saved {
 				d.requirePendingReview(t, l.remoteHead())
+			}
+		})
+	}
+}
+
+func TestReadyRepairPinsForeignHeadAfterComment(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		arrange func(l *laggingRepair, d *drainReady, move func())
+	}{
+		{"unconfirmed head", func(_ *laggingRepair, _ *drainReady, move func()) { move() }},
+		{"usage limit", func(l *laggingRepair, _ *drainReady, move func()) {
+			l.reviewer.errs = []error{reviewQuota()}
+			l.reviewer.onCall = move
+		}},
+		{"unsaved review record", func(l *laggingRepair, d *drainReady, move func()) {
+			l.adjustLoop(func(loop *reviewLoop) { loop.records = nil })
+			l.staleSnapshots = 1
+			l.onSleep = func() { d.c.Stop(); move() }
+		}},
+	} {
+		for _, again := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, moved again %v", tc.name, again), func(t *testing.T) {
+				l := newLaggingRepair(t, false)
+				d := newDrainReady(t, l.readyRepairFixture)
+				l.adjustLoop(func(loop *reviewLoop) { loop.newReviewer = func(int) runner.Reviewer { return l.reviewer } })
+				tc.arrange(l, d, func() { l.foreignHead, l.foreignListing = publishedSHA(2), publishedSHA(2) })
+				commented := func() bool { return len(l.comments) > 0 || l.reported() != "" }
+				l.afterPush = func(*github.PRSnapshot) {
+					if again && commented() {
+						l.foreignHead, l.foreignListing = publishedSHA(3), publishedSHA(3)
+					}
+				}
+				l.pending.repair = l.worker.run
+				got := l.pending.Repair(d.c.Execution(), 2, l.request)
+				if got != readypr.Escalated || l.readies != 0 || !l.snapshot.IsDraft || !commented() {
+					t.Fatalf("outcome %s, readies %d, comments %q, writes %q", got, l.readies, l.comments, l.reported())
+				}
+				if labeled := strings.HasSuffix(l.reported(), "label\n"); labeled == again {
+					t.Fatalf("writes %q, want a label only while the head stays", l.reported())
+				}
+			})
+		}
+	}
+}
+
+func TestConflictReporterPinsHeadAndRetriesFailedReads(t *testing.T) {
+	previous, pushed, first, second := publishedSHA(0), publishedSHA(1), publishedSHA(2), publishedSHA(3)
+	pr := publishedPR{repo: "o/r", url: testPRURL, branch: "feat/issue-7-x", draft: true, previousHead: previous}
+	for _, tc := range []struct {
+		name             string
+		reads            []string
+		comments, labels int
+		waits            int
+	}{
+		{"head moved before the comment", []string{first, first}, 1, 1, 0},
+		{"head moved again before the label", []string{first, second}, 1, 0, 0},
+		{"head returned to the pushed one", []string{first, pushed}, 1, 0, 0},
+		{"head moved after the comment", []string{pushed, first}, 1, 0, 0},
+		{"failed read before the comment", []string{"error", pushed, pushed}, 1, 1, 1},
+		{"failed read before the label", []string{pushed, "error", pushed}, 1, 1, 1},
+		{"reads keep failing before the comment", []string{"error"}, 0, 0, 3},
+		{"reads keep failing before the label", []string{pushed, "error"}, 1, 0, 3},
+		{"blocked read is not repeated", []string{"blocked"}, 0, 0, 0},
+	} {
+		for _, reason := range []escalationReason{repairUnconfirmed, repairQuotaExhausted, repairReviewUnsaved} {
+			t.Run(tc.name+"/"+string(reason), func(t *testing.T) {
+				gh := &fakeGH{}
+				reads, waits := 0, 0
+				report := newConflictReporter(discardLogger(), prWrites{
+					snapshot: func(context.Context, string, string) (github.PRSnapshot, error) {
+						read := tc.reads[min(reads, len(tc.reads)-1)]
+						reads++
+						switch read {
+						case "error":
+							return github.PRSnapshot{}, errors.New("temporary GitHub failure")
+						case "blocked":
+							return github.PRSnapshot{}, errPRWriteBlocked
+						}
+						return draftSnapshot(read), nil
+					},
+					comment: gh.comment, addLabel: gh.addLabelIf,
+					sleep: func(ctx context.Context, _ time.Duration) error { waits++; return ctx.Err() },
+				})
+				if got := report(context.Background(), pr, pushed, reason); got != (tc.comments > 0) {
+					t.Fatalf("reported %v", got)
+				}
+				if len(gh.comments) != tc.comments || len(gh.labels) != tc.labels || waits != tc.waits {
+					t.Fatalf("comments %q, labels %v, waits %d", gh.comments, gh.labels, waits)
+				}
+				if tc.comments > 0 && gh.comments[0] != conflictNote(reason) {
+					t.Fatalf("comment = %q", gh.comments[0])
+				}
+			})
+		}
+	}
+}
+
+func TestIssueMonitorReportsQuotaStopAfterFailedRead(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		failures int
+		onWait   func(*shutdown.Controller)
+		held     bool
+		want     monitorOutcome
+		writes   string
+		waits    int
+	}{
+		{name: "first read fails", failures: 1, want: monitorEscalated, writes: "comment\nlabel\n", waits: 1},
+		{name: "last retry succeeds", failures: 3, want: monitorEscalated, writes: "comment\nlabel\n", waits: 3},
+		{name: "reads keep failing", failures: alwaysStale, want: monitorEscalated, waits: 3},
+		{name: "human hold", failures: 1, held: true, want: monitorEscalated, waits: 1},
+		{name: "first signal", failures: 1, onWait: func(c *shutdown.Controller) { c.Stop() }, want: monitorEscalated, writes: "comment\nlabel\n", waits: 1},
+		{name: "second signal", failures: alwaysStale, onWait: func(c *shutdown.Controller) { c.Force() }, want: monitorEscalated, waits: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			writes := recordReadyReportWrites(t)
+			written := func() string {
+				if !testcmd.Exists(writes) {
+					return ""
+				}
+				return testcmd.Read(writes)
+			}
+			head := publishedSHA(0)
+			c := shutdown.New(context.Background())
+			logs := &syncBuffer{}
+			logger := slog.New(slog.NewTextHandler(logs, nil))
+			e := newRepairEnv(head, head)
+			r := e.repairer(testPRURL)
+			r.expectedHead, r.logger = head, logger
+			reviewer := &fakeReviewer{errs: []error{reviewQuota()}}
+			failures, waits := tc.failures, 0
+			r.snapshot = func(ctx context.Context, repo, url string) (github.PRSnapshot, error) {
+				if reviewer.calls > 0 && failures > 0 {
+					failures--
+					return github.PRSnapshot{}, errors.New("temporary GitHub failure")
+				}
+				s, err := e.snapshot(ctx, repo, url)
+				if reviewer.calls > 0 && tc.held {
+					s.Labels = []string{needsHumanReviewLabel}
+				}
+				return s, err
+			}
+			r.sleep = func(ctx context.Context, _ time.Duration) error {
+				waits++
+				if tc.onWait != nil {
+					tc.onWait(c)
+				}
+				return ctx.Err()
+			}
+			loop := newTestLoop(t, 3, reviewer, successCoder(), &fakeGH{})
+			loop.logger, loop.snapshot = logger, r.snapshot
+			loop.checkoutHead = func(context.Context, string, string, string) (string, error) { return e.head, nil }
+			w := &issueWorker{cfg: &config.Config{Repo: r.repo}}
+			m := w.newMonitor(nil, taskPrompts{}, r.workDir, r.branch, r.prURL, r, logger)
+			m.snapshot, m.checkoutHead = r.snapshot, nil
+			m.onConflict = func(ctx context.Context, _ github.PRSnapshot) conflictAction {
+				draft := func(context.Context, string, string) error { e.draft = true; return nil }
+				return resolvePublishedConflict(ctx, logger, r, true, draft, func() *reviewLoop { return loop })
+			}
+			got := m.run(c.Execution())
+			if got != tc.want || reviewer.calls != 1 || !e.draft || len(e.pushes) != 1 {
+				t.Fatalf("outcome %s, reviews %d, Draft %v, pushes %v\n%s", got, reviewer.calls, e.draft, e.pushes, logText(logs))
+			}
+			if written() != tc.writes || waits != tc.waits {
+				t.Fatalf("writes %q, waits %d\n%s", written(), waits, logText(logs))
+			}
+			if text := logText(logs); strings.Contains(text, "without escalation") || !strings.Contains(text, "review stopped by provider quota") {
+				t.Fatalf("log promises no escalation:\n%s", text)
+			}
+		})
+	}
+}
+
+func TestQuotaStopLogMatchesOutcome(t *testing.T) {
+	const review, conflict = "review stopped by provider quota", "conflict repair stopped by provider quota"
+	quiet := map[string]string{review: "; leaving Draft PR without escalation", conflict: "; leaving the branch without escalation"}
+	for _, repaired := range []bool{false, true} {
+		t.Run(fmt.Sprintf("after a repair %v", repaired), func(t *testing.T) {
+			logs := &syncBuffer{}
+			logger := slog.New(slog.NewTextHandler(logs, nil))
+			loop := newTestLoop(t, 3, &fakeReviewer{errs: []error{reviewQuota()}}, successCoder(), &fakeGH{})
+			loop.logger = logger
+			e := newRepairEnv(publishedSHA(0), publishedSHA(0))
+			e.coderErrs = []error{quotaErr(time.Time{})}
+			r := e.repairer(testPRURL)
+			r.logger = logger
+			draft := func(context.Context, string, string) error { e.draft = true; return nil }
+			action := resolvePublishedConflict(context.Background(), logger, r, repaired, draft, nil)
+			if repaired {
+				loop.conflicts, loop.repaired = newRepairEnv(publishedSHA(0)).repairer(testPRURL), true
+				loop.conflicts.draft = true
+				loop.conflicts.check = func(_ context.Context, _, base, head string) (git.MergeCheck, error) {
+					return git.MergeCheck{BaseSHA: base, HeadSHA: head}, nil
+				}
+				loop.conflicts.snapshot = loop.snapshot
+			}
+			if got := loop.run(context.Background()); got != reviewPaused || (action.escalate == repairQuotaExhausted) != repaired {
+				t.Fatalf("outcome %s, action %+v\n%s", got, action, logText(logs))
+			}
+			text := logText(logs)
+			for message, suffix := range quiet {
+				if !strings.Contains(text, message) || strings.Contains(text, message+suffix) == repaired {
+					t.Errorf("log of %q after a repair %v:\n%s", message, repaired, text)
+				}
+			}
+		})
+	}
+}
+
+func TestReadyRepairShutdownLogPromisesNoResume(t *testing.T) {
+	for _, stopInFix := range []bool{false, true} {
+		t.Run(map[bool]string{false: "requested changes", true: "pushed review fix"}[stopInFix], func(t *testing.T) {
+			l := newLaggingRepair(t, false)
+			d := newDrainReady(t, l.readyRepairFixture)
+			l.reviewer.results = []*runner.ReviewResult{requestChanges()}
+			fixes := 0
+			l.adjustLoop(func(loop *reviewLoop) {
+				loop.newReviewer = func(int) runner.Reviewer { return l.reviewer }
+				loop.newCoder = func(int) runner.Coder {
+					return &fakeCoder{result: &runner.CoderResult{Status: "success"}, onCall: func() {
+						fixes++
+						commitFix(t, loop.workDir, "review-fix")
+						d.c.Stop()
+					}}
+				}
+			})
+			if !stopInFix {
+				l.reviewer.onCall = func() { d.c.Stop() }
+			}
+			l.pending.repair = l.worker.run
+			got := l.pending.Repair(d.c.Execution(), 2, l.request)
+			if got != readypr.Escalated || l.reported() != "comment\nlabel\n" || (fixes == 1) != stopInFix {
+				t.Fatalf("outcome %s, writes %q, fixes %d\n%s", got, l.reported(), fixes, logText(d.logs))
+			}
+			text := logText(d.logs)
+			if strings.Contains(text, "run resume --pr") || !strings.Contains(text, "its reviewed rounds have no record") {
+				t.Fatalf("log promises a resume:\n%s", text)
 			}
 		})
 	}

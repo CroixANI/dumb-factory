@@ -23,6 +23,7 @@ func resolvePublishedConflict(ctx context.Context, logger *slog.Logger, r *confl
 	before := func(ctx context.Context) escalationReason {
 		traceFrom(ctx).phase(store.RepairConflict, r.currentHead())
 		if !review || r.draft {
+			r.returnedToDraft = r.draft
 			return ""
 		}
 		if err := draft(ctx, r.repo, r.prURL); err != nil {
@@ -31,7 +32,7 @@ func resolvePublishedConflict(ctx context.Context, logger *slog.Logger, r *confl
 			}
 			return conflictDraftFailed
 		}
-		r.draft = true
+		r.draft, r.returnedToDraft = true, true
 		traceFrom(ctx).phase(store.RepairDraft, r.currentHead())
 		logger.Info("returned conflicting PR to Draft for repair", "pr_url", r.prURL)
 		return ""

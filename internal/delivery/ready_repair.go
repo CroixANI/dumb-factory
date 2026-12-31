@@ -128,9 +128,7 @@ func (w readyRepairWorker) repairReady(ctx context.Context, logger *slog.Logger,
 		return "", err
 	}
 	if action.escalate != "" {
-		writes := hostPRWrites()
-		writes.snapshot = r.handoffSnapshot(r.snapshot)
-		newConflictReporter(logger, writes)(ctx, r.publication(), state.expectedHead, action.escalate)
+		newConflictReporter(logger, r.reportWrites())(ctx, r.publication(), state.expectedHead, action.escalate)
 	}
 	switch action.outcome {
 	case monitorHandoff:

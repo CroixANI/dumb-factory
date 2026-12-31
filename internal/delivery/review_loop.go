@@ -197,7 +197,7 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 			repaired, outcome, ok := l.gateConflicts(ctx, rlog, round, maxRounds)
 			if !ok {
 				if outcome == reviewCanceled && !repaired && drained(ctx) {
-					rlog.Info("approval saved during shutdown; the Draft PR stays unpromoted; run resume --pr to continue")
+					l.resumeHint(rlog, "approval saved during shutdown; the Draft PR stays unpromoted; run resume --pr to continue")
 				}
 				return outcome
 			}
@@ -235,7 +235,7 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 			return l.escalate(ctx, rlog, round, maxRounds, roundsExhausted)
 		}
 		if shutdown.SchedulingStopped(ctx) {
-			rlog.Info("review delivered during shutdown; run resume --pr to start its fix")
+			l.resumeHint(rlog, "review delivered during shutdown; run resume --pr to start its fix")
 			return reviewCanceled
 		}
 
@@ -243,7 +243,7 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 			return outcome
 		}
 		if shutdown.SchedulingStopped(ctx) {
-			rlog.Info("review fix pushed during shutdown; run resume --pr to start the next review")
+			l.resumeHint(rlog, "review fix pushed during shutdown; run resume --pr to start the next review")
 			return reviewCanceled
 		}
 		round++
@@ -262,7 +262,7 @@ func (l *reviewLoop) gateConflicts(ctx context.Context, logger *slog.Logger, rou
 		return false, 0, true
 	case gateRepaired:
 		if drained(ctx) {
-			logger.Info("conflict repair pushed during shutdown; run resume --pr to start the next review")
+			l.resumeHint(logger, "conflict repair pushed during shutdown; run resume --pr to start the next review")
 			return true, reviewCanceled, false
 		}
 		return true, 0, true
@@ -298,6 +298,12 @@ func (l *reviewLoop) stopUnconfirmed(ctx context.Context, logger *slog.Logger, r
 	}
 	l.escalation = reason
 	return reviewEscalated
+}
+
+func (l *reviewLoop) resumeHint(logger *slog.Logger, message string) {
+	if !l.repaired {
+		logger.Info(message)
+	}
 }
 
 func (l *reviewLoop) checkHead(ctx context.Context, logger *slog.Logger, round, maxRounds int, reviewedSHA, base string) (reviewOutcome, bool) {
@@ -620,7 +626,11 @@ func (l *reviewLoop) awaitResume(ctx context.Context, logger *slog.Logger, round
 		attrs = append(attrs, "reset_known", qe.ResetKnown())
 	}
 	if l.waitProvider == nil {
-		logger.Warn("review stopped by provider quota; leaving Draft PR without escalation", attrs...)
+		message := "review stopped by provider quota; leaving Draft PR without escalation"
+		if l.repaired {
+			message = "review stopped by provider quota"
+		}
+		logger.Warn(message, attrs...)
 		return reviewPaused, false
 	}
 	logger.Warn("review paused by provider quota; keeping round, findings and worktree", attrs...)

@@ -123,6 +123,7 @@ type conflictRepairer struct {
 	checkErr           error
 	readback           *readRetries
 	readbackHead       string
+	returnedToDraft    bool
 
 	beginMerge       func(context.Context, string, git.MergeCheck) (conflictMerge, error)
 	replaceMerge     func(ctx context.Context, provider string, mc git.MergeCheck, rejected string) (conflictMerge, error)
@@ -353,7 +354,7 @@ func readPRBeforeWrite(ctx context.Context, logger *slog.Logger, pr publishedPR,
 	for {
 		snap, err := readPRSnapshot(ctx, pr, read)
 		var mismatch *github.HeadMismatchError
-		if err == nil || ctx.Err() != nil || errors.As(err, &mismatch) {
+		if err == nil || ctx.Err() != nil || errors.As(err, &mismatch) || errors.Is(err, errPRWriteBlocked) {
 			return snap, err
 		}
 		delay, ok := retries.next()
@@ -375,7 +376,12 @@ func (r *conflictRepairer) handoffSnapshot(read func(context.Context, string, st
 	if r.reportRead != nil {
 		read = r.reportRead
 	}
-	wait := r.sleep
+	return retryHandoffReads(r.log(), read, r.sleep)
+}
+
+func retryHandoffReads(logger *slog.Logger, read func(context.Context, string, string) (github.PRSnapshot, error),
+	wait func(context.Context, time.Duration) error,
+) func(context.Context, string, string) (github.PRSnapshot, error) {
 	if wait == nil {
 		wait = sleepCtx
 	}
@@ -385,8 +391,8 @@ func (r *conflictRepairer) handoffSnapshot(read func(context.Context, string, st
 		}
 		return nil
 	}
-	return func(ctx context.Context, _, _ string) (github.PRSnapshot, error) {
-		return readPRBeforeWrite(ctx, r.log(), r.publication(), read, &readRetries{}, sleep)
+	return func(ctx context.Context, repo, prURL string) (github.PRSnapshot, error) {
+		return readPRBeforeWrite(ctx, logger, publishedPR{repo: repo, url: prURL}, read, &readRetries{}, sleep)
 	}
 }
 
@@ -546,7 +552,11 @@ func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc
 		}
 		interrupted := !skipped
 		if r.waitProvider == nil {
-			logger.Warn("conflict repair stopped by provider quota; leaving the branch without escalation", "interrupted", interrupted)
+			message := "conflict repair stopped by provider quota; leaving the branch without escalation"
+			if r.returnedToDraft {
+				message = "conflict repair stopped by provider quota"
+			}
+			logger.Warn(message, "interrupted", interrupted)
 			return nil, nil, gatePaused
 		}
 		logger.Warn("conflict repair paused by provider quota; keeping worktree, partial merge and repair budget",
@@ -729,10 +739,20 @@ type prWrites struct {
 	snapshot func(ctx context.Context, repo, prURL string) (github.PRSnapshot, error)
 	comment  func(ctx context.Context, repo, prURL, body string) error
 	addLabel func(ctx context.Context, repo, prURL, label string, guard func(context.Context) error) error
+	sleep    func(ctx context.Context, d time.Duration) error
 }
 
 func hostPRWrites() prWrites {
 	return prWrites{snapshot: github.FetchPRSnapshot, comment: github.CommentPR, addLabel: github.AddPRLabelIf}
+}
+
+func (r *conflictRepairer) reportWrites() prWrites {
+	writes := hostPRWrites()
+	writes.snapshot, writes.sleep = r.snapshot, r.sleep
+	if r.reportRead != nil {
+		writes.snapshot = r.reportRead
+	}
+	return writes
 }
 
 func (w prWrites) escalate(ctx context.Context, logger *slog.Logger, repo, prURL string, reason escalationReason,
@@ -789,11 +809,12 @@ func (reason escalationReason) toleratesMovedHead() bool {
 type conflictReporter func(ctx context.Context, pr publishedPR, head string, reason escalationReason) bool
 
 func newConflictReporter(logger *slog.Logger, w prWrites) conflictReporter {
+	read := retryHandoffReads(logger, w.snapshot, w.sleep)
 	return func(ctx context.Context, pr publishedPR, head string, reason escalationReason) bool {
 		if !git.IsFullCommitSHA(head) || reason == prWriteBlocked {
 			return false
 		}
-		check := pr.escalationCheck(w.snapshot, head, reason.toleratesMovedHead())
+		check := pr.escalationCheck(read, head, reason.toleratesMovedHead())
 		return w.escalate(ctx, logger, pr.repo, pr.url, reason, check)
 	}
 }
