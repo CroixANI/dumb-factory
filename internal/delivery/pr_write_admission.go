@@ -13,8 +13,6 @@ import (
 
 var errPRWriteBlocked = errors.New("published PR is not eligible for automated writes")
 
-const maxReportClaimReads = 3
-
 type publishedPR struct {
 	repo, url, branch string
 	draft             bool
@@ -114,29 +112,21 @@ func (s *prRepairState) isFactoryHead(head string) bool {
 }
 
 func reportSnapshot(read func(context.Context, string, string) (github.PRSnapshot, error), state *prRepairState,
-	claim func(context.Context, github.PRSnapshot) error,
+	listedHead func(context.Context, github.PRSnapshot) (string, error),
 ) func(context.Context, string, string) (github.PRSnapshot, error) {
 	return func(ctx context.Context, repo, url string) (github.PRSnapshot, error) {
 		s, err := read(ctx, repo, url)
 		if err != nil {
 			return s, err
 		}
-		listed := s
-		for attempt := 0; attempt < maxReportClaimReads; attempt++ {
-			err = claim(ctx, listed)
-			var mismatch *github.HeadMismatchError
-			if !errors.As(err, &mismatch) {
-				break
-			}
-			listed.HeadSHA = mismatch.Published
-		}
-		if err != nil || strings.EqualFold(listed.HeadSHA, s.HeadSHA) || state.isFactoryHead(listed.HeadSHA) {
+		listed, err := listedHead(ctx, s)
+		if err != nil || strings.EqualFold(listed, s.HeadSHA) || state.isFactoryHead(listed) {
 			return s, err
 		}
 		if !state.isFactoryHead(s.HeadSHA) {
-			return s, &github.HeadMismatchError{URL: s.URL, Published: listed.HeadSHA, Local: s.HeadSHA}
+			return s, &github.HeadMismatchError{URL: s.URL, Published: listed, Local: s.HeadSHA}
 		}
-		s.HeadSHA = listed.HeadSHA
+		s.HeadSHA = listed
 		return s, nil
 	}
 }

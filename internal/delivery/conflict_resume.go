@@ -37,32 +37,39 @@ func resolvePublishedConflict(ctx context.Context, logger *slog.Logger, r *confl
 		return ""
 	}
 	published := r.currentHead()
+	canceled := func() conflictAction {
+		if review && r.draft && !strings.EqualFold(r.currentHead(), published) && drained(ctx) {
+			return reviewRepair(ctx, logger, r, review, newLoop)
+		}
+		return conflictAction{stop: true, outcome: monitorCanceled}
+	}
 	switch r.ensureClean(ctx, before) {
 	case gateClean:
 		logger.Info("GitHub reports a conflict but the local merge check is clean; rechecking later")
 		return conflictAction{}
 	case gateCanceled:
-		if review && r.draft && !strings.EqualFold(r.currentHead(), published) && drained(ctx) {
-			return reviewRepair(ctx, logger, r, review, newLoop)
-		}
-		return conflictAction{stop: true, outcome: monitorCanceled}
+		return canceled()
 	case gatePaused:
-		return conflictAction{stop: true, outcome: monitorEscalated}
+		return r.draftStop(conflictAction{stop: true, outcome: monitorEscalated}, repairQuotaExhausted)
 	case gateHeadUnconfirmed, gateBlocked:
-		return r.unconfirmedAction(conflictAction{stop: true, outcome: monitorEscalated})
+		return r.draftStop(conflictAction{stop: true, outcome: monitorEscalated}, repairUnconfirmed)
 	case gateEnded:
 		return conflictAction{stop: true, outcome: r.ended}
 	case gateFailed:
 		return conflictAction{stop: true, outcome: monitorEscalated, escalate: r.failure}
 	case gateChecksFailed:
-		return r.unconfirmedAction(r.withheldChecksAction(logger))
+		action := r.withheldChecksAction(logger)
+		if action.outcome == monitorCanceled {
+			return canceled()
+		}
+		return r.draftStop(action, repairUnconfirmed)
 	}
 	return reviewRepair(ctx, logger, r, review, newLoop)
 }
 
-func (r *conflictRepairer) unconfirmedAction(action conflictAction) conflictAction {
-	if r.draft && action.outcome == monitorEscalated && action.escalate == "" {
-		action.escalate = repairUnconfirmed
+func (r *conflictRepairer) draftStop(action conflictAction, reason escalationReason) conflictAction {
+	if r.draft && action.escalate == "" {
+		action.escalate = reason
 	}
 	return action
 }
@@ -95,7 +102,7 @@ func reviewRepair(ctx context.Context, logger *slog.Logger, r *conflictRepairer,
 		}
 		return conflictAction{head: co.HeadSHA}
 	case reviewCanceled:
-		if !loop.started && drained(ctx) {
+		if drained(ctx) {
 			return loop.leaveRepairForResume(logger, r.currentHead())
 		}
 		return conflictAction{stop: true, outcome: monitorCanceled}
@@ -104,7 +111,7 @@ func reviewRepair(ctx context.Context, logger *slog.Logger, r *conflictRepairer,
 	case reviewClosed:
 		return conflictAction{stop: true, outcome: monitorClosed}
 	case reviewPaused:
-		return conflictAction{stop: true, outcome: monitorEscalated}
+		return conflictAction{stop: true, outcome: monitorEscalated, escalate: repairQuotaExhausted}
 	default:
 		if loop.handedOff() {
 			return conflictAction{stop: true, outcome: monitorHandoff}

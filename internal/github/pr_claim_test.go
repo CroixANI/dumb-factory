@@ -507,6 +507,7 @@ func TestVerifyPRIssueClaimRejectsBadInputWithoutCallingGH(t *testing.T) {
 		"number":         {"o/r", 0, claimHead},
 		"short head":     {"o/r", claimTarget, claimHead[:12]},
 		"uppercase head": {"o/r", claimTarget, strings.ToUpper(claimHead)},
+		"empty head":     {"o/r", claimTarget, ""},
 	} {
 		if got, err := gh.VerifyPRIssueClaim(context.Background(), tc.repo, tc.number, tc.head); err == nil || got != (PRIssueClaim{}) {
 			t.Errorf("%s: claim = %+v, %v; want error", name, got, err)
@@ -514,5 +515,38 @@ func TestVerifyPRIssueClaimRejectsBadInputWithoutCallingGH(t *testing.T) {
 	}
 	if len(*calls) != 0 {
 		t.Errorf("gh was called for invalid input: %v", *calls)
+	}
+}
+
+func TestVerifyListedPRIssueClaimAcceptsListedHeadInOneListing(t *testing.T) {
+	listed := strings.Repeat("a", 40)
+	target := claimSpec{n: claimTarget, branch: "issue-7", head: listed}
+	gh, calls := singlePage(target).client(t)
+	got, err := gh.VerifyListedPRIssueClaim(context.Background(), "o/r", claimTarget)
+	if err != nil || got.HeadSHA != listed || got.IssueNumber != claimIssue || got.PRNumber != claimTarget {
+		t.Fatalf("claim = %+v, %v", got, err)
+	}
+	if len(*calls) != 2 {
+		t.Fatalf("calls = %d, want one listing and one issue read", len(*calls))
+	}
+
+	var contended *ClaimContendedError
+	gh, _ = singlePage(target, claimSpec{n: 8, body: "Closes #7", branch: "x"}).client(t)
+	if got, err := gh.VerifyListedPRIssueClaim(context.Background(), "o/r", claimTarget); !errors.As(err, &contended) || got != (PRIssueClaim{}) {
+		t.Fatalf("contended claim = %+v, %v", got, err)
+	}
+	gh, _ = singlePage(claimSpec{n: 8, branch: "x"}).client(t)
+	var ended *PRNotOpenError
+	if _, err := gh.VerifyListedPRIssueClaim(context.Background(), "o/r", claimTarget); !errors.As(err, &ended) {
+		t.Fatalf("unlisted PR = %v", err)
+	}
+	gh, calls = singlePage(target).client(t)
+	for name, tc := range map[string]struct {
+		repo   string
+		number int
+	}{"repository": {"o", claimTarget}, "number": {"o/r", 0}} {
+		if _, err := gh.VerifyListedPRIssueClaim(context.Background(), tc.repo, tc.number); err == nil || len(*calls) != 0 {
+			t.Errorf("%s: err = %v after %d calls", name, err, len(*calls))
+		}
 	}
 }

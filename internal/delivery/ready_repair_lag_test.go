@@ -24,6 +24,8 @@ type laggingRepair struct {
 	request        readypr.Repair
 	staleSnapshots int
 	staleListings  int
+	laterListings  []string
+	contended      bool
 	foreignListing string
 	foreignHead    string
 	snapshotErr    error
@@ -55,7 +57,7 @@ func newLaggingRepair(t *testing.T, conflict bool) *laggingRepair {
 	l.worker.reviewEnabled = true
 	l.worker.draft = func(context.Context, string, string) error { l.snapshot.IsDraft = true; return nil }
 	l.pending.observer.snapshot = l.readSnapshot
-	l.worker.claim = l.readClaim
+	l.worker.claim, l.worker.listedClaim = l.readClaim, l.readListedClaim
 	newLoop := l.worker.newReviewLoop
 	l.worker.newReviewLoop = func(issue *github.Issue, prompt taskPrompts, dir, branch, url string, logger *slog.Logger) *reviewLoop {
 		loop := newLoop(issue, prompt, dir, branch, url, logger)
@@ -115,7 +117,15 @@ func (l *laggingRepair) readSnapshot(context.Context, string, string) (github.PR
 	return s, nil
 }
 
-func (l *laggingRepair) readClaim(_ context.Context, repo string, number int, want string) (github.PRIssueClaim, error) {
+func (l *laggingRepair) readClaim(ctx context.Context, repo string, number int, want string) (github.PRIssueClaim, error) {
+	claim, err := l.readListedClaim(ctx, repo, number)
+	if err == nil && claim.HeadSHA != want {
+		return github.PRIssueClaim{}, fmt.Errorf("verify claim: %w", &github.HeadMismatchError{URL: rsPR, Published: claim.HeadSHA, Local: want})
+	}
+	return claim, err
+}
+
+func (l *laggingRepair) readListedClaim(_ context.Context, repo string, number int) (github.PRIssueClaim, error) {
 	listed := l.head
 	if l.pushed() {
 		if l.claimErr != nil {
@@ -124,16 +134,20 @@ func (l *laggingRepair) readClaim(_ context.Context, repo string, number int, wa
 		switch {
 		case l.staleListings > 0:
 			l.staleListings--
+		case l.contended:
+			return github.PRIssueClaim{}, &github.ClaimContendedError{Issue: 97, Numbers: []int{117}}
+		case len(l.laterListings) > 0:
+			listed, l.laterListings = l.laterListings[0], l.laterListings[1:]
+			if listed == "" {
+				listed = l.remoteHead()
+			}
 		case l.foreignListing != "":
 			listed = l.foreignListing
 		default:
 			listed = l.remoteHead()
 		}
 	}
-	if listed != want {
-		return github.PRIssueClaim{}, fmt.Errorf("verify claim: %w", &github.HeadMismatchError{URL: rsPR, Published: listed, Local: want})
-	}
-	return github.PRIssueClaim{Repo: repo, PRNumber: number, PRURL: rsPR, HeadRef: rsBranch, HeadSHA: want, IssueNumber: 97}, nil
+	return github.PRIssueClaim{Repo: repo, PRNumber: number, PRURL: rsPR, HeadRef: rsBranch, HeadSHA: listed, IssueNumber: 97}, nil
 }
 
 func (l *laggingRepair) reported() string {
@@ -142,6 +156,8 @@ func (l *laggingRepair) reported() string {
 	}
 	return testcmd.Read(l.writes)
 }
+
+func noWait(ctx context.Context, _ time.Duration) error { return ctx.Err() }
 
 func forEachReadyRepair(t *testing.T, run func(t *testing.T, conflict bool)) {
 	t.Helper()
@@ -334,7 +350,7 @@ func TestVerifyHeadRetriesBothDirectionsOfReadLag(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
-			_, err := verifyHeadWithRetry(context.Background(), discardLogger(), previous, pushed, []time.Duration{0, 0, 0}, sleepCtx, func(context.Context) (string, error) {
+			_, err := verifyHeadWithRetry(context.Background(), discardLogger(), previous, pushed, &readRetries{}, noWait, func(context.Context) (string, error) {
 				calls++
 				return "", &github.HeadMismatchError{Published: tc.published, Local: tc.local}
 			})
@@ -436,15 +452,245 @@ func TestReportSnapshotComparesSnapshotAndListing(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			read := reportSnapshot(func(context.Context, string, string) (github.PRSnapshot, error) {
 				return draftSnapshot(tc.snapshot), nil
-			}, &prRepairState{previousHead: previous, expectedHead: pushed}, func(_ context.Context, s github.PRSnapshot) error {
-				if s.HeadSHA != tc.listing {
-					return &github.HeadMismatchError{Published: tc.listing, Local: s.HeadSHA}
-				}
-				return nil
+			}, &prRepairState{previousHead: previous, expectedHead: pushed}, func(context.Context, github.PRSnapshot) (string, error) {
+				return tc.listing, nil
 			})
 			got, err := read(context.Background(), "o/r", testPRURL)
 			if (err == nil) != (tc.want != "") || err == nil && got.HeadSHA != tc.want {
 				t.Fatalf("head %s, error %v, want %s", got.HeadSHA, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestReadyRepairReportsThroughAlternatingListings(t *testing.T) {
+	forEachReadyRepair(t, func(t *testing.T, conflict bool) {
+		l := newLaggingRepair(t, conflict)
+		l.staleListings = len(previousHeadRetryDelays) + 1
+		l.laterListings = []string{l.head, "", l.head, "", l.head, "", l.head, ""}
+		l.requireHandoff(t, l.repair(l.request), headUnverified, len(previousHeadRetryDelays))
+	})
+	t.Run("another PR claims the issue before the report", func(t *testing.T) {
+		l := newLaggingRepair(t, false)
+		l.staleListings = alwaysStale
+		l.onSleep = func() {
+			if len(l.sleeps) == len(previousHeadRetryDelays) {
+				l.staleListings = 1
+				l.contended = true
+			}
+		}
+		if got := l.repair(l.request); got != readypr.Escalated || len(l.comments) != 0 || l.reported() != "" {
+			t.Fatalf("outcome %s, comments %q, writes %q", got, l.comments, l.reported())
+		}
+	})
+}
+
+func laggingReadback(reads ...string) (*conflictRepairer, *[]time.Duration, *int) {
+	previous, pushed := publishedSHA(0), publishedSHA(1)
+	r := newRepairEnv(pushed).repairer(testPRURL)
+	r.expectedHead = previous
+	r.recordPush(previous, pushed)
+	count, waits := 0, []time.Duration{}
+	r.sleep = func(ctx context.Context, d time.Duration) error {
+		waits = append(waits, d)
+		return ctx.Err()
+	}
+	r.snapshot = func(context.Context, string, string) (github.PRSnapshot, error) {
+		read := reads[count%len(reads)]
+		count++
+		s := snap("CONFLICTING", "OPEN", previous)
+		switch read {
+		case "error":
+			return s, errors.New("temporary GitHub failure")
+		case "pushed":
+			s.HeadSHA = pushed
+		}
+		return s, nil
+	}
+	return r, &waits, &count
+}
+
+func TestReadbackAfterPushSharesOneBudget(t *testing.T) {
+	pushed := publishedSHA(1)
+	for _, tc := range []struct {
+		name  string
+		reads []string
+		want  gateResult
+	}{
+		{"errors before each stale head", []string{"error", "error", "error", "previous"}, gateHeadUnconfirmed},
+		{"alternating failures", []string{"previous", "error"}, gateBlocked},
+		{"only errors", []string{"error"}, gateBlocked},
+		{"only stale heads", []string{"previous"}, gateHeadUnconfirmed},
+		{"confirmed on the last read", []string{"error", "previous", "error", "pushed"}, gateClean},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, waits, reads := laggingReadback(tc.reads...)
+			if got := r.verifyPublishedHead(context.Background(), pushed); got != tc.want {
+				t.Fatalf("gate %s, want %s", got, tc.want)
+			}
+			var total time.Duration
+			for _, d := range *waits {
+				total += d
+			}
+			if *reads != len(previousHeadRetryDelays)+1 || len(*waits) != len(previousHeadRetryDelays) || total > previousHeadRetryLimit {
+				t.Fatalf("reads %d, waits %v", *reads, *waits)
+			}
+			if tc.want == gateClean {
+				return
+			}
+			r.verifyPublishedHead(context.Background(), pushed)
+			if *reads != len(previousHeadRetryDelays)+2 || len(*waits) != len(previousHeadRetryDelays) {
+				t.Fatalf("a second check renewed the budget: reads %d, waits %v", *reads, *waits)
+			}
+			r.recordPush(pushed, publishedSHA(2))
+			if *r.readbackRetries() != (readRetries{}) {
+				t.Fatal("the next push did not start a new budget")
+			}
+		})
+	}
+}
+
+func TestReadbackAfterPushStopsAtDeadline(t *testing.T) {
+	r, waits, reads := laggingReadback("error", "previous")
+	retries := r.readbackRetries()
+	*retries = readRetries{used: 1, deadline: time.Now()}
+	if got := r.verifyPublishedHead(context.Background(), publishedSHA(1)); got != gateBlocked || *reads != 1 || len(*waits) != 0 {
+		t.Fatalf("gate %s, reads %d, waits %v", got, *reads, *waits)
+	}
+	*retries = readRetries{used: 2, deadline: time.Now().Add(time.Second)}
+	if delay, ok := retries.next(); !ok || delay > time.Second {
+		t.Fatalf("delay %s, allowed %v; want at most the time left", delay, ok)
+	}
+}
+
+func TestReadbackAfterPushStopsOnSignalDuringFailedReads(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		signal func(*shutdown.Controller)
+	}{
+		{"first signal", func(c *shutdown.Controller) { c.Stop() }},
+		{"second signal", func(c *shutdown.Controller) { c.Force() }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, waits, reads := laggingReadback("error")
+			c := shutdown.New(context.Background())
+			r.sleep = func(ctx context.Context, d time.Duration) error {
+				*waits = append(*waits, d)
+				tc.signal(c)
+				return ctx.Err()
+			}
+			if got := r.verifyPublishedHead(c.Execution(), publishedSHA(1)); got != gateCanceled || *reads != 1 || len(*waits) != 1 {
+				t.Fatalf("gate %s, reads %d, waits %v", got, *reads, *waits)
+			}
+		})
+	}
+}
+
+func (l *laggingRepair) adjustLoop(adjust func(*reviewLoop)) {
+	newLoop := l.worker.newReviewLoop
+	l.worker.newReviewLoop = func(issue *github.Issue, prompt taskPrompts, dir, branch, url string, logger *slog.Logger) *reviewLoop {
+		loop := newLoop(issue, prompt, dir, branch, url, logger)
+		adjust(loop)
+		return loop
+	}
+}
+
+func TestReadyRepairReportsReviewerQuota(t *testing.T) {
+	forEachReadyRepair(t, func(t *testing.T, conflict bool) {
+		t.Run("--once", func(t *testing.T) {
+			l := newLaggingRepair(t, conflict)
+			l.reviewer.errs = []error{reviewQuota()}
+			got := l.repair(l.request)
+			if got != readypr.Escalated || l.reviewer.calls != 1 || !l.snapshot.IsDraft || l.reported() != "comment\nlabel\n" {
+				t.Fatalf("outcome %s, reviews %d, writes %q", got, l.reviewer.calls, l.reported())
+			}
+		})
+		t.Run("--once with a human hold", func(t *testing.T) {
+			l := newLaggingRepair(t, conflict)
+			l.reviewer.errs = []error{reviewQuota()}
+			l.reviewer.onCall = func() { l.snapshot.Labels = []string{needsHumanReviewLabel} }
+			if got := l.repair(l.request); got != readypr.Escalated || l.reported() != "" {
+				t.Fatalf("outcome %s, writes %q", got, l.reported())
+			}
+		})
+		t.Run("continuous", func(t *testing.T) {
+			l := newLaggingRepair(t, conflict)
+			l.reviewer = &fakeReviewer{results: []*runner.ReviewResult{nil, approve()}, errs: []error{reviewQuota()}}
+			waits := 0
+			l.adjustLoop(func(loop *reviewLoop) {
+				loop.waitProvider = func(context.Context, string) error { waits++; return nil }
+			})
+			if got := l.repair(l.request); got != "" || waits != 1 || l.readies != 1 || l.reported() != "" {
+				t.Fatalf("outcome %s, waits %d, readies %d, writes %q", got, waits, l.readies, l.reported())
+			}
+		})
+	})
+}
+
+func TestReadyRepairReportsUnsavedReviewOnFirstSignal(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		arrange func(l *laggingRepair, d *drainReady)
+		want    readypr.Outcome
+		writes  string
+	}{
+		{"during the push", func(l *laggingRepair, d *drainReady) {
+			draft := l.worker.draft
+			l.worker.draft = func(ctx context.Context, repo, url string) error { d.c.Stop(); return draft(ctx, repo, url) }
+		}, readypr.Escalated, "comment\nlabel\n"},
+		{"during the readback", func(l *laggingRepair, d *drainReady) {
+			l.staleSnapshots = 1
+			l.onSleep = func() { d.c.Stop() }
+		}, readypr.Escalated, "comment\nlabel\n"},
+		{"second signal during the readback", func(l *laggingRepair, d *drainReady) {
+			l.staleSnapshots = 1
+			l.onSleep = func() { d.c.Force() }
+		}, readypr.Canceled, ""},
+		{"human hold", func(l *laggingRepair, d *drainReady) {
+			l.staleSnapshots = 1
+			l.onSleep = func() { d.c.Stop(); l.snapshot.Labels = []string{needsHumanReviewLabel} }
+		}, readypr.Escalated, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := newLaggingRepair(t, false)
+			d := newDrainReady(t, l.readyRepairFixture)
+			l.adjustLoop(func(loop *reviewLoop) { loop.records = nil })
+			tc.arrange(l, d)
+			l.pending.repair = l.worker.run
+			got := l.pending.Repair(d.c.Execution(), 2, l.request)
+			if got != tc.want || l.reported() != tc.writes || !l.pushed() || l.reviewer.calls != 0 {
+				t.Fatalf("outcome %s, writes %q, pushed %v, reviews %d\n%s", got, l.reported(), l.pushed(), l.reviewer.calls, logText(d.logs))
+			}
+		})
+	}
+}
+
+func TestReadyRepairStoppedDuringReviewOnFirstSignal(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		results []*runner.ReviewResult
+		errs    []error
+		want    readypr.Outcome
+		writes  string
+		readies int
+		saved   bool
+	}{
+		{"approval is delivered", []*runner.ReviewResult{approve()}, nil, "", "", 1, false},
+		{"requested changes get no fix", []*runner.ReviewResult{requestChanges()}, nil, readypr.Escalated, "comment\nlabel\n", 0, false},
+		{"review is refused", nil, []error{shutdown.ErrStopped}, readypr.Canceled, "", 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := newLaggingRepair(t, false)
+			d := newDrainReady(t, l.readyRepairFixture)
+			l.reviewer = &fakeReviewer{results: tc.results, errs: tc.errs, onCall: func() { d.c.Stop() }}
+			l.adjustLoop(func(loop *reviewLoop) { loop.newReviewer = func(int) runner.Reviewer { return l.reviewer } })
+			l.pending.repair = l.worker.run
+			got := l.pending.Repair(d.c.Execution(), 2, l.request)
+			if got != tc.want || l.reported() != tc.writes || l.readies != tc.readies || l.reviewer.calls != 1 {
+				t.Fatalf("outcome %s, writes %q, readies %d\n%s", got, l.reported(), l.readies, logText(d.logs))
+			}
+			if tc.saved {
+				d.requirePendingReview(t, l.remoteHead())
 			}
 		})
 	}

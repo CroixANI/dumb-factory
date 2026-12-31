@@ -171,12 +171,13 @@ Background monitoring SHALL use existing backoff and exclusive ownership. Its on
 
 #### Scenario: GitHub reads lag behind a repair push
 - **WHEN** the PR snapshot or the listing of open PRs still shows the previous head right after the push of a repair, while the other read shows the pushed head
-- **THEN** the host SHALL repeat the reads within a fixed count and time, and either shutdown signal SHALL end the wait
+- **THEN** the host SHALL repeat the reads within one fixed count and time that also cover failed reads, and either shutdown signal SHALL end the wait
 - **AND** a head that is neither the previous nor the pushed head SHALL stop automated writes without a retry
 
 #### Scenario: Stop after a repair returned the PR to Draft
-- **WHEN** the host pushed a repair, returned the PR to Draft and cannot confirm that it may continue
+- **WHEN** the host pushed a repair, returned the PR to Draft and cannot confirm that it may continue, reaches a provider usage limit under `--once`, or stops on the first shutdown signal without saved state for `resume`
 - **THEN** it SHALL post the reason and attempt to add `automation-stopped`
+- **AND** one listing of open PRs SHALL confirm the claim if it shows the previous or the pushed head
 - **AND** it SHALL write nothing to a PR that is closed, merged, held or no longer a Draft, or to a PR that released its slot and has no verified claim on its issue
 
 #### Scenario: Cancellation and restart

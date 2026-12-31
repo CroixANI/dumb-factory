@@ -26,6 +26,7 @@ var errResumeUnstable = errors.New("the pull request changed while its evidence 
 type ResumeEvidence interface {
 	FetchPREligibilityEvidence(ctx context.Context, repo string, number int) (github.PREligibilityEvidence, error)
 	VerifyPRIssueClaim(ctx context.Context, repo string, number int, wantHead string) (github.PRIssueClaim, error)
+	VerifyListedPRIssueClaim(ctx context.Context, repo string, number int) (github.PRIssueClaim, error)
 	FetchPRHistory(ctx context.Context, repo string, number int, wantHead string) (github.PRHistory, error)
 	FetchPRClosingEvidence(ctx context.Context, repo string, number int, commentIDs []string) (github.PRClosingEvidence, error)
 	GetIssue(ctx context.Context, owner, repo string, number int) (github.Issue, error)

@@ -18,6 +18,8 @@ type readyRepairWorker struct {
 	ciPath    func(string, int) (string, error)
 	claim     claimReader
 	authorize func(context.Context, github.Issue) error
+
+	listedClaim listedClaimReader
 }
 
 func (w readyRepairWorker) run(ctx context.Context, slot int, p *PendingReadyPR, request readypr.Repair) readypr.Outcome {
@@ -227,11 +229,15 @@ func (w readyRepairWorker) checkedSnapshot(o *readyPRObserver, issue github.Issu
 }
 
 func (w readyRepairWorker) reportSnapshot(o *readyPRObserver, issue github.Issue, number int) func(context.Context, string, string) (github.PRSnapshot, error) {
-	return reportSnapshot(o.snapshot, o.state, func(ctx context.Context, s github.PRSnapshot) error {
+	return reportSnapshot(o.snapshot, o.state, func(ctx context.Context, s github.PRSnapshot) (string, error) {
 		if !matchesLivePRSource(o.repo, number, o.branch, s) {
-			return nil
+			return s.HeadSHA, nil
 		}
-		return w.authorizeSnapshot(ctx, o.pr, issue, s)
+		listed, err := listedClaimHead(ctx, w.listedClaim, o.pr.repo, issue.Number, s)
+		if err != nil {
+			return "", err
+		}
+		return listed, w.authorize(ctx, issue)
 	})
 }
 

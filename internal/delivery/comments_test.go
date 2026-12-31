@@ -33,7 +33,7 @@ func TestReviewCommentBytes(t *testing.T) {
 }
 
 func TestConflictCommentBytes(t *testing.T) {
-	for name, reason := range map[string]escalationReason{"conflict-stopped": "blocked", "ci-stopped": ciUnsafe} {
+	for name, reason := range map[string]escalationReason{"conflict-stopped": "blocked", "ci-stopped": ciUnsafe, "repair-stopped": repairQuotaExhausted} {
 		var got string
 		ok := escalateConflict(context.Background(), slog.Default(), "o/r", "pr", reason,
 			func(_ context.Context, _, _, body string) error { got = body; return nil },

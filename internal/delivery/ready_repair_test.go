@@ -40,6 +40,9 @@ func newReadyRepairFixture(t *testing.T) *readyRepairFixture {
 		claim: func(_ context.Context, repo string, number int, head string) (github.PRIssueClaim, error) {
 			return github.PRIssueClaim{Repo: repo, PRNumber: number, PRURL: rsPR, HeadRef: rsBranch, HeadSHA: head, IssueNumber: 97}, nil
 		},
+		listedClaim: func(_ context.Context, repo string, number int) (github.PRIssueClaim, error) {
+			return github.PRIssueClaim{Repo: repo, PRNumber: number, PRURL: rsPR, HeadRef: rsBranch, HeadSHA: k.remoteHead(), IssueNumber: 97}, nil
+		},
 		authorize: func(_ context.Context, issue github.Issue) error {
 			if issue.Number != 97 {
 				t.Fatalf("authorization for issue #%d", issue.Number)

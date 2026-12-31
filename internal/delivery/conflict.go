@@ -42,6 +42,8 @@ const (
 	prWriteBlocked           escalationReason = "the published pull request is not eligible for automated writes"
 	conflictIneligible       escalationReason = "the work is no longer eligible after a provider quota pause"
 	featureArchiveNoRepair   escalationReason = "Feature archives are not repaired automatically"
+	repairQuotaExhausted     escalationReason = "a provider usage limit stopped the repair or its review, and this run does not wait for the limit to reset"
+	repairReviewUnsaved      escalationReason = "a shutdown stopped the work after the repair was pushed, and dumb-factory resume has no saved state to continue from"
 	repairUnconfirmed        escalationReason = "dumb-factory returned the pull request to Draft for a repair and then could not confirm that it may continue"
 )
 
@@ -119,6 +121,8 @@ type conflictRepairer struct {
 	onPush             repairPushHook
 	checks             *hostChecks
 	checkErr           error
+	readback           *readRetries
+	readbackHead       string
 
 	beginMerge       func(context.Context, string, git.MergeCheck) (conflictMerge, error)
 	replaceMerge     func(ctx context.Context, provider string, mc git.MergeCheck, rejected string) (conflictMerge, error)
@@ -298,8 +302,12 @@ func (r *conflictRepairer) verifyPublishedHead(ctx context.Context, head string)
 	if sleep == nil {
 		sleep = sleepCtx
 	}
-	_, err := verifyHeadWithRetry(ctx, r.log(), r.previousHead, head, previousHeadRetryDelays[:], scheduledWait(sleep), func(ctx context.Context) (string, error) {
-		snap, err := readPRBeforeWrite(ctx, r.log(), pr, r.snapshot, sleep)
+	if r.previousHead != "" {
+		sleep = scheduledWait(sleep)
+	}
+	retries := r.readbackRetries()
+	_, err := verifyHeadWithRetry(ctx, r.log(), r.previousHead, head, retries, sleep, func(ctx context.Context) (string, error) {
+		snap, err := readPRBeforeWrite(ctx, r.log(), pr, r.snapshot, retries, sleep)
 		if err != nil {
 			return "", fmt.Errorf("%w: %w", errPRWriteBlocked, err)
 		}
@@ -308,16 +316,50 @@ func (r *conflictRepairer) verifyPublishedHead(ctx context.Context, head string)
 	return r.publishedCheckResult(ctx, head, err)
 }
 
+type readRetries struct {
+	used     int
+	deadline time.Time
+}
+
+func (b *readRetries) next() (time.Duration, bool) {
+	if b.used == len(previousHeadRetryDelays) {
+		return 0, false
+	}
+	if b.used == 0 {
+		b.deadline = time.Now().Add(previousHeadRetryLimit)
+	}
+	left := time.Until(b.deadline)
+	if left <= 0 {
+		return 0, false
+	}
+	delay := min(previousHeadRetryDelays[b.used], left)
+	b.used++
+	return delay, true
+}
+
+func (r *conflictRepairer) readbackRetries() *readRetries {
+	if r.previousHead == "" {
+		return &readRetries{}
+	}
+	if r.readback == nil || !strings.EqualFold(r.readbackHead, r.expectedHead) {
+		r.readback, r.readbackHead = &readRetries{}, r.expectedHead
+	}
+	return r.readback
+}
+
 func readPRBeforeWrite(ctx context.Context, logger *slog.Logger, pr publishedPR,
-	read func(context.Context, string, string) (github.PRSnapshot, error), sleep func(context.Context, time.Duration) error,
+	read func(context.Context, string, string) (github.PRSnapshot, error), retries *readRetries, sleep func(context.Context, time.Duration) error,
 ) (github.PRSnapshot, error) {
-	for attempt := 0; ; attempt++ {
+	for {
 		snap, err := readPRSnapshot(ctx, pr, read)
 		var mismatch *github.HeadMismatchError
-		if err == nil || ctx.Err() != nil || errors.As(err, &mismatch) || attempt == len(previousHeadRetryDelays) {
+		if err == nil || ctx.Err() != nil || errors.As(err, &mismatch) {
 			return snap, err
 		}
-		delay := previousHeadRetryDelays[attempt]
+		delay, ok := retries.next()
+		if !ok {
+			return snap, err
+		}
 		logger.Warn("failed to read the PR before a write; retrying", "err", err, "delay", delay)
 		if err := sleep(ctx, delay); err != nil {
 			return snap, err
@@ -344,7 +386,7 @@ func (r *conflictRepairer) handoffSnapshot(read func(context.Context, string, st
 		return nil
 	}
 	return func(ctx context.Context, _, _ string) (github.PRSnapshot, error) {
-		return readPRBeforeWrite(ctx, r.log(), r.publication(), read, sleep)
+		return readPRBeforeWrite(ctx, r.log(), r.publication(), read, &readRetries{}, sleep)
 	}
 }
 
@@ -736,6 +778,14 @@ func (w prWrites) reportConflictWithAdmission(ctx context.Context, logger *slog.
 	return w.escalate(ctx, logger, repo, prURL, reason, check)
 }
 
+func (reason escalationReason) toleratesMovedHead() bool {
+	switch reason {
+	case conflictUnsafe, repairUnconfirmed, repairQuotaExhausted, repairReviewUnsaved:
+		return true
+	}
+	return false
+}
+
 type conflictReporter func(ctx context.Context, pr publishedPR, head string, reason escalationReason) bool
 
 func newConflictReporter(logger *slog.Logger, w prWrites) conflictReporter {
@@ -743,7 +793,7 @@ func newConflictReporter(logger *slog.Logger, w prWrites) conflictReporter {
 		if !git.IsFullCommitSHA(head) || reason == prWriteBlocked {
 			return false
 		}
-		check := pr.escalationCheck(w.snapshot, head, reason == conflictUnsafe || reason == repairUnconfirmed)
+		check := pr.escalationCheck(w.snapshot, head, reason.toleratesMovedHead())
 		return w.escalate(ctx, logger, pr.repo, pr.url, reason, check)
 	}
 }

@@ -94,7 +94,7 @@ type reviewLoop struct {
 	escalation  escalationReason
 	writeFailed bool
 	repaired    bool
-	started     bool
+	reviewed    bool
 }
 
 func (l *reviewLoop) run(ctx context.Context) reviewOutcome {
@@ -127,7 +127,7 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 			return outcome
 		}
 
-		headSHA, err := l.roundHead(ctx, rlog, previousSHA, previousHeadRetryDelays[:]...)
+		headSHA, err := l.roundHead(ctx, rlog, previousSHA)
 		if ctx.Err() != nil || shutdown.IsStopped(err) {
 			return reviewCanceled
 		}
@@ -141,7 +141,7 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 			rlog.Error("published head differs from the factory head", "expected", l.conflicts.expectedHead, "current_sha", headSHA)
 			return l.escalate(ctx, rlog, round, maxRounds, headChanged)
 		}
-		previousSHA, l.started = headSHA, true
+		previousSHA = headSHA
 		rlog = rlog.With("head_sha", headSHA)
 
 		assignment := reviewAssignment{repoRoot: l.repoRoot, skill: l.reviewerCfg.ReviewSkill(), logger: rlog, workDir: l.workDir,
@@ -161,6 +161,7 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 		if !ok {
 			return outcome
 		}
+		l.reviewed = true
 		rlog.Info("review finished",
 			"verdict", res.Verdict,
 			"comments", len(res.Comments),
@@ -362,7 +363,7 @@ func (l *reviewLoop) verifyFixHead(ctx context.Context, logger *slog.Logger, hea
 	}
 	pr := l.publication()
 	pr.reviewedBase = base
-	snap, err := readPRBeforeWrite(ctx, logger, pr, l.snapshot, sleep)
+	snap, err := readPRBeforeWrite(ctx, logger, pr, l.snapshot, &readRetries{}, sleep)
 	if err != nil {
 		return fmt.Errorf("%w: %w", errPRWriteBlocked, err)
 	}
@@ -684,7 +685,7 @@ func (l *reviewLoop) escalateAtHead(ctx context.Context, logger *slog.Logger, ro
 	l.escalation = reason
 	pr := l.publication()
 	allowExternal := reason == headUnverified || reason == headChanged || reason == pauseHeadMoved ||
-		reason == conflictUnsafe || reason == repairUnconfirmed
+		reason.toleratesMovedHead()
 	read := l.snapshot
 	if l.repaired {
 		read = l.conflicts.handoffSnapshot(read)
@@ -785,16 +786,18 @@ func buildReviewFixPrompt(workflowPrompt, branch, prURL string, round, maxRounds
 	return data.Render()
 }
 
-func (l *reviewLoop) roundHead(ctx context.Context, logger *slog.Logger, previous string, delays ...time.Duration) (string, error) {
+func (l *reviewLoop) roundHead(ctx context.Context, logger *slog.Logger, previous string) (string, error) {
 	var expected string
+	retries := &readRetries{}
 	if l.conflicts != nil {
 		previous, expected = l.conflicts.previousHead, l.conflicts.expectedHead
+		retries = l.conflicts.readbackRetries()
 	}
 	sleep := l.sleep
 	if sleep == nil {
 		sleep = sleepCtx
 	}
-	sha, err := verifyHeadWithRetry(ctx, logger, previous, expected, delays, scheduledWait(sleep), func(ctx context.Context) (string, error) {
+	sha, err := verifyHeadWithRetry(ctx, logger, previous, expected, retries, scheduledWait(sleep), func(ctx context.Context) (string, error) {
 		return l.verifyReviewHead(ctx, "", "")
 	})
 	if err == nil && l.conflicts != nil {
@@ -803,7 +806,7 @@ func (l *reviewLoop) roundHead(ctx context.Context, logger *slog.Logger, previou
 	return sha, err
 }
 
-func verifyHeadWithRetry(ctx context.Context, logger *slog.Logger, previous, expected string, delays []time.Duration,
+func verifyHeadWithRetry(ctx context.Context, logger *slog.Logger, previous, expected string, retries *readRetries,
 	sleep func(context.Context, time.Duration) error, verify func(context.Context) (string, error),
 ) (string, error) {
 	for attempt := 0; ; attempt++ {
@@ -828,13 +831,16 @@ func verifyHeadWithRetry(ctx context.Context, logger *slog.Logger, previous, exp
 		if !staleSnapshot && !strings.EqualFold(mismatch.Published, previous) {
 			return "", err
 		}
-		if attempt == len(delays) || (!staleSnapshot && expected != "" && !strings.EqualFold(mismatch.Local, expected)) {
+		if !staleSnapshot && expected != "" && !strings.EqualFold(mismatch.Local, expected) {
+			return "", fmt.Errorf("%w: %w", errPreviousPRHead, err)
+		}
+		delay, ok := retries.next()
+		if !ok {
 			return "", fmt.Errorf("%w: %w", errPreviousPRHead, err)
 		}
 		if !staleSnapshot {
 			expected = mismatch.Local
 		}
-		delay := delays[attempt]
 		logger.Info("PR still reports previous head after push; retrying verification", "previous_sha", previous, "expected_sha", expected, "delay", delay)
 		if err := sleep(ctx, delay); err != nil {
 			return "", err
