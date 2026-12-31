@@ -337,6 +337,67 @@ func TestPoolCooldownExpires(t *testing.T) {
 	waitDone(t, done)
 }
 
+func TestPoolDiscoveryWaitsForPollOnInjectedClock(t *testing.T) {
+	var nanos atomic.Int64
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	nanos.Store(base.UnixNano())
+	reads := make(chan struct{}, 1)
+	fetched := make(chan struct{}, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	p := newTestPool(&fakeGitHub{}, 1, false, nil)
+	p.Poll = 5 * time.Millisecond
+	p.Now = func() time.Time {
+		select {
+		case reads <- struct{}{}:
+		default:
+		}
+		return time.Unix(0, nanos.Load())
+	}
+	p.FetchIssues = func(ctx context.Context, _ map[int]bool, _ int) ([]github.Issue, error) {
+		select {
+		case fetched <- struct{}{}:
+		case <-ctx.Done():
+		}
+		return nil, nil
+	}
+	done := runPool(ctx, t, p)
+
+	awaitFetch := func(when string) {
+		t.Helper()
+		select {
+		case <-fetched:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no discovery %s", when)
+		}
+	}
+	assertNoFetch := func(elapsed time.Duration) {
+		t.Helper()
+		nanos.Store(base.Add(elapsed).UnixNano())
+		for i := 0; i < 10; i++ {
+			select {
+			case <-reads:
+			case <-time.After(5 * time.Second):
+				t.Fatal("scheduler stopped reading the injected clock")
+			}
+		}
+		select {
+		case <-fetched:
+			t.Fatalf("discovery repeated after %v on the injected clock", elapsed)
+		default:
+		}
+	}
+
+	awaitFetch("at start")
+	assertNoFetch(0)
+	assertNoFetch(p.Poll - time.Nanosecond)
+	nanos.Store(base.Add(p.Poll).UnixNano())
+	awaitFetch("after poll_interval")
+	cancel()
+	waitDone(t, done)
+}
+
 func TestPoolClaimFetchErrorBacksOff(t *testing.T) {
 	gh := &fakeGitHub{issues: []int{1}, claimErr: errors.New("gh down")}
 	ctx, cancel := context.WithCancel(context.Background())

@@ -280,7 +280,7 @@ func (p *Pool) Run(ctx context.Context) Result {
 			return result()
 		}
 
-		if recovered != nil && !stopping && !time.Now().Before(nextDiscovery) {
+		if recovered != nil && !stopping && !now().Before(nextDiscovery) {
 			err := p.recoverMonitors(sched, &run, recovered)
 			if err == nil {
 				recovered = nil
@@ -291,7 +291,7 @@ func (p *Pool) Run(ctx context.Context) Result {
 			if !schedulingEnded(ctx, sched) {
 				p.logFetchFailure(logger, "Ready PR recovery incomplete", err)
 			}
-			nextDiscovery = time.Now().Add(p.Poll)
+			nextDiscovery = now().Add(p.Poll)
 		}
 
 		var pauseChanged <-chan struct{}
@@ -322,7 +322,7 @@ func (p *Pool) Run(ctx context.Context) Result {
 			}
 			continue
 		}
-		if canDispatch && !time.Now().Before(nextDiscovery) {
+		if canDispatch && !now().Before(nextDiscovery) {
 			dispatched, ok := p.dispatch(ctx, sched, logger, now(), &run, doneCh)
 			if p.Once {
 				batchDone = true
@@ -343,7 +343,7 @@ func (p *Pool) Run(ctx context.Context) Result {
 				continue
 			}
 			canDispatch = claims.active() < slots
-			nextDiscovery = time.Now().Add(p.Poll)
+			nextDiscovery = now().Add(p.Poll)
 			if dispatched == 0 && ok {
 				if !claims.launchFailures.dispatchStopped() {
 					logger.Info("no workable open issues", "active", claims.active(), "wait", p.Poll.String())
@@ -361,7 +361,7 @@ func (p *Pool) Run(ctx context.Context) Result {
 		timed := true
 		switch {
 		case canDispatch || recovered != nil && !stopping:
-			delay = time.Until(nextDiscovery)
+			delay = max(nextDiscovery.Sub(now()), time.Millisecond)
 		case paused && !pauseUntil.IsZero():
 			delay = max(pauseUntil.Sub(now()), time.Millisecond)
 		default:
