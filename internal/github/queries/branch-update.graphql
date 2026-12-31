@@ -1,0 +1,13 @@
+query($owner:String!,$name:String!,$commit:GitObjectID!){
+  viewer{login}
+  repository(owner:$owner,name:$name){
+    object(oid:$commit){
+      ... on Commit{
+        oid
+        committedDate
+        author{user{login}}
+        signature{state wasSignedByGitHub}
+      }
+    }
+  }
+}

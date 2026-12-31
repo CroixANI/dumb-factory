@@ -146,7 +146,7 @@ A preserved fix that `resume` pushes later needs a passing result for its exact 
 
 Git decides how the host treats files that setup and checks leave in a worktree:
 
-- **Ignored files**, such as `node_modules` or a build directory. With a `repository` block that declares a command, they do not count as uncommitted work when the host verifies a checkout, continues a coder session, aborts an untouched merge or releases a worktree. They are removed with the worktree. Work that a coder leaves only in an ignored file is removed too. Without declared commands, ignored files count as uncommitted work, as before.
+- **Ignored files**, such as `node_modules` or a build directory. With a `repository` block that declares a command, they do not count as uncommitted work when the host verifies a checkout, continues a coder session, advances a checkout to an [updated branch](#branches-behind-main), aborts an untouched merge or releases a worktree. They are removed with the worktree. Work that a coder leaves only in an ignored file is removed too. Without declared commands, ignored files count as uncommitted work, as before.
 - **Any other change**, such as a new file that Git does not ignore or an edit of a tracked file, stops the step with an error that names the paths, whatever the exit code. No agent or check repair starts, and nothing is published or pushed. Add build output to `.gitignore`.
 
 Other modified, staged and untracked files, unfinished Git operations and unpublished commits keep their protection, and the host retains such a worktree as before.
@@ -170,6 +170,17 @@ While it waits for a Ready factory PR to merge, the host checks completed `pull_
 - **Budget.** Three attempts per PR across pushes and restarts. A coder invocation or a workflow rerun uses one. Review and merge-conflict budgets are separate. The [check repairs](#host-check-step) of a CI fix belong to its attempt and use no other one. When they are spent, the attempt fails and recovery stops.
 
 On exhaustion or unsafe recovery, the factory records a handoff in `ci/pr-<number>.json` next to the repository lock, logs `CI recovery needs managing session`, and tries to comment and apply `automation-stopped` after it rechecks ownership. The record holds the PR, head, run ID, workflow attempt, recovery count and reason, and no CI logs. Removing the label does not reset the local budget. Resolve the cause before you clear the hold.
+
+## Branches behind main
+
+GitHub can require a branch to be up to date before merge. The setting is **Require branches to be up to date before merging** in a ruleset or in classic branch protection. The setting has no effect in a ruleset without a required status check. If `main` has an effective rule, the factory updates its Ready PR when the branch falls behind, in place of the **Update branch** button. Otherwise the factory leaves the branch unchanged.
+
+- **Which PRs.** An open Ready PR that a worker watches until merge: an issue PR, a PR continued with `resume` or a Milestone archive PR. The branch must be in the same repository, target `main` and still have the head that the factory published. A Draft, a PR with `automation-stopped` or `needs-human-review` and a PR with a foreign head stay unchanged. A PR continued with `resume` must also remain the only open PR that claims its issue.
+- **Not covered yet.** Updates of PRs that wait in the background with `max_open_issue_prs`, and of PRs that only idle reconciliation finds, are planned.
+- **Unreadable rule.** GitHub shows classic branch protection only to repository administrators. If the factory cannot read the rule, it leaves the branch unchanged. It logs `cannot read whether main requires up-to-date branches` once for each reason. Use a ruleset, which needs only read access, or give the `gh` account admin access.
+- **Timing.** The factory reads the rule at most every 10 minutes, or after one minute if a temporary error prevented the read. It sends up to three requests for the same head and `main` commit and then waits 10 minutes. A temporary API error does not escalate the PR.
+- **Result.** The new commit starts CI again. CI and conflict recovery continue on it. The update starts no agent and uses no conflict repair.
+- **Conflict or foreign change.** A branch that conflicts with `main` goes to conflict repair. The factory treats a head as an external change if anyone else moved it, including with the **Update branch** button. The commit must be created and signed by GitHub, come from the `gh` account and date from the time of a factory request. A person who uses the button with the same account within a minute of such a request cannot be told apart.
 
 ## Milestone completion retries
 
@@ -256,7 +267,7 @@ After it takes the lock and before the first dispatch, the factory starts one te
 
 ### Change sizes
 
-The factory records added and deleted lines in `run.json` under `change_sizes` and in `change_size` events. It records these after it publishes an issue PR and after it pushes a review fix, CI fix, conflict resolution or saved `resume` fix. Each record contains the pushed commit and its merge base with the local `origin/main` at the time of measurement. The factory reads commits from the repository even if the run has released its slot. Git detects renames at 50% similarity and counts their edited lines under the destination path. Binary files and submodule updates contribute no lines. Records contain totals and commit IDs.
+The factory records added and deleted lines in `run.json` under `change_sizes` and in `change_size` events. It records these after it publishes an issue PR and after it pushes a review fix, CI fix, conflict resolution or saved `resume` fix. It also records them when it accepts [its own update of a branch behind `main`](#branches-behind-main), even if no repair ran. Each record contains the pushed commit and its merge base with the local `origin/main` at the time of measurement. The factory reads commits from the repository even if the run has released its slot. Git detects renames at 50% similarity and counts their edited lines under the destination path. Binary files and submodule updates contribute no lines. Records contain totals and commit IDs.
 
 The first matching group wins. Directory and extension checks ignore case. CamelCase test suffixes use the case shown here.
 

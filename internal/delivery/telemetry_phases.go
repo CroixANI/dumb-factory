@@ -1,6 +1,7 @@
 package delivery
 
 import (
+	"strings"
 	"time"
 
 	"dumb-factory/internal/store"
@@ -43,9 +44,9 @@ func (tr *runTrace) phase(kind, head string) {
 
 func (tr *runTrace) phaseLocked(now time.Time, kind, head string) bool {
 	p := tr.sum.Phases
-	var last string
+	var last, lastHead string
 	if n := len(p.Events); n > 0 {
-		last = p.Events[n-1].Kind
+		last, lastHead = p.Events[n-1].Kind, p.Events[n-1].HeadSHA
 	}
 	repairing := last == store.RepairCI || last == store.RepairConflict || last == store.RepairDraft
 	switch kind {
@@ -62,7 +63,7 @@ func (tr *runTrace) phaseLocked(now time.Time, kind, head string) bool {
 			return false
 		}
 	case store.ReadyConfirmed:
-		if last == kind {
+		if last == kind && strings.EqualFold(lastHead, head) {
 			return false
 		}
 	}

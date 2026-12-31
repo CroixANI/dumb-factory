@@ -157,7 +157,7 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 			if snap.HeadSHA != "" && m.state.expectedHead != "" && !strings.EqualFold(snap.HeadSHA, m.state.expectedHead) {
 				logger.Info("PR head changed outside dumb-factory", "expected", m.state.expectedHead, "current", snap.HeadSHA)
 			}
-			if m.onCI != nil && m.state.externalHead == "" && m.state.isExpectedHead(snap.HeadSHA) && m.matchesLiveSource(snap) && !AutomationHeld(snap) && snap.DraftKnown && !snap.IsDraft {
+			if m.onCI != nil && !m.updateSettling() && m.state.externalHead == "" && m.state.isExpectedHead(snap.HeadSHA) && m.matchesLiveSource(snap) && !AutomationHeld(snap) && snap.DraftKnown && !snap.IsDraft {
 				action, ciErr := m.onCI(ctx, snap, m.state)
 				if ciErr != nil {
 					logger.Warn("CI recovery deferred", "err", ciErr)
@@ -172,6 +172,9 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 					m.state.recordPush(snap.HeadSHA, action.head)
 				}
 				traceFrom(ctx).waitAfterRepair(m.state.currentHead())
+			}
+			if m.updateBehind(ctx, snap) {
+				wait = m.delay(true)
 			}
 			logger.Info("waiting for PR merge", "state", snap.State, "mergeable", snap.Mergeable,
 				"merge_state", snap.MergeStateStatus, "poll", wait.String())
@@ -191,6 +194,10 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 					logger.Info("PR conflicts with main but automation is on hold; not repairing")
 					pausedLogged = true
 				}
+				break
+			}
+			if m.updateSettling() {
+				wait = m.delay(true)
 				break
 			}
 			if action, done := m.conflict(ctx, logger, snap); done {
@@ -266,6 +273,7 @@ type prRepairState struct {
 	repairs      int
 	expectedHead string
 	previousHead string
+	update       branchUpdate
 
 	externalHead         string
 	externalHeadBranch   string

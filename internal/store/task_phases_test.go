@@ -74,6 +74,14 @@ func TestTaskPhasesReady(t *testing.T) {
 			t.Fatalf("pass superseded by pending = %+v", got)
 		}
 	})
+	t.Run("branch update before CI passes", func(t *testing.T) {
+		for _, result := range []string{CIPending, CIFailed} {
+			r := phaseRun(0, ready, phaseEvent(10, ReadyConfirmed, "b"))
+			r.CIObservations = []CIObservation{phaseCI(2, "a", result), phaseCI(15, "b", CIPassed)}
+			checkPhases(t, mergedPhases(75, "b", r), TaskPhases{AfterReady: 75 * minute,
+				FinalWait: &ReadySplit{CI: 5 * minute, Merge: 60 * minute}, HumanWaits: []HumanWait{mergeWait(15, 75, true)}})
+		}
+	})
 	t.Run("failed CI then fix", func(t *testing.T) {
 		r := phaseRun(0, ready, phaseEvent(10, RepairCI, "a"), phaseEvent(30, ReadyConfirmed, "b"))
 		r.Steps = []Step{phaseStep(fixStageID, 10, 30)}

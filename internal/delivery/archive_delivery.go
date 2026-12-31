@@ -70,6 +70,8 @@ func waitForArchiveMerge(ctx context.Context, repo string, pr github.ArchivePR, 
 		var archiveRepair publishedRepair
 		if repair != nil {
 			archiveRepair = *repair
+			mon.updates = repair.updates
+			mon.updatable = func(snap github.PRSnapshot) bool { return archiveRepairEligible(pr, snap) }
 		}
 		archiveRepair.attributed = !pr.PublishedByHost
 		var recoveredLabels map[string]struct{}

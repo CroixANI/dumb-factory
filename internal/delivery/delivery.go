@@ -114,6 +114,8 @@ func New(opts Options) *Delivery {
 	}
 	repair := newPublishedRepair(cfg, owner, repo, opts.RepoRoot, opts.LogDir, opts.Slots, opts.Worktrees, logger, gate, opts.ReviewRecords)
 	repair.tele = opts.Telemetry
+	worker.updates = newBranchUpdater(cfg.Repo, opts.Worktrees, logger)
+	repair.updates = worker.updates
 	if worker.repairReady == nil {
 		client := github.NewClient(nil)
 		slotWorker := readyRepairWorker{publishedRepair: repair, worktrees: opts.Worktrees, client: client, ciPath: ciPath, claim: client.VerifyPRIssueClaim, authorize: gate.authorize}
