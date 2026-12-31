@@ -18,17 +18,27 @@ No total fell in the checked logs. Of 411 Codex logs, 410 hold calls. In 409 of 
 
 We found no documentation of these formats, so they can change with any version.
 
+### Sessions started by T3 Code
+
+An orchestrator in T3 Code starts its authors and reviewers as separate threads. The maintainer checked these facts on 2026-12-31 on one Linux machine with T3 Code 0.1.18, Claude Code 2.1.346 and codex-cli 0.177.3.
+
+- **Claude Code.** The log of a T3 thread is in `~/.claude/projects/<folder derived from the working folder>/`, and its entries have `cwd`. 35 of the 40 latest logs have `cost-state`. It is missing while a turn runs. `CLAUDE_CODE_SESSION_ID` is set.
+- **Codex.** `session_meta` has `cwd` and `originator: "T3 Code"`. The logs have `token_usage_record` entries.
+- **Antigravity.** T3 Code reads its databases from `~/.gemini/antigravity-cli/conversations/`. This is a hint for task 1.4, not a check of their content.
+- **T3 Code.** It sets `T3CODE_THREAD_ID`. It has no tool that reports the usage of a thread. This design does not expect one and does not use the variable.
+
 ## Goals / Non-Goals
 
 **Goals:** show what sessions outside factories use, by kind of work. Take every number from the harness, not from the model. Keep conversation text out of the records.
 
 **Non-Goals:**
 
-- Collecting or offering sessions in which the operator did not run the skill.
+- Finding or offering unrecorded sessions. The command records the current session, or the sessions in a folder that the caller names.
 - Other harnesses.
 - Estimated prices for providers that report no cost.
 - Measuring how long a person or an agent worked. The harnesses record time differently.
-- Linking a session to an issue, a pull request or a release.
+- Checking a task label against GitHub, or finding the pull request of a session.
+- Dividing the usage of one session between several tasks.
 - Publishing the records to a site.
 
 ## Decisions
@@ -50,19 +60,57 @@ A session has one category: the kind of work that took most of it. The operator 
 
 Alternatives:
 
-- **The hub reads all logs by itself.** It would miss no session, but it could not know the kind of work, and the hub would open private conversations of every project all the time. The command reads the usage of one session. In other files it reads at most the entry that names a parent session.
-- **Offer the other unrecorded sessions of the repository.** The operator would have to judge sessions without seeing what they were for. Running the skill in a session is the decision to count it.
+- **The hub reads all logs by itself.** It would miss no session, but it could not know the kind of work, and the hub would open private conversations of every project all the time. The command reads the usage of the sessions it records. In other files it reads at most the first entries, which name the working folder and a parent session.
+- **Offer the other unrecorded sessions of the repository.** The operator would have to judge sessions without seeing what they were for. Running the skill in a session, or naming its folder, is the decision to count it.
 - **A hook at the end of a session.** It needs a change to the user's global settings and can run without a category.
 
 ### One command
 
-`dumb-factory session record --provider <claude|codex|antigravity> --category <name>`
+`dumb-factory session record --provider <claude|codex|antigravity> --category <name> [--cwd <folder>] [--task <text>]...`
 
-The command records the session that runs it and no other. It takes the session ID only from the variable that the harness sets for its commands. There is no flag for the ID, so an old or wrong ID cannot select another session. The skill passes the provider, because an agent that starts another harness can pass its own variable on.
+Without `--cwd` the command records the session that runs it and no other. It takes the session ID only from the variable that the harness sets for its commands. There is no flag for the ID, so an old or wrong ID cannot select another session. The skill passes the provider, because an agent that starts another harness can pass its own variable on.
 
 A harness is supported only if such a variable exists. The first task of each harness checks it. If there is none, stop and revise this design before that harness is added. The command never guesses the newest session, because several can run at the same time.
 
 A session whose working folder is inside the runtime directory of the factory is refused. The factory already counts it.
+
+### Sessions in a folder
+
+With `--cwd` the command records every root session of the provider that started in this folder. An orchestrator uses it for the worktrees of the threads it started.
+
+- **No session variable.** The folder selects the sessions, so the variable of the harness is not needed. There is still no flag for a session ID.
+- **Match.** The working folder is the first `cwd` in the log. A later change of folder does not count. The path must be equal after links are resolved. Subfolders do not match. A relative path starts at the current folder. A folder that no longer exists is compared by its path, because T3 Code removes worktrees after a merge.
+- **Claude Code folders.** The name of the log folder is only a hint, because two paths can give the same name. The `cwd` in the log decides.
+- **Subagents.** They count in their root session, also if they worked elsewhere. A subagent in the folder with a root elsewhere is not recorded.
+- **Factory folders.** A folder inside the runtime directory of the factory is refused before any log is read.
+- **One category.** All sessions of the call get the same category and the same task labels, also those that already have a record. `--category` is therefore always required with `--cwd`. An author and a reviewer in separate worktrees need one call each. Review fixes in the worktree of the author belong to the call of the author.
+- **Several results.** Each session keeps its own record, lock and marks. If one cannot be recorded, the others are still stored. The command then says how many failed and exits with code `1`. If no session matches, it stores nothing and exits with code `1`.
+- **Compressed Codex logs.** The folder of a session with only a compressed log is unknown. If such logs exist, the command says that sessions can be missing.
+
+The call takes all sessions in the folder, whatever their age or purpose. The skill therefore uses it only for a worktree made for one task, never for the shared checkout of a project or the folder of the orchestrator. It runs the call after the threads have finished, because a running Claude Code turn has no `cost-state`. A repeated call updates the records.
+
+Alternatives:
+
+- **A flag for the session ID.** T3 Code gives the orchestrator thread IDs, not session IDs. A wrong ID could also select another session.
+- **The originator in Codex logs.** It names T3 Code but not the task, and the other harnesses have nothing equal.
+
+### Task labels
+
+`--task <text>` links a session to a task, for example with the URL of a pull request or the name of a release. It is optional. The command does not check the label. It stores the text as given, and only equal texts belong together.
+
+An orchestrator can serve several pull requests. Nobody can say which part of its usage belongs to which one, so it is not divided. The flag can be repeated, and the record holds a list of labels:
+
+| Labels | Meaning | On the page |
+| --- | --- | --- |
+| None | No task named | In the row `No task` |
+| One | All usage belongs to this task | In the row of the task |
+| Several | The usage is shared by these tasks | In a row of its own that names all of them |
+
+The list holds each label once, in a fixed order, so the order of the flags does not matter. Sessions with the same set of labels share a row. A new call with `--task` replaces the whole list, so a wrong label can be corrected. A call without `--task` keeps it. A single empty label, `--task ""`, removes all labels. An empty label next to others is an error.
+
+An orchestrator that records itself again must pass the labels of all its pull requests so far. With only the latest one, its whole usage would move to that task. The skill says so.
+
+Alternative: **a separate label for the orchestrator**, such as `release 0.0.13`. It needs no list, but the record no longer shows which pull requests the usage served. The operator can still choose such a label, because the text is free.
 
 ### One file per session
 
@@ -70,15 +118,17 @@ The command writes `<state directory>/dumb-factory/.sessions/<provider>-<session
 
 The command holds a lock for this session from before it reads the usage until the record is replaced. A second command for the same session fails and asks to run it again. An older reading can therefore never replace a newer one. The hub reads without a lock and sees either the old or the new record.
 
-Repeating the command replaces the record, so the operator can run the skill at any time and again later. A repetition without a category keeps the old one.
+Repeating the command replaces the record, so the operator can run the skill at any time and again later. Without `--cwd`, a repetition without a category keeps the old one.
 
 The record is versioned and holds:
 
-- provider, session ID, category, `owner/repo` of the working folder if its Git remote gives one, and the time of recording;
+- provider, session ID, category, the list of task labels, `owner/repo` of the working folder if its Git remote gives one, and the time of recording;
 - usage by UTC day and model: tokens in the categories of the factory, and reported cost if known;
 - two marks: `partial` if usage is known to be missing, and `approximate days` if a part of the usage may belong to an earlier day.
 
-It holds no prompt, answer, title, file name or path.
+If the working folder no longer exists, the stored repository stays. A first record then has no repository. An orchestrator should therefore record before the worktree is removed.
+
+The record holds no prompt, answer, title, file name or path from the session. A task label is text of the caller and is stored as given.
 
 ### Token categories
 
@@ -128,7 +178,9 @@ Alternatives:
 
 ### Page
 
-The section stands after `All agent work`. It uses the selected period and repository and shows sessions, tokens and reported cost by category and by provider and model. The section says that it covers only recorded sessions.
+The section stands after `All agent work`. It uses the selected period and repository and shows sessions, tokens and reported cost by category, by provider and model, and by task. The section says that it covers only recorded sessions.
+
+The table by task has one row for each label, with the orchestrator, the author and the reviewers of a pull request together. Shared usage and sessions without a label have their own rows, as [Task labels](#task-labels) describes. Each session is in exactly one row, so the rows add up to the total. The section says that shared usage is not divided and not part of the rows of single tasks. A label is shown as text, not as a link, because nobody checked it.
 
 A session counts once in each row in which it has usage in the period, and only the usage of these days is added. Rows can hold sessions with and without a cost. The sum then shows how many sessions it covers, for example `$12.40, known for 3 of 5 sessions`. If no cost is known, it reads `unknown`, never zero. A row with a partial record says that its sum is a lower bound. This does not hold if a record in the row has `approximate days`: usage from before the period can then be in the sum, so it can also be too high. Such a row reads `about`, never `at least`, and says that usage can be missing if a record is partial too.
 
@@ -142,12 +194,33 @@ Sessions without a repository appear only when all repositories are selected. A 
 
 The skill lives in `.agents/skills/record-session/`. The maintainer adds the link in `.claude/skills/`, because the factory does not commit symbolic links. To use it in other projects, the operator links or copies it into the user's skill folder. The documentation shows how for each harness. When [embedded skills](../repo-init-and-embedded-skills/proposal.md) ship, that change decides whether the binary contains this skill.
 
+### Release in two parts
+
+Claude Code and Codex do not need the SQLite reader or the check of real Antigravity files. They can ship first.
+
+| Part | Tasks | Release |
+| --- | --- | --- |
+| Claude Code and Codex with the page | 1.1 to 1.3, 1.8, 1.10 to 1.12, 2.1, 2.2, 3.1 | 0.0.13, next to Codex App Server |
+| Antigravity | 1.4 to 1.7, 1.9, 1.13, 3.2, 3.3 | 0.0.14 |
+
+The first part does not depend on Codex App Server, and neither blocks the other. No release number moves, so the `target:*` labels of the open issues stay correct.
+
+The factory archives every change that a completed milestone or its issues name, also with open tasks. Before the issues of 0.0.13 are created, the second part must therefore move to a change of its own, for example `session-usage-antigravity`, with its requirements and tasks. Until then both parts stay here.
+
+Alternatives:
+
+- **A release of its own before Codex App Server.** It ships a little sooner, but every later release moves by one, and the four issues with `target:0.0.13` and `target:0.0.14` need new labels.
+- **Everything in 0.0.14.** The orchestrated work stays invisible until the Antigravity check and its reader are done.
+
 ## Risks / Trade-offs
 
 - Operators forget the skill → the totals are too low. The section calls them `recorded sessions` and gives their number.
-- An orchestrating session starts other sessions as separate threads → they count only if the skill runs in them too. The skill and the page say so.
+- An orchestrating session starts other sessions as separate threads → they count only if the orchestrator names their folders or the skill runs in them too. The skill and the page say so.
+- `--cwd` names a shared checkout → old and unrelated sessions get the category and the label of this call. The skill forbids it, and the command prints the number of recorded sessions.
+- Two spellings of one label → two rows. The operator records again with the right one.
+- A label can hold private text, such as the URL of a private repository → it stays in the state directory and on the local page, like the repository name.
 - A format changes → the reader accepts only the fields it knows and stores nothing if it finds no usage. The error names the harness, and its version if known. Antigravity carries the highest risk: its input and cache tokens have no check value. A field that changes its meaning but not its type, or cache tokens that move to another field, would go unnoticed.
-- The harness runs the command in a sandbox that cannot write to the state directory → the command fails and names the directory. The documentation gives the permission to add. The skill never asks the agent to bypass the sandbox.
+- The harness runs the command in a sandbox that cannot write to the state directory, or cannot read the logs of another harness → the command fails and names the directory. The documentation gives the permission to add. The skill never asks the agent to bypass the sandbox.
 - Reported cost is an estimate at API prices, also for a subscription → the page labels it as it does for factory work.
 - Categories are a judgment of the model → they are a rough split, and the operator can record again with another one.
 

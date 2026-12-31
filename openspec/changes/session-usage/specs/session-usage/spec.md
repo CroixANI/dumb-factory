@@ -18,11 +18,18 @@ The repository SHALL provide a skill `record-session` for Claude Code, Codex and
 - **THEN** the session is recorded as `review`
 
 #### Scenario: Other sessions of the repository
-- **WHEN** the skill runs and the repository has sessions without a record
+- **WHEN** the skill runs without a named folder and the repository has sessions without a record
 - **THEN** only the current session is recorded, and the others are neither counted nor offered
 
+### Requirement: Skill in an orchestrating session
+The skill SHALL describe how an orchestrator records itself and the sessions in the worktrees of the threads it started. It SHALL tell the agent to pass the labels of all tasks that the orchestrator served, and to name only folders made for one task.
+
+#### Scenario: Orchestrator of one pull request
+- **WHEN** the operator runs the skill in an orchestrator whose author and reviewer worked in separate worktrees
+- **THEN** the orchestrator is recorded as `orchestration`, the author as `coding` and the reviewer as `review`, all with the same label
+
 ### Requirement: Record command
-`dumb-factory session record --provider <name> --category <name>` SHALL record only the session that runs it. It SHALL take the session ID only from the variable that the named harness sets for its commands. Without this variable it SHALL store nothing and say that it must run inside a session. It SHALL exit with code `2` for a missing or unknown provider or an unknown category. It SHALL make no network or model call.
+Without `--cwd`, `dumb-factory session record --provider <name> --category <name>` SHALL record only the session that runs it. It SHALL take the session ID only from the variable that the named harness sets for its commands. Without this variable it SHALL store nothing and say that it must run inside a session. The command SHALL exit with code `2` for a missing or unknown provider or an unknown category. It SHALL offer no option for a session ID. It SHALL make no network or model call.
 
 #### Scenario: Two sessions at the same time
 - **WHEN** two sessions of one project are open and one of them runs the command
@@ -39,6 +46,48 @@ The repository SHALL provide a skill `record-session` for Claude Code, Codex and
 #### Scenario: State directory is not writable
 - **WHEN** a sandbox denies the write
 - **THEN** the command fails and names the directory, and an earlier record stays unchanged
+
+### Requirement: Sessions in a named folder
+With `--cwd <folder>` the command SHALL record every root session of the provider whose first working folder is this folder, each in its own record with the given category. It SHALL need no session variable. Subfolders SHALL NOT match. It SHALL refuse a folder inside the runtime directory of a factory before it reads a log. Without a category it SHALL exit with code `2`. If a session cannot be recorded, it SHALL still record the others.
+
+#### Scenario: Author with review fixes
+- **WHEN** an author thread and a later fix thread of Codex worked in one worktree, and the orchestrator runs the command with `--provider codex --category coding` and this folder
+- **THEN** both sessions have their own record with the category `coding`
+
+#### Scenario: Sessions elsewhere
+- **WHEN** other sessions started in a subfolder, in another folder or with another provider
+- **THEN** the command does not record them
+
+#### Scenario: Folder that no longer exists
+- **WHEN** the worktree was removed and the logs of its sessions still exist
+- **THEN** the command records the sessions, and a repository in an earlier record stays
+
+#### Scenario: Folder of a factory
+- **WHEN** the folder is inside the runtime directory of a factory, directly or through a link
+- **THEN** the command refuses it and stores nothing
+
+#### Scenario: One of three sessions is unreadable
+- **WHEN** the folder has three sessions and one has no readable usage
+- **THEN** two records are stored, and the command says that one session failed and exits with code `1`
+
+#### Scenario: Folder without sessions
+- **WHEN** no session of the provider started in the folder
+- **THEN** the command stores nothing, says so and exits with code `1`
+
+### Requirement: Task labels
+The command SHALL accept an optional label `--task <text>`, which can be repeated, and SHALL store the labels as a set. It SHALL NOT check whether a label names an existing pull request or release. Labels in a new call SHALL replace the stored ones, a call without `--task` SHALL keep them, and a single empty label SHALL remove them. An empty label next to others SHALL exit with code `2`. With `--cwd` the labels SHALL apply to every recorded session.
+
+#### Scenario: Unchecked label
+- **WHEN** the operator passes `--task "release 0.0.13"`
+- **THEN** the record holds this text, and the command contacts no service
+
+#### Scenario: Orchestrator with several pull requests
+- **WHEN** an orchestrator is recorded with the labels of two pull requests
+- **THEN** its record holds both labels and its usage once, undivided
+
+#### Scenario: Recorded again without a label
+- **WHEN** a session with a label continues and is recorded again without `--task`
+- **THEN** its record has the new usage and the same label
 
 ### Requirement: Usage from the session files
 The command SHALL take tokens and cost only from the session files of the harness, up to the last complete total or call, and SHALL open them only for reading. It SHALL assign usage to UTC days and models. Input SHALL include cache reads and writes, and output SHALL include reasoning, each once. A cost that the harness does not report SHALL stay unknown. If the command can read no usage, it SHALL store nothing and name the harness.
@@ -110,7 +159,7 @@ The command SHALL use one committed state of the conversation file and its write
 - **THEN** the command fails and stores nothing, instead of recording zero tokens
 
 ### Requirement: One record per session
-Recording a session again SHALL replace its record, but never its usage with a smaller one. A repetition without a category SHALL keep the stored one, and a first record without a category SHALL exit with code `2`. A second command for the same session SHALL fail while the first one works.
+Recording a session again SHALL replace its record, but never its usage with a smaller one. Without `--cwd`, a repetition without a category SHALL keep the stored one, and a first record without a category SHALL exit with code `2`. A second command for the same session SHALL fail while the first one works.
 
 #### Scenario: Recorded twice
 - **WHEN** a session is recorded, continues and is recorded again
@@ -140,7 +189,7 @@ Usage of subagents SHALL count only in the session at their root. Usage inherite
 - **THEN** the command refuses it, because the factory already counts it
 
 ### Requirement: Private content stays out
-A record SHALL hold only the provider, session ID, category, repository name, models, times, usage and marks for incomplete usage. Records SHALL be stored apart from the data of repositories. It SHALL NOT hold prompts, answers, titles, file names or paths. The command SHALL write nothing else, and its output and errors SHALL NOT quote session files.
+A record SHALL hold only the provider, session ID, category, task labels, repository name, models, times, usage and marks for incomplete usage. Records SHALL be stored apart from the data of repositories. It SHALL NOT hold prompts, answers, titles, file names or paths from the session. Task labels SHALL come only from the caller. The command SHALL write nothing else, and its output and errors SHALL NOT quote session files.
 
 #### Scenario: Private text in a session
 - **WHEN** a session file contains a secret in a prompt, a tool result and a file name
@@ -151,7 +200,7 @@ A record SHALL hold only the provider, session ID, category, repository name, mo
 - **THEN** the data of this factory stays unchanged
 
 ### Requirement: Sessions on the Statistics page
-The Statistics page SHALL show `Sessions outside factories` for the selected period and repository: the number of recorded sessions, tokens and reported cost by category and by provider and model. It SHALL appear without a listed or usable factory. These numbers SHALL NOT enter other figures, comparisons or signals. The hub SHALL only read the records.
+The Statistics page SHALL show `Sessions outside factories` for the selected period and repository: the number of recorded sessions, tokens and reported cost by category, by provider and model, and by task label. It SHALL appear without a listed or usable factory. These numbers SHALL NOT enter other figures, comparisons or signals. The hub SHALL only read the records.
 
 #### Scenario: Factory work and a session on one day
 - **WHEN** a factory uses $10 and a recorded session $4 on the same day
@@ -164,6 +213,21 @@ The Statistics page SHALL show `Sessions outside factories` for the selected per
 #### Scenario: No usable factory
 - **WHEN** sessions are recorded and no factory is listed, or all have outdated data
 - **THEN** the section shows the sessions, and the repositories and their count stay as without sessions
+
+### Requirement: Totals by task
+The section SHALL add up all sessions with the same single label in one row. Sessions with several labels SHALL stand in a separate row for their set of labels, and their usage SHALL NOT be divided or added to the rows of single labels. The section SHALL say so. Sessions without a label SHALL stand in the row `No task`. Labels SHALL be shown as plain text.
+
+#### Scenario: One pull request
+- **WHEN** an orchestrator used $2, an author $5 and a reviewer $1 in the period, all with the label of one pull request
+- **THEN** the row of this pull request shows three sessions and $8
+
+#### Scenario: Orchestrator of two pull requests
+- **WHEN** an orchestrator with the labels of two pull requests used $4, and their authors used $5 and $3 with one label each
+- **THEN** the rows of the pull requests show $5 and $3, and a separate row with both labels shows $4
+
+#### Scenario: Label with markup
+- **WHEN** a label contains HTML
+- **THEN** the page shows it as text
 
 ### Requirement: Coverage of recorded sessions
 The section SHALL say that only recorded sessions count and that the turn that runs the skill can be missing. A sum with unknown costs SHALL show how many sessions it covers, and a sum with partial records SHALL read as a lower bound. A sum with `approximate days` SHALL read as approximate instead. An unreadable record SHALL be left out and counted in a note.
