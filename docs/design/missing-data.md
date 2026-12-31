@@ -143,7 +143,7 @@ Copies from `ProviderAvailability` and `ProviderPause` onwards are done.
 - **The pause itself covers the whole provider.** `PauseCoordinator` keeps one state per provider and blocks every model of it. Filling `groups` without changing that would show one group as paused while all of them are blocked. Pausing by group changes scheduling and the `harness-rate-limit-pause` specification, so the maintainer decides first.
 - Two groups can be paused with different deadlines. `PauseCoordinator`, `buildAvailability` and `dashboardFeed.providers` each keep one entry per provider, so one entry with two groups can hold only one deadline. Separate deadlines need one entry per provider and group everywhere.
 - `slot_cards[].paused_by` and `slot_activity[].paused_by` name only the provider. The page can find the group through the `slots` of the provider entry. That is ambiguous once two entries name the same slot.
-- Codex and headless Antigravity quota failures are treated as ordinary errors today, so these providers are never paused.
+- Headless Codex quota failures are treated as ordinary errors today, so this provider is never paused.
 
 ## What is not missing
 
