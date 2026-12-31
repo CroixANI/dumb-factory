@@ -41,6 +41,7 @@ type Period struct {
 	Start, End                       time.Time
 	Delivered, Unmerged              TaskTotals
 	CostUSD, Tokens                  Distribution
+	PartialCostUSD                   Figure
 	Seconds                          map[Phase]TimeStats
 	ReviewRounds, FirstApproval      Figure
 	Conflicts, FailedCI, Escalations Figure

@@ -17,6 +17,9 @@ var t0 = time.Date(2026, 12, 18, 2, 7, 2, 0, time.UTC)
 //go:embed testdata/legacy-summary.json
 var legacySummaryJSON string
 
+//go:embed testdata/legacy-resume-summary.json
+var resumedLegacySummaryJSON string
+
 func openTest(t *testing.T) (*Store, string) {
 	t.Helper()
 	root := t.TempDir()

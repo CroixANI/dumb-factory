@@ -73,6 +73,8 @@ The data of a repository SHALL be outdated if its daily records are more than 5 
 ### Requirement: Figures per delivered task
 Cost, tokens, delivery time and phases SHALL be computed per task over all its runs. A task SHALL count in the period of its merge. Cost and time per task SHALL show the median, the 90th percentile and the number of tasks. Tasks that ended without a merge SHALL be shown separately with their cost and tokens, in the period in which they ended.
 
+A task has a complete cost when every eligible step reported a cost, and a partial cost when only some did. When no delivered task has a complete cost, cost per task SHALL show the median reported cost of the tasks with a partial cost, marked as a lower bound with `≥` and `partial`, with the number of those tasks. It SHALL have no 90th percentile, no comparison and no signal. A sum of the reported cost of finished tasks without any complete cost SHALL be marked the same way. A missing cost SHALL NOT be estimated.
+
 #### Scenario: Interrupted and resumed
 - **WHEN** a run is interrupted and a later run of the same task delivers the merged pull request
 - **THEN** the page shows one delivered task with the cost of both runs and no task without a merge
@@ -80,6 +82,10 @@ Cost, tokens, delivery time and phases SHALL be computed per task over all its r
 #### Scenario: Merged after the period
 - **WHEN** a task starts in one period and is merged in the next
 - **THEN** it counts only in the next period
+
+#### Scenario: Reviewer without cost
+- **WHEN** every delivered task has a coder that reports cost and a reviewer that reports none
+- **THEN** cost per task reads `≥` the median reported cost and `partial`, with the number of those tasks and without a change
 
 ### Requirement: All agent work
 Totals by provider, model and role SHALL cover all agent steps that finished in the period, including release archives and tasks that are unfinished or failed. The page SHALL label them differently from the figures of delivered tasks.

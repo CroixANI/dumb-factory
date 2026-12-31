@@ -43,16 +43,31 @@ A delivery is one merged issue task. The merge date determines the period. All r
 | --- | --- |
 | Delivered | Number of merged tasks, their reported cost and tokens. |
 | Ended without a merge | Separate count, cost and tokens for tasks that ended in the period without a merge. |
-| Cost per task | Median reported USD per delivered task. Provider reports can differ from a subscription bill. |
+| Cost per task | Median reported USD per delivered task. Provider reports can differ from a subscription bill. See [partial cost](#partial-cost). |
 | Tokens per task | Median sum of input and output tokens per delivered task. |
 | Delivery time | Median time from the first run's start to merge, including gaps between runs. |
 | First-round approvals | Share of delivered tasks with a known first verdict that received approval in that round. |
 | Review rounds per reviewed task | Total logical rounds divided by delivered tasks with a review. A recorded round counts even if the reviewer never started. Retries and resumes of that round add nothing. |
 | Working share of slot time | Working slot time divided by total slot time. |
 
-A task needs cost from every eligible step to enter the cost figures. Tokens require complete input and output counts for the same number of steps. The Repositories table shows the delivery count and the five headline figures for each repository. Select a row to see its details.
+A task has a complete cost when every eligible step reported a cost. The cost figures use complete costs, except for [partial cost](#partial-cost). Tokens require complete input and output counts for the same number of steps. The Repositories table shows the delivery count and the five headline figures for each repository. Select a row to see its details.
 
 **Most expensive** ranks delivered tasks by reported cost. **Slowest** always ranks them by elapsed delivery time. Each list includes up to five tasks with a known value for its ranking. Each row shows cost and elapsed delivery time. With quiet hours on, it also shows [adjusted delivery time](#adjusted-time) or `unknown` if the hub cannot calculate it. The row links to the PR when available. The PR opens in a new browser tab. A task still in dashboard history also has a task link. A missing or older saved dashboard may fail to open that task.
+
+### Partial cost
+
+A task has a partial cost when only some of its eligible steps reported one, for example when its reviewer reports no cost. The page shows a partial figure only where no task has a complete cost:
+
+| Place | Partial figure |
+| --- | --- |
+| Cost per task and the Cost / task column | Median reported cost of the delivered tasks with a partial cost. |
+| Reported cost under Finished tasks, per row | Sum of the reported cost of that row's tasks with a partial cost. |
+
+A partial figure reads as a lower bound, for example `≥ $2.29`, with the word `partial`. The amount is rounded down. Coverage states how many tasks have a partial cost, for example `partial cost for 12 of 12 tasks`. The tables shorten it to `partial 12/12`.
+
+A measured zero counts. Tasks without any reported cost stay out of the figure. If no task has a reported cost, the figure reads `unknown`. The hub never estimates a missing cost from tokens or prices.
+
+A partial figure has no p90 and no comparison with the previous period, and it does not enter the cost signal. A period with only partial costs also gives no comparison for the other period. **Most expensive** ranks only tasks with a complete cost.
 
 ## Time by phase
 

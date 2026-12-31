@@ -61,7 +61,7 @@ type reviewCardView struct {
 	Label      string
 	Chip       chipView
 	Verdict    string
-	Observed   bool
+	Unaccepted bool
 	Reviewer   string
 	Head       string
 	HeadSHA    string
@@ -368,7 +368,7 @@ func newSeverities(s store.ReviewSeverities) []severityView {
 
 func newReviewCard(r store.CycleReviewRound, round recordedRound) reviewCardView {
 	v := reviewCardView{
-		Round: r.Round, RunID: r.RunID, Started: panel.NewTime(r.StartedAt), VerdictAt: newTimePtr(r.VerdictAt), MaxRounds: r.MaxRounds, Outcome: round.outcome, Verdict: r.Verdict, Observed: round.observed,
+		Round: r.Round, RunID: r.RunID, Started: panel.NewTime(r.StartedAt), VerdictAt: newTimePtr(r.VerdictAt), MaxRounds: r.MaxRounds, Outcome: round.outcome, Verdict: r.Verdict, Unaccepted: round.unaccepted,
 		Reviewer: round.worker, Head: shortSHA(r.HeadSHA), HeadSHA: r.HeadSHA,
 		Findings: r.Findings, Severities: newSeverities(r.Severities), Files: r.Files,
 		Escalation: string(r.Escalation), ReviewURL: r.ReviewURL, FixURL: r.FixURL, FixSHA: shortSHA(r.FixSHA),

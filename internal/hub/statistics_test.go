@@ -300,6 +300,69 @@ func TestZeroUnknownAndMissingComparisonsReadDifferently(t *testing.T) {
 	requireAll(t, "unknown cost", page, `<span class="stat-value unknown">unknown</span>`)
 }
 
+func partlyPriced(issue int, end time.Time, cost float64) store.TaskRecord {
+	task := delivered(issue, end, time.Hour, cost)
+	task.Usage.CostUSD = store.Metric[float64]{Total: &cost, Measured: 2, Eligible: 3}
+	return task
+}
+
+func TestPartialCostReadsAsALowerBound(t *testing.T) {
+	unpriced := delivered(4, now, time.Hour, 0)
+	unpriced.Usage.CostUSD = store.Metric[float64]{Eligible: 3}
+	closed := partlyPriced(5, now, 3)
+	closed.Reason, closed.Status = store.DeliveryClosed, store.TaskFailed
+	r := recorded("o/r", partlyPriced(1, now, 0), partlyPriced(2, now, 2.2875), partlyPriced(3, now, 31.7), unpriced, closed)
+	page := statisticsPageOf(t, newStatisticsServer(t, Schedule{}, r), "")
+	if got, want := tile(t, page, "cost"), "Cost per task ≥ $2.28 · partial partial cost for 3 of 4 tasks"; got != want {
+		t.Errorf("tile = %q, want %q", got, want)
+	}
+	requireAll(t, "row", tableRow(t, page, "repositories", "o/r"), "Cost / task ≥ $2.28 · partial 3/4 partial cost for 3 of 4 tasks ")
+	requireAll(t, "delivered", tableRow(t, page, "outcomes", "delivered"), "Reported cost ≥ $33.98 · partial 3/4 partial cost for 3 of 4 tasks ")
+	requireAll(t, "unmerged", tableRow(t, page, "outcomes", "unmerged"), "Reported cost ≥ $3.00 · partial 1/1 partial cost for 1 of 1 task ")
+	requireAll(t, "expensive", plainText(block(t, page, `data-fold="expensive">`, "</details>")), "No delivered task with a known value in this period.")
+}
+
+func TestPartialCostKeepsOutOfCompleteFiguresAndComparisons(t *testing.T) {
+	before := now.AddDate(0, 0, -8)
+	for name, tc := range map[string]struct {
+		tasks           []store.TaskRecord
+		tile, delivered string
+	}{
+		"complete beside partial": {
+			[]store.TaskRecord{delivered(1, now, time.Hour, 8), partlyPriced(2, now, 100)},
+			"Cost per task $8.00 p90 $8.00 no comparison known for 1 of 2 tasks",
+			"Reported cost $8.00 · 1/2 known for 1 of 2 tasks ",
+		},
+		"partial after complete": {
+			[]store.TaskRecord{partlyPriced(1, now, 8), delivered(2, before, time.Hour, 5)},
+			"Cost per task ≥ $8.00 · partial partial cost for 1 of 1 task",
+			"Reported cost ≥ $8.00 · partial 1/1 partial cost for 1 of 1 task ",
+		},
+		"complete after partial": {
+			[]store.TaskRecord{delivered(1, now, time.Hour, 8), partlyPriced(2, before, 5)},
+			"Cost per task $8.00 p90 $8.00 no comparison 1 task",
+			"Reported cost $8.00 ",
+		},
+	} {
+		page := statisticsPageOf(t, newStatisticsServer(t, Schedule{}, recorded("o/r", tc.tasks...)), "")
+		if got := tile(t, page, "cost"); got != tc.tile {
+			t.Errorf("%s tile = %q, want %q", name, got, tc.tile)
+		}
+		requireAll(t, name, tableRow(t, page, "outcomes", "delivered"), tc.delivered)
+	}
+}
+
+func TestCostBoundRoundsDown(t *testing.T) {
+	for value, want := range map[float64]string{
+		0: "≥ $0.00", 0.004: "≥ $0.00", 0.29: "≥ $0.29", 2.29: "≥ $2.29", 2.2875: "≥ $2.28", 999.999: "≥ $999.99",
+		1234.9: "≥ $1234", 9999.9: "≥ $9999", 12399: "≥ $12.3K", 999999: "≥ $999K",
+	} {
+		if got := costBoundText(value); got != want {
+			t.Errorf("cost bound %v = %q, want %q", value, got, want)
+		}
+	}
+}
+
 func TestFigureTexts(t *testing.T) {
 	for value, want := range map[float64]string{0: "0m", 0.2: "<1s", 45: "45s", 59.7: "1m", 90: "2m", 3600: "1h 0m", 3599: "1h 0m", 200_000: "2d 7h"} {
 		if got := secondsText(value); got != want {

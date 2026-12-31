@@ -151,6 +151,7 @@ func confirmResumeFix(ctx context.Context, a *ResumeEvidenceAuthorizer, az Resum
 			return ResumeAuthorization{}, ErrResumeRecordChanged
 		}
 	}
+	traceFrom(ctx).recordedRound(next.Record, next.commentLinks)
 	if err := ctx.Err(); err != nil {
 		return ResumeAuthorization{}, err
 	}

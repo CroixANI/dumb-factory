@@ -274,3 +274,32 @@ func TestWriterReconcilesRoundExecutionsAcrossChangedHeads(t *testing.T) {
 }
 
 const conflictStageForTest = "conflict_repair"
+
+func TestProjectReviewRoundReportsASuggestionHandoffAsAnEscalation(t *testing.T) {
+	rec := roundRecord(ReviewVerdictRequestChanges, ReviewFinding{File: "a.go", Severity: "suggestion", Comment: "x"})
+	rec.SuggestionHandoff = &ReviewSuggestionHandoff{}
+	got, ok := ProjectReviewRound(rec, "")
+	if !ok || got.Escalation != ReviewEscalationHandoff || got.Outcome != ReviewRoundChangesRequested {
+		t.Errorf("round = %+v", got)
+	}
+}
+
+func TestRecordReviewRoundLeavesTheTimeOfACarriedVerdictUnknown(t *testing.T) {
+	verdict := func(minute int) ReviewRound {
+		return ReviewRound{PRURL: roundPR, Round: 1, HeadSHA: roundHeadA, Outcome: ReviewRoundApproved, Verdict: ReviewVerdictApprove, UpdatedAt: t0.Add(time.Duration(minute) * time.Minute)}
+	}
+	carried := RunSummary{Kind: KindResume}
+	carried.RecordReviewRound(verdict(1))
+	linked := verdict(2)
+	linked.ReviewURL = roundPR + "#issuecomment-1"
+	if got, ok := carried.RecordReviewRound(linked); !ok || got.VerdictAt != nil || got.ReviewURL == "" {
+		t.Errorf("carried verdict = %+v", got)
+	}
+	reached := RunSummary{Kind: KindResume}
+	pending := verdict(1)
+	pending.Outcome, pending.Verdict = ReviewRoundPending, ""
+	reached.RecordReviewRound(pending)
+	if got, ok := reached.RecordReviewRound(verdict(2)); !ok || got.VerdictAt == nil || !got.VerdictAt.Equal(t0.Add(2*time.Minute)) {
+		t.Errorf("reached verdict = %+v", got)
+	}
+}

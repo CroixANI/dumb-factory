@@ -12,9 +12,10 @@ import (
 )
 
 type TaskTotals struct {
-	Count   int
-	CostUSD store.Metric[float64]
-	Tokens  store.Metric[int64]
+	Count          int
+	CostUSD        store.Metric[float64]
+	PartialCostUSD store.Metric[float64]
+	Tokens         store.Metric[int64]
 }
 
 type Task struct {
@@ -26,7 +27,7 @@ type Task struct {
 }
 
 type taskSamples struct {
-	costs, tokens                                      []float64
+	costs, partialCosts, tokens                        []float64
 	timesByPhase                                       map[Phase]*timeSample
 	rounds                                             int64
 	reviewed, verdicts, approvals                      int
@@ -58,6 +59,9 @@ func (s *taskSamples) add(p *Period, repo string, t *store.TaskRecord, q Query) 
 	if cost != nil {
 		s.costs = append(s.costs, *cost)
 		p.MostExpensive = append(p.MostExpensive, task)
+	}
+	if reported := partialCost(t.Usage.CostUSD); reported != nil {
+		s.partialCosts = append(s.partialCosts, *reported)
 	}
 	if elapsed >= 0 {
 		p.Slowest = append(p.Slowest, task)
@@ -98,12 +102,20 @@ func (t *TaskTotals) add(u store.Usage) (*float64, *int64) {
 		tokens = ptr(*in + *out)
 	}
 	addMetric(&t.CostUSD, cost, 1, 1)
+	addMetric(&t.PartialCostUSD, partialCost(u.CostUSD), 1, 1)
 	addMetric(&t.Tokens, tokens, 1, 1)
 	return cost, tokens
 }
 
 func complete[T int64 | float64](m store.Metric[T]) *T {
 	if m.Total == nil || m.Measured <= 0 || m.Measured != m.Eligible || !valid(float64(*m.Total)) {
+		return nil
+	}
+	return ptr(*m.Total)
+}
+
+func partialCost(m store.Metric[float64]) *float64 {
+	if m.Total == nil || !m.Partial() || !valid(*m.Total) {
 		return nil
 	}
 	return ptr(*m.Total)
@@ -147,6 +159,7 @@ func (s *taskSamples) finish(p *Period) {
 		sum := new(big.Rat).Add(signalCost(a), signalCost(b))
 		p.CostUSD.Median.exact = sum.Quo(sum, big.NewRat(2, 1))
 	}
+	p.PartialCostUSD = distribution(s.partialCosts, n).Median
 	p.Tokens = distribution(s.tokens, n)
 	p.Seconds = make(map[Phase]TimeStats)
 	for phase, sample := range s.timesByPhase {
