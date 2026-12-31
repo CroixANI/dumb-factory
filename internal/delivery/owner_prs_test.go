@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,6 +25,9 @@ type ownerPRCall struct {
 type ownerPRLedger struct{ calls []ownerPRCall }
 
 func (l *ownerPRLedger) RecordOwnerPRs(at time.Time, prs []store.OwnerPR) bool {
+	if n := len(l.calls); n > 0 && !l.calls[n-1].failed && l.calls[n-1].at.Equal(at) {
+		l.calls = l.calls[:n-1]
+	}
 	l.calls = append(l.calls, ownerPRCall{at: at, prs: prs})
 	return true
 }
@@ -55,26 +59,111 @@ func openPRFrom(in ResumeInput) github.OpenPR {
 	}
 }
 
+func saveOwnerRecord(t *testing.T, recs *store.ReviewRecords, rec store.ReviewRecord) {
+	t.Helper()
+	stored := rec
+	stored.Revision = 0
+	if rec.PreservedFixRef != "" {
+		stored.Phase, stored.FixSHA, stored.PreservedFixRef, stored.Effects = store.ReviewPhaseFix, "", "", rec.Effects[:1]
+	}
+	if rec.ResumedApproval {
+		stored.ResumedApproval, stored.Effects = false, slices.Clone(rec.Effects)
+		stored.Effects[0].State, stored.Effects[0].CommentID = store.ReviewEffectAbsent, ""
+	}
+	saved, err := recs.Save(stored)
+	if err == nil && rec.ResumedApproval {
+		saved, err = recs.DispatchReviewComment(context.Background(), saved, rec.Effects[0].Key, func() error { return nil }, func() {})
+	}
+	if err == nil && (rec.PreservedFixRef != "" || rec.ResumedApproval) {
+		rec.Revision, rec.UpdatedAt = saved.Revision, saved.UpdatedAt
+		_, err = recs.Save(rec)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func collectOwnerPRs(opts OwnerPROptions, pr github.OpenPR) []store.OwnerPR {
+	ledger := &ownerPRLedger{}
+	opts.Repo, opts.Ledger, opts.Logger = "o/r", ledger, discardLogger()
+	opts.List = func(context.Context) (github.OpenPRList, error) {
+		return github.OpenPRList{PRs: []github.OpenPR{pr}}, nil
+	}
+	NewOwnerPRCollector(opts).Final(context.Background())
+	return ledger.calls[len(ledger.calls)-1].prs
+}
+
 func classify(t *testing.T, rec *store.ReviewRecord, pr github.OpenPR) []store.OwnerPR {
 	t.Helper()
 	recs, _ := ownerRecords(t)
 	if rec != nil {
-		stored := *rec
-		stored.Revision = 0
-		if rec.PreservedFixRef != "" {
-			stored.Phase, stored.FixSHA, stored.PreservedFixRef, stored.Effects = store.ReviewPhaseFix, "", "", rec.Effects[:1]
-		}
-		saved, err := recs.Save(stored)
-		if err == nil && rec.PreservedFixRef != "" {
-			next := *rec
-			next.Revision = saved.Revision
-			_, err = recs.Save(next)
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
+		saveOwnerRecord(t, recs, *rec)
 	}
-	return NewOwnerPRCollector(OwnerPROptions{Repo: "o/r", Records: recs, MaxRounds: 3}).ownerPRs([]github.OpenPR{pr})
+	return collectOwnerPRs(OwnerPROptions{
+		Records: recs, MaxRounds: 3,
+		History: func(context.Context, string, int, string) (github.PRHistory, error) {
+			return github.PRHistory{Viewer: "bot"}, nil
+		},
+		Resume: func(context.Context, ResumeTarget) error { return resumeRefuse(ResumeRefusedHandoff, "not proven") },
+	}, pr)
+}
+
+type ownerEnv struct {
+	*authEnv
+	d *Delivery
+}
+
+func newOwnerEnv(t *testing.T, in ResumeInput, maxRounds int) ownerEnv {
+	t.Helper()
+	rec := in.Record
+	in.Record.Revision = 0
+	e := newAuthEnv(t, in)
+	if rec.Revision > 0 {
+		saveOwnerRecord(t, e.recs, rec)
+	}
+	return newOwnerEnvFrom(e, maxRounds)
+}
+
+func newOwnerEnvFrom(e *authEnv, maxRounds int) ownerEnv {
+	if e.cfg.Reviewer.MaxRounds = maxRounds; maxRounds <= 0 {
+		e.cfg.Reviewer = nil
+	}
+	return ownerEnv{authEnv: e, d: New(Options{Config: e.cfg, Owner: "o", Repo: "r", ReviewRecords: e.recs, Logger: discardLogger()})}
+}
+
+func (e ownerEnv) resume(ctx context.Context, target ResumeTarget) error {
+	_, err := e.d.prepareResume(ctx, github.NewClient(e.admissionClient), target)
+	return err
+}
+
+func (e ownerEnv) listed() github.OpenPR {
+	g := e.gh
+	return github.OpenPR{
+		Number: g.pr, URL: "https://github.com/o/r/pull/116", Title: "Add X", HeadRef: g.branch, HeadSHA: g.head, BaseRef: "main", BaseSHA: g.base,
+		Draft: g.draft, ViewerAuthored: true, Labels: slices.Clone(g.labels), Issues: slices.Clone(g.refs), Mergeable: g.mergeable, ReviewRequests: len(g.reviewRequests),
+	}
+}
+
+func (e ownerEnv) options() OwnerPROptions {
+	maxRounds := 0
+	if e.cfg.Reviewer.Enabled() {
+		maxRounds = e.cfg.Reviewer.EffectiveMaxRounds()
+	}
+	return OwnerPROptions{Records: e.recs, MaxRounds: maxRounds, History: github.NewClient(e.admissionClient).FetchPRHistory, Resume: e.resume}
+}
+
+func (e ownerEnv) collect(t *testing.T) store.OwnerPR {
+	t.Helper()
+	pr := e.listed()
+	resumeErr := e.resume(context.Background(), ResumeTarget{Repo: "o/r", PR: pr.Number, Head: pr.HeadSHA})
+	got := collectOwnerPRs(e.options(), pr)
+	if len(got) != 1 {
+		t.Fatalf("listed %+v, want one PR", got)
+	}
+	if got[0].Resumable != (resumeErr == nil) {
+		t.Errorf("the hint says resumable = %v, but resume answers %v", got[0].Resumable, resumeErr)
+	}
+	return got[0]
 }
 
 func TestOwnerPRsListOnlyFactoryPRs(t *testing.T) {
@@ -115,6 +204,9 @@ func TestOwnerPRsListOnlyFactoryPRs(t *testing.T) {
 				return
 			}
 			want := []store.OwnerPR{{Number: 116, URL: pr.URL, Title: "Add X", IssueNumber: tc.issue, Status: store.OwnerPRHumanReview, HoldLabels: tc.labels}}
+			if len(got) == 1 {
+				want[0].Evidence = got[0].Evidence
+			}
 			if !reflect.DeepEqual(got, want) {
 				t.Errorf("got %+v, want %+v with an unknown reason and no resume hint", got, want)
 			}
@@ -134,6 +226,11 @@ func TestOwnerPRHintAgreesWithResume(t *testing.T) {
 	unstarted := func(t *testing.T) ResumeInput {
 		in := atReview(t)
 		in.Record.UnstartedReview = true
+		return in
+	}
+	resumedApproval := func(t *testing.T) ResumeInput {
+		in := atApproval(t)
+		in.Record.ResumedApproval = true
 		return in
 	}
 	readyAbsent := func(t *testing.T) ResumeInput {
@@ -161,8 +258,9 @@ func TestOwnerPRHintAgreesWithResume(t *testing.T) {
 		{name: "fix interrupted", base: atFix, status: store.OwnerPRResume, reason: "the fix after review round 1 did not finish", resumable: true},
 		{name: "fix kept locally", base: atPreservedPush, status: store.OwnerPRResume, reason: "the fix after review round 1 did not finish", resumable: true},
 		{name: "fix published", base: landed, status: store.OwnerPRResume, reason: "review round 2 has not started", resumable: true},
-		{name: "approved", base: atApproval, status: store.OwnerPRResume, reason: "the review approved the PR, but it is still a Draft", resumable: true},
-		{name: "Ready not written", base: readyAbsent, status: store.OwnerPRResume, reason: "the review approved the PR, but it is still a Draft", resumable: true},
+		{name: "approved by a resumed review", base: resumedApproval, status: store.OwnerPRResume, reason: "the review approved the PR, but it is still a Draft", resumable: true},
+		{name: "approved without a resume", base: atApproval, status: store.OwnerPRHumanReview, reason: reasonNoResume},
+		{name: "Ready not written", base: readyAbsent, status: store.OwnerPRHumanReview, reason: reasonNoResume},
 		{name: "Ready outcome unknown", base: atReady, status: store.OwnerPRHumanReview, reason: reasonNoResume},
 		{name: "push outcome unknown", base: atPush, status: store.OwnerPRHumanReview, reason: reasonNoResume},
 		{name: "last round spent before the label", base: atLast, status: store.OwnerPRHumanReview, reason: reasonNoResume},
@@ -183,16 +281,253 @@ func TestOwnerPRHintAgreesWithResume(t *testing.T) {
 			if tc.human {
 				in.Candidate.Evidence.Labels = append(in.Candidate.Evidence.Labels, handoffHold)
 			}
-			_, err := DecideResume(in)
-			if (err == nil) != tc.resumable {
-				t.Fatalf("resume = %v, the case expects resumable = %v", err, tc.resumable)
-			}
-			got := classify(t, &in.Record, openPRFrom(in))
-			if len(got) != 1 || got[0].Status != tc.status || got[0].Reason != tc.reason || got[0].Resumable != tc.resumable || got[0].IssueNumber != 3 {
+			got := newOwnerEnv(t, in, 3).collect(t)
+			if got.Status != tc.status || got.Reason != tc.reason || got.Resumable != tc.resumable || got.IssueNumber != 3 {
 				t.Errorf("got %+v, want %s %q resumable %v", got, tc.status, tc.reason, tc.resumable)
 			}
 		})
 	}
+}
+
+func TestOwnerPRHintCoversEveryResumeCheckpoint(t *testing.T) {
+	heldPush := func(head string) func(*testing.T) ResumeInput {
+		return func(t *testing.T) ResumeInput {
+			in := atPush(t)
+			holdFor(t, pushFailed)(&in)
+			moveHead(&in, head)
+			return in
+		}
+	}
+	at := func(build func(*testing.T, string) ResumeInput) func(*testing.T) ResumeInput {
+		return func(t *testing.T) ResumeInput { return build(t, decA) }
+	}
+	commentPending := func(t *testing.T) ResumeInput {
+		in := atVerdict(t)
+		in.Record.Effects[0].State, in.Record.Effects[0].CommentID = store.ReviewEffectPending, ""
+		in.History.Comments = nil
+		return in
+	}
+	commentAbsent := func(t *testing.T) ResumeInput {
+		in := commentPending(t)
+		in.Record.Effects[0].State = store.ReviewEffectAbsent
+		return in
+	}
+	approvedLate := func(t *testing.T) ResumeInput {
+		in := decisionInput(t, store.ReviewPhaseVerdict, store.ReviewVerdictApprove, 2)
+		in.Record.Effects[0].State, in.Record.Effects[0].CommentID = store.ReviewEffectAbsent, ""
+		in.History.Comments = nil
+		return in
+	}
+	movedBase := func(t *testing.T) ResumeInput {
+		in := atVerdict(t)
+		in.Record.Verdict.BaseSHA = decG
+		in.Candidate.Evidence.BaseSHA = decB
+		return in
+	}
+	for _, tc := range []struct {
+		name      string
+		base      func(*testing.T) ResumeInput
+		stop      escalationReason
+		change    func(*authGH)
+		maxRounds int
+		reason    string
+		resumable bool
+	}{
+		{name: "a push that landed although it was reported as failed", base: heldPush(decF), maxRounds: 3, reason: string(pushFailed), resumable: true},
+		{name: "a foreign commit after a failed push", base: heldPush(decB), maxRounds: 3, reason: string(pushFailed)},
+		{name: "a push that did not land", base: heldPush(decA), maxRounds: 3, reason: string(pushFailed)},
+		{name: "a reviewer verdict saved without its comment", base: at(verdictSavedWithoutIntent(store.ReviewVerdictApprove)), maxRounds: 3, reason: "reviewer failed", resumable: true},
+		{name: "a reviewer stop in a later round", base: at(reviewerStopAt(2)), maxRounds: 3, reason: "reviewer failed", resumable: true},
+		{name: "a reviewer stop beyond a reduced limit", base: at(reviewerStopAt(2)), maxRounds: 1, reason: "reviewer failed"},
+		{name: "no reviewer", base: atReview, stop: reviewerFailed, reason: "reviewer failed"},
+		{name: "a hold on a Ready PR", base: atReview, stop: reviewerFailed, maxRounds: 3, change: func(g *authGH) { g.draft = false }, reason: "reviewer failed"},
+		{name: "a hold on a PR with conflicts", base: atReview, stop: reviewerFailed, maxRounds: 3, change: func(g *authGH) { g.mergeable = github.MergeableConflicting }, reason: "reviewer failed"},
+		{name: "a closed issue", base: atReview, stop: reviewerFailed, maxRounds: 3, change: func(g *authGH) { g.issueState = "CLOSED" }, reason: "reviewer failed"},
+		{name: "a comment of a person after the stop", base: atReview, stop: reviewerFailed, maxRounds: 3, change: func(g *authGH) {
+			g.comments = append(g.comments, legacyComment(30, handoffMe, "wait"))
+		}, reason: "reviewer failed"},
+		{name: "a drained approval beyond a reduced limit", base: approvedLate, maxRounds: 1, reason: reasonNoResume},
+		{name: "a drained approval within the limit", base: approvedLate, maxRounds: 2, reason: "the review approved the PR, but it is still a Draft", resumable: true},
+		{name: "a drained review without a reviewer", base: atReview, reason: reasonNoResume},
+		{name: "a drained verdict whose comment was not posted", base: commentAbsent, maxRounds: 3, reason: "the fix after review round 1 has not started", resumable: true},
+		{name: "a drained verdict whose comment is unproven", base: commentPending, maxRounds: 3, reason: reasonNoResume},
+		{name: "a drained verdict of another base", base: movedBase, maxRounds: 3, reason: reasonNoResume},
+		{name: "a drained PR with conflicts", base: atReview, maxRounds: 3, change: func(g *authGH) { g.mergeable = github.MergeableConflicting }, reason: reasonNoResume},
+		{name: "a drained PR with a review request", base: atReview, maxRounds: 3, change: func(g *authGH) {
+			g.reviewRequests = []github.PRReviewer{{Type: "User", Name: "person"}}
+		}, reason: reasonNoResume},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := tc.base(t)
+			if tc.stop != "" {
+				holdFor(t, tc.stop)(&in)
+			}
+			e := newOwnerEnv(t, in, tc.maxRounds)
+			if tc.change != nil {
+				tc.change(e.gh)
+			}
+			if got := e.collect(t); got.Reason != tc.reason || got.Resumable != tc.resumable {
+				t.Errorf("got %+v, want %q resumable %v", got, tc.reason, tc.resumable)
+			}
+		})
+	}
+	t.Run("a landed fix under the original hold", func(t *testing.T) {
+		k := recordedHandoffReview(t, false)
+		if got := newOwnerEnvFrom(k.e, 3).collect(t); !got.Resumable || got.Reason != string(fixFailed) {
+			t.Errorf("got %+v, want a resumable fix failure", got)
+		}
+	})
+	t.Run("an approval under the original hold", func(t *testing.T) {
+		k := recordedHandoffReview(t, false)
+		f := recordedHandoffApproval(t, k)
+		before := f.authorize(t, ResumeActionPublishReview)
+		if !before.Record.HasRecordedHandoffApprovalIntent() {
+			t.Fatalf("record = %+v", before.Record)
+		}
+		if got := newOwnerEnvFrom(k.e, 3).collect(t); !got.Resumable {
+			t.Errorf("got %+v, want the held approval to be resumable", got)
+		}
+	})
+}
+
+func TestOwnerPRHintAgreesWithResumeOfLongerReviews(t *testing.T) {
+	check := func(t *testing.T, e *authEnv, maxRounds int, resumable bool) {
+		t.Helper()
+		if got := newOwnerEnvFrom(e, maxRounds).collect(t); got.Resumable != resumable {
+			t.Errorf("got %+v, want resumable %v", got, resumable)
+		}
+	}
+	for _, tc := range []struct {
+		name                        string
+		approval, advanced, pending bool
+		repairs                     int
+	}{
+		{name: "repair before the first review", repairs: 1},
+		{name: "repairs after an approval", approval: true, repairs: 2},
+		{name: "repair landed during shutdown", approval: true, pending: true, repairs: 2},
+		{name: "repeat review started", approval: true, advanced: true, repairs: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			check(t, ordinaryRepair(t, tc.approval, tc.advanced, tc.pending, tc.repairs).e, 2, true)
+		})
+	}
+	for name, stop := range map[string]repairedFixStop{
+		"fix after a repair": stopAtFix, "held fix after a repair": stopAtHeldFix, "pushed fix after a repair": stopAfterPendingPush,
+	} {
+		t.Run(name, func(t *testing.T) { check(t, ordinaryRepairedFix(t, 1, 0, stop).e, 2, true) })
+	}
+	t.Run("review of a resumed fix", func(t *testing.T) {
+		k := newCkEnv(t, fixRow, 3)
+		landResumedDeveloperFix(t, k)
+		check(t, k.e, 3, true)
+		f := finishResumeReview(t, k, approve())
+		check(t, f.authEnv, 3, true)
+		confirmUnheldApproval(t, f)
+		check(t, f.authEnv, 3, true)
+		check(t, f.authEnv, 1, false)
+	})
+}
+
+func TestOwnerPRReasonBelongsToTheCurrentHold(t *testing.T) {
+	stopped := func(t *testing.T) ownerEnv {
+		in := atReview(t)
+		holdFor(t, reviewerFailed)(&in)
+		return newOwnerEnv(t, in, 3)
+	}
+	removed := github.PRLabelEvent{ID: "LE_2", Label: handoffAuto, Removed: true, Actor: handoffMe, CreatedAt: handoffAt.Add(time.Minute)}
+	reapplied := func(at time.Duration, actor github.PRActor) []github.PRLabelEvent {
+		return []github.PRLabelEvent{removed, labelEvent("LE_3", handoffAuto, actor, handoffAt.Add(at))}
+	}
+	note := func(n int, body string, at time.Duration) github.PRComment {
+		c := legacyComment(n, handoffBy, body)
+		c.CreatedAt = handoffAt.Add(at)
+		return c
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(*authGH)
+		reason string
+	}{
+		{name: "original hold", change: func(*authGH) {}, reason: "reviewer failed"},
+		{name: "label removed and added again", change: func(g *authGH) { g.events = append(g.events, reapplied(2*time.Minute, handoffBy)...) }},
+		{name: "later stop with its own label", change: func(g *authGH) {
+			g.comments = append(g.comments, note(5, conflictNote(conflictAmbiguous), 2*time.Minute))
+			g.events = append(g.events, reapplied(3*time.Minute, handoffBy)...)
+		}, reason: string(conflictAmbiguous)},
+		{name: "later stop under the standing label", change: func(g *authGH) {
+			g.comments = append(g.comments, note(5, conflictNote(ciExhausted), 2*time.Minute))
+		}, reason: string(ciExhausted)},
+		{name: "label of a person soon after a stop comment", change: func(g *authGH) {
+			g.comments = append(g.comments, note(5, conflictNote(conflictAmbiguous), 2*time.Minute))
+			g.events = append(g.events, reapplied(3*time.Minute, handoffMe)...)
+		}},
+		{name: "label long after the stop comment", change: func(g *authGH) { g.events[0].CreatedAt = handoffAt.Add(time.Hour) }},
+		{name: "edited stop comment", change: func(g *authGH) {
+			g.comments[len(g.comments)-1].Edited, g.comments[len(g.comments)-1].LastEditedAt = true, handoffAt.Add(time.Minute)
+		}},
+		{name: "stop comment of another account", change: func(g *authGH) { g.comments[len(g.comments)-1].Author = handoffMe }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := stopped(t)
+			tc.change(e.gh)
+			if got := e.collect(t); got.Reason != tc.reason || got.Resumable != (tc.name == "original hold") {
+				t.Errorf("got %+v, want reason %q", got, tc.reason)
+			}
+		})
+	}
+}
+
+func TestHeldPRIsCheckedOnlyWhenItChanges(t *testing.T) {
+	in := atReview(t)
+	holdFor(t, reviewerFailed)(&in)
+	e := newOwnerEnv(t, in, 3)
+	pr, now := e.listed(), handoffAt.Add(time.Hour)
+	ledger, resumes, histories := &ownerPRLedger{}, 0, 0
+	var resumeErr error
+	opts := e.options()
+	opts.Repo, opts.Ledger, opts.Logger, opts.Now = "o/r", ledger, discardLogger(), func() time.Time { return now }
+	opts.List = func(context.Context) (github.OpenPRList, error) {
+		return github.OpenPRList{PRs: []github.OpenPR{pr}}, nil
+	}
+	fetch := opts.History
+	opts.History = func(ctx context.Context, repo string, number int, head string) (github.PRHistory, error) {
+		histories++
+		return fetch(ctx, repo, number, head)
+	}
+	opts.Resume = func(ctx context.Context, target ResumeTarget) error {
+		resumes++
+		if resumeErr != nil {
+			return resumeErr
+		}
+		return e.resume(ctx, target)
+	}
+	c := NewOwnerPRCollector(opts)
+	refresh := func(step string, want int, resumable bool) store.OwnerPR {
+		t.Helper()
+		now = now.Add(ownerPRsMaxAge)
+		c.Refresh(context.Background())
+		got := ledger.calls[len(ledger.calls)-1].prs[0]
+		if resumes != want || histories != want || got.Resumable != resumable {
+			t.Fatalf("%s: %d resume checks and %d history reads, want %d; entry %+v", step, resumes, histories, want, got)
+		}
+		return got
+	}
+	known := refresh("first read", 1, true)
+	refresh("unchanged", 1, true)
+	pr.UpdatedAt = "later"
+	refresh("changed", 2, true)
+
+	opts.Previous = &store.OwnerPRs{PRs: []store.OwnerPR{known}}
+	c = NewOwnerPRCollector(opts)
+	pr.UpdatedAt = ""
+	refresh("after a restart", 2, true)
+	resumeErr, pr.UpdatedAt = errors.New("offline"), "failing"
+	if got := refresh("failed check", 3, false); got.Reason != "reviewer failed" || got.Evidence != "" {
+		t.Errorf("after a failed check = %+v, want the reason without a hint", got)
+	}
+	refresh("before the retry", 3, false)
+	resumeErr, now = nil, now.Add(holdCheckRetry)
+	refresh("retry", 4, true)
 }
 
 func TestOwnerPRRecordEdges(t *testing.T) {
@@ -250,7 +585,7 @@ func TestOwnerPRRecordEdges(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got := NewOwnerPRCollector(OwnerPROptions{Repo: "o/r", Records: recs, MaxRounds: 3}).ownerPRs([]github.OpenPR{openPRFrom(in)})
+		got := collectOwnerPRs(OwnerPROptions{Records: recs, MaxRounds: 3}, openPRFrom(in))
 		if len(got) != 1 || got[0].Reason != reasonRecordUnreadable || got[0].Resumable || got[0].Status != store.OwnerPRHumanReview {
 			t.Errorf("got %+v, want an unreadable record without a resume hint", got)
 		}
@@ -264,6 +599,7 @@ func TestOwnerPRCollectorReads(t *testing.T) {
 	detailed := true
 	c := NewOwnerPRCollector(OwnerPROptions{
 		Repo: "o/r", Ledger: ledger, MaxRounds: 3, Now: func() time.Time { return now }, Logger: discardLogger(),
+		History: func(context.Context, string, int, string) (github.PRHistory, error) { return github.PRHistory{}, nil },
 		List: func(context.Context) (github.OpenPRList, error) {
 			reads++
 			if readErr != nil {
@@ -315,7 +651,7 @@ func TestOwnerPRCollectorReads(t *testing.T) {
 		t.Fatalf("read again %s after a rate limit", now.Sub(failedAt))
 	}
 	readErr, detailed = nil, true
-	c.Final()
+	c.Final(context.Background())
 	last(6, false)
 
 	stopped, cancel := context.WithCancel(context.Background())
@@ -334,31 +670,42 @@ func TestOwnerPRCollectorWithoutTelemetryOnlyReadsClaims(t *testing.T) {
 		return github.OpenPRList{Claims: []github.OpenPRClaim{{Number: 1}}, PRs: []github.OpenPR{}}, nil
 	}})
 	c.Refresh(context.Background())
-	c.Final()
+	c.Final(context.Background())
 	if claims, err := c.Claims(context.Background()); err != nil || len(claims) != 1 || reads != 1 {
 		t.Errorf("claims = %v, %v after %d reads", claims, err, reads)
 	}
 }
 
-func TestStopsRecordTheirReasonInTheRun(t *testing.T) {
-	env := startTeleEnv(t, 1, nil)
-	loop := func(issue, rounds int, rev *fakeReviewer) {
-		tr := env.tele.beginIssue(1, &github.Issue{Number: issue})
-		if got := newTestLoop(t, rounds, rev, successCoder(), &fakeGH{}).run(withTrace(context.Background(), tr)); got != reviewEscalated {
+func TestStopCommentsNameTheReason(t *testing.T) {
+	loop := func(rounds int, rev *fakeReviewer) *fakeGH {
+		gh := &fakeGH{}
+		if got := newTestLoop(t, rounds, rev, successCoder(), gh).run(context.Background()); got != reviewEscalated {
 			t.Fatalf("outcome = %v, want escalated", got)
 		}
-		tr.finish(store.StatusEscalated, store.StageReviewing, "")
+		return gh
 	}
-	loop(1, 2, &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), requestChanges()}})
-	loop(2, 3, &fakeReviewer{results: []*runner.ReviewResult{nil}, errs: []error{errors.New("boom")}})
-	gh := &fakeGH{}
-	tr := env.tele.beginIssue(1, &github.Issue{Number: 3})
-	escalateConflict(withTrace(context.Background(), tr), discardLogger(), "o/r", testPRURL, conflictAmbiguous, gh.comment, gh.addLabel)
-	tr.finish(store.StatusEscalated, store.StageReviewing, "")
-	runs := env.runs()
-	for issue, want := range map[int]string{1: "review limit reached (2/2)", 2: "reviewer failed", 3: string(conflictAmbiguous)} {
-		if got := runForIssue(t, runs, issue).EscalationReason; got != want {
-			t.Errorf("issue %d reason = %q, want %q", issue, got, want)
+	conflict := func(reason escalationReason) *fakeGH {
+		gh := &fakeGH{}
+		escalateConflict(context.Background(), discardLogger(), "o/r", testPRURL, reason, gh.comment, gh.addLabel)
+		return gh
+	}
+	for want, gh := range map[string]*fakeGH{
+		"review limit reached (2/2)":          loop(2, &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), requestChanges()}}),
+		"reviewer failed":                     loop(3, &fakeReviewer{results: []*runner.ReviewResult{nil}, errs: []error{errors.New("boom")}}),
+		string(conflictAmbiguous):             conflict(conflictAmbiguous),
+		"CI is blocked: " + string(ciBlocked): conflict(ciBlocked),
+	} {
+		for _, trimmed := range []bool{false, true} {
+			h := github.PRHistory{Viewer: handoffBy.Login, LabelEvents: []github.PRLabelEvent{labelEvent("LE_1", handoffAuto, handoffBy, handoffAt.Add(time.Minute))}}
+			for i, body := range gh.comments {
+				if trimmed {
+					body = strings.TrimRight(body, "\n")
+				}
+				h.Comments = append(h.Comments, legacyComment(i+1, handoffBy, body))
+			}
+			if got := holdReason(h, handoffAuto); got != want {
+				t.Errorf("reason = %q, want %q from %q", got, want, gh.comments)
+			}
 		}
 	}
 }

@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -21,6 +24,11 @@ func ownerPRsGitHub(c testcmd.Command) int {
 		return onceGitHub(c)
 	}
 	path := os.Getenv("EVENTS") + ".prs"
+	if testcmd.Exists(path + "-blocked") {
+		testcmd.Append(path+"-waiting", "read\n")
+		time.Sleep(time.Minute)
+		return 1
+	}
 	if !testcmd.Exists(path) {
 		return 1
 	}
@@ -43,17 +51,33 @@ func TestCLIShowsPRsThatNeedTheOwner(t *testing.T) {
 			setOpenIssuePRLimit(t, dir, limit)
 			testcmd.Install(t, filepath.Join(dir, "gh"), "owner-prs-gh")
 			response := filepath.Join(dir, "events.prs")
-			run := func() (store.FactoryState, string) {
+			st, err := store.Open(dir, "o", "r")
+			if err != nil {
+				t.Fatal(err)
+			}
+			run := func(listed int, failed bool) (store.FactoryState, string) {
 				t.Helper()
-				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 				defer cancel()
-				cmd := onceCLICommand(ctx, dir, "empty", "--once")
-				if out, err := cmd.CombinedOutput(); cmd.ProcessState == nil {
-					t.Fatalf("factory did not run: %v\n%s", err, out)
-				}
-				st, err := store.Open(dir, "o", "r")
-				if err != nil {
-					t.Fatal(err)
+				if limit == 0 {
+					cmd := onceCLICommand(ctx, dir, "empty", "--once")
+					if out, err := cmd.CombinedOutput(); cmd.ProcessState == nil {
+						t.Fatalf("factory did not run: %v\n%s", err, out)
+					}
+				} else {
+					cmd, output := startOwnerPRsCLI(ctx, t, dir)
+					waitForResumeE2E(t, "the live list", func() bool {
+						state, err := st.ReadState()
+						return err == nil && state.PID == cmd.Process.Pid && state.Status == store.ProcessRunning && state.OwnerPRs != nil &&
+							state.OwnerPRs.ObservedAt != nil && state.OwnerPRs.ObservedAt.After(state.StartedAt) != failed &&
+							len(state.OwnerPRs.PRs) == listed && (state.OwnerPRs.FailedAt != nil) == failed
+					})
+					if err := cmd.Process.Signal(os.Interrupt); err != nil {
+						t.Fatal(err)
+					}
+					if err := cmd.Wait(); err != nil {
+						t.Fatalf("exit: %v\n%s", err, output.text())
+					}
 				}
 				state, err := st.ReadState()
 				if err != nil {
@@ -68,7 +92,7 @@ func TestCLIShowsPRsThatNeedTheOwner(t *testing.T) {
 			if err := os.WriteFile(response, listed, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			state, page := run()
+			state, page := run(1, false)
 			if o := state.OwnerPRs; o == nil || o.FailedAt != nil || len(o.PRs) != 1 || o.PRs[0].Number != 20 || o.PRs[0].IssueNumber != 9 {
 				t.Fatalf("state.json = %+v, want PR 20", o)
 			}
@@ -78,7 +102,7 @@ func TestCLIShowsPRsThatNeedTheOwner(t *testing.T) {
 			if err := os.Remove(response); err != nil {
 				t.Fatal(err)
 			}
-			state, page = run()
+			state, page = run(1, true)
 			if o := state.OwnerPRs; o == nil || o.FailedAt == nil || len(o.PRs) != 1 {
 				t.Fatalf("state.json after a restart without GitHub = %+v, want the old list with the failure", o)
 			}
@@ -89,9 +113,77 @@ func TestCLIShowsPRsThatNeedTheOwner(t *testing.T) {
 			if err := os.WriteFile(response, []byte(closed), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			state, page = run()
+			state, page = run(0, false)
 			if o := state.OwnerPRs; o == nil || o.FailedAt != nil || len(o.PRs) != 0 || strings.Contains(page, "data-owner-pr=") {
 				t.Errorf("state.json after the PR was closed = %+v, want an empty list", o)
+			}
+		})
+	}
+}
+
+func startOwnerPRsCLI(ctx context.Context, t *testing.T, dir string, args ...string) (*exec.Cmd, *syncBuffer) {
+	t.Helper()
+	cmd, output := onceCLICommand(ctx, dir, "empty", args...), &syncBuffer{}
+	cmd.Stdout, cmd.Stderr, cmd.WaitDelay = output, output, 2*time.Second
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if cmd.ProcessState == nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	})
+	return cmd, output
+}
+
+func TestSecondSignalStopsTheFinalPRRead(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("requires Linux XDG paths")
+	}
+	for _, args := range [][]string{{"--once"}, nil} {
+		t.Run(strings.Join(append([]string{"factory"}, args...), " "), func(t *testing.T) {
+			dir := t.TempDir()
+			writeOnceFixtures(t, dir, 1)
+			testcmd.Install(t, filepath.Join(dir, "gh"), "owner-prs-gh")
+			testcmd.Write(filepath.Join(dir, "events.prs-blocked"), "")
+			waitForRead := func(what, want string) {
+				t.Helper()
+				path := filepath.Join(dir, "events.prs-waiting")
+				waitForResumeE2E(t, what, func() bool { return testcmd.Exists(path) && testcmd.Read(path) == want })
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			cmd, output := startOwnerPRsCLI(ctx, t, dir, args...)
+			waitForRead("the blocked discovery", "read\n")
+			if err := cmd.Process.Signal(os.Interrupt); err != nil {
+				t.Fatal(err)
+			}
+			waitForRead("the blocked final read", "read\nread\n")
+			lock, err := store.AcquireRepoLock(dir, "o", "r")
+			if lock != nil {
+				_ = lock.Release()
+			}
+			if !errors.Is(err, store.ErrRepoLocked) {
+				t.Fatalf("the factory released its lock before the final read ended: %v", err)
+			}
+			forced := time.Now()
+			if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+				t.Fatal(err)
+			}
+			_ = cmd.Wait()
+			if took := time.Since(forced); took > 5*time.Second || cmd.ProcessState.ExitCode() != exitFailure {
+				t.Fatalf("exit %d after %s, want %d at once\n%s", cmd.ProcessState.ExitCode(), took, exitFailure, output.text())
+			}
+			requireCLIText(t, output.text(), shutdownForcedMessage)
+			if args != nil {
+				requireCLIText(t, finalCLILine(t, output.text()), "shutdown=forced", "exit_code=1", "level=ERROR")
+			}
+			if lock, err = store.AcquireRepoLock(dir, "o", "r"); err != nil {
+				t.Fatalf("the stopped factory keeps its lock: %v", err)
+			}
+			if err := lock.Release(); err != nil {
+				t.Fatal(err)
 			}
 		})
 	}

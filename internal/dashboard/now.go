@@ -92,7 +92,10 @@ func addSlotWaits(cards []slotView, entries []providerEntry, labels panel.GroupL
 }
 
 func newAttention(owner *ownerPRsView, cards []slotView, rows []limitRowView) *attentionView {
-	v := attentionView{Owner: owner}
+	v := attentionView{}
+	if owner != nil && len(owner.PRs) > 0 {
+		v.Owner = owner
+	}
 	for _, c := range cards {
 		if c.Wait != nil {
 			v.Slots = append(v.Slots, c)

@@ -24,6 +24,7 @@ const (
 	slotsE2EHoldFile  = "hold-second-coder"
 	slotsE2EViewer    = "factory-bot"
 	slotsE2ELabel     = "agent:claude"
+	slotsE2EStopped   = "automation-stopped"
 	slotsE2EPRBase    = 100
 )
 
@@ -41,6 +42,8 @@ type slotsE2EPR struct {
 	Branch, Body  string
 	Labels        []string
 	Merged        bool
+	Comments      []e2eJSON
+	LabelEvents   []e2eJSON
 }
 
 type slotsE2ERun struct {
@@ -52,11 +55,12 @@ type slotsE2ERun struct {
 }
 
 type slotsE2EGitHub struct {
-	Issues  []slotsE2EIssue
-	PRs     []slotsE2EPR
-	Runs    []slotsE2ERun
-	Limit   int
-	PeakPRs int
+	Issues   []slotsE2EIssue
+	PRs      []slotsE2EPR
+	Runs     []slotsE2ERun
+	Limit    int
+	PeakPRs  int
+	Parallel bool
 }
 
 var (
@@ -110,6 +114,12 @@ func (gh *slotsE2EGitHub) pr(number int) *slotsE2EPR {
 	return nil
 }
 
+func (pr *slotsE2EPR) addLabel(name string) {
+	pr.Labels = append(pr.Labels, name)
+	id := fmt.Sprintf("LE_%d_%d", pr.Number, len(pr.LabelEvents)+1)
+	pr.LabelEvents = append(pr.LabelEvents, resumeE2EEvent(id, "LabeledEvent", name, time.Now().UTC().Truncate(time.Second)))
+}
+
 func (gh *slotsE2EGitHub) openPRs() []int {
 	open := []int{}
 	for _, pr := range gh.PRs {
@@ -145,7 +155,7 @@ func runSlotsE2EGitHub(t *testing.T, dir string, args []string) {
 	updateSlotsE2E(t, dir, func(gh *slotsE2EGitHub) bool {
 		kind, response = gh.serve(t, dir, args)
 		switch kind {
-		case "create", "add-label", "rerun":
+		case "create", "add-label", "comment", "rerun":
 			return true
 		}
 		return false
@@ -251,13 +261,25 @@ func (gh *slotsE2EGitHub) serve(t *testing.T, dir string, args []string) (string
 		return fmt.Sprintf("snapshot-%d", number), gh.viewPR(t, dir, *pr)
 	case len(args) >= 2 && slices.Equal(args[:2], []string{"pr", "create"}):
 		return gh.create(t, dir, command)
-	case slices.Equal(args, []string{"label", "list", "--repo", resumeE2ERepo, "--search", slotsE2ELabel, "--json", "name", "--limit", "1000"}):
-		return "label-lookup", []e2eJSON{{"name": slotsE2ELabel}}
-	case len(args) == 7 && slices.Equal(args[:2], []string{"pr", "edit"}) && slices.Equal(args[3:], []string{"--repo", resumeE2ERepo, "--add-label", slotsE2ELabel}):
+	case len(args) == 10 && slices.Equal(args[:5], []string{"label", "list", "--repo", resumeE2ERepo, "--search"}) &&
+		slices.Contains([]string{slotsE2ELabel, slotsE2EStopped}, args[5]) && slices.Equal(args[6:], []string{"--json", "name", "--limit", "1000"}):
+		return "label-lookup", []e2eJSON{{"name": args[5]}}
+	case len(args) == 7 && slices.Equal(args[:2], []string{"pr", "edit"}) && slices.Equal(args[3:6], []string{"--repo", resumeE2ERepo, "--add-label"}) &&
+		slices.Contains([]string{slotsE2ELabel, slotsE2EStopped}, args[6]):
 		for i := range gh.PRs {
-			if slotsE2EURL(gh.PRs[i].Number) == args[2] && !slices.Contains(gh.PRs[i].Labels, slotsE2ELabel) {
-				gh.PRs[i].Labels = append(gh.PRs[i].Labels, slotsE2ELabel)
+			if slotsE2EURL(gh.PRs[i].Number) == args[2] && !slices.Contains(gh.PRs[i].Labels, args[6]) {
+				gh.PRs[i].addLabel(args[6])
 				return "add-label", nil
+			}
+		}
+		return "unexpected", nil
+	case len(args) == 7 && slices.Equal(args[:2], []string{"pr", "comment"}) && slices.Equal(args[3:6], []string{"--repo", resumeE2ERepo, "--body"}):
+		for i := range gh.PRs {
+			pr := &gh.PRs[i]
+			if slotsE2EURL(pr.Number) == args[2] {
+				id := fmt.Sprintf("IC_%d_%d", pr.Number, len(pr.Comments)+1)
+				pr.Comments = append(pr.Comments, resumeE2EComment(id, args[6], time.Now().UTC().Truncate(time.Second)))
+				return "comment", nil
 			}
 		}
 		return "unexpected", nil
@@ -358,10 +380,12 @@ func (gh *slotsE2EGitHub) graphQL(t *testing.T, dir string, args []string) (stri
 		nodes := []e2eJSON{}
 		for _, pr := range gh.PRs {
 			if !pr.Merged {
-				nodes = append(nodes, e2eJSON{
-					"number": pr.Number, "url": slotsE2EURL(pr.Number), "body": pr.Body, "headRefName": pr.Branch,
-					"headRefOid": slotsE2EHead(t, dir, pr.Branch), "closingIssuesReferences": resumeE2EConn(gh.issueNode(pr.Issue)),
-				})
+				node := gh.viewPR(t, dir, pr)
+				node["title"], node["body"] = gh.issue(pr.Issue).Title, pr.Body
+				node["viewerDidAuthor"], node["updatedAt"] = true, "2000-01-01T12:00:00Z"
+				node["labels"], node["closingIssuesReferences"] = resumeE2EConn(slotsE2ELabels(pr.Labels)...), resumeE2EConn(gh.issueNode(pr.Issue))
+				node["reviewRequests"], node["latestOpinionatedReviews"] = resumeE2EConn(), resumeE2EConn()
+				nodes = append(nodes, node)
 			}
 		}
 		kind, repo["pullRequests"] = "claims", resumeE2EConn(nodes...)
@@ -403,6 +427,18 @@ func (gh *slotsE2EGitHub) graphQL(t *testing.T, dir string, args []string) (stri
 			"headRepository": repo, "author": e2eJSON{"__typename": "User", "login": slotsE2EViewer}, "mergeable": view["mergeable"],
 			"labels": resumeE2EConn(slotsE2ELabels(pr.Labels)...), "reviewRequests": resumeE2EConn(), "latestOpinionatedReviews": resumeE2EConn(),
 		}
+	case strings.Contains(query, "pullRequest(number:$number)"):
+		pr := gh.pr(number)
+		if pr == nil {
+			return "unexpected", nil
+		}
+		labels := resumeE2EConn(pr.LabelEvents...)
+		labels["filteredCount"] = len(pr.LabelEvents)
+		kind, repo["pullRequest"] = "history", e2eJSON{
+			"number": pr.Number, "url": slotsE2EURL(pr.Number), "headRefOid": slotsE2EHead(t, dir, pr.Branch),
+			"repository": e2eJSON{"nameWithOwner": resumeE2ERepo},
+			"comments":   resumeE2EConn(pr.Comments...), "timelineItems": labels,
+		}
 	default:
 		return "unexpected", nil
 	}
@@ -420,24 +456,34 @@ func runSlotsE2EDeveloper(t *testing.T, dir string) {
 		t.Fatal(err)
 	}
 	prompt := string(raw)
-	active := filepath.Join(dir, "harness-active")
-	if err := os.Mkdir(active, 0o700); err != nil {
-		appendResumeE2E(t, filepath.Join(dir, slotsE2ETraceFile), "overlap\n")
-		t.Fatalf("concurrent coder: %v", err)
+	var fake slotsE2EGitHub
+	readResumeE2EJSON(t, filepath.Join(dir, slotsE2EStateFile), &fake)
+	if !fake.Parallel {
+		active := filepath.Join(dir, "harness-active")
+		if err := os.Mkdir(active, 0o700); err != nil {
+			appendResumeE2E(t, filepath.Join(dir, slotsE2ETraceFile), "overlap\n")
+			t.Fatalf("concurrent coder: %v", err)
+		}
+		defer func() { _ = os.Remove(active) }()
 	}
-	defer func() { _ = os.Remove(active) }()
 	branch := gittest.Git(t, cwd, false, "branch", "--show-current")
 	var file string
 	hold := false
+	status := "success"
 	updateSlotsE2E(t, dir, func(gh *slotsE2EGitHub) bool {
 		if match := slotsE2EConflictWork.FindStringSubmatch(prompt); match != nil && strings.Contains(prompt, "## Merge conflict repair") {
 			number, _ := strconv.Atoi(match[1])
 			issue := gh.issue(number)
-			if issue == nil || issue.Resolution == "" || gittest.Git(t, cwd, false, "diff", "--name-only", "--diff-filter=U") != issue.File {
+			if issue == nil || gittest.Git(t, cwd, false, "diff", "--name-only", "--diff-filter=U") != issue.File {
 				t.Fatalf("unexpected conflict repair for #%d in %s", number, cwd)
 			}
-			gittest.WriteFile(t, cwd, issue.File, issue.Resolution)
 			file = issue.File
+			if issue.Resolution == "" {
+				status = "failed"
+				gh.trace(t, dir, "give up #%d", number)
+				return false
+			}
+			gittest.WriteFile(t, cwd, issue.File, issue.Resolution)
 			gh.trace(t, dir, "repair #%d", number)
 			return false
 		}
@@ -459,7 +505,7 @@ func runSlotsE2EDeveloper(t *testing.T, dir string) {
 	if hold {
 		waitForSlotsE2E(t, "release of the second coder", func() bool { return !testcmd.Exists(filepath.Join(dir, slotsE2EHoldFile)) })
 	}
-	result := e2eJSON{"status": "success", "branch": branch, "prUrl": nil, "summary": "Updated " + file, "files": []string{file}}
+	result := e2eJSON{"status": status, "branch": branch, "prUrl": nil, "summary": "Updated " + file, "files": []string{file}}
 	if err := json.NewEncoder(os.Stdout).Encode(e2eJSON{"type": "result", "subtype": "success", "is_error": false, "structured_output": result}); err != nil {
 		t.Fatal(err)
 	}

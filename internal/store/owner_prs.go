@@ -8,8 +8,6 @@ import (
 
 const MaxOwnerPRReasonBytes = 256
 
-const LabelAutomationStopped = "automation-stopped"
-
 type OwnerPRStatus string
 
 const (
@@ -26,6 +24,7 @@ type OwnerPR struct {
 	Reason      string        `json:"reason,omitempty"`
 	HoldLabels  []string      `json:"hold_labels,omitempty"`
 	Resumable   bool          `json:"resumable,omitempty"`
+	Evidence    string        `json:"evidence,omitempty"`
 }
 
 func (p OwnerPR) Held() bool { return len(p.HoldLabels) > 0 }
@@ -96,7 +95,7 @@ func (w *Writer) applyOwnerPRs(u ownerPRsUpdate) {
 func sameOwnerPRs(a, b *OwnerPRs) bool {
 	return a != nil && b != nil && (a.FailedAt == nil) == (b.FailedAt == nil) && slices.EqualFunc(a.PRs, b.PRs, func(x, y OwnerPR) bool {
 		return x.Number == y.Number && x.URL == y.URL && x.Title == y.Title && x.IssueNumber == y.IssueNumber &&
-			x.Status == y.Status && x.Reason == y.Reason && x.Resumable == y.Resumable && slices.Equal(x.HoldLabels, y.HoldLabels)
+			x.Status == y.Status && x.Reason == y.Reason && x.Resumable == y.Resumable && x.Evidence == y.Evidence && slices.Equal(x.HoldLabels, y.HoldLabels)
 	})
 }
 
@@ -124,11 +123,8 @@ func projectOwnerPRs(observed *OwnerPRs, runs map[string]*runState) *OwnerPRs {
 	})
 	for i := range out.PRs {
 		pr := &out.PRs[i]
-		if !slices.Contains(pr.HoldLabels, LabelAutomationStopped) {
-			continue
-		}
-		if reason := lastEscalation(byPR[canonicalPRURL(pr.URL)]); reason != "" {
-			pr.Reason = reason
+		if slices.ContainsFunc(byPR[canonicalPRURL(pr.URL)], func(r *RunSummary) bool { return r.Status == StatusRunning }) {
+			pr.Resumable, pr.Evidence = false, ""
 		}
 	}
 	return out
@@ -136,10 +132,9 @@ func projectOwnerPRs(observed *OwnerPRs, runs map[string]*runState) *OwnerPRs {
 
 func (p OwnerPR) handledBy(r *RunSummary, observedAt time.Time) bool {
 	switch {
-	case r.Status == StatusRunning && r.SlotReleased():
-		return !p.Held() || !observedAt.After(r.WaitingSince())
 	case r.Status == StatusRunning:
-		return true
+		since, holdable := r.holdableSince()
+		return !p.Held() || !holdable || !observedAt.After(since)
 	case r.Delivery != nil && r.Delivery.Kind == DeliveryMerged && SamePR(r.Delivery.PRURL, p.URL):
 		return true
 	case r.PRClosure != nil && r.PRClosure.At.After(observedAt) && SamePR(r.PRClosure.PRURL, p.URL):
@@ -149,15 +144,17 @@ func (p OwnerPR) handledBy(r *RunSummary, observedAt time.Time) bool {
 	}
 }
 
-func lastEscalation(runs []*RunSummary) string {
-	if len(runs) == 0 {
-		return ""
+func (r *RunSummary) holdableSince() (time.Time, bool) {
+	if n := len(r.SlotTransitions); n > 0 {
+		return r.SlotTransitions[n-1].Time, true
 	}
-	last := slices.MaxFunc(runs, func(a, b *RunSummary) int {
-		if order := a.StartedAt.Compare(b.StartedAt); order != 0 {
-			return order
+	if r.Kind != KindResume {
+		return r.StartedAt, true
+	}
+	for i := len(r.StageTransitions) - 1; i >= 0; i-- {
+		if r.StageTransitions[i].Stage == StageWaitingMerge {
+			return r.StageTransitions[i].Time, true
 		}
-		return cmp.Compare(a.RunID, b.RunID)
-	})
-	return last.EscalationReason
+	}
+	return time.Time{}, false
 }

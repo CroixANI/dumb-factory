@@ -80,6 +80,17 @@ type openPR struct {
 	IsCrossRepository *bool         `json:"isCrossRepository"`
 	ViewerDidAuthor   *bool         `json:"viewerDidAuthor"`
 	Labels            *openPRLabels `json:"labels"`
+	UpdatedAt         string        `json:"updatedAt"`
+	BaseRefOid        string        `json:"baseRefOid"`
+	Mergeable         string        `json:"mergeable"`
+	ReviewRequests    struct {
+		TotalCount int `json:"totalCount"`
+	} `json:"reviewRequests"`
+	Reviews struct {
+		Nodes []struct {
+			State string `json:"state"`
+		} `json:"nodes"`
+	} `json:"latestOpinionatedReviews"`
 }
 
 type openPRLabels struct {

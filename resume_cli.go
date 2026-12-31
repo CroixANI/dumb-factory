@@ -236,6 +236,9 @@ func runStandaloneResume(ctx context.Context, logger *slog.Logger, cfg *config.C
 	})
 	target := delivery.ResumeTarget{Repo: cfg.Repo, PR: report.pr, Head: report.head}
 	result, err = d.RunResume(ctx, slot, target)
+	if result.Action != "" || !shutdown.IsStopped(err) {
+		tele.ownerPRs(cfg, records, d).Final(ctx)
+	}
 	if ref := result.LastStep.PreservedRef; ref != "" && err != nil {
 		logger.Info("resume fix preserved locally", "pr", target.PR, "ref", ref)
 	}

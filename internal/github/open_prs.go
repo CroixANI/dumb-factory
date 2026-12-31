@@ -17,6 +17,11 @@ type OpenPR struct {
 	ViewerAuthored  bool
 	Labels          []string
 	Issues          []int
+	UpdatedAt       string
+	BaseSHA         string
+	Mergeable       string
+	ReviewRequests  int
+	ReviewStates    []string
 }
 
 func (pr OpenPR) HasLabel(name string) bool {
@@ -45,12 +50,18 @@ func openPRDetails(prs []openPR, owner, repo string) []OpenPR {
 		for _, label := range pr.Labels.Nodes {
 			names = append(names, label.Name)
 		}
+		var states []string
+		for _, review := range pr.Reviews.Nodes {
+			states = append(states, review.State)
+		}
 		h := pr.hints(owner, repo)
 		details = append(details, OpenPR{
 			Number: pr.Number, URL: pr.URL, Title: pr.Title,
 			HeadRef: *pr.HeadRefName, HeadSHA: strings.ToLower(pr.HeadRefOid), BaseRef: pr.BaseRefName,
 			Draft: *pr.IsDraft, CrossRepository: *pr.IsCrossRepository, ViewerAuthored: *pr.ViewerDidAuthor,
 			Labels: names, Issues: mergeUniqueInts(h.closing, h.body, h.branch),
+			UpdatedAt: pr.UpdatedAt, BaseSHA: strings.ToLower(pr.BaseRefOid), Mergeable: pr.Mergeable,
+			ReviewRequests: pr.ReviewRequests.TotalCount, ReviewStates: states,
 		})
 	}
 	return details

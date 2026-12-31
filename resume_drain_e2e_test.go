@@ -22,20 +22,7 @@ func TestResumeDrainDraftCLIEndToEnd(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("requires Linux isolated XDG state")
 	}
-	f := newDeliveryE2E(t, resumeConfigJSON, func(f *resumeE2E, at time.Time) {
-		gittest.Git(t, f.checkout, false, "switch", "-c", drainE2EBranch)
-		gittest.WriteFile(t, f.checkout, "implementation.txt", "Finished while the factory was draining.\n")
-		f.original = gittest.CommitAll(t, f.checkout, "Implement issue #97")
-		gittest.Git(t, f.checkout, false, "push", "--set-upstream", "origin", drainE2EBranch)
-		gittest.Git(t, f.checkout, false, "switch", "main")
-		f.initial = resumeE2EGitHub{
-			Branch: drainE2EBranch, Labels: []string{"agent:claude"}, Draft: true,
-			Timeline: []e2eJSON{resumeE2EEvent("LE_attribution", "LabeledEvent", "agent:claude", at.Add(time.Second))},
-		}
-		writeResumeE2EJSON(t, filepath.Join(f.dir, "github.json"), f.initial)
-	})
-	testcmd.Install(t, filepath.Join(f.dir, "bin", "fake-developer"), "resume-peer", "developer")
-	testcmd.Install(t, filepath.Join(f.dir, "bin", "fake-reviewer"), "resume-peer", "reviewer")
+	f := newDrainE2E(t)
 	saved := f.saveDrainRecord()
 
 	owner := f.start("restarted-owner")
@@ -58,6 +45,25 @@ func TestResumeDrainDraftCLIEndToEnd(t *testing.T) {
 	f.assertDrainReady()
 	f.run(exitFailure, "disposition=refused")
 	f.assertStopped()
+}
+
+func newDrainE2E(t *testing.T) *resumeE2E {
+	t.Helper()
+	f := newDeliveryE2E(t, resumeConfigJSON, func(f *resumeE2E, at time.Time) {
+		gittest.Git(t, f.checkout, false, "switch", "-c", drainE2EBranch)
+		gittest.WriteFile(t, f.checkout, "implementation.txt", "Finished while the factory was draining.\n")
+		f.original = gittest.CommitAll(t, f.checkout, "Implement issue #97")
+		gittest.Git(t, f.checkout, false, "push", "--set-upstream", "origin", drainE2EBranch)
+		gittest.Git(t, f.checkout, false, "switch", "main")
+		f.initial = resumeE2EGitHub{
+			Branch: drainE2EBranch, Labels: []string{"agent:claude"}, Draft: true,
+			Timeline: []e2eJSON{resumeE2EEvent("LE_attribution", "LabeledEvent", "agent:claude", at.Add(time.Second))},
+		}
+		writeResumeE2EJSON(t, filepath.Join(f.dir, "github.json"), f.initial)
+	})
+	testcmd.Install(t, filepath.Join(f.dir, "bin", "fake-developer"), "resume-peer", "developer")
+	testcmd.Install(t, filepath.Join(f.dir, "bin", "fake-reviewer"), "resume-peer", "reviewer")
+	return f
 }
 
 func (f *resumeE2E) saveDrainRecord() store.ReviewRecord {

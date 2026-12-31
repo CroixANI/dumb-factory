@@ -194,10 +194,10 @@ func buildPage(in Input) page {
 		UsagePeriod: newPeriod(snap.Aggregates.Last7Days),
 		Trend:       newTrend(snap),
 		SlotCards:   newSlots(withLivePauses(snap, entries), in.Slots),
-		OwnerPRs:    newOwnerPRs(snap, in.Repository),
 		WaitingPRs:  newWaitingPRs(snap),
 		TaskPages:   newTaskPages(snap.Tasks, in.Repository, limit),
 	}
+	p.OwnerPRs = newOwnerPRs(snap, in.Repository, p.SlotCards)
 	p.Busy, p.Outside = countBusy(p.SlotCards)
 	p.Stats = []statView{
 		metricStat("Cost (USD)", p.Total.Cost),

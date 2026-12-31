@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"slices"
 	"strconv"
 
 	"dumb-factory/internal/panel"
@@ -11,6 +12,7 @@ type ownerPRsView struct {
 	Read   panel.Clock
 	Failed panel.Clock
 	PRs    []ownerPRView
+	Cards  []ownerPRView
 }
 
 type ownerPRView struct {
@@ -26,8 +28,8 @@ type ownerPRView struct {
 	Resumable   bool
 }
 
-func newOwnerPRs(snap *store.Snapshot, repository string) *ownerPRsView {
-	if snap.OwnerPRs == nil || len(snap.OwnerPRs.PRs) == 0 {
+func newOwnerPRs(snap *store.Snapshot, repository string, slots []slotView) *ownerPRsView {
+	if snap.OwnerPRs == nil || len(snap.OwnerPRs.PRs) == 0 && snap.OwnerPRs.FailedAt == nil {
 		return nil
 	}
 	v := &ownerPRsView{}
@@ -42,11 +44,18 @@ func newOwnerPRs(snap *store.Snapshot, repository string) *ownerPRsView {
 		if pr.Status == store.OwnerPRResume {
 			label = "Resume required"
 		}
-		v.PRs = append(v.PRs, ownerPRView{
+		view := ownerPRView{
 			Number: pr.Number, PRURL: pr.URL, PRLabel: "PR #" + strconv.Itoa(pr.Number), Title: pr.Title,
 			Issue: pr.IssueNumber, IssueURL: store.IssueLink(repository, pr.IssueNumber),
 			Status: string(pr.Status), StatusLabel: label, Reason: pr.Reason, Resumable: pr.Resumable,
-		})
+		}
+		v.PRs = append(v.PRs, view)
+		slot := slices.IndexFunc(slots, func(card slotView) bool { return store.SamePR(card.PRURL, pr.URL) })
+		if slot < 0 {
+			v.Cards = append(v.Cards, view)
+			continue
+		}
+		slots[slot].Hold = &view
 	}
 	return v
 }

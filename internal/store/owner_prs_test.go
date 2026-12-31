@@ -11,7 +11,7 @@ import (
 const ownerURL = "https://github.com/owner/repo/pull/59"
 
 func stoppedPR() OwnerPR {
-	return OwnerPR{Number: 59, URL: ownerURL, Title: "Add search", IssueNumber: 12, Status: OwnerPRHumanReview, HoldLabels: []string{LabelAutomationStopped}}
+	return OwnerPR{Number: 59, URL: ownerURL, Title: "Add search", IssueNumber: 12, Status: OwnerPRHumanReview, HoldLabels: []string{"automation-stopped"}}
 }
 
 func drainedPR() OwnerPR {
@@ -110,24 +110,29 @@ func TestOwnerPRProjection(t *testing.T) {
 	drained.URL = ownerURL
 	recorded := held
 	recorded.Reason = "reviewer failed"
-	human := held
-	human.HoldLabels = []string{"needs-human-review"}
+	recorded.Resumable, recorded.Evidence = true, "checked"
+	working := func(kind string, started time.Time, stages ...StageTransition) RunSummary {
+		return run(func(r *RunSummary) {
+			r.Kind, r.Status, r.FinishedAt, r.Slot, r.StartedAt, r.StageTransitions = kind, StatusRunning, nil, 1, started, stages
+		})
+	}
+	waits := func(at time.Time) StageTransition { return StageTransition{Time: at, Stage: StageWaitingMerge} }
 	for _, tc := range []struct {
 		name   string
 		pr     OwnerPR
 		runs   []RunSummary
 		hidden bool
 		reason string
+		busy   bool
 	}{
 		{name: "no run", pr: held},
 		{name: "recorded reason", pr: recorded, reason: "reviewer failed"},
-		{name: "reason of the last run", pr: held, runs: []RunSummary{run(func(r *RunSummary) { r.EscalationReason = "review limit reached (3/3)" })}, reason: "review limit reached (3/3)"},
-		{name: "reason of an earlier run is not reused", pr: held, runs: []RunSummary{
-			run(func(r *RunSummary) { r.EscalationReason = "reviewer failed" }),
-			run(func(r *RunSummary) { r.RunID, r.StartedAt = "b", before }),
-		}},
-		{name: "label of a person", pr: human, runs: []RunSummary{run(func(r *RunSummary) { r.EscalationReason = "reviewer failed" })}},
-		{name: "busy slot", pr: held, runs: []RunSummary{run(func(r *RunSummary) { r.Status, r.FinishedAt, r.Slot = StatusRunning, nil, 1 })}, hidden: true},
+		{name: "held in a busy slot", pr: recorded, runs: []RunSummary{working(KindIssue, before)}, reason: "reviewer failed", busy: true},
+		{name: "label read before the work in the slot", pr: held, runs: []RunSummary{working(KindIssue, after)}, hidden: true},
+		{name: "resume in progress", pr: held, runs: []RunSummary{working(KindResume, before)}, hidden: true},
+		{name: "held in the merge wait of a resume", pr: recorded, runs: []RunSummary{working(KindResume, before.Add(-time.Hour), waits(before))}, reason: "reviewer failed", busy: true},
+		{name: "label read before the merge wait of a resume", pr: held, runs: []RunSummary{working(KindResume, before, waits(after))}, hidden: true},
+		{name: "drained PR in a busy slot", pr: drained, runs: []RunSummary{working(KindIssue, before)}, hidden: true},
 		{name: "work outside slots", pr: drained, runs: []RunSummary{run(func(r *RunSummary) { r.Status, r.FinishedAt = StatusRunning, nil })}, hidden: true},
 		{name: "held while waiting for merge", pr: held, runs: []RunSummary{run(released(before))}},
 		{name: "label read before the merge wait", pr: held, runs: []RunSummary{run(released(after))}, hidden: true},
@@ -159,6 +164,9 @@ func TestOwnerPRProjection(t *testing.T) {
 			if !tc.hidden && tc.pr.Status == OwnerPRHumanReview && got.PRs[0].Reason != tc.reason {
 				t.Errorf("reason = %q, want %q", got.PRs[0].Reason, tc.reason)
 			}
+			if !tc.hidden && (got.PRs[0].Resumable != (tc.pr.Resumable && !tc.busy) || tc.busy && got.PRs[0].Evidence != "") {
+				t.Errorf("resume hint = %+v in a busy slot = %v", got.PRs[0], tc.busy)
+			}
 			if !reflect.DeepEqual(observed.PRs[0], tc.pr) {
 				t.Error("the projection changed the observed list")
 			}
@@ -173,8 +181,8 @@ func TestHeldPRReplacesItsMergeWait(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.w.RecordOwnerPRs(h.clock.Advance(time.Second), []OwnerPR{stoppedPR()})
-	if snap := waitOwnerPRs(t, h.w, h.clock.Now()); len(snap.OwnerPRs.PRs) != 0 || len(snap.Active) != 1 {
-		t.Fatalf("a busy slot already shows the PR: %+v", snap.OwnerPRs)
+	if snap := waitOwnerPRs(t, h.w, h.clock.Now()); len(snap.OwnerPRs.PRs) != 1 || len(snap.Active) != 1 || len(ProjectWaiting(snap)) != 0 {
+		t.Fatalf("a hold during the merge wait in a slot is lost: %+v", snap.OwnerPRs)
 	}
 	r.SlotTransitions = []SlotTransition{{Time: h.clock.Advance(time.Second)}}
 	h.w.Update(r, nil)

@@ -20,11 +20,14 @@ import (
 )
 
 const (
-	resumeE2ERepo     = "o/r"
-	resumeE2EURL      = "https://github.com/o/r/pull/116"
-	resumeE2EBranch   = "feat/issue-97-recovery"
-	resumeE2EHold     = "needs-human-review"
-	resumeE2EEnv      = "DF_RESUME_E2E"
+	resumeE2ERepo   = "o/r"
+	resumeE2EURL    = "https://github.com/o/r/pull/116"
+	resumeE2EBranch = "feat/issue-97-recovery"
+	resumeE2EHold   = "needs-human-review"
+	resumeE2EEnv    = "DF_RESUME_E2E"
+
+	resumeE2ESuggestions = "review-suggestions-only"
+
 	resumeE2EApproval = "All five findings are resolved."
 )
 
@@ -139,7 +142,10 @@ func (gh *resumeE2EGitHub) run(t *testing.T, dir, head string, args []string) an
 	}
 	repo := e2eJSON{"nameWithOwner": resumeE2ERepo}
 	claim := e2eJSON{"number": 116, "url": resumeE2EURL, "body": "Closes #97", "headRefName": gh.Branch,
-		"headRefOid": head, "closingIssuesReferences": resumeE2EConn(e2eJSON{"number": 97, "repository": repo})}
+		"headRefOid": head, "closingIssuesReferences": resumeE2EConn(e2eJSON{"number": 97, "repository": repo}),
+		"title": "Recover the original issue", "baseRefName": "main", "baseRefOid": strings.Repeat("b", 40), "updatedAt": "2000-01-01T12:00:00Z",
+		"isDraft": gh.Draft, "isCrossRepository": false, "viewerDidAuthor": true, "mergeable": "MERGEABLE",
+		"labels": resumeE2EConn(labels...), "reviewRequests": resumeE2EConn(), "latestOpinionatedReviews": resumeE2EConn()}
 	pr := e2eJSON{
 		"number": 116, "url": resumeE2EURL, "state": state, "mergedAt": mergedAt, "isDraft": gh.Draft, "baseRefName": "main",
 		"headRefName": gh.Branch, "headRefOid": head, "isCrossRepository": false, "headRepository": repo,
@@ -169,6 +175,12 @@ func (gh *resumeE2EGitHub) run(t *testing.T, dir, head string, args []string) an
 		kind = "add-label"
 		gh.Labels = append(gh.Labels, "agent:antigravity")
 		gh.Timeline = append(gh.Timeline, resumeE2EEvent("LE_attribution", "LabeledEvent", "agent:antigravity", time.Now().UTC().Truncate(time.Second)))
+	case slices.Equal(args, []string{"label", "list", "--repo", resumeE2ERepo, "--search", slotsE2EStopped, "--json", "name", "--limit", "1000"}):
+		kind, response = "label-lookup", []e2eJSON{{"name": slotsE2EStopped}}
+	case slices.Equal(args, []string{"pr", "edit", resumeE2EURL, "--repo", resumeE2ERepo, "--add-label", slotsE2EStopped}):
+		kind = "add-label"
+		gh.Labels = append(gh.Labels, slotsE2EStopped)
+		gh.Timeline = append(gh.Timeline, resumeE2EEvent("LE_stopped", "LabeledEvent", slotsE2EStopped, time.Now().UTC().Truncate(time.Second)))
 	case len(args) == 7 && slices.Equal(args[:6], []string{"pr", "view", "116", "--repo", resumeE2ERepo, "--json"}):
 		kind = "snapshot"
 		pr["labels"] = labels
@@ -376,6 +388,11 @@ func runResumeE2EHarness(t *testing.T, dir, role string, args []string) {
 			t.Fatalf("reviewer missing read-only permission mode: %q", args)
 		}
 		result = e2eJSON{"verdict": "approve", "summary": resumeE2EApproval, "comments": []e2eJSON{}}
+		if testcmd.Exists(filepath.Join(dir, resumeE2ESuggestions)) {
+			result = e2eJSON{"verdict": "request_changes", "summary": "One idea.", "comments": []e2eJSON{
+				{"file": "implementation.txt", "line": 1, "severity": "suggestion", "comment": "Consider a longer text."},
+			}}
+		}
 		if role == "issue-reviewer" {
 			result = acpE2EReview(t, dir, call, args)
 		}

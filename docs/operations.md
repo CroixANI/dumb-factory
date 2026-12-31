@@ -243,7 +243,7 @@ After it takes the lock and before the first dispatch, the factory starts one te
 
 | File | Content |
 |---|---|
-| `runs/<run-id>/run.json` | Versioned summary of one run: issue or archive identity, milestone, slot, branch, PR, stage, status, timestamps and steps. The optional `escalation_reason` says why automation stopped. An archive run can add an [archive plan comparison](#archive-plan-comparison). |
+| `runs/<run-id>/run.json` | Versioned summary of one run: issue or archive identity, milestone, slot, branch, PR, stage, status, timestamps and steps. An archive run can add an [archive plan comparison](#archive-plan-comparison). |
 | `runs/<run-id>/events.jsonl` | Timestamped stage, progress and step events of that run. |
 | `provider-events.jsonl` | Sanitized provider quota transitions (`paused`, `deadline_extended`, `probe`, `recovered`) with the affected slots. |
 | `state.json` | Heartbeat snapshot of the process, its status, folder, slots, waiting PRs, PRs that need a person and current UTC day. Refreshed every 10 seconds, also while idle or draining. See [State snapshot](#state-snapshot). |
@@ -342,7 +342,7 @@ The writer replaces a damaged file, including a file larger than 4 MiB, and rebu
 |---|---|
 | `draining_since` | UTC time of the first shutdown signal. Kept in the final `stopped` state. |
 | `folder` | Absolute path of the checkout in which the factory runs. |
-| `owner_prs` | Open PRs that a person must continue. `prs` lists them with `number`, `url`, `title`, `issue_number`, `status` (`human_review_required` or `resume_required`), `reason`, `hold_labels` and `resumable`. `observed_at` is the time of the last successful GitHub read. `failed_at` is present while the latest read failed. An entry without `reason` has an unknown reason. See [Dashboard](dashboard.md). |
+| `owner_prs` | Open PRs that a person must continue. `prs` lists them with `number`, `url`, `title`, `issue_number`, `status` (`human_review_required` or `resume_required`), `reason`, `hold_labels`, `resumable` and `evidence`, a fingerprint of the PR state that the reason was read for. `observed_at` is the time of the last successful GitHub read. `failed_at` is present while the latest read failed. An entry without `reason` has an unknown reason. See [Dashboard](dashboard.md). |
 | `today.day` | UTC date of the summary, for example `2026-12-27`. |
 | `today.runs` | Runs started that day: `total` and the counts `running`, `succeeded`, `failed`, `escalated`, `interrupted` and `other`. |
 | `today.cost_usd` | Cost of that day's steps: `total`, with the number of `measured` steps out of the `eligible` ones. `total` is `null` when no step reports a cost. |

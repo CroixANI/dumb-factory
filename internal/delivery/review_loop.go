@@ -715,7 +715,6 @@ func (l *reviewLoop) escalateAtHead(ctx context.Context, logger *slog.Logger, ro
 		logger.Warn("failed to add label", "label", automationStoppedLabel, "err", err)
 		l.writeFailed = true
 	}
-	traceFrom(ctx).escalated(stopReason(reason, round, maxRounds))
 	logger.Warn("automated review stopped; leaving Draft PR open", "reason", reason)
 	return reviewEscalated
 }

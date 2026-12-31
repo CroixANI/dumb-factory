@@ -742,7 +742,6 @@ func escalateConflict(ctx context.Context, logger *slog.Logger, repo, prURL stri
 		logger.Warn("failed to add label", "label", automationStoppedLabel, "err", err)
 		ok = false
 	}
-	traceFrom(ctx).escalated(stopReason(reason, 0, 0))
 	logger.Warn("automated conflict handling stopped", "pr_url", prURL, "reason", reason)
 	return ok
 }

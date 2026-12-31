@@ -108,7 +108,7 @@ The overview SHALL show active and all factories, busy slots and capacity of act
 - **THEN** every row stays readable, its state stands to the right of the name, also beside a long name, and the page does not scroll sideways
 
 ### Requirement: PRs that need the owner
-The row SHALL state how many PRs of the repository need the owner in a line with the style of the limit warnings. PRs that only wait for a merge SHALL NOT be in this number, and a PR in this number SHALL NOT be counted as a waiting PR.
+The row SHALL state how many PRs of the repository need the owner in a line with the style of the limit warnings. A labelled PR that still occupies a slot SHALL be in this number. PRs that only wait for a merge SHALL NOT be in it, and a PR in this number SHALL NOT be counted as a waiting PR.
 
 #### Scenario: Two stopped PRs
 - **WHEN** automation stopped on two open PRs of a factory and a third PR waits for its merge

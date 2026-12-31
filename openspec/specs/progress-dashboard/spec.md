@@ -340,7 +340,7 @@ Now SHALL start with a needs-attention block when at least one PR needs the owne
 - **THEN** the block is not rendered
 
 ### Requirement: PRs that need the owner
-Waiting PRs on Now SHALL show every open factory PR with the `automation-stopped` or `needs-human-review` label and every Draft that the factory left for `resume`, before the PRs that wait for merge and visibly distinct from them. PRs of other authors or from forks and PRs without an agent label or review record SHALL be left out. A PR SHALL NOT appear twice, also when it occupies a slot or waits for its merge. Each card SHALL show a status, the reason in words, the links to the issue, when known, and to the PR, and the next step. It SHALL name `dumb-factory resume --pr N` only when the review record allows a resume. A reason that the factory did not record SHALL read as unknown. The list SHALL survive a restart. A failed GitHub read SHALL keep the last list and mark it as not current. The live dashboard, the offline report and the status API SHALL show the same list, with every setting of `max_open_issue_prs`.
+Waiting PRs on Now SHALL show every open factory PR with the `automation-stopped` or `needs-human-review` label and every Draft that the factory left for `resume`, before the PRs that wait for merge and visibly distinct from them. PRs of other authors or from forks and PRs without an agent label or review record SHALL be left out. A PR SHALL NOT appear twice, also when it waits for its merge. A labelled PR that waits for its merge in a slot SHALL count in the needs-attention block and show its status, reason and next step on the slot card only. Each card SHALL show a status, the reason in words, the links to the issue, when known, and to the PR, and the next step. It SHALL name `dumb-factory resume --pr N` only when a resume is shown to apply with the current settings. The reason SHALL belong to the current label. A reason that the factory did not record SHALL read as unknown. The list SHALL be read again after a run or a foreground resume ends, also during a single batch. The list SHALL survive a restart. A failed GitHub read SHALL keep the last list and mark it as not current, also when the list is empty. A second stop signal SHALL cancel the read at the end of the process. The live dashboard, the offline report and the status API SHALL show the same list, with every setting of `max_open_issue_prs`.
 
 #### Scenario: Review limit reached
 - **WHEN** the reviewer still requests changes in round 3 of 3 and the factory stops with a labelled Draft
@@ -353,6 +353,14 @@ Waiting PRs on Now SHALL show every open factory PR with the `automation-stopped
 #### Scenario: Label set by a person
 - **WHEN** a person adds `needs-human-review` to a factory PR
 - **THEN** its card shows an unknown reason
+
+#### Scenario: Label set again
+- **WHEN** a person removes `automation-stopped` and adds it again
+- **THEN** its card shows an unknown reason and offers no resume command
+
+#### Scenario: Label on a PR in a slot
+- **WHEN** a person adds `needs-human-review` to a PR that waits for its merge in a slot
+- **THEN** the needs-attention block counts it, and its slot card shows the status, reason and next step
 
 #### Scenario: Automation continues
 - **WHEN** the PR is merged or closed, its label is removed or a resume runs
