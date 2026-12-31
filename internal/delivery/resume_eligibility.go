@@ -37,11 +37,14 @@ type ResumeRefusal struct {
 }
 
 func (r ResumeRefusal) Error() string {
-	s := "resume refused (" + string(r.Code) + "): " + r.Detail
+	return "resume refused (" + string(r.Code) + "): " + r.explanation()
+}
+
+func (r ResumeRefusal) explanation() string {
 	if r.Err != nil {
-		s += ": " + r.Err.Error()
+		return r.Detail + ": " + r.Err.Error()
 	}
-	return s
+	return r.Detail
 }
 
 func (r ResumeRefusal) Unwrap() error { return r.Err }

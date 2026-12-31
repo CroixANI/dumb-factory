@@ -168,7 +168,7 @@ func proveHeldPromotion(in ResumeInput, events []github.PRPromotionEvent, legacy
 	}
 	approved := rec.HasConfirmedLegacyApproval()
 	if !legacy {
-		approved = rec.HasRecordedHandoffApprovalIntent() && rec.Effects[0].State == store.ReviewEffectConfirmed
+		approved = rec.HasConfirmedRecordedApproval()
 	}
 	if rec.Revision == 0 || !approved {
 		return "", unsupported("held promotion requires its durably confirmed approval comment")
@@ -200,9 +200,14 @@ func proveHeldPromotion(in ResumeInput, events []github.PRPromotionEvent, legacy
 		return "", err
 	}
 	b := rec.ResumeHandoff
-	original := matchesBoundHandoff(b, d.Handoff, rec.Round-1, b.LandedFix.ReviewedSHA)
-	if legacy {
+	var original bool
+	switch {
+	case legacy:
 		original = matchesLegacyHandoff(b, d.Handoff, rec.Round-1, b.LandedFix.ReviewedSHA, rec.MaxRounds)
+	case b.LandedFix == nil:
+		original = matchesBoundHandoff(b, d.Handoff, rec.Round, rec.HeadSHA)
+	default:
+		original = matchesBoundHandoff(b, d.Handoff, rec.Round-1, b.LandedFix.ReviewedSHA)
 	}
 	if d.Action != ResumeActionPromote || d.reviewCommentID != rec.Effects[0].CommentID || !original {
 		return "", resumeRefuse(ResumeRefusedHandoff, "the current approval and original handoff could not be re-proven")

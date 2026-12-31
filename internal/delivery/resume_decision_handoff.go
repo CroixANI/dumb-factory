@@ -18,7 +18,7 @@ func resumeHandoffProof(in ResumeInput, label string, rec *store.ReviewRecord) (
 		if b != nil && b.LandedFix != nil {
 			return proveLandedResumeHandoff(in, label, *rec)
 		}
-		if b != nil && !hasRecordedRepair(*rec) && !technicalHandoffFix(*rec, b.EscalationCommentID) {
+		if b != nil && !hasRecordedRepair(*rec) && !stoppedReviewIntent(*rec) && !technicalHandoffFix(*rec, b.EscalationCommentID) {
 			return HandoffProof{}, resumeRefuse(ResumeRefusedRecord, "the record does not hold the original technical handoff and its exact resume fix intent")
 		}
 		switch {
@@ -70,7 +70,13 @@ func proveLandedResumeHandoff(in ResumeInput, label string, rec store.ReviewReco
 			Round: original.Round, HeadSHA: original.HeadSHA, Target: automationStoppedLabel},
 	}
 	c.Head, c.Evidence.HeadSHA, c.Claim.HeadSHA, h.HeadSHA = original.HeadSHA, original.HeadSHA, original.HeadSHA, original.HeadSHA
-	p, err := proveResumeHandoff(HandoffInput{Candidate: c, History: h, Label: label, Record: &original})
+	proofHistory := h
+	if landed.EscalationReason == string(reviewerFailed) {
+		if proofHistory, err = withoutHeldReview(h, landed.ReviewCommentID, b.LabelEventID); err != nil {
+			return HandoffProof{}, err
+		}
+	}
+	p, err := proveResumeHandoff(HandoffInput{Candidate: c, History: proofHistory, Label: label, Record: &original})
 	if err != nil {
 		return HandoffProof{}, err
 	}
@@ -95,7 +101,7 @@ func reviewBodyDigest(body string) string { return fmt.Sprintf("%x", sha256.Sum2
 func technicalHandoffFix(rec store.ReviewRecord, escalationID string) bool {
 	if rec.Verdict == nil || rec.Verdict.Verdict != store.ReviewVerdictRequestChanges ||
 		rec.Escalation == nil || escalationID == "" ||
-		rec.ResumeHandoff != nil && rec.Phase == store.ReviewPhaseVerdict {
+		rec.ResumeHandoff != nil && rec.Phase == store.ReviewPhaseVerdict && !stoppedReviewIntent(rec) {
 		return false
 	}
 	switch rec.Phase {

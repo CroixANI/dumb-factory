@@ -51,6 +51,18 @@ func ResumeFailureReason(err error) string {
 	}
 }
 
+func ResumeFailureDetail(err error) string {
+	var refusal *ResumeRefusal
+	switch {
+	case err == nil:
+		return ""
+	case errors.As(err, &refusal) && refusal.Error() == err.Error():
+		return refusal.explanation()
+	default:
+		return err.Error()
+	}
+}
+
 func resumeOutcomeReason(ctx context.Context, result ResumeResult, err error) string {
 	reason := ResumeFailureReason(err)
 	switch {

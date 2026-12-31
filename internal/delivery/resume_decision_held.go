@@ -62,11 +62,16 @@ func heldReviewHistory(in ResumeInput, rec store.ReviewRecord) (github.PRHistory
 		e.State == store.ReviewEffectConfirmed && e.CommentID != id:
 		return github.PRHistory{}, "", resumeRefuse(ResumeRefusedUnsettled, "the held review does not match the recorded comment intent")
 	}
-	event := slices.IndexFunc(h.LabelEvents, func(e github.PRLabelEvent) bool { return e.ID == rec.ResumeHandoff.LabelEventID })
+	h, err = withoutHeldReview(h, id, rec.ResumeHandoff.LabelEventID)
+	return h, id, err
+}
+
+func withoutHeldReview(h github.PRHistory, id, labelEventID string) (github.PRHistory, error) {
+	event := slices.IndexFunc(h.LabelEvents, func(e github.PRLabelEvent) bool { return e.ID == labelEventID })
 	comment := slices.IndexFunc(h.Comments, func(c github.PRComment) bool { return c.ID == id })
 	if event < 0 || comment < 0 || !h.Comments[comment].CreatedAt.After(h.LabelEvents[event].CreatedAt) {
-		return github.PRHistory{}, "", resumeRefuse(ResumeRefusedHandoff, "the held review is not proven later than the original hold label")
+		return github.PRHistory{}, resumeRefuse(ResumeRefusedHandoff, "the held review is not proven later than the original hold label")
 	}
 	h.Comments = slices.Delete(slices.Clone(h.Comments), comment, comment+1)
-	return h, id, nil
+	return h, nil
 }

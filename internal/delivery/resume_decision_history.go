@@ -145,7 +145,8 @@ func reviewPublished(in ResumeInput, rec store.ReviewRecord, key string, strict 
 		}
 	}
 	for _, c := range in.History.Comments {
-		if c.Author == in.Candidate.Evidence.Viewer && strings.HasPrefix(c.Body, legacyReviewTitle) && !reviewBeforeRepair(rec, c) {
+		if c.Author == in.Candidate.Evidence.Viewer && strings.HasPrefix(c.Body, legacyReviewTitle) && !reviewBeforeRepair(rec, c) &&
+			!reviewBeforeStop(in.History, rec, c) {
 			return unsettled("a review comment of the account for another head is not proven older than the stored round by the record, so it may supersede it")
 		}
 	}

@@ -164,10 +164,15 @@ func TestPreparedResumeSharesMergeMonitorRegistry(t *testing.T) {
 
 func (f *resumeExecutionFixture) wantPromotionPreflight(t *testing.T, head string) {
 	t.Helper()
+	f.wantRoundPromotionPreflight(t, head, 2)
+}
+
+func (f *resumeExecutionFixture) wantRoundPromotionPreflight(t *testing.T, head string, round int) {
+	t.Helper()
 	d := New(Options{Config: f.cfg, Owner: "o", Repo: "r", ReviewRecords: f.recs})
 	before, revision := len(f.effects), f.record().Revision
 	c, err := d.prepareResume(context.Background(), github.NewClient(f.admissionClient), ResumeTarget{Repo: "o/r", PR: handoffPR, Head: head})
-	if err != nil || c.Decision.Action != ResumeActionPromote || c.Decision.Round != 2 || c.Issue.Number != 97 {
+	if err != nil || c.Decision.Action != ResumeActionPromote || c.Decision.Round != round || c.Issue.Number != 97 {
 		t.Fatalf("journal admission = %#v, %v", c, err)
 	}
 	if len(f.effects) != before || f.record().Revision != revision {

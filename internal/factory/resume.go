@@ -27,6 +27,7 @@ type ResumeWork struct {
 	Reserve     func() bool
 	Release     func()
 	Run         func(ctx context.Context, slot int, replyLost bool) WorkResult
+	Refusal     store.ResumeReason
 }
 
 type resumePreflight struct {
@@ -109,27 +110,42 @@ func (p *Pool) pollResume(ctx, sched context.Context, logger *slog.Logger, mailb
 }
 
 func (p *Pool) resolveResume(ctx, sched context.Context, logger *slog.Logger, slots *slotClaims, doneCh chan<- claimCompletion, prepared resumePreflight, busy bool) {
-	req := prepared.admission.Request()
+	admission := prepared.admission
+	req := admission.Request()
 	w := prepared.work
+	decline := func(disposition store.ResumeDisposition, code, detail string) store.ResumeDisposition {
+		admission.Reason = store.ResumeReason{Code: code, Detail: detail}
+		return disposition
+	}
 	var owner claimOwner
 	var slot int
 	slots.mu.Lock()
-	disposition, err := prepared.admission.Resolve(ctx, func() store.ResumeDisposition {
+	disposition, err := admission.Resolve(ctx, func() store.ResumeDisposition {
 		ready, _, _ := p.dispatchReady()
 		free := slots.available(w.Issue)
 		switch {
-		case busy || !ready || free == 0 || p.Resume.Watched(req):
-			return store.ResumeBusy
-		case prepared.err != nil || w.Issue <= 0 || w.Reserve == nil || w.Release == nil || w.Run == nil:
-			return store.ResumeRefused
-		case schedulingEnded(ctx, sched) || !time.Now().Before(req.Deadline):
-			return store.ResumeRefused
+		case p.Resume.Watched(req):
+			return decline(store.ResumeBusy, "busy", "the factory already works on this pull request")
+		case !ready:
+			return decline(store.ResumeBusy, "busy", "the factory does not start new work now")
+		case free == 0:
+			return decline(store.ResumeBusy, "busy", "no slot is free or the issue is already claimed")
+		case busy:
+			return decline(store.ResumeBusy, "busy", "the factory cannot take another resume request now")
+		case prepared.err != nil && w.Refusal.Code != "":
+			return decline(store.ResumeRefused, w.Refusal.Code, w.Refusal.Detail)
+		case prepared.err != nil:
+			return decline(store.ResumeRefused, "operational-failure", prepared.err.Error())
+		case w.Issue <= 0 || w.Reserve == nil || w.Release == nil || w.Run == nil:
+			return decline(store.ResumeRefused, "operational-failure", "the preflight returned no work to run")
+		case resumeAdmissionEnded(ctx, sched, req):
+			return decline(store.ResumeRefused, "deadline", resumeAdmissionEndedDetail)
 		case !w.Reserve():
-			return store.ResumeBusy
+			return decline(store.ResumeBusy, "busy", "the factory already works on this pull request")
 		}
-		if schedulingEnded(ctx, sched) || !time.Now().Before(req.Deadline) {
+		if resumeAdmissionEnded(ctx, sched, req) {
 			w.Release()
-			return store.ResumeRefused
+			return decline(store.ResumeRefused, "deadline", resumeAdmissionEndedDetail)
 		}
 		slot = free
 		owner = slots.reserve(w.Issue, slot, w.ReopenCount, false, readypr.Identify(req.Repository, req.PR))
@@ -145,18 +161,28 @@ func (p *Pool) resolveResume(ctx, sched context.Context, logger *slog.Logger, sl
 		}()
 	}
 	if err != nil || disposition != store.ResumeAccepted {
-		logger.Debug("resume admission ended", "request_id", req.ID, "pr", req.PR, "head", req.ObservedSHA,
-			"disposition", disposition, "reason", resumeAdmissionReason(disposition, err))
+		reason := admission.Reason
+		if reason.Code == "" {
+			reason.Code = resumeAdmissionReason(disposition)
+		}
+		ended := []any{"request_id", req.ID, "pr", req.PR, "head", req.ObservedSHA,
+			"disposition", disposition, "reason", reason.Code, "detail", reason.Detail}
+		if err != nil {
+			ended = append(ended, "err", err)
+		}
+		logger.Info("resume admission ended", ended...)
 	}
 }
 
-func resumeAdmissionReason(disposition store.ResumeDisposition, err error) string {
-	switch {
-	case disposition != "" && err != nil:
+const resumeAdmissionEndedDetail = "the factory is stopping or the admission deadline passed"
+
+func resumeAdmissionEnded(ctx, sched context.Context, req store.ResumeRequest) bool {
+	return schedulingEnded(ctx, sched) || !time.Now().Before(req.Deadline)
+}
+
+func resumeAdmissionReason(disposition store.ResumeDisposition) string {
+	if disposition != "" {
 		return "reply-write-failed"
-	case err != nil:
-		return "request-unavailable"
-	default:
-		return string(disposition)
 	}
+	return "request-unavailable"
 }

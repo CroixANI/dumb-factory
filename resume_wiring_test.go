@@ -30,7 +30,8 @@ func TestResumeWiringDeclinesUnconfiguredReviewInHeldRepository(t *testing.T) {
 		Repository: "o/r", PR: 116, ObservedSHA: strings.Repeat("a", 40),
 	})
 	var refusal *delivery.ResumeRefusal
-	if !errors.As(err, &refusal) || refusal.Code != delivery.ResumeRefusedReviewer || work.Run != nil {
+	if !errors.As(err, &refusal) || refusal.Code != delivery.ResumeRefusedReviewer || work.Run != nil ||
+		work.Refusal != (store.ResumeReason{Code: "reviewer", Detail: "no reviewer is configured"}) {
 		t.Fatalf("preflight = %+v, %v", work, err)
 	}
 	if len(tele.runs()) != 0 {

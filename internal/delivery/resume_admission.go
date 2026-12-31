@@ -126,8 +126,12 @@ func (p *PreparedResume) runContinuous(ctx context.Context, slot int, req store.
 	result, err := runResume(ctx, p.auth, step)
 	reason := resumeOutcomeReason(ctx, result, err)
 	tr.resumeOutcome(event, result, reason, true)
-	logger.Info("resume review ended", "request_id", req.ID, "pr", req.PR, "head", result.Target.Head,
-		"step", result.Action, "round", result.Round, "reason", reason)
+	ended := []any{"request_id", req.ID, "pr", req.PR, "head", result.Target.Head,
+		"step", result.Action, "round", result.Round, "reason", reason}
+	if err != nil {
+		ended = append(ended, "detail", ResumeFailureDetail(err))
+	}
+	logger.Info("resume review ended", ended...)
 	if err != nil {
 		if h := readypr.FromContext(ctx); h != nil && result.LastStep.Retained != nil {
 			h.Quarantine(result.LastStep.Retained)
