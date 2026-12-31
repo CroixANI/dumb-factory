@@ -216,7 +216,11 @@ func (m *mergeObserver) settleUpdate(ctx context.Context, snap github.PRSnapshot
 	m.state.update = branchUpdate{}
 	tr.recordChangeSize(ctx, u.repoDir, snap.HeadSHA)
 	tr.milestone(store.MilestoneHeadChanged, m.prURL, snap.HeadSHA)
-	if snap.DraftKnown && !snap.IsDraft {
+	switch {
+	case !snap.DraftKnown:
+	case snap.IsDraft:
+		tr.phase(store.DraftObserved, snap.HeadSHA)
+	default:
 		tr.phaseMilestone(store.MilestoneReady, m.prURL, snap.HeadSHA, store.ReadyConfirmed)
 	}
 	logger.Info("updated the PR branch from main")
