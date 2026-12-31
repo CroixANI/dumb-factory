@@ -86,9 +86,9 @@ The host rejects a reviewer answer that it cannot read or that contradicts itsel
 - **New attempt.** After the first rejected answer the host checks the PR again and runs the reviewer once more. The new attempt stays in the same review round. A provider usage limit during it pauses the review as usual and does not use up the attempt.
 - **Second rejection.** The PR stays in Draft with `automation-stopped`. The comment and the log give the reason `the reviewer answer was rejected twice as contradictory or unreadable`. The log also has the bounded cause.
 - **Shutdown.** If a shutdown has started when the first answer is rejected, no new attempt starts and the PR is not handed off. Run `resume --pr <number>` to repeat the review.
-- **Resume.** A resumed review also repeats a rejected answer once. After a second rejection the command fails and the PR keeps its state.
+- **Resume.** A resumed review also repeats a rejected answer once. Each `resume` has its own new attempt, whatever happened in an earlier run. After a second rejection the command fails and the PR keeps its state.
 
-A timeout, a start failure, a failed process, an error that the provider reports and an empty output are not rejected answers. They stop the review without a new attempt.
+A timeout, a start failure, a failed process, an error that the provider reports, an empty output and a failed cleanup of an ACP attempt are not rejected answers. They stop the review without a new attempt, also when they occur together with an invalid answer.
 
 ### ACP review recovery and rollback
 

@@ -143,6 +143,7 @@ func TestClaudeLastTerminalResultDecides(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			res, err := parseStream(&claudeDecoder{}, strings.Join(tc.lines, "\n"), ParseReviewOutput)
+			err = classifyReviewStreamError(err)
 			if tc.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 					t.Fatalf("result = %+v, error = %v, want %q", res, err, tc.wantErr)
@@ -154,6 +155,33 @@ func TestClaudeLastTerminalResultDecides(t *testing.T) {
 			}
 			if err != nil || res.Verdict != tc.verdict {
 				t.Fatalf("result = %+v, error = %v, want %s", res, err, tc.verdict)
+			}
+		})
+	}
+}
+
+func TestOnlyAReviewerRejectsAFollowUpWithoutStructuredOutput(t *testing.T) {
+	coderPayload := `{"status":"success","prUrl":null,"branch":"feat/x","summary":"s","files":["a.go"]}`
+	empty := `{"type":"result","subtype":"success","is_error":false,"session_id":"s1","num_turns":0,"result":"","origin":{"kind":"task-notification"}}`
+	for _, role := range []string{"coder", "reviewer"} {
+		t.Run(role, func(t *testing.T) {
+			dir := t.TempDir()
+			payload := coderPayload
+			if role == "reviewer" {
+				payload = approvePayload
+			}
+			binary := writeFakeBinary(t, dir, "claude", "claude-stream", claudeResult("", payload)+"\n"+empty)
+			var err error
+			if role == "reviewer" {
+				_, err = (&SubprocessReviewer{Binary: binary, SuppressStderr: true}).Review(context.Background(), "p", dir)
+			} else {
+				_, err = (&SubprocessCoder{Binary: binary, SuppressStderr: true}).Run(context.Background(), "p", dir)
+			}
+			if err == nil || !strings.Contains(err.Error(), "the last of 2 claude terminal results has no structured output") {
+				t.Fatalf("error = %v", err)
+			}
+			if IsRejectedAnswer(err) != (role == "reviewer") {
+				t.Fatalf("rejected answer = %t for the %s", IsRejectedAnswer(err), role)
 			}
 		})
 	}

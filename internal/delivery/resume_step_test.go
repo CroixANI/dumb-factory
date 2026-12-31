@@ -19,6 +19,7 @@ import (
 	"dumb-factory/internal/hostcmd"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/shutdown"
+	"dumb-factory/internal/testcmd"
 )
 
 const (
@@ -985,6 +986,22 @@ func TestIssueWorkerResumeStepUsesTheRealGate(t *testing.T) {
 	cfg2 := &config.Config{Repo: "o/r", Coder: config.AgentConfig{Provider: "claude"}}
 	if (&issueWorker{cfg: cfg2}).resumeStep(discardLogger()).NewReviewer != nil {
 		t.Error("a reviewer exists without a configured reviewer")
+	}
+}
+
+func TestResumeStepRetainsAClaudeFixWithAnEmptyFollowUp(t *testing.T) {
+	f := newResumeStepFixture(t)
+	stream := `{"type":"result","subtype":"success","is_error":false,"session_id":"s1","structured_output":{"status":"success","prUrl":null,"branch":"` + rsBranch + `","summary":"s"}}
+{"type":"result","subtype":"success","is_error":false,"session_id":"s1","result":"","origin":{"kind":"task-notification"}}`
+	binary := testcmd.Install(t, filepath.Join(t.TempDir(), "claude"), "print", stream)
+	f.step.NewCoder = func(int) runner.Coder { return &runner.SubprocessCoder{Binary: binary, SuppressStderr: true} }
+	res := f.run(context.Background())
+	wantOutcome(t, res, ResumeStepFailed, ResumeStepHarness)
+	if !strings.Contains(res.Err.Error(), "no structured output") || runner.IsRejectedAnswer(res.Err) {
+		t.Fatalf("err = %v", res.Err)
+	}
+	if res.Calls != 1 || res.Retained == nil || res.Retained.Path != f.wtPath() {
+		t.Fatalf("calls = %d, retained = %v", res.Calls, res.Retained)
 	}
 }
 

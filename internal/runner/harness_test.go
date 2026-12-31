@@ -554,6 +554,25 @@ func TestRejectedVerdictErrorBoundsReviewerText(t *testing.T) {
 	}
 }
 
+func TestUnreadableAnswerErrorBoundsReviewerText(t *testing.T) {
+	long := strings.Repeat("x", 10000)
+	for name, raw := range map[string]string{
+		"type":           `{"type":"` + long + `","result":"fine"}`,
+		"subtype":        `{"type":"result","subtype":"` + long + `","result":"fine"}`,
+		"escaped type":   `{"type":"` + strings.Repeat(`\u0001`, 10000) + `"}`,
+		"result":         `{"type":"result","result":"` + long + `"}`,
+		"plain text":     long,
+		"broken JSON":    `{"verdict":"` + long,
+		"verdict":        `{"verdict":"` + long + `","summary":"s","comments":[]}`,
+		"nested verdict": `{"type":"` + long + `","structured_output":{"verdict":"` + long + `","summary":"s","comments":[]}}`,
+	} {
+		_, err := ParseReviewOutput([]byte(raw))
+		if !IsRejectedAnswer(err) || len(err.Error()) > maxRejectedAnswerLogSize+len("…") {
+			t.Errorf("%s: rejected = %t, error of %d bytes", name, IsRejectedAnswer(err), len(fmt.Sprint(err)))
+		}
+	}
+}
+
 func TestParseReviewOutputFindingSeverities(t *testing.T) {
 	for _, tc := range []struct {
 		name       string

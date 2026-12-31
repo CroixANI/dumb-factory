@@ -164,6 +164,7 @@ func (r *SubprocessReviewer) Review(ctx context.Context, prompt, workDir string)
 	})
 
 	res, parseErr := parseHarnessOutput(run, ParseReviewOutput)
+	parseErr = classifyReviewStreamError(parseErr)
 	logPath := run.finish(parseErr)
 	failed := func(err error) (*ReviewResult, error) {
 		return failedReviewResult(run, logPath), err
@@ -237,21 +238,28 @@ func IsSuggestionSeverity(severity string) bool {
 }
 
 func (r *ReviewResult) ValidateVerdict() error {
+	if err := r.checkVerdict(); err != nil {
+		return &RejectedAnswerError{Err: err}
+	}
+	return nil
+}
+
+func (r *ReviewResult) checkVerdict() error {
 	if r == nil {
-		return &RejectedAnswerError{Err: errors.New("missing review result")}
+		return errors.New("missing review result")
 	}
 	switch r.Verdict {
 	case VerdictApprove:
 		for i, c := range r.Comments {
 			if !IsSuggestionSeverity(c.Severity) {
-				return &RejectedAnswerError{Err: fmt.Errorf("contradictory review result: approval contains blocking %q finding at comments[%d] (%q, line %d)",
-					truncate(c.Severity, maxRejectedValueLogSize), i, truncate(c.File, maxRejectedValueLogSize), c.Line)}
+				return fmt.Errorf("contradictory review result: approval contains blocking %q finding at comments[%d] (%q, line %d)",
+					truncate(c.Severity, maxRejectedValueLogSize), i, truncate(c.File, maxRejectedValueLogSize), c.Line)
 			}
 		}
 	case VerdictRequestChanges:
 	default:
-		return &RejectedAnswerError{Err: fmt.Errorf("invalid review verdict %q (expected %q or %q)",
-			truncate(r.Verdict, maxRejectedValueLogSize), VerdictApprove, VerdictRequestChanges)}
+		return fmt.Errorf("invalid review verdict %q (expected %q or %q)",
+			truncate(r.Verdict, maxRejectedValueLogSize), VerdictApprove, VerdictRequestChanges)
 	}
 	return nil
 }
@@ -263,6 +271,13 @@ func ParseReviewOutput(raw []byte) (*ReviewResult, error) {
 		return res, err
 	}
 	return nil, &RejectedAnswerError{Err: err}
+}
+
+func classifyReviewStreamError(err error) error {
+	if errors.Is(err, errNoStructuredOutput) {
+		return &RejectedAnswerError{Err: err}
+	}
+	return err
 }
 
 func parseReviewAnswer(raw []byte) (*ReviewResult, error) {
@@ -315,7 +330,7 @@ func validateReviewPayload(obj map[string]json.RawMessage) (*ReviewResult, error
 		}
 		res.Comments = append(res.Comments, c)
 	}
-	if err := res.ValidateVerdict(); err != nil {
+	if err := res.checkVerdict(); err != nil {
 		return nil, err
 	}
 	return res, nil
