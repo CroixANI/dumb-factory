@@ -311,7 +311,15 @@ The writer SHALL publish an in-progress execution at start with cycle, run, stag
 - **THEN** the previous execution remains interrupted with its observed usage and the new execution continues the same cycle
 
 ### Requirement: Retain observed workflow and review history
-The store SHALL record ordered stage transitions with timestamps, occurrence identity, outcome and known reason. It SHALL preserve verified Ready evidence and observed CI results by PR head independently of merge monitoring. For each review round it SHALL retain the reviewed head, verdict, fix commit, reviewer, timing, measured usage, published review link and counts of findings by severity and distinct affected files where available.
+The store SHALL record ordered stage transitions with timestamps, occurrence identity, outcome and known reason. It SHALL preserve verified Ready evidence and observed CI results by PR head independently of merge monitoring. For each review round it SHALL retain the reviewed head, verdict, fix commit, reviewer, timing, measured usage, published review link and counts of findings by severity and distinct affected files where available. A resumed run SHALL record its rounds like an ordinary run, and SHALL record a verdict only after the resume accepts it. Records of the same round and head in several runs of a task SHALL count as one round.
+
+#### Scenario: Interrupted review is resumed
+- **WHEN** a run stops during a review and two resumed runs continue it on the same head
+- **THEN** the task has one round that starts in the first run, includes the executions of all three runs and has the verdict that the last run accepted
+
+#### Scenario: Verdict carried into a resumed run
+- **WHEN** a resumed run fixes a round whose verdict an earlier run recorded
+- **THEN** the round keeps the time of that verdict, and the time stays unknown when no earlier run recorded it
 
 #### Scenario: Review returns after a fix
 - **WHEN** round one requests two changes in one file, a fix is pushed and round two starts

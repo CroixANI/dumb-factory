@@ -24,6 +24,12 @@ func (tr *runTrace) reviewRound(o store.ReviewRound) {
 		BlueprintID: tr.blueprint, ReviewRound: &got})
 }
 
+func (tr *runTrace) recordedRound(rec store.ReviewRecord, links map[string]string) {
+	if round, ok := store.ProjectReviewRound(rec, links[reviewCommentID(rec)]); ok {
+		tr.reviewRound(round)
+	}
+}
+
 func (c *reviewCheckpoint) observeRounds(observe func(store.ReviewRound)) {
 	if c != nil {
 		c.observe = observe
@@ -39,7 +45,7 @@ func (c *reviewCheckpoint) project(rec store.ReviewRecord) {
 	if c.observe == nil || !c.started[reviewedHead{rec.Round, strings.ToLower(rec.HeadSHA)}] {
 		return
 	}
-	if round, ok := store.ProjectReviewRound(rec, c.reviewLink(rec)); ok {
+	if round, ok := store.ProjectReviewRound(rec, c.commentLinks[reviewCommentID(rec)]); ok {
 		c.observe(round)
 	}
 }
@@ -51,14 +57,17 @@ func (c *reviewCheckpoint) markStarted(round int, head string) {
 	c.started[reviewedHead{round, strings.ToLower(head)}] = true
 }
 
-func (c *reviewCheckpoint) reviewLink(rec store.ReviewRecord) string {
+func reviewCommentID(rec store.ReviewRecord) string {
+	if b := rec.ResumeHandoff; b != nil && b.LegacyFix != nil && b.LandedFix == nil {
+		return b.LegacyFix.ReviewCommentID
+	}
 	key, err := ReviewMarker{Repo: rec.Repository, PR: rec.PR, HeadSHA: rec.HeadSHA, Round: rec.Round, Kind: ReviewMarkerReview}.Key()
 	if err != nil {
 		return ""
 	}
 	for _, e := range rec.Effects {
 		if e.Key == key && e.Kind == store.ReviewEffectComment && e.State == store.ReviewEffectConfirmed && e.CommentID != "" {
-			return c.commentLinks[e.CommentID]
+			return e.CommentID
 		}
 	}
 	return ""

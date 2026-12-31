@@ -65,7 +65,7 @@ func GroupReviewRounds(c CycleOutcome) ReviewGroups {
 			group = rounds[n]
 		}
 		groups.Records = append(groups.Records, group)
-		if len(rounds) > 0 && rounds[0].Record == id && knownReviewVerdict(record.Verdict) {
+		if len(rounds) > 0 && rounds[0].Record == id && record.Round == 1 && knownReviewVerdict(record.Verdict) {
 			groups.FirstVerdict = record.Verdict
 		}
 	}
@@ -133,9 +133,11 @@ func executedRecord(c CycleOutcome, a RunAttempt, s StepAttempt) int {
 }
 
 func recordID(records []CycleReviewRound, i int) int {
-	return slices.IndexFunc(records, func(r CycleReviewRound) bool {
-		return r.Round == records[i].Round && strings.EqualFold(r.HeadSHA, records[i].HeadSHA) && prsAgree(r.PRURL, records[i].PRURL)
-	})
+	return slices.IndexFunc(records, func(r CycleReviewRound) bool { return sameRound(r, records[i]) })
+}
+
+func sameRound(a, b CycleReviewRound) bool {
+	return a.Round == b.Round && strings.EqualFold(a.HeadSHA, b.HeadSHA) && prsAgree(a.PRURL, b.PRURL)
 }
 
 func prsAgree(a, b string) bool {

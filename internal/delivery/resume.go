@@ -78,6 +78,9 @@ func runResume(ctx context.Context, a *ResumeEvidenceAuthorizer, step *ResumeSte
 	if pendingResumePush(az) {
 		traceFrom(ctx).recordChangeSize(ctx, step.RepoRoot, az.Decision.HeadSHA)
 	}
+	if az.Record.Verdict != nil {
+		traceFrom(ctx).recordedRound(az.Record, az.commentLinks)
+	}
 	push := step.preservedFixPush()
 	for remaining := 4 * (az.Decision.MaxRounds - az.Decision.Round + 1); remaining > 0; remaining-- {
 		if err := ctx.Err(); err != nil {

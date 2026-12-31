@@ -35,10 +35,14 @@ type ResumeRecordCheckpoint struct {
 	viewer    github.PRActor
 	pr        int
 
-	mu     sync.Mutex
-	state  resumeCheckpointState
-	stored []byte
-	create *store.ReviewRecord
+	commentLinks map[string]string
+
+	mu      sync.Mutex
+	state   resumeCheckpointState
+	stored  []byte
+	create  *store.ReviewRecord
+	current store.ReviewRecord
+	landed  *store.ReviewRecord
 }
 
 type resumeCheckpointState int
@@ -71,7 +75,7 @@ func NewResumeRecordCheckpoint(records ResumeRecordStore, az ResumeAuthorization
 	if err != nil {
 		return nil, fmt.Errorf("resume checkpoint: encode the authorized record: %w", err)
 	}
-	return &ResumeRecordCheckpoint{records: records, authorize: revalidate, decision: az.Decision, viewer: az.Viewer, pr: pr, stored: stored}, nil
+	return &ResumeRecordCheckpoint{records: records, authorize: revalidate, decision: az.Decision, viewer: az.Viewer, pr: pr, stored: stored, commentLinks: az.commentLinks}, nil
 }
 
 func newLegacyFixCheckpoint(records ResumeRecordStore, az ResumeAuthorization, revalidate ResumeAuthorizer, pr int) (*ResumeRecordCheckpoint, error) {
@@ -100,7 +104,7 @@ func newLegacyFixCheckpoint(records ResumeRecordStore, az ResumeAuthorization, r
 			EscalationCommentID: p.EscalationCommentID, LabelEventID: p.LabelEventID, LegacyFix: &binding,
 		},
 	}
-	cp := &ResumeRecordCheckpoint{records: records, authorize: revalidate, decision: d, pr: pr}
+	cp := &ResumeRecordCheckpoint{records: records, authorize: revalidate, decision: d, pr: pr, commentLinks: az.commentLinks}
 	rec := az.Record
 	if rec.Revision == 0 {
 		if !reflect.DeepEqual(rec, store.ReviewRecord{}) {
@@ -344,6 +348,7 @@ func (c *ResumeRecordCheckpoint) load(ctx context.Context) (store.ReviewRecord, 
 	if err := c.checkRecord(rec); err != nil {
 		return store.ReviewRecord{}, err
 	}
+	c.current = rec
 	return rec, nil
 }
 
@@ -369,12 +374,24 @@ func (c *ResumeRecordCheckpoint) save(ctx context.Context, next store.ReviewReco
 	if c.stored, err = json.Marshal(saved); err != nil {
 		return fmt.Errorf("encode the saved review record: %w", err)
 	}
+	c.current = saved
 	return nil
 }
 
 func (c *ResumeRecordCheckpoint) StepStarted(ctx context.Context, d ResumeDecision) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if err := c.start(ctx, d); err != nil {
+		return err
+	}
+	if c.landed != nil {
+		traceFrom(ctx).recordedRound(*c.landed, c.commentLinks)
+	}
+	traceFrom(ctx).recordedRound(c.current, c.commentLinks)
+	return nil
+}
+
+func (c *ResumeRecordCheckpoint) start(ctx context.Context, d ResumeDecision) error {
 	if c.state != checkpointNew {
 		return errors.New("the checkpoint was already used")
 	}
@@ -404,6 +421,7 @@ func (c *ResumeRecordCheckpoint) StepStarted(ctx context.Context, d ResumeDecisi
 		if err := c.revalidate(ctx); err != nil {
 			return err
 		}
+		c.landed = withLandedFix(rec)
 		b := rec.ResumeHandoff
 		var reviewDigest string
 		if len(d.repairEffects) > 0 || b != nil && b.LegacyFix == nil {
@@ -493,6 +511,16 @@ func (c *ResumeRecordCheckpoint) StepStarted(ctx context.Context, d ResumeDecisi
 	return nil
 }
 
+func withLandedFix(rec store.ReviewRecord) *store.ReviewRecord {
+	rec.Effects = slices.Clone(rec.Effects)
+	for i := range rec.Effects {
+		if rec.Effects[i].Key == pushKey(rec.HeadSHA, rec.FixSHA) {
+			rec.Effects[i].State = store.ReviewEffectConfirmed
+		}
+	}
+	return &rec
+}
+
 func (c *ResumeRecordCheckpoint) verifyFixIntent(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -515,6 +543,14 @@ func (c *ResumeRecordCheckpoint) verifyFixIntent(ctx context.Context) error {
 func (c *ResumeRecordCheckpoint) StepDone(ctx context.Context, d ResumeDecision, r ResumeStepResult) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if err := c.finish(ctx, d, r); err != nil {
+		return err
+	}
+	traceFrom(ctx).recordedRound(c.current, c.commentLinks)
+	return nil
+}
+
+func (c *ResumeRecordCheckpoint) finish(ctx context.Context, d ResumeDecision, r ResumeStepResult) error {
 	if c.state != checkpointStarted {
 		return errors.New("the checkpoint was not started or is finished")
 	}

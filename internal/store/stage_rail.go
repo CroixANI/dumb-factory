@@ -413,17 +413,22 @@ func buildStageRail(c *CycleOutcome, runs []*RunSummary) (StageRail, StepCounts)
 }
 
 func (b *railBuilder) recordChangeRequests(cycleID string, runs []*RunSummary) {
-	rounds := false
+	var recorded []ReviewRound
+	var first time.Time
 	for _, r := range runs {
 		for _, rr := range r.ReviewRounds {
-			rounds = true
+			recorded = append(recorded, rr)
+			if first.IsZero() || rr.StartedAt.Before(first) {
+				first = rr.StartedAt
+			}
 			if rr.Verdict == ReviewVerdictRequestChanges {
 				b.changeRequests[canonicalPRURL(rr.PRURL)+"/"+strconv.Itoa(rr.Round)+"/"+rr.HeadSHA] = true
 			}
 		}
 	}
-	if rounds {
-		return
+	unrecorded := func(r *RunSummary, st *Step) bool {
+		return len(recorded) == 0 || st.StartedAt != nil && st.StartedAt.Before(first) &&
+			!slices.ContainsFunc(recorded, func(rr ReviewRound) bool { return rr.Round == st.Round && prsAgree(rr.PRURL, r.PRURL) })
 	}
 	for _, r := range runs {
 		entries := map[string]int{}
@@ -435,7 +440,7 @@ func (b *railBuilder) recordChangeRequests(cycleID string, runs []*RunSummary) {
 				entries[stageID]++
 				previous = stageID
 			}
-			if stageID == reviewStageID && st.Status == StepStatusChangesRequested {
+			if stageID == reviewStageID && st.Status == StepStatusChangesRequested && unrecorded(r, st) {
 				b.changeRequests[stepOccurrence(cycleID, r, st, stageID, entries[stageID])] = true
 			}
 		}

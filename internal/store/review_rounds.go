@@ -89,6 +89,9 @@ func ProjectReviewRound(rec ReviewRecord, reviewURL string) (ReviewRound, bool) 
 	if e := rec.Escalation; e != nil && (e.Kind == ReviewEscalationTechnical || e.Kind == ReviewEscalationHandoff) {
 		out.Escalation = e.Kind
 	}
+	if rec.SuggestionHandoff != nil {
+		out.Escalation = ReviewEscalationHandoff
+	}
 	if fix := confirmedFix(rec, head); fix != "" {
 		out.FixSHA = fix
 		if out.PRURL != "" {
@@ -205,7 +208,7 @@ func (r *RunSummary) RecordReviewRound(o ReviewRound) (ReviewRound, bool) {
 	if i < 0 {
 		o.StartedAt = o.UpdatedAt
 		o.VerdictAt = nil
-		if o.Verdict != "" {
+		if o.Verdict != "" && r.Kind != KindResume {
 			at := o.UpdatedAt
 			o.VerdictAt = &at
 		}
@@ -254,7 +257,7 @@ func mergeReviewRound(prev, next ReviewRound) ReviewRound {
 		out.Verdict, out.Provider, out.Model = prev.Verdict, prev.Provider, prev.Model
 		out.Findings, out.Severities, out.Files = prev.Findings, prev.Severities, prev.Files
 	}
-	if out.Verdict != "" && out.VerdictAt == nil {
+	if out.Verdict != "" && prev.Verdict == "" {
 		at := next.UpdatedAt
 		out.VerdictAt = &at
 	}
@@ -269,6 +272,24 @@ func mergeReviewRound(prev, next ReviewRound) ReviewRound {
 	}
 	out.Outcome = reviewRoundOutcome(out)
 	return out
+}
+
+func mergeRunRounds(prev, next ReviewRound) ReviewRound {
+	out := mergeReviewRound(prev, next)
+	if prev.Verdict == "" || next.VerdictAt != nil {
+		out.VerdictAt = clonePtr(next.VerdictAt)
+	}
+	out.Review, out.Fix = prev.Review.plus(next.Review), prev.Fix.plus(next.Fix)
+	return out
+}
+
+func (e ReviewRoundExecutions) plus(o ReviewRoundExecutions) ReviewRoundExecutions {
+	return ReviewRoundExecutions{
+		Executions: e.Executions + o.Executions, Running: e.Running + o.Running, Failed: e.Failed + o.Failed,
+		Measured: e.Measured + o.Measured, DurationMS: e.DurationMS + o.DurationMS,
+		CostUSD:     addFloat(e.CostUSD, o.CostUSD),
+		InputTokens: addInt(e.InputTokens, o.InputTokens), OutputTokens: addInt(e.OutputTokens, o.OutputTokens),
+	}
 }
 
 func sameReviewObservation(a, b ReviewRound) bool {

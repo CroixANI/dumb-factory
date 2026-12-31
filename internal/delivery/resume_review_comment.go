@@ -169,5 +169,6 @@ func (a *ResumeEvidenceAuthorizer) confirmReviewComment(ctx context.Context, az 
 	if err != nil {
 		return ResumeAuthorization{}, fmt.Errorf("confirm the review comment: %w", err)
 	}
+	traceFrom(ctx).recordedRound(next.Record, next.commentLinks)
 	return next, nil
 }
