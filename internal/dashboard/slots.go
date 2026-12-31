@@ -47,6 +47,7 @@ type slotView struct {
 	Repair     string
 	Rail       *railView
 	Wait       *slotWaitView
+	Hold       *ownerPRView
 }
 
 type elapsedView struct {

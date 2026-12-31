@@ -262,9 +262,10 @@ func run() int {
 	logWorkerBindings(logger, cfg)
 	logRepositoryChecks(logger, cfg)
 
-	var reviewRecords *store.ReviewRecords
-	if cfg.Reviewer.Enabled() {
-		reviewRecords = openReviewRecords(logger, ownership)
+	records := openReviewRecords(logger, ownership)
+	reviewRecords := records
+	if !cfg.Reviewer.Enabled() {
+		reviewRecords = nil
 	}
 
 	d := delivery.New(delivery.Options{
@@ -282,6 +283,7 @@ func run() int {
 		ReviewRecords: reviewRecords,
 	})
 
+	ownerPRs := tele.ownerPRs(cfg, records, d)
 	merged := make(map[int]int)
 	p := &factory.Pool{
 		HoldFailedIssues: cfg.HoldFailedIssues,
@@ -292,9 +294,7 @@ func run() int {
 		Poll:             poll,
 		Once:             *onceFlag,
 		Logger:           logger,
-		FetchClaims: func(ctx context.Context) ([]github.OpenPRClaim, error) {
-			return github.OpenPRClaims(ctx, owner, repo)
-		},
+		FetchClaims:      ownerPRs.Claims,
 		FetchIssues: func(ctx context.Context, exclude map[int]bool, limit int) ([]github.Issue, error) {
 			client := github.NewClient(nil)
 			required, err := client.PublicApprovalRequired(ctx, owner, repo)
@@ -318,6 +318,7 @@ func run() int {
 			}, limit)
 		},
 		Work: func(ctx context.Context, slot int, issue github.Issue, published func(string)) factory.WorkResult {
+			defer ownerPRs.Invalidate()
 			return workResult(d.RunIssue(ctx, slot, issue, published))
 		},
 		Gate: d,
@@ -347,7 +348,11 @@ func run() int {
 	if !*onceFlag {
 		defer tele.collectLimits(sched, cfg, repoRoot, runner.SystemClock{})()
 	}
+	stopOwnerPRs := ownerPRs.Start(ctx)
 	res = runPool(ctx, p, tele)
+	stopOwnerPRs()
+	ownerPRs.Final(ctx)
+	res = withForcedStop(ctx, res)
 	if res.Report == nil {
 		logger.Info("shutting down")
 	}
@@ -360,6 +365,17 @@ func runPool(ctx context.Context, p *factory.Pool, tele *telemetry) factory.Resu
 		p.OnFreeSlotReason = tele.w.SetFreeSlotReason
 	}
 	return p.Run(ctx)
+}
+
+func withForcedStop(ctx context.Context, res factory.Result) factory.Result {
+	if !shutdown.Forced(ctx) {
+		return res
+	}
+	res.Failed = true
+	if res.Report != nil {
+		res.Report.Shutdown = factory.ShutdownForced
+	}
+	return res
 }
 
 const (
@@ -598,6 +614,26 @@ func (t *telemetry) outcomeSettler(repo string, humanReviewLogins []string, publ
 		reviews.Collect(ctx)
 		refreshPublications(ctx, publications, t.logger)
 	}
+}
+
+func (t *telemetry) ownerPRs(cfg *config.Config, records *store.ReviewRecords, d *delivery.Delivery) *delivery.OwnerPRCollector {
+	owner, repo, _ := repoid.Split(cfg.Repo)
+	opts := delivery.OwnerPROptions{
+		Repo: cfg.Repo, Records: records, History: github.NewClient(nil).FetchPRHistory,
+		List: func(ctx context.Context) (github.OpenPRList, error) { return github.OpenPRs(ctx, owner, repo) },
+		Resume: func(ctx context.Context, target delivery.ResumeTarget) error {
+			_, err := d.PrepareResume(ctx, target)
+			return err
+		},
+	}
+	if cfg.Reviewer.Enabled() {
+		opts.MaxRounds = cfg.Reviewer.EffectiveMaxRounds()
+	}
+	if t != nil {
+		opts.Ledger, opts.Logger, opts.Previous = t.w, t.logger, t.w.Snapshot().OwnerPRs
+		opts.Working = func(prURL string) bool { return t.w.Snapshot().Working(prURL) }
+	}
+	return delivery.NewOwnerPRCollector(opts)
 }
 
 func (t *telemetry) publicationCollector(owner, repo string) *release.PublicationCollector {

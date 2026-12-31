@@ -69,6 +69,7 @@ type WriterOptions struct {
 	Releases             *ReleaseObservation
 	Reviews              *ReviewObservation
 	Limits               []ProviderLimits
+	OwnerPRs             *OwnerPRs
 }
 
 type TelemetryHealth struct {
@@ -92,6 +93,7 @@ type Snapshot struct {
 	Availability  []ProviderAvailability `json:"availability"`
 	Tasks         TaskSummary            `json:"tasks"`
 	Releases      *ReleaseOutcomes       `json:"releases,omitempty"`
+	OwnerPRs      *OwnerPRs              `json:"owner_prs,omitempty"`
 
 	ProviderLimits []ProviderLimits `json:"provider_limits"`
 }
@@ -105,6 +107,7 @@ type update struct {
 	reviews  *ReviewObservation
 	delivery *deliveryUpdate
 	settle   *settleUpdate
+	ownerPRs *ownerPRsUpdate
 	terminal bool
 
 	at        time.Time
@@ -189,6 +192,7 @@ type Writer struct {
 	tasks           TaskSummary
 	releaseOutcomes *ReleaseOutcomes
 	limits          []ProviderLimits
+	ownerPRs        *OwnerPRs
 	daily           dailyHistory
 	taskRecords     taskHistory
 	unresolved      []UnresolvedDelivery
@@ -249,6 +253,11 @@ func NewWriter(st *Store, rec Recovery, opts WriterOptions) (*Writer, error) {
 			opts.Warn(fmt.Errorf("telemetry provider limits unreadable, starting without them: %w", lerr))
 		}
 		opts.Limits = cached
+	}
+	if opts.OwnerPRs == nil {
+		if previous, serr := st.ReadState(); serr == nil {
+			opts.OwnerPRs = previous.OwnerPRs
+		}
 	}
 	return newWriter(st, st, ids, rec.Runs, opts), nil
 }
@@ -311,6 +320,7 @@ func newWriter(st *Store, be backend, ids []string, runs []RunSummary, opts Writ
 		w.reviews.Store(&cached)
 	}
 	w.limits = normalizeLimits(opts.Limits)
+	w.ownerPRs = opts.OwnerPRs.Clone()
 	w.ticker = opts.NewTicker(opts.HeartbeatInterval)
 	for _, id := range ids {
 		w.reserved[id] = struct{}{}
@@ -708,6 +718,10 @@ func (w *Writer) loop() {
 		case <-w.wake:
 		case <-w.ticker.C():
 			if !w.isClosed() {
+				if w.snap.Load().OwnerPRs.proofExpired(w.opts.Now()) {
+					w.publish()
+					w.notify()
+				}
 				w.writeState(w.opts.Now(), false)
 			}
 			continue
@@ -859,6 +873,10 @@ func (w *Writer) apply(u update) {
 	}
 	if u.reviews != nil {
 		w.applyReviews(*u.reviews)
+		return
+	}
+	if u.ownerPRs != nil {
+		w.applyOwnerPRs(*u.ownerPRs)
 		return
 	}
 	id := u.sum.RunID
@@ -1219,7 +1237,7 @@ func (w *Writer) publish() {
 		StorageErrors:     w.storageErrors,
 		LastError:         w.lastErr,
 	}
-	if prev := w.snap.Load(); w.changed || prev == nil || prev.Health != health {
+	if prev := w.snap.Load(); w.changed || prev == nil || prev.Health != health || prev.OwnerPRs.proofExpired(now) {
 		w.changedAt = now
 		w.changed = false
 	}
@@ -1235,6 +1253,7 @@ func (w *Writer) publish() {
 		Providers:     make([]ProviderEvent, 0, len(w.providers)),
 		Tasks:         cloneTaskSummary(w.tasks),
 		Releases:      w.releaseOutcomes,
+		OwnerPRs:      projectOwnerPRs(w.ownerPRs, w.runs, now),
 
 		ProviderLimits: CloneProviderLimits(w.limits),
 	}
@@ -1347,6 +1366,7 @@ func cloneSummary(r RunSummary) RunSummary {
 
 func cloneState(st FactoryState) FactoryState {
 	st.Waiting = slices.Clone(st.Waiting)
+	st.OwnerPRs = st.OwnerPRs.Clone()
 	st.UpdatedAt = clonePtr(st.UpdatedAt)
 	st.DrainingSince = clonePtr(st.DrainingSince)
 	st.Today = cloneDaySummary(st.Today)

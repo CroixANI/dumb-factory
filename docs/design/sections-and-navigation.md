@@ -35,7 +35,7 @@ Task pages stay as they are and open from any section.
 
 ## Now
 
-- **Needs attention**: an amber block that appears only when a slot waits on a provider or a provider window is ahead of pace. Each line names the slot or provider, the reason and the time it resumes or the projected limit time. Without problems the block is absent, not empty.
+- **Needs attention**: an amber block that appears only when a PR needs the owner, a slot waits on a provider or a provider window is ahead of pace. The first line counts and links the PRs that need the owner. Each other line names the slot or provider, the reason and the time it resumes or the projected limit time. Without problems the block is absent, not empty.
 - **Active slots**: on a phone each slot is one row with the task link (`#id`), title, status chip and elapsed time. A waiting slot adds one line with the reason and the countdown. Free slots collapse to one line. The stage rail stays on the desktop card and on the task page, which also has the worker, branch and log path. The live progress message is only in `/api/status`: task pages never contain free text from an agent.
 - **Provider limits**: one row per provider or model group (agy reports Gemini and Claude/GPT groups separately). Each row shows the used percentages of the 5-hour and weekly windows that the provider reports, a bar for the 5-hour window, or else the weekly one, with a tick for elapsed time in the window, and the reset time. A paused group turns amber and shows the retry countdown. The paused state replaces today's separate pause banner.
 - **Today**: runs by outcome, cost and tokens with coverage, average step duration.

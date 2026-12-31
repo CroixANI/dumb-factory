@@ -138,7 +138,7 @@ func assertNoStartupLabels(t *testing.T, calls string) {
 	if !found {
 		t.Fatalf("no issue discovery in gh calls:\n%s", calls)
 	}
-	if strings.Contains(before, "label") {
+	if strings.Contains(strings.ReplaceAll(before, "labels(first: 100) { nodes { name } }", ""), "label") {
 		t.Errorf("startup provisioned labels before issue discovery:\n%s", before)
 	}
 }

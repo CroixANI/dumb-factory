@@ -97,7 +97,7 @@ Each row SHALL show the runs started, how many of them succeeded and the cost me
 - **THEN** its row shows today's values as unknown
 
 ### Requirement: Fleet summary and filters
-The overview SHALL show active and all factories, busy slots and capacity of active factories, split into working and waiting, with their work outside slots, repositories that need attention and today's cost. Filters SHALL offer all, active, needing attention and stopped repositories without changing the totals. A repository needs attention when it has no signal, a waiting slot, a waiting PR, a paused provider or a limit warning. The last pause of a stopped factory SHALL NOT count.
+The overview SHALL show active and all factories, busy slots and capacity of active factories, split into working and waiting, with their work outside slots, repositories that need attention and today's cost. Filters SHALL offer all, active, needing attention and stopped repositories without changing the totals. A repository needs attention when it has no signal, a waiting slot, a PR that needs the owner, a waiting PR, a paused provider or a limit warning. The last pause of a stopped factory SHALL NOT count.
 
 #### Scenario: Provider pause
 - **WHEN** a provider of an active factory is paused
@@ -106,6 +106,13 @@ The overview SHALL show active and all factories, busy slots and capacity of act
 #### Scenario: Narrow screen
 - **WHEN** the overview opens on a screen 360 CSS pixels wide
 - **THEN** every row stays readable, its state stands to the right of the name, also beside a long name, and the page does not scroll sideways
+
+### Requirement: PRs that need the owner
+The row SHALL state how many PRs of the repository need the owner in a line with the style of the limit warnings. A labelled PR that still occupies a slot SHALL be in this number. PRs that only wait for a merge SHALL NOT be in it, and a PR in this number SHALL NOT be counted as a waiting PR.
+
+#### Scenario: Two stopped PRs
+- **WHEN** automation stopped on two open PRs of a factory and a third PR waits for its merge
+- **THEN** the row shows `! 2 PRs need you` and `+1 PR`, and the repository counts as needing attention
 
 ### Requirement: Provider limit warnings
 The overview SHALL NOT show the usage of every provider. The row of an active or stopping factory SHALL name each limit window that is used up or that runs out before its reset at the current pace, with the used share and the projected time. It SHALL use only readings of that factory that are at most 30 minutes old and SHALL leave out paused providers and windows that ended.

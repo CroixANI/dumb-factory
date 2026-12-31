@@ -33,6 +33,8 @@ func runCLICommand(c testcmd.Command) int {
 		return cliGit(c)
 	case "once-gh", "approval-gh":
 		return onceGitHub(c)
+	case "owner-prs-gh":
+		return ownerPRsGitHub(c)
 	case "once-claude", "approval-claude":
 		return onceClaude(c)
 	case "codex-limits":

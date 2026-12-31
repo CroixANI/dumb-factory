@@ -3,7 +3,9 @@ query($owner: String!, $repo: String!, $endCursor: String) {
     pullRequests(states: OPEN, first: 50, after: $endCursor) {
       pageInfo { hasNextPage endCursor }
       nodes {
-        number url body headRefName
+        number url title body headRefName headRefOid baseRefName baseRefOid
+        updatedAt isDraft isCrossRepository viewerDidAuthor mergeable
+        labels(first: 100) { nodes { name } }
         closingIssuesReferences(first: 50) {
           pageInfo { hasNextPage endCursor }
           nodes { number repository { nameWithOwner } }

@@ -144,6 +144,7 @@ type page struct {
 	Busy        int
 	Outside     int
 	SlotCards   []slotView
+	OwnerPRs    *ownerPRsView
 	WaitingPRs  []waitingView
 	Tasks       tasksView
 	Releases    releasesView
@@ -196,6 +197,7 @@ func buildPage(in Input) page {
 		WaitingPRs:  newWaitingPRs(snap),
 		TaskPages:   newTaskPages(snap.Tasks, in.Repository, limit),
 	}
+	p.OwnerPRs = newOwnerPRs(snap, in.Repository, p.SlotCards)
 	p.Busy, p.Outside = countBusy(p.SlotCards)
 	p.Stats = []statView{
 		metricStat("Cost (USD)", p.Total.Cost),
@@ -205,7 +207,7 @@ func buildPage(in Input) page {
 	p.AvgStep = durationStat("Avg step duration", p.Total)
 	p.Outcomes = newDistribution(p.Tasks.Counts, p.Tasks.Finished)
 	p.Releases.Recent = recentReleases(snap.Releases, snap.GeneratedAt)
-	p.Now = newNow(snap, p.SlotCards, entries, in.live)
+	p.Now = newNow(snap, p.SlotCards, entries, p.OwnerPRs, in.live)
 	p.Factory = newFactoryState(snap, p.SlotCards)
 	addTaskSlots(p.TaskPages, p.SlotCards)
 	addTaskWaits(p.TaskPages, p.WaitingPRs)

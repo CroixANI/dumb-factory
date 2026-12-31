@@ -72,6 +72,23 @@ type openPR struct {
 	Body                    *string                  `json:"body"`
 	HeadRefName             *string                  `json:"headRefName"`
 	ClosingIssuesReferences *connection[relatedNode] `json:"closingIssuesReferences"`
+
+	Title             string        `json:"title"`
+	HeadRefOid        string        `json:"headRefOid"`
+	BaseRefName       string        `json:"baseRefName"`
+	IsDraft           *bool         `json:"isDraft"`
+	IsCrossRepository *bool         `json:"isCrossRepository"`
+	ViewerDidAuthor   *bool         `json:"viewerDidAuthor"`
+	Labels            *openPRLabels `json:"labels"`
+	UpdatedAt         string        `json:"updatedAt"`
+	BaseRefOid        string        `json:"baseRefOid"`
+	Mergeable         string        `json:"mergeable"`
+}
+
+type openPRLabels struct {
+	Nodes []struct {
+		Name string `json:"name"`
+	} `json:"nodes"`
 }
 
 type OpenPRClaim struct {
@@ -90,6 +107,19 @@ func (c *Client) OpenPRClaimedIssues(ctx context.Context, owner, repo string) (m
 }
 
 func (c *Client) OpenPRClaims(ctx context.Context, owner, repo string) ([]OpenPRClaim, error) {
+	list, err := c.OpenPRs(ctx, owner, repo)
+	return list.Claims, err
+}
+
+func (c *Client) OpenPRs(ctx context.Context, owner, repo string) (OpenPRList, error) {
+	prs, err := c.fetchOpenPRs(ctx, owner, repo)
+	if err != nil {
+		return OpenPRList{}, err
+	}
+	return OpenPRList{Claims: claimsFromPRs(prs, owner, repo), PRs: openPRDetails(prs, owner, repo)}, nil
+}
+
+func (c *Client) fetchOpenPRs(ctx context.Context, owner, repo string) ([]openPR, error) {
 	vars := map[string]string{"owner": owner, "repo": repo}
 	var prs []openPR
 	cursor := ""
@@ -124,7 +154,7 @@ func (c *Client) OpenPRClaims(ctx context.Context, owner, repo string) ([]OpenPR
 		}
 		cursor = next
 	}
-	return claimsFromPRs(prs, owner, repo), nil
+	return prs, nil
 }
 
 func (c *Client) completeClosingRefs(ctx context.Context, owner, repo string, pr *openPR) error {
