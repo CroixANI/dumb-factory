@@ -3,6 +3,7 @@ package delivery
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"sync"
 
 	"dumb-factory/internal/github"
@@ -42,7 +43,7 @@ func (p *PendingReadyPR) Observe(ctx context.Context) readypr.Observation {
 		result.Repair = readypr.Repair{Head: o.snapshot.HeadSHA, Failed: o.failed}
 	}
 	p.lastCI = github.FailedRunAttempt{}
-	if o.clean && result.Repair.Head == "" && p.observer.updateBehind(ctx, o.snapshot) {
+	if o.clean && result.Repair.Head == "" && (p.observer.updateSettling() || p.observer.updateBehind(ctx, o.snapshot)) {
 		result.After = p.observer.delay(true)
 	}
 	return result
@@ -127,6 +128,11 @@ func (w *issueWorker) transferReady(ctx context.Context, issue int, pr published
 	if ctx.Err() != nil {
 		return ResultCanceled, true
 	}
+	w.watchReady(ctx, handoff, id, issue, pr, state)
+	return ResultTransferred, true
+}
+
+func (w *issueWorker) watchReady(ctx context.Context, handoff *readypr.Handoff, id readypr.Identity, issue int, pr publishedPR, state *prRepairState) {
 	tr := traceFrom(ctx)
 	tr.releaseSlot()
 	client := github.NewClient(nil)
@@ -136,5 +142,29 @@ func (w *issueWorker) transferReady(ctx context.Context, issue int, pr published
 		observer: newReadyPRObserver(pr, state, w.poll, client).updateWith(w.updates, client.VerifyPRIssueClaim, issue),
 		issue:    issue, registry: w.registry, trace: tr,
 	}
-	return ResultTransferred, true
+}
+
+func (w *issueWorker) transferHeld(ctx context.Context, logger *slog.Logger, issue int, repairer *conflictRepairer, cleanup func() error) func(github.PRSnapshot) bool {
+	handoff := readypr.FromContext(ctx)
+	if handoff == nil || handoff.AcceptHeld == nil || w.repairReady == nil || w.registry == nil {
+		return nil
+	}
+	reported := false
+	return func(snap github.PRSnapshot) bool {
+		pr := repairer.publication()
+		pr.draft = false
+		id := readypr.Identify(pr.repo, snap.Number)
+		if pr.verifyIdentity(snap) != nil || !handoff.AcceptHeld(id) {
+			return false
+		}
+		if err := cleanup(); err != nil {
+			if !reported {
+				logger.Warn("PR waits for a person but keeps its slot: the worktree could not be cleaned up", "pr_url", pr.url, "err", err)
+				reported = true
+			}
+			return false
+		}
+		w.watchReady(ctx, handoff, id, issue, pr, repairer.prRepairState)
+		return true
+	}
 }

@@ -37,6 +37,7 @@ const (
 	monitorCanceled
 	monitorEscalated
 	monitorHandoff
+	monitorTransferred
 )
 
 func (o monitorOutcome) String() string {
@@ -51,6 +52,8 @@ func (o monitorOutcome) String() string {
 		return "escalated"
 	case monitorHandoff:
 		return "handoff"
+	case monitorTransferred:
+		return "transferred"
 	}
 	return fmt.Sprintf("monitorOutcome(%d)", int(o))
 }
@@ -92,6 +95,7 @@ type mergeMonitor struct {
 	checkoutHead func(ctx context.Context) (string, error)
 	branchHead   func(ctx context.Context, repo, branch string) (string, error)
 	onConflict   func(ctx context.Context, snap github.PRSnapshot) conflictAction
+	onHold       func(snap github.PRSnapshot) bool
 	report       func(ctx context.Context, snap github.PRSnapshot, head string, reason escalationReason) bool
 	sleep        func(ctx context.Context, d time.Duration) error
 }
@@ -126,6 +130,10 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 			}
 			if m.state.externalHead == "" && m.state.expectedHead == "" && m.matchesBranch(snap) {
 				m.state.expectedHead = snap.HeadSHA
+			}
+			if m.onHold != nil && m.matchesLiveSource(snap) && holdState(snap) == readypr.HoldPresent && m.onHold(snap) {
+				logger.Info("PR is a Draft or waits for a person; watching it without a slot")
+				return monitorTransferred
 			}
 		}
 		switch observation.kind {

@@ -2,11 +2,14 @@ package readypr
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
 	"dumb-factory/internal/github"
 )
+
+var ErrHeld = errors.New("pull request waits for a person or other work")
 
 type Outcome string
 
@@ -65,6 +68,7 @@ type Recovered struct {
 type Handoff struct {
 	PR         Identity
 	Accept     func(Identity) bool
+	AcceptHeld func(Identity) bool
 	Monitor    Monitor
 	Quarantine func(error)
 }

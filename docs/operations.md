@@ -28,14 +28,14 @@ On contention only, the duplicate launch reads the owner's `state.json` once and
 
 ## Ready PRs and slots
 
-In continuous mode without `max_open_issue_prs`, a PR keeps its slot until it is merged or closed. This also holds after a restart:
+In continuous mode without `max_open_issue_prs`, a PR keeps its slot until it is merged or closed, also after a restart:
 
-- **Order.** The factory finds its open Ready PRs before it starts new issues and gives them slots. A PR with a confirmed conflict or a failed check that the factory can repair comes first. The others follow by PR number.
+- **Order.** The factory finds its open Ready PRs before it starts new issues and gives them slots. A PR with a confirmed conflict or a failed check that the factory can repair comes first. The others follow by PR number. While more PRs wait than slots are free, a slot stays free until the factory has read all of them again.
 - **More PRs than slots.** The remaining PRs wait under **Waiting PRs**. The factory reads each of them every `poll_interval`, but not more often than every 10 seconds, and updates [branches behind `main`](#branches-behind-main). A repair waits for the next free slot. New issues start only when no such PR waits for a slot.
-- **PRs for a person.** A Draft and a PR with `automation-stopped` or `needs-human-review` get no slot after a restart. If such a label appears on a PR that the factory found after a restart, or the PR returns to Draft, the PR leaves its slot. It returns when the hold is removed and a slot is free.
-- **Failed reads.** If GitHub does not return the list of open PRs, the factory starts no new issues, logs `Ready PR recovery incomplete` and tries again every `poll_interval`. If single PRs stay unreadable after five attempts, the factory logs a warning and starts new issues. It keeps reading those PRs, and their issues stay claimed.
+- **PRs for a person.** A Draft and a PR with `automation-stopped` or `needs-human-review` hold no slot. If such a label appears on a PR that waits for merge in a slot, or the PR returns to Draft, the PR leaves the slot. A worker removes its worktree first and keeps the slot if that fails. The factory notices a removed hold within `poll_interval`, and the PR waits for a slot again. Such PRs do not keep idle actions from running. A PR continued with `resume` keeps its slot until merge or closure.
+- **Failed reads.** If GitHub does not return the list of open PRs, the factory starts no new issues, logs `Ready PR recovery incomplete` and tries again every `poll_interval`. If single PRs stay unreadable after five attempts, the factory logs a warning and starts new issues. Until then free slots stay free. The factory keeps reading those PRs, and their issues stay claimed.
 
-With `--once` the factory does not look for earlier Ready PRs before the batch.
+With `--once` the factory does not look for earlier Ready PRs before the batch, and a PR keeps its slot also while it waits for a person.
 
 ## Bounded Ready handoff
 

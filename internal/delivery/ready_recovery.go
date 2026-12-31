@@ -18,21 +18,27 @@ func (d *Delivery) RecoverReady(ctx context.Context, listed github.OpenPRClaim) 
 func (d *Delivery) recoverReady(ctx context.Context, gh *github.Client, listed github.OpenPRClaim) (*readypr.Recovered, error) {
 	repo := d.cfg.Repo
 	if d.worker.repairReady == nil || !strings.EqualFold(listed.Repo, repo) || !matchesIdlePR(repo, listed.Number, listed.URL) ||
-		len(listed.Issues) != 1 || d.registry.watched(listed.URL) {
+		len(listed.Issues) != 1 {
 		return nil, nil
+	}
+	if d.registry.watched(listed.URL) {
+		return nil, readypr.ErrHeld
 	}
 	ev, err := gh.FetchPREligibilityEvidence(ctx, repo, listed.Number)
 	if err != nil {
 		return nil, err
 	}
-	if ev.State != "OPEN" || ev.Draft || ev.CrossRepository || !strings.EqualFold(ev.HeadRepo, repo) || ev.BaseRef != "main" ||
-		ev.Author != ev.Viewer || len(agentProviders(ev.Labels)) != 1 || AutomationHeld(ev) ||
+	if ev.State != "OPEN" || ev.CrossRepository || !strings.EqualFold(ev.HeadRepo, repo) || ev.BaseRef != "main" ||
+		ev.Author != ev.Viewer || len(agentProviders(ev.Labels)) != 1 ||
 		git.ValidateBranchName(ev.HeadRef) != nil || !automationAdmitsBranch(ev.HeadRef, 0) {
 		return nil, nil
 	}
+	if ev.Draft || AutomationHeld(ev) {
+		return nil, readypr.ErrHeld
+	}
 	state := d.registry.acquire(listed.URL)
 	if state == nil {
-		return nil, nil
+		return nil, readypr.ErrHeld
 	}
 	watching := false
 	defer func() {

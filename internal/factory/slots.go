@@ -22,6 +22,7 @@ type issueClaim struct {
 	reopenCount int
 	public      bool
 	quarantined bool
+	held        bool
 }
 
 type slotClaims struct {
@@ -117,6 +118,36 @@ func (s *slotClaims) reserve(issue, slot, reopenCount int, public bool, pr ready
 	return owner
 }
 
+func (s *slotClaims) reservePending(ctx context.Context, issue github.Issue, pr readypr.Identity) (claimOwner, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, claimed := s.issues[issue.Number]; claimed || ctx.Err() != nil {
+		return claimOwner{}, false
+	}
+	return s.reserve(issue.Number, 0, issue.ReopenCount, issue.PublicApprovalRequired, pr), true
+}
+
+func (s *slotClaims) setHeld(owner claimOwner, held bool) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if claim, ok := s.issues[owner.issue]; ok && claim.owner == owner {
+		claim.held = held
+		s.issues[owner.issue] = claim
+	}
+}
+
+func (s *slotClaims) working() bool {
+	for _, claim := range s.issues {
+		if !s.keepSlots || !claim.held || claim.slot != 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *slotClaims) acceptReady(owner claimOwner, pr readypr.Identity) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -179,13 +210,14 @@ func (s *slotClaims) transferToPending(owner claimOwner, pr readypr.Identity) (c
 	return claim.owner, true
 }
 
-func (s *slotClaims) retainSlot(owner claimOwner) (claimOwner, bool) {
+func (s *slotClaims) retainSlot(owner claimOwner, pr readypr.Identity) (claimOwner, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	claim, ok := s.issues[owner.issue]
 	if !ok || claim.owner != owner || claim.slot == 0 || claim.quarantined {
 		return claimOwner{}, false
 	}
+	claim.pr = pr
 	claim.owner.generation++
 	s.issues[owner.issue] = claim
 	return claim.owner, true
@@ -224,7 +256,7 @@ func (s *slotClaims) retire(owner claimOwner, merged bool) (issueClaim, bool) {
 func (s *slotClaims) startIdle() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.idle || len(s.issues) != 0 {
+	if s.idle || s.working() {
 		return false
 	}
 	s.idle = true

@@ -201,7 +201,13 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 		return result
 	}
 	endWait := tr.waitMerge()
-	outcome := w.newMonitor(&issue, task, dir, branch, prURL, repairer, logger).run(ctx)
+	monitor := w.newMonitor(&issue, task, dir, branch, prURL, repairer, logger)
+	monitor.onHold = w.transferHeld(ctx, logger, issue.Number, repairer, cleanup)
+	outcome := monitor.run(ctx)
+	if outcome == monitorTransferred {
+		watchedPR = ""
+		return ResultTransferred
+	}
 	endWait(outcome.String())
 	logger.Info("PR wait completed", "pr_url", prURL, "outcome", outcome)
 	return issueMonitorResult(outcome)

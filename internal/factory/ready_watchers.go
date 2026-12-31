@@ -10,7 +10,10 @@ import (
 	"dumb-factory/internal/readypr"
 )
 
-const maxProvisionalReads = 3
+const (
+	maxProvisionalReads = 3
+	defaultReadTimeout  = 30 * time.Second
+)
 
 type readyWatch struct {
 	owner   claimOwner
@@ -26,10 +29,14 @@ type readyWatchers struct {
 	claims   *slotClaims
 	rotation []*readyWatch
 	queue    []*readyWatch
+
+	readTimeout time.Duration
 }
 
-func (w *readyWatchers) add(owner claimOwner, pr readypr.Identity, monitor readypr.Monitor) {
-	w.rotation = append(w.rotation, &readyWatch{owner: owner, pr: pr, monitor: monitor})
+func (w *readyWatchers) add(owner claimOwner, pr readypr.Identity, monitor readypr.Monitor) *readyWatch {
+	watch := &readyWatch{owner: owner, pr: pr, monitor: monitor}
+	w.rotation = append(w.rotation, watch)
+	return watch
 }
 
 func (w *readyWatchers) deadline() (time.Time, bool) {
@@ -75,31 +82,39 @@ func (w *readyWatchers) observe(ctx context.Context, watch *readyWatch, logger *
 	if ctx.Err() != nil {
 		return readypr.Observation{Terminal: readypr.Canceled}
 	}
-	const readTimeout = 30 * time.Second
+	readTimeout := w.readTimeout
+	if readTimeout <= 0 {
+		readTimeout = defaultReadTimeout
+	}
 	readCtx, cancel := context.WithTimeout(ctx, readTimeout)
 	defer cancel()
 	o := watch.monitor.Observe(w.claims.watchContext(readCtx, watch.owner))
 	if readCtx.Err() == context.DeadlineExceeded && ctx.Err() == nil && (o.Terminal == readypr.Canceled || o.Terminal == "") {
-		o = readypr.Observation{After: readTimeout, Err: readCtx.Err()}
+		o = readypr.Observation{After: readTimeout, Err: readCtx.Err(), Provisional: true}
 	}
 	if o.Err != nil {
 		logger.Warn("Ready PR observation incomplete", "repo", watch.pr.Repo, "pr", watch.pr.Number, "err", o.Err)
 	}
 	watch.due = now().Add(o.After)
 	watch.reads++
-	watch.settled = watch.settled || !o.Provisional || watch.reads >= maxProvisionalReads
-	if o.Hold != readypr.HoldUnknown {
-		watch.held = o.Hold == readypr.HoldPresent
-	}
+	watch.settled = watch.settled || !o.Provisional || o.Repair.Head != "" || watch.reads >= maxProvisionalReads
 	if o.Repair.Head == "" {
 		w.queue = removeWatch(w.queue, watch)
 	} else if !slices.Contains(w.queue, watch) {
 		w.queue = append(w.queue, watch)
 	}
-	if watch.held && o.Terminal == "" {
-		w.leaveSlot(watch, logger)
+	if o.Hold != readypr.HoldUnknown && o.Terminal == "" {
+		w.setHeld(watch, o.Hold == readypr.HoldPresent, logger)
 	}
 	return o
+}
+
+func (w *readyWatchers) setHeld(watch *readyWatch, held bool, logger *slog.Logger) {
+	watch.held = held
+	if held {
+		w.leaveSlot(watch, logger)
+	}
+	w.claims.setHeld(watch.owner, held)
 }
 
 func (w *readyWatchers) leaveSlot(watch *readyWatch, logger *slog.Logger) {
@@ -125,34 +140,42 @@ func (w *readyWatchers) recheckPending() {
 	}
 }
 
-func (w *readyWatchers) fillSlots(ctx context.Context, logger *slog.Logger) bool {
+func (w *readyWatchers) candidates() (repairs, waiting []*readyWatch) {
 	if !w.claims.keepSlots {
-		return false
+		return nil, nil
 	}
-	var repairs, waiting []*readyWatch
 	for _, watch := range w.queue {
 		if w.claims.slotOf(watch.owner) == 0 {
 			repairs = append(repairs, watch)
 		}
 	}
-	provisional := false
 	for _, watch := range w.rotation {
 		if !watch.held && w.claims.slotOf(watch.owner) == 0 && !slices.Contains(repairs, watch) {
 			waiting = append(waiting, watch)
-			provisional = provisional || !watch.settled
 		}
 	}
 	slices.SortFunc(waiting, func(a, b *readyWatch) int { return cmp.Compare(a.pr.Number, b.pr.Number) })
-	pending := append(repairs, waiting...)
-	if provisional && len(pending) > w.claims.free() {
-		pending = repairs
+	return repairs, waiting
+}
+
+func (w *readyWatchers) fillSlots(ctx context.Context, unread bool, logger *slog.Logger) bool {
+	repairs, waiting := w.candidates()
+	contested := unread || len(repairs)+len(waiting) > w.claims.free()
+	unsettled := func(watch *readyWatch) bool { return !watch.settled }
+	for _, watch := range repairs {
+		if contested && unsettled(watch) || !w.holdSlot(ctx, watch, logger) {
+			return true
+		}
 	}
-	for _, watch := range pending {
+	if contested && len(waiting) != 0 && (unread || slices.ContainsFunc(waiting, unsettled)) {
+		return true
+	}
+	for _, watch := range waiting {
 		if !w.holdSlot(ctx, watch, logger) {
 			return true
 		}
 	}
-	return len(pending) < len(repairs)+len(waiting)
+	return false
 }
 
 func (w *readyWatchers) holdSlot(ctx context.Context, watch *readyWatch, logger *slog.Logger) bool {

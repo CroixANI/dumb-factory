@@ -17,6 +17,7 @@ import (
 type heldPR struct {
 	number, issue int
 	unreadable    int
+	attempts      int
 	slot          int
 	reads         int
 	state         readypr.Observation
@@ -33,6 +34,8 @@ type heldSlotsTest struct {
 	prs    []*heldPR
 	issues []int
 	events []string
+	onList func()
+	onRead func(*heldPR)
 }
 
 func newHeldSlotsTest(t *testing.T, slots int, prs ...*heldPR) *heldSlotsTest {
@@ -52,10 +55,15 @@ func (f *heldSlotsTest) recordLocked(format string, args ...any) {
 func (f *heldSlotsTest) claims(context.Context) ([]github.OpenPRClaim, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.onList != nil {
+		f.onList()
+	}
 	var open []github.OpenPRClaim
 	for _, pr := range f.prs {
 		if pr.state.Terminal == "" {
-			open = append(open, openPR(pr.number, pr.issue))
+			claim := openPR(pr.number, pr.issue)
+			claim.Held = pr.state.Hold == readypr.HoldPresent
+			open = append(open, claim)
 		}
 	}
 	return open, nil
@@ -65,6 +73,10 @@ func (f *heldSlotsTest) recover(_ context.Context, listed github.OpenPRClaim) (*
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	pr := f.prs[slices.IndexFunc(f.prs, func(pr *heldPR) bool { return pr.number == listed.Number })]
+	pr.attempts++
+	if pr.state.Hold == readypr.HoldPresent {
+		return nil, readypr.ErrHeld
+	}
 	if pr.unreadable != 0 {
 		pr.unreadable--
 		return nil, github.ErrIncomplete
@@ -77,6 +89,9 @@ func (f *heldSlotsTest) recover(_ context.Context, listed github.OpenPRClaim) (*
 				return readypr.Observation{Terminal: readypr.Canceled}
 			}
 			pr.reads++
+			if f.onRead != nil {
+				f.onRead(pr)
+			}
 			o := pr.state
 			o.After = time.Millisecond
 			if o.Hold == readypr.HoldUnknown {
@@ -387,6 +402,245 @@ func TestArchivePRsAreUpdatedWhileSlotsAreBusy(t *testing.T) {
 			}
 			f.start()
 			f.wait("three archive passes", func() bool { return updates >= 3 })
+		})
+	}
+}
+
+func TestSlotsWaitUntilEveryPRIsRead(t *testing.T) {
+	t.Run("conflict read on the second pass", func(t *testing.T) {
+		f := newHeldSlotsTest(t, 1, &heldPR{number: 20, issue: 10}, &heldPR{number: 21, issue: 11, unreadable: 1, state: conflictedPR})
+		f.start()
+		f.waitEvents("#21 in 1", "repair #21 in 1")
+		f.waitReads(20, 3)
+		f.waitEvents("#21 in 1", "repair #21 in 1")
+	})
+	t.Run("never read", func(t *testing.T) {
+		f := newHeldSlotsTest(t, 1, &heldPR{number: 20, issue: 10}, &heldPR{number: 21, issue: 11, unreadable: -1})
+		f.onRead = func(pr *heldPR) {
+			if pr.slot != 0 && f.prs[1].attempts < maxRecoveryReads {
+				t.Errorf("PR #%d took a slot after %d reads of the unreadable PR", pr.number, f.prs[1].attempts)
+			}
+		}
+		f.start()
+		f.waitEvents("#20 in 1")
+	})
+}
+
+func TestFreedSlotGoesToARepairThatIsStillNeeded(t *testing.T) {
+	f := newHeldSlotsTest(t, 1, &heldPR{number: 20, issue: 10}, &heldPR{number: 21, issue: 11}, &heldPR{number: 22, issue: 12})
+	f.start()
+	f.waitEvents("#20 in 1")
+	f.set(21, conflictedPR)
+	f.waitReads(21, 2)
+	f.set(22, conflictedPR)
+	f.waitReads(22, 2)
+	f.mu.Lock()
+	f.onRead = func(pr *heldPR) {
+		if pr.number == 20 && pr.state.Terminal == "" {
+			pr.state, f.prs[1].state = mergedPR, readypr.Observation{}
+		}
+	}
+	f.mu.Unlock()
+	f.waitEvents("#20 in 1", "#20 merged", "#22 in 1", "repair #22 in 1")
+}
+
+func TestTimedOutReadIsRepeatedBeforeASlotIsGiven(t *testing.T) {
+	for name, timeouts := range map[string]int{"first read": 1, "every read": -1} {
+		t.Run(name, func(t *testing.T) {
+			run := poolRun{claims: newSlotClaims(1)}
+			run.claims.keepSlots = true
+			w := &run.watchers
+			w.claims, w.readTimeout = run.claims, 10*time.Millisecond
+			var held []int
+			reads := 0
+			watch := func(number int, observe func(context.Context) readypr.Observation) {
+				pr := readypr.Identify("o/r", number)
+				w.add(run.claims.reserve(number, 0, 0, false, pr), pr, &testReadyMonitor{
+					observe: observe, assign: func(int) { held = append(held, number) },
+				})
+			}
+			watch(20, func(context.Context) readypr.Observation { return readypr.Observation{} })
+			watch(21, func(ctx context.Context) readypr.Observation {
+				if reads++; timeouts < 0 || reads <= timeouts {
+					<-ctx.Done()
+					return readypr.Observation{Terminal: readypr.Canceled}
+				}
+				return conflictedPR
+			})
+			at := time.Now()
+			for i := 0; i < 20 && len(held) == 0; i++ {
+				w.poll(context.Background(), discardLogger(), func() time.Time { return at })
+				w.fillSlots(context.Background(), false, discardLogger())
+				at = at.Add(time.Second)
+			}
+			want, wantReads := 21, 2
+			if timeouts < 0 {
+				want, wantReads = 20, maxProvisionalReads
+			}
+			if !slices.Equal(held, []int{want}) || reads != wantReads {
+				t.Fatalf("slots went to %v after %d reads of PR #21, want #%d after %d", held, reads, want, wantReads)
+			}
+		})
+	}
+}
+
+func TestHeldPRDoesNotBlockIdleWork(t *testing.T) {
+	f := newHeldSlotsTest(t, 1, &heldPR{number: 20, issue: 10})
+	f.issues = nil
+	entered, release := make(chan struct{}), make(chan struct{})
+	passes := 0
+	f.p.OnIdle = func(ctx context.Context) IdleResult {
+		f.mu.Lock()
+		passes++
+		first := passes == 1
+		if f.prs[0].slot != 0 || !slices.Contains(f.events, "#20 in 0") {
+			t.Errorf("idle work ran before PR #20 left its slot: %v", f.events)
+		}
+		f.mu.Unlock()
+		if first {
+			close(entered)
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+		}
+		return IdleResult{}
+	}
+	f.start()
+	f.waitReads(20, 5)
+	f.waitEvents("#20 in 1")
+	f.set(20, personalPR)
+	waitDone(t, entered)
+	f.waitReads(20, 3)
+	f.set(20, readypr.Observation{})
+	f.waitReads(20, 3)
+	f.waitEvents("#20 in 1", "#20 in 0")
+	close(release)
+	f.waitEvents("#20 in 1", "#20 in 0", "#20 in 1")
+}
+
+func TestPRReturnedByAPersonIsWatchedAgain(t *testing.T) {
+	for _, limit := range []int{0, 3} {
+		t.Run(fmt.Sprintf("busy slot, limit %d", limit), func(t *testing.T) {
+			f := newHeldSlotsTest(t, 1, &heldPR{number: 21, issue: 11, state: personalPR})
+			f.p.MaxOpenIssuePRs = limit
+			listings := 0
+			f.onList = func() { listings++ }
+			f.start()
+			f.waitEvents("issue 40 in 1")
+			f.wait("more PR lists", func() bool { return listings >= 5 })
+			f.mu.Lock()
+			attempts := f.prs[0].attempts
+			f.mu.Unlock()
+			if attempts != 0 {
+				t.Fatalf("read the listed held PR %d times", attempts)
+			}
+			f.set(21, readypr.Observation{})
+			f.waitReads(21, 5)
+			f.waitEvents("issue 40 in 1")
+		})
+	}
+	t.Run("before a new issue", func(t *testing.T) {
+		f := newHeldSlotsTest(t, 1, &heldPR{number: 21, issue: 11, state: personalPR})
+		f.issues = nil
+		listings := 0
+		f.onList = func() {
+			if listings++; listings == 5 {
+				f.prs[0].state, f.issues = readypr.Observation{}, []int{40}
+			}
+		}
+		f.start()
+		f.waitEvents("#21 in 1")
+		f.waitReads(21, 5)
+		f.waitEvents("#21 in 1")
+	})
+	t.Run("still held on GitHub", func(t *testing.T) {
+		f := newHeldSlotsTest(t, 1, &heldPR{number: 21, issue: 11})
+		claims := f.p.FetchClaims
+		f.p.FetchClaims = func(ctx context.Context) ([]github.OpenPRClaim, error) {
+			prs, err := claims(ctx)
+			for i := range prs {
+				prs[i].Held = false
+			}
+			return prs, err
+		}
+		f.set(21, personalPR)
+		f.start()
+		f.waitEvents("issue 40 in 1")
+		f.set(21, readypr.Observation{})
+		f.waitReads(21, 3)
+	})
+}
+
+func TestWorkerPRForAPersonLeavesItsSlot(t *testing.T) {
+	f := newHeldSlotsTest(t, 1, &heldPR{number: 21, issue: 11, state: personalPR})
+	f.issues = []int{40, 41}
+	work := f.p.Work
+	f.p.Work = func(ctx context.Context, slot int, issue github.Issue, published func(string)) WorkResult {
+		if issue.Number != 40 {
+			return work(ctx, slot, issue, published)
+		}
+		f.mu.Lock()
+		f.recordLocked("issue 40 in %d", slot)
+		f.mu.Unlock()
+		handoff := readypr.FromContext(ctx)
+		id := readypr.Identify("o/r", 50)
+		if handoff.Accept != nil || handoff.Quarantine != nil || !handoff.AcceptHeld(id) {
+			t.Error("a held PR cannot leave its slot")
+			return WorkFailed
+		}
+		f.mu.Lock()
+		f.prs = append(f.prs, &heldPR{number: 50, issue: 40})
+		f.mu.Unlock()
+		recovered, err := f.recover(ctx, openPR(50, 40))
+		f.set(50, personalPR)
+		if err != nil {
+			t.Error(err)
+			return WorkFailed
+		}
+		handoff.PR, handoff.Monitor = id, recovered.Monitor
+		return WorkTransferred
+	}
+	f.start()
+	events := []string{"issue 40 in 1", "#50 in 0", "issue 41 in 1"}
+	f.waitEvents(events...)
+	f.waitReads(50, 5)
+	f.waitEvents(events...)
+	f.set(50, mergedPR)
+	f.waitEvents(append(events, "#50 merged")...)
+}
+
+func TestReturnedPRThatCannotBeReadHoldsBackNewIssuesWithoutALimit(t *testing.T) {
+	for _, limit := range []int{0, 3} {
+		t.Run(fmt.Sprintf("limit %d", limit), func(t *testing.T) {
+			f := newHeldSlotsTest(t, 1, &heldPR{number: 21, issue: 11, state: personalPR})
+			f.p.MaxOpenIssuePRs, f.issues = limit, nil
+			listings, started := 0, 0
+			f.onList = func() {
+				if listings++; listings == 5 {
+					f.prs[0].state, f.prs[0].unreadable, f.issues = readypr.Observation{}, 4, []int{40}
+				}
+			}
+			f.p.Work = func(ctx context.Context, _ int, _ github.Issue, _ func(string)) WorkResult {
+				f.mu.Lock()
+				started = f.prs[0].attempts
+				f.recordLocked("issue")
+				f.mu.Unlock()
+				<-ctx.Done()
+				return WorkCanceled
+			}
+			f.start()
+			f.waitReads(21, 3)
+			if limit == 0 {
+				f.waitEvents("#21 in 1")
+				return
+			}
+			f.waitEvents("issue")
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if started > 2 {
+				t.Fatalf("the issue waited for %d reads of the PR", started)
+			}
 		})
 	}
 }

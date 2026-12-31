@@ -150,6 +150,85 @@ func TestVerifiedReadyWorkerHandoff(t *testing.T) {
 	}
 }
 
+func TestWorkerLeavesTheSlotWhenItsPRWaitsForAPerson(t *testing.T) {
+	for name, held := range map[string][2]string{
+		"hold label": {"false", `[{"name":"agent:claude"},{"name":"needs-human-review"}]`},
+		"stop label": {"false", `[{"name":"automation-stopped"}]`},
+		"draft":      {"true", "[]"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, w, bin := retainedWorker(t)
+			env := startTeleEnv(t, 1, nil)
+			w.tele, w.logDir = env.tele, e.logDir
+			w.repairReady = unexpectedReadyRepair(t)
+			updates := newFakeUpdates(t)
+			updates.strict = false
+			w.updates = updates.updater()
+			t.Setenv("FIXTURE_HELD_AFTER_CLOSE", filepath.Join(bin, "closed"))
+			t.Setenv("FIXTURE_HELD_DRAFT", held[0])
+			t.Setenv("FIXTURE_HELD_LABELS", held[1])
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			handoff := &readypr.Handoff{AcceptHeld: func(id readypr.Identity) bool {
+				if id != readypr.Identify("o/r", 9) || !testcmd.Exists(e.dir) {
+					t.Errorf("offered %v after the checkout was removed", id)
+				}
+				return true
+			}}
+			if got := w.run(readypr.WithHandoff(ctx, handoff), 1, *e.issue()); got != ResultTransferred || handoff.PR != readypr.Identify("o/r", 9) {
+				t.Fatalf("worker returned %s with PR %v", got, handoff.PR)
+			}
+			pending := handoff.Monitor.(*PendingReadyPR)
+			if testcmd.Exists(e.dir) || !e.registry.watched(testPRURL) || !pending.trace.sum.SlotReleased() || pending.trace.finished {
+				t.Fatal("the worker kept the checkout or slot, or lost the PR")
+			}
+			if o := pending.Observe(ctx); o.Hold != readypr.HoldPresent || o.Err != nil || o.Terminal != "" {
+				t.Fatalf("held observation = %+v", o)
+			}
+			t.Setenv("FIXTURE_HELD_DRAFT", "false")
+			t.Setenv("FIXTURE_HELD_LABELS", "[]")
+			if o := pending.Observe(ctx); o.Hold != readypr.HoldAbsent || o.Terminal != "" {
+				t.Fatalf("observation after the hold = %+v", o)
+			}
+			t.Setenv("FIXTURE_MERGED_AFTER_CLOSE", filepath.Join(bin, "closed"))
+			if o := pending.Observe(ctx); o.Terminal != readypr.Merged {
+				t.Fatalf("observation after the merge = %+v", o)
+			}
+			pending.Finish(readypr.Merged)
+			if run := runForIssue(t, env.runs(), matrixIssue); run.Status != store.StatusSucceeded || e.registry.watched(testPRURL) {
+				t.Fatalf("finished run = %+v", run)
+			}
+		})
+	}
+}
+
+func TestHeldPRKeepsItsSlotUntilTheWorktreeIsRemoved(t *testing.T) {
+	cleanupErr := errors.New("worktree is locked")
+	accepted := false
+	handoff := &readypr.Handoff{AcceptHeld: func(readypr.Identity) bool { return accepted }}
+	ctx := readypr.WithHandoff(context.Background(), handoff)
+	w := &issueWorker{registry: newPRRegistry(), repairReady: unexpectedReadyRepair(t)}
+	repairer := &conflictRepairer{repo: "o/r", prURL: testPRURL, branch: "feat/issue-7-x", prRepairState: &prRepairState{expectedHead: publishedSHA(0)}}
+	cleanups := 0
+	leave := w.transferHeld(ctx, discardLogger(), 7, repairer, func() error { cleanups++; return cleanupErr })
+	held := snap("MERGEABLE", "OPEN", publishedSHA(0))
+	held.IsDraft = true
+	if leave(held) || cleanups != 0 {
+		t.Fatal("cleaned up a PR that the pool did not accept")
+	}
+	accepted = true
+	if leave(held) || cleanups != 1 || handoff.Monitor != nil {
+		t.Fatal("left the slot with the worktree in place")
+	}
+	cleanupErr = nil
+	if !leave(held) || handoff.Monitor == nil {
+		t.Fatal("kept the slot after the cleanup")
+	}
+	if w.transferHeld(context.Background(), discardLogger(), 7, repairer, nil) != nil {
+		t.Fatal("a pool without held handoffs changed its behavior")
+	}
+}
+
 func wantWorkerMilestones(t *testing.T, env *teleEnv, name, head string) {
 	t.Helper()
 	want := []string{store.MilestoneClaimed, store.MilestonePublished, store.MilestoneReady, store.MilestoneMerged}

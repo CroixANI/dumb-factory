@@ -222,7 +222,7 @@ func TestFreeSlotLimitDuringRecovery(t *testing.T) {
 	gh := &fakeGitHub{claims: []github.OpenPRClaim{openPR(12, 1)}}
 	p := newTestPool(gh, 3, false, nil)
 	p.MaxOpenIssuePRs = 1
-	run := poolRun{claims: newSlotClaims(3)}
+	run := poolRun{claims: newSlotClaims(3), recovery: &readyRecovery{}}
 	var reason string
 	run.claims.freeSlots.report = func(r string) { reason = r }
 	p.RecoverReady = func(context.Context, github.OpenPRClaim) (*readypr.Recovered, error) {
@@ -234,8 +234,8 @@ func TestFreeSlotLimitDuringRecovery(t *testing.T) {
 			finish:  func(readypr.Outcome) {},
 		}}, nil
 	}
-	if err := p.recoverMonitors(ctx, &run, newReadyRecovery()); err != nil {
-		t.Fatal(err)
+	if p.recoverReady(ctx, &run, p.Logger, time.Now); run.recovery.pending() {
+		t.Fatal("recovery did not finish")
 	}
 	event := run.watchers.poll(ctx, p.Logger, time.Now)
 	p.finish(&run, *event, p.Logger, time.Now)

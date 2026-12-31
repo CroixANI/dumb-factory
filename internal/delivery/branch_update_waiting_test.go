@@ -100,6 +100,37 @@ func TestReleasedSlotHoldsRepairsWhileAnUpdateLands(t *testing.T) {
 	}
 }
 
+func TestReleasedSlotSendsOneUpdateUntilItSettles(t *testing.T) {
+	w := newReleasedWatch(t, claimOf(7))
+	w.put = func(string) error { return nil }
+	var sent []time.Time
+	for i := 0; i < 100; i++ {
+		before, at := w.puts, w.now
+		if o := w.pending.Observe(context.Background()); o.Repair.Head != "" || o.Err != nil {
+			t.Fatalf("observation = %+v", o)
+		}
+		if w.puts != before {
+			sent = append(sent, at)
+		}
+		if i%2 == 1 {
+			w.now = w.now.Add(minMonitorRetry)
+		}
+	}
+	if len(sent) != branchUpdateAttempts {
+		t.Fatalf("updates at %v, want %d", sent, branchUpdateAttempts)
+	}
+	for i := 1; i < len(sent); i++ {
+		if wait := sent[i].Sub(sent[i-1]); wait < branchUpdateSettle {
+			t.Fatalf("update %d repeated after %v", i, wait)
+		}
+	}
+	w.pr.HeadSHA = publishedSHA(1)
+	w.observe()
+	if state := w.pending.observer.state; state.expectedHead != publishedSHA(1) || state.externalHead != "" {
+		t.Fatalf("the delayed head was not accepted: %+v", state)
+	}
+}
+
 func TestReleasedSlotRepairsFailedCIBeforeAnUpdate(t *testing.T) {
 	w := newReleasedWatch(t, claimOf(7))
 	w.failed = &github.FailedRunAttempt{RunID: 7, Attempt: 1}

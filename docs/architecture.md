@@ -360,7 +360,7 @@ On a create error or missing URL, the host reads once for a unique matching PR. 
 
 ## Feature & Milestone Lifecycle Automation
 
-The scheduler runs PR conflict reconciliation before optional Feature and Milestone work. It calls idle work after active workers, waiting PRs and queued repairs drain. Idle work excludes new slots and mailbox admissions, including while it waits for an archive PR.
+The scheduler runs PR conflict reconciliation before optional Feature and Milestone work. It calls idle work after active workers, waiting PRs and queued repairs drain. Without `max_open_issue_prs`, PRs that wait for a person outside a slot do not delay it. Idle work excludes new slots and mailbox admissions, including while it waits for an archive PR.
 
 ### Configuration
 

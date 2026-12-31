@@ -134,6 +134,7 @@ type claimCompletion struct {
 
 type poolRun struct {
 	watchers  readyWatchers
+	recovery  *readyRecovery
 	claims    *slotClaims
 	cooldowns map[int]time.Time
 	report    Report
@@ -229,9 +230,8 @@ func (p *Pool) Run(ctx context.Context) Result {
 	ctx = p.trackLaunches(ctx, claims)
 	doneCh := make(chan claimCompletion, slots)
 	var resumeDone <-chan struct{}
-	var recovery *readyRecovery
 	if !p.Once && p.RecoverReady != nil {
-		recovery = newReadyRecovery()
+		run.recovery = &readyRecovery{}
 	} else {
 		resumeDone = p.startResume(ctx, sched, logger, claims, doneCh)
 	}
@@ -278,32 +278,36 @@ func (p *Pool) Run(ctx context.Context) Result {
 			}
 		}
 		if p.Once && batchDone && claims.drained() {
-			run.report.IdleFailed = p.idle(ctx, sched, claims).Failed
+			run.report.IdleFailed = p.idle(ctx, sched, &run, logger, now).Failed
 			return result()
 		}
 
-		recovering := recovery.pending() && !stopping
-		if recovering && !now().Before(recovery.next) {
-			if p.recoverReady(sched, &run, recovery, logger, now) {
-				resumeDone = p.startResume(ctx, sched, logger, claims, doneCh)
+		if !stopping && run.recoveryDue(now()) {
+			blocked := run.awaitsRecovery()
+			p.recoverReady(sched, &run, logger, now)
+			if blocked && !run.awaitsRecovery() {
+				if !run.recovery.started {
+					run.recovery.started = true
+					resumeDone = p.startResume(ctx, sched, logger, claims, doneCh)
+				}
 				nextDiscovery = time.Time{}
 				continue
 			}
-			recovering = recovery.pending()
 		}
+		blocked := run.awaitsRecovery()
 		updatesArchives := func() bool {
-			return p.UpdateArchives != nil && !p.Once && !stopping && !recovery.blocksDispatch() && !claims.drained()
+			return p.UpdateArchives != nil && !p.Once && !stopping && !blocked && !claims.drained()
 		}
 		if updatesArchives() && !now().Before(nextArchives) {
 			p.UpdateArchives(sched)
 			nextArchives = now().Add(p.Poll)
 		}
-		pendingPRs := !stopping && run.watchers.fillSlots(sched, logger)
+		pendingPRs := !stopping && run.watchers.fillSlots(sched, blocked, logger)
 
 		var pauseChanged <-chan struct{}
 		var pauseUntil time.Time
 		paused := false
-		canDispatch := !stopping && !recovery.blocksDispatch() && !batchDone && claims.active() < slots
+		canDispatch := !stopping && !blocked && !batchDone && claims.active() < slots
 		repairDue := !stopping && (canDispatch || claims.keepSlots) && run.watchers.nextRepair() != nil
 		if canDispatch || repairDue {
 			var ready bool
@@ -340,7 +344,7 @@ func (p *Pool) Run(ctx context.Context) Result {
 				if dispatched == 0 {
 					if ok {
 						logger.Info("no workable open issues (--once)")
-						run.report.IdleFailed = p.idle(ctx, sched, claims).Failed
+						run.report.IdleFailed = p.idle(ctx, sched, &run, logger, now).Failed
 					}
 					return result()
 				}
@@ -355,7 +359,7 @@ func (p *Pool) Run(ctx context.Context) Result {
 				if !claims.launchFailures.dispatchStopped() {
 					logger.Info("no workable open issues", "active", claims.active(), "wait", p.Poll.String())
 				}
-				if p.idle(ctx, sched, claims).Changed {
+				if p.idle(ctx, sched, &run, logger, now).Changed {
 					nextDiscovery = time.Time{}
 					continue
 				}
@@ -379,11 +383,8 @@ func (p *Pool) Run(ctx context.Context) Result {
 				delay, timed = until, true
 			}
 		}
-		if deadline, ok := run.watchers.deadline(); ok {
+		if deadline, ok := run.nextWatch(); ok && !stopping {
 			wakeAt(deadline)
-		}
-		if recovering {
-			wakeAt(recovery.next)
 		}
 		if updatesArchives() {
 			wakeAt(nextArchives)
@@ -411,15 +412,13 @@ func (p *Pool) Run(ctx context.Context) Result {
 
 func (p *Pool) finish(run *poolRun, d claimCompletion, logger *slog.Logger, now func() time.Time) {
 	if d.monitor != nil {
-		var pending claimOwner
-		var ok bool
+		next := run.claims.transferToPending
 		if run.claims.keepSlots {
-			pending, ok = run.claims.retainSlot(d.owner)
-		} else {
-			pending, ok = run.claims.transferToPending(d.owner, d.pr)
+			next = run.claims.retainSlot
 		}
-		if ok {
-			run.watchers.add(pending, d.pr, d.monitor)
+		if owner, ok := next(d.owner, d.pr); ok {
+			watch := run.watchers.add(owner, d.pr, d.monitor)
+			run.watchers.setHeld(watch, run.claims.keepSlots && d.result == WorkTransferred, logger)
 		}
 		return
 	}
@@ -504,15 +503,56 @@ func (p *Pool) startOutcomeSettlement(parent context.Context) func() {
 	}
 }
 
-func (p *Pool) idle(ctx, sched context.Context, slots *slotClaims) IdleResult {
-	if p.OnIdle == nil || schedulingEnded(ctx, sched) || !slots.startIdle() {
+func (run *poolRun) awaitsRecovery() bool {
+	return run.recovery.blocksDispatch() && (run.claims.keepSlots || !run.recovery.started)
+}
+
+func (run *poolRun) recoveryDue(at time.Time) bool {
+	return run.recovery.pending() && !at.Before(run.recovery.next)
+}
+
+func (run *poolRun) nextWatch() (time.Time, bool) {
+	next, ok := run.watchers.deadline()
+	if run.recovery.pending() && (!ok || run.recovery.next.Before(next)) {
+		return run.recovery.next, true
+	}
+	return next, ok
+}
+
+func (p *Pool) idle(ctx, sched context.Context, run *poolRun, logger *slog.Logger, now func() time.Time) IdleResult {
+	if p.OnIdle == nil || schedulingEnded(ctx, sched) || !run.claims.startIdle() {
 		return IdleResult{}
 	}
-	defer slots.endIdle()
+	defer run.claims.endIdle()
 	if schedulingEnded(ctx, sched) {
 		return IdleResult{}
 	}
-	return p.OnIdle(ctx)
+	done := make(chan IdleResult, 1)
+	go func() { done <- p.OnIdle(ctx) }()
+	for {
+		var tick <-chan time.Time
+		var timer *time.Timer
+		if next, ok := run.nextWatch(); ok {
+			timer = time.NewTimer(next.Sub(now()))
+			tick = timer.C
+		}
+		select {
+		case result := <-done:
+			if timer != nil {
+				timer.Stop()
+			}
+			return result
+		case <-sched.Done():
+			return <-done
+		case <-tick:
+		}
+		if terminal := run.watchers.poll(sched, logger, now); terminal != nil {
+			p.finish(run, *terminal, logger, now)
+		}
+		if !schedulingEnded(ctx, sched) && run.recoveryDue(now()) {
+			p.recoverReady(sched, run, logger, now)
+		}
+	}
 }
 
 func (p *Pool) dispatch(
@@ -542,6 +582,14 @@ func (p *Pool) dispatch(
 		slots.claimsFailed()
 		p.logFetchFailure(logger, "open PR claim fetch failed", err)
 		return 0, false
+	}
+
+	if run.recovery != nil {
+		p.watchReady(sched, run, prs, logger, now)
+		repairs, waiting := run.watchers.candidates()
+		if len(repairs)+len(waiting) != 0 || run.awaitsRecovery() {
+			return 0, false
+		}
 	}
 
 	limit := p.openIssuePRLimit()
@@ -639,11 +687,16 @@ var errSlotQuarantined = errors.New("worker slot quarantined")
 func (s *slotClaims) runWorker(ctx context.Context, owner claimOwner, doneCh chan<- claimCompletion, work func(context.Context) WorkResult) {
 	ctx, attempt := launch.Track(s.watchContext(ctx, owner), nil)
 	var handoff readypr.Handoff
-	if s.stopDispatch != nil {
-		handoff.Accept = func(pr readypr.Identity) bool {
-			return ctx.Err() == nil && !shutdown.SchedulingStopped(ctx) && s.acceptReady(owner, pr)
-		}
+	accept := func(pr readypr.Identity) bool {
+		return ctx.Err() == nil && !shutdown.SchedulingStopped(ctx) && s.acceptReady(owner, pr)
+	}
+	switch {
+	case s.stopDispatch != nil:
+		handoff.Accept = accept
 		handoff.Quarantine = func(err error) { s.quarantine(owner, err) }
+		ctx = readypr.WithHandoff(ctx, &handoff)
+	case s.keepSlots:
+		handoff.AcceptHeld = accept
 		ctx = readypr.WithHandoff(ctx, &handoff)
 	}
 	event := claimCompletion{owner: owner, result: work(ctx)}

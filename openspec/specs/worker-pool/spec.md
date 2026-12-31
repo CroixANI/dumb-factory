@@ -40,7 +40,7 @@ The system SHALL limit the effective worker count to 1 through 64 inclusive. An 
 
 ### Requirement: Bounded concurrent execution and slot occupancy
 The system SHALL run at most `slots` concurrent issue workers, including repairs. It SHALL retain the slot through merge or closure unless work fails, is escalated, or continuous mode with positive `max_open_issue_prs` completes a verified Ready handoff. A handoff SHALL release the slot only after monitoring accepts ownership and worktree cleanup succeeds.
-In continuous mode the factory SHALL recover its open Ready PRs before it starts new issues. Without a positive `max_open_issue_prs`, a recovered PR SHALL hold a slot through merge or closure, and new issues SHALL start only when no recovered PR waits for a slot. A Draft or held PR SHALL NOT take a slot when it is recovered or observed by the recovered monitor.
+In continuous mode the factory SHALL recover its open Ready PRs before it starts new issues. Without a positive `max_open_issue_prs`, a recovered PR SHALL hold a slot through merge or closure, and new issues SHALL start only when no recovered PR waits for a slot. A free slot SHALL NOT go to a recovered PR or a new issue while other recovered PRs that could take it still have to be read, within the limit of read attempts. A Draft or held PR SHALL NOT hold a slot while it waits for merge, except when it was continued with `resume`, and SHALL NOT delay idle work.
 
 #### Scenario: Parallel dispatch of independent issues
 - **WHEN** `slots` is `2` and two unblocked, unclaimed issues (`#10` and `#11`) are open with sufficient capacity
@@ -49,6 +49,7 @@ In continuous mode the factory SHALL recover its open Ready PRs before it starts
 #### Scenario: Slot remains occupied while awaiting PR merge
 - **WHEN** the setting is omitted or zero, or the factory runs with `--once` regardless of the setting
 - **THEN** a worker waiting for merge retains its slot until merge or closure under the existing failure and escalation rules
+- **AND** without `--once` a PR that waits for a person leaves the slot
 
 #### Scenario: Ready PR returns to its slot after a restart
 - **WHEN** the factory restarts in continuous mode without a PR limit, one slot, an open Ready PR of the factory and another eligible issue
@@ -60,9 +61,13 @@ In continuous mode the factory SHALL recover its open Ready PRs before it starts
 - **THEN** the remaining PRs are observed in the background and their branches are updated without a slot
 - **AND** a freed slot goes first to a PR that needs a repair, then to the other waiting PRs, then to new issues
 
-#### Scenario: Person takes over a recovered PR
-- **WHEN** a recovered PR in a slot returns to Draft or gets `automation-stopped` or `needs-human-review`
-- **THEN** it leaves the slot, stays observed and waits for a slot again after the hold is removed
+#### Scenario: Person takes over a PR that waits for merge
+- **WHEN** a recovered PR or the PR of the worker that opened it waits for merge in a slot without a PR limit and returns to Draft or gets `automation-stopped` or `needs-human-review`
+- **THEN** it leaves the slot after its worktree is removed, stays observed and waits for a slot again after the hold is removed
+
+#### Scenario: Person returns a PR that was held at the restart
+- **WHEN** a PR that was a Draft or held when the factory started becomes Ready without a hold label
+- **THEN** the factory verifies and observes it within `poll_interval`, also while all slots are busy
 
 #### Scenario: Ready PRs cannot be read after a restart
 - **WHEN** the list of open PRs cannot be read

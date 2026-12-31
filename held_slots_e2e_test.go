@@ -34,6 +34,23 @@ func TestRestartUpdatesAReadyPRBesideABusySlotCLIEndToEnd(t *testing.T) {
 		f.settleSlots(nil, []int{2, 3})
 		f.requireWaits([]int{3}, []int{2})
 		requireOwnerCards(t, f.livePage(state), "1 PR needs you", "102")
+
+		f.setHold(3, true)
+		state = f.waitOwnerPRs(102, 103)
+		waitForSlotsE2E(t, "the slot of the held PR", func() bool {
+			state, _ = f.ownerState()
+			return state.BusySlots == 0
+		})
+		f.requireWaits(nil, []int{2, 3})
+		requireOwnerCards(t, f.livePage(state), "2 PRs need you", "102", "103")
+		f.setHold(3, false)
+		waitForSlotsE2E(t, "the slot of the returned PR", func() bool {
+			state, _ = f.ownerState()
+			return state.BusySlots == 1
+		})
+		f.waitOwnerPRs(102)
+		f.requireWaits([]int{3}, []int{2})
+		f.requireDispatches(3)
 		owner.stop(t)
 		f.assertStopped()
 	})
@@ -50,6 +67,32 @@ func TestRestartUpdatesAReadyPRBesideABusySlotCLIEndToEnd(t *testing.T) {
 		f.releaseSecondCoder()
 		f.settleSlots(nil, []int{1, 2})
 		f.requireWaits([]int{1, 2}, nil)
+		owner.stop(t)
+		f.assertStopped()
+	})
+	t.Run("PR limit", func(t *testing.T) {
+		const limit = 3
+		f := newHeldSlotsE2E(t, 1)
+		setOpenIssuePRLimit(t, f.dir, limit)
+		updateSlotsE2E(t, f.dir, func(gh *slotsE2EGitHub) bool {
+			gh.Limit = limit
+			return true
+		})
+		writeCLIFile(t, f.dir, slotsE2EHoldFile, "", 0o600)
+		owner := f.start("restarted")
+		f.waitUpdates(1, 1)
+		f.waitTrace("dispatch #2")
+		f.changeMain("second.txt", "second\n")
+		f.waitUpdates(1, 2)
+		state, err := f.store.ReadState()
+		if err != nil || state.BusySlots != 1 || len(state.SlotActivity) != 1 || state.SlotActivity[0].IssueNumber != 2 {
+			t.Fatalf("the only worker does not hold the slot: %+v, %v", state.SlotActivity, err)
+		}
+		f.requireWaits(nil, []int{1})
+		f.requireDispatches(2)
+		f.releaseSecondCoder()
+		f.settleSlots([]int{1, 2}, nil)
+		f.requireWaits(nil, []int{1, 2})
 		owner.stop(t)
 		f.assertStopped()
 	})
