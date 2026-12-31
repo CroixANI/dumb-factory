@@ -118,7 +118,7 @@ func decideResume(in ResumeInput) (ResumeDecision, error) {
 	proofInput := in
 	var heldReviewID string
 	heldReview := rec != nil && (rec.HasRecordedHandoffApprovalIntent() || rec.HasHeldSuggestionIntent())
-	if heldReview && label != "" {
+	if (heldReview || rec != nil && boundReviewerStop(*rec)) && label != "" {
 		var err error
 		proofInput.History, heldReviewID, err = heldReviewHistory(in, *rec)
 		if err != nil {
@@ -133,6 +133,13 @@ func decideResume(in ResumeInput) (ResumeDecision, error) {
 			return ResumeDecision{}, err
 		}
 		proof = &p
+		if rec != nil && rec.Phase == store.ReviewPhaseVerdict && unboundReviewerStop(*rec, proof) {
+			bound, err := bindReviewerStop(*rec, proof)
+			if err != nil {
+				return ResumeDecision{}, resumeRefuse(ResumeRefusedRecord, "the review comment of the round has no key")
+			}
+			rec = &bound
+		}
 	case rec == nil:
 		return ResumeDecision{}, resumeRefuse(ResumeRefusedNoStep, "no review record and no hold label: nothing shows an interrupted automated review")
 	case rec.Escalation != nil || rec.ResumeHandoff != nil:

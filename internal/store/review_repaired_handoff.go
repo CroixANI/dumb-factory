@@ -26,6 +26,9 @@ func validateBoundReviewStop(rec ReviewRecord) error {
 	prefix := rec.Effects[:n-2]
 	switch rec.Phase {
 	case ReviewPhaseReview, ReviewPhaseVerdict:
+		if rec.HasStoppedReviewIntent() {
+			return nil
+		}
 		if len(prefix) == 0 {
 			return errors.New("a bound reviewer stop requires a confirmed repair")
 		}
@@ -100,6 +103,9 @@ func confirmedReviewComment(e ReviewEffect, head string) bool {
 }
 
 func checkBoundReviewerStopTransition(prev, next ReviewRecord) error {
+	if next.HasStoppedReviewIntent() {
+		return checkStoppedReviewTransition(prev, next)
+	}
 	if prev.HeadSHA != next.HeadSHA || prev.Round != next.Round || prev.MaxRounds != next.MaxRounds ||
 		!slices.Equal(prev.Effects, next.Effects) {
 		return errors.New("a bound reviewer stop must keep its original head, round, budget and effects")

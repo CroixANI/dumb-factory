@@ -19,9 +19,10 @@ func resumeOptions(owner *store.RepoLock, d *delivery.Delivery, logger *slog.Log
 		Prepare: func(ctx context.Context, req store.ResumeRequest) (factory.ResumeWork, error) {
 			prepared, err := d.PrepareResume(ctx, target(req))
 			if err != nil {
+				refusal := store.ResumeReason{Code: delivery.ResumeFailureReason(err), Detail: delivery.ResumeFailureDetail(err)}
 				logger.Debug("resume preflight refused", "request_id", req.ID, "pr", req.PR, "head", req.ObservedSHA,
-					"reason", delivery.ResumeFailureReason(err))
-				return factory.ResumeWork{}, err
+					"reason", refusal.Code, "detail", refusal.Detail)
+				return factory.ResumeWork{Refusal: refusal}, err
 			}
 			return factory.ResumeWork{
 				Issue: prepared.Issue.Number, ReopenCount: prepared.Issue.ReopenCount,

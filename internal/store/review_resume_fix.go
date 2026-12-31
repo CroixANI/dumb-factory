@@ -63,7 +63,8 @@ func (rec ReviewRecord) HasHeldSuggestionIntent() bool {
 }
 
 func (rec ReviewRecord) hasHeldReviewIntent() bool {
-	return rec.HasLegacyApprovalIntent() || rec.HasRecordedHandoffApprovalIntent() || rec.HasHeldSuggestionIntent()
+	return rec.HasLegacyApprovalIntent() || rec.HasRecordedHandoffApprovalIntent() || rec.HasHeldSuggestionIntent() ||
+		rec.HasStoppedReviewIntent()
 }
 
 func validateResumeReview(rec ReviewRecord) error {

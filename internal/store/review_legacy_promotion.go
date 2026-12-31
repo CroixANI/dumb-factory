@@ -19,7 +19,7 @@ func (rec ReviewRecord) HasConfirmedLegacyApproval() bool {
 }
 
 func (rec ReviewRecord) hasConfirmedHeldApproval() bool {
-	return (rec.HasLegacyApprovalIntent() || rec.HasRecordedHandoffApprovalIntent()) && rec.Effects[0].State == ReviewEffectConfirmed
+	return rec.HasConfirmedLegacyApproval() || rec.HasConfirmedRecordedApproval()
 }
 
 func validateLegacyPromotion(rec ReviewRecord) error {
@@ -31,9 +31,12 @@ func validateLegacyPromotion(rec ReviewRecord) error {
 		return errors.New("held promotion requires the confirmed approval and a removal intent")
 	}
 	b := rec.ResumeHandoff
-	reviewID := b.LandedFix.ReviewCommentID
-	if b.LegacyFix != nil {
+	var reviewID string
+	switch {
+	case b.LegacyFix != nil:
 		reviewID = b.LegacyFix.ReviewCommentID
+	case b.LandedFix != nil:
+		reviewID = b.LandedFix.ReviewCommentID
 	}
 	if p.RemovalEventID != "" && (len(p.RemovalEventID) > maxReviewTokenBytes || !validReviewToken(p.RemovalEventID) ||
 		p.RemovalEventID == b.LabelEventID || p.RemovalEventID == rec.Effects[0].CommentID ||
@@ -66,7 +69,7 @@ func checkLegacyPromotionTransition(prev, next ReviewRecord) error {
 }
 
 func checkRecordedHandoffDispatch(prev, next ReviewRecord, dispatch bool) error {
-	if dispatch || !prev.HasRecordedHandoffApprovalIntent() && !prev.HasHeldSuggestionIntent() {
+	if dispatch || !prev.HasRecordedHandoffApprovalIntent() && !prev.HasHeldSuggestionIntent() && !prev.HasStoppedReviewIntent() {
 		return nil
 	}
 	if prev.Effects[0].State == ReviewEffectAbsent && next.Effects[0].State == ReviewEffectPending ||

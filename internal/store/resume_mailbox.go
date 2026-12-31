@@ -143,6 +143,8 @@ func (m *ResumeMailbox) Close() error {
 }
 
 type ResumeAdmission struct {
+	Reason ResumeReason
+
 	mailbox *ResumeMailbox
 	request ResumeRequest
 	receipt *resumeReceipt
@@ -290,6 +292,9 @@ func (a *ResumeAdmission) Resolve(ctx context.Context, reserve func() ResumeDisp
 	if !validResumeDisposition(disposition) {
 		return "", errors.New("invalid resume disposition")
 	}
+	if disposition != ResumeAccepted && a.Reason != (ResumeReason{}) {
+		_ = m.dir.writeReason(a.request, a.Reason)
+	}
 	reply := resumeReply{ResumeRequest: a.request, Disposition: disposition}
 	return disposition, m.dir.write(context.Background(), "reply-"+a.request.ID+".json", reply, false)
 }
@@ -332,6 +337,7 @@ type ResumeTicket struct {
 	request ResumeRequest
 	expires time.Time
 	now     func() time.Time
+	reason  ResumeReason
 }
 
 func SubmitResume(ctx context.Context, stateRoot, owner, repo string, pr int, observedSHA string) (*ResumeTicket, error) {
@@ -389,6 +395,8 @@ func submitResume(ctx context.Context, stateRoot, owner, repo string, pr int, ob
 
 func (t *ResumeTicket) Request() ResumeRequest { return t.request }
 
+func (t *ResumeTicket) Reason() ResumeReason { return t.reason }
+
 func (t *ResumeTicket) Wait(ctx context.Context) (ResumeDisposition, error) {
 	for {
 		if _, err := t.checkWait(ctx); err != nil {
@@ -401,6 +409,9 @@ func (t *ResumeTicket) Wait(ctx context.Context) (ResumeDisposition, error) {
 			return "", err
 		}
 		if matched {
+			if reply.Disposition != ResumeAccepted {
+				t.reason = t.dir.readReason(t.request)
+			}
 			return reply.Disposition, nil
 		}
 		timer := time.NewTimer(min(remaining, resumePollInterval))

@@ -200,7 +200,12 @@ func TestResumeCLIMailbox(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			disposition, err := admission.Resolve(ctx, func() store.ResumeDisposition { return tc.disposition })
+			disposition, err := admission.Resolve(ctx, func() store.ResumeDisposition {
+				if tc.disposition == store.ResumeRefused {
+					admission.Reason = store.ResumeReason{Code: "handoff", Detail: "the hold label is not proven"}
+				}
+				return tc.disposition
+			})
 			if disposition != tc.disposition || (err != nil) != (tc.name == "lost reply") {
 				t.Fatalf("resolve = %s, %v", disposition, err)
 			}
@@ -219,7 +224,8 @@ func TestResumeCLIMailbox(t *testing.T) {
 			out := output.String()
 			if cmd.ProcessState.ExitCode() != tc.code || !strings.Contains(out, "disposition="+want) ||
 				!strings.Contains(out, "request_id="+req.ID) || !strings.Contains(out, "pr=42 expected_sha="+resumeCLIHead) ||
-				strings.Contains(out, "completed") {
+				strings.Contains(out, "completed") ||
+				strings.Contains(out, `reason=handoff detail="the hold label is not proven"`) != (tc.disposition == store.ResumeRefused) {
 				t.Fatalf("exit = %v, output = %s", err, out)
 			}
 			requests, err := filepath.Glob(filepath.Join(mailboxDir, "request-*.json"))

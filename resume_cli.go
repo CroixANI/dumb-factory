@@ -98,6 +98,7 @@ type resumeReport struct {
 	head        string
 	disposition string
 	requestID   string
+	reason      store.ResumeReason
 }
 
 func (r *resumeReport) log(logger *slog.Logger, err error) int {
@@ -121,6 +122,9 @@ func (r *resumeReport) log(logger *slog.Logger, err error) int {
 		logger.Info("PR resume completed through verified Ready", attrs...)
 		return exitOK
 	default:
+		if r.reason.Code != "" {
+			attrs = append(attrs, "reason", r.reason.Code, "detail", r.reason.Detail)
+		}
 		logger.Warn("PR resume admission declined", attrs...)
 		return exitFailure
 	}
@@ -195,7 +199,7 @@ func dispatchResume(ctx context.Context, root, owner, repo string, report *resum
 		report.disposition = "unconfirmed"
 		return fmt.Errorf("%w; the scheduler may already have reserved a worker", err)
 	}
-	report.disposition = string(disposition)
+	report.disposition, report.reason = string(disposition), ticket.Reason()
 	return nil
 }
 
