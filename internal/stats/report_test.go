@@ -155,6 +155,79 @@ func TestTaskCoverageAndRanking(t *testing.T) {
 	}
 }
 
+func partly(end time.Time, cost float64) store.TaskRecord {
+	task := merged(end, cost)
+	task.Usage.CostUSD = store.Metric[float64]{Total: &cost, Measured: 2, Eligible: 3}
+	return task
+}
+
+func unpriced(end time.Time) store.TaskRecord {
+	task := merged(end, 0)
+	task.Usage.CostUSD = store.Metric[float64]{Eligible: 3}
+	return task
+}
+
+func TestPartialCost(t *testing.T) {
+	closed := partly(now, 9)
+	closed.Reason, closed.Status = store.DeliveryClosed, store.TaskFailed
+	p := Calculate([]fleet.RepositoryStatistics{repo("a", partly(now, 0), partly(now, 2), partly(now, 5), unpriced(now), closed)}, Query{Now: now}).Current
+	figure(t, p.PartialCostUSD, 2, 3, 4)
+	check(t, p.Delivered.PartialCostUSD.Total, 7)
+	check(t, p.Unmerged.PartialCostUSD.Total, 9)
+	if p.Delivered.PartialCostUSD.Measured != 3 || p.Delivered.PartialCostUSD.Eligible != 4 {
+		t.Fatalf("partial sum coverage = %+v", p.Delivered.PartialCostUSD)
+	}
+	if p.CostUSD.Median.Value != nil || p.CostUSD.P90 != nil || p.CostUSD.Median.Coverage != (Coverage{0, 4}) || p.Delivered.CostUSD.Total != nil || len(p.MostExpensive) != 0 {
+		t.Fatal("a partial cost counts as complete")
+	}
+	figure(t, p.Tokens.Median, 30, 4, 4)
+}
+
+func TestPartialCostBesideCompleteCost(t *testing.T) {
+	p := Calculate([]fleet.RepositoryStatistics{repo("a", merged(now, 4), merged(now, 6), partly(now, 100), unpriced(now))}, Query{Now: now}).Current
+	figure(t, p.CostUSD.Median, 5, 2, 4)
+	check(t, p.CostUSD.P90, 6)
+	check(t, p.Delivered.CostUSD.Total, 10)
+	figure(t, p.PartialCostUSD, 100, 1, 4)
+	if len(p.MostExpensive) != 2 || *p.MostExpensive[0].CostUSD != 6 {
+		t.Fatalf("most expensive = %+v", p.MostExpensive)
+	}
+}
+
+func TestNoReportedCost(t *testing.T) {
+	p := Calculate([]fleet.RepositoryStatistics{repo("a", unpriced(now))}, Query{Now: now}).Current
+	if p.CostUSD.Median.Value != nil || p.PartialCostUSD.Value != nil || p.PartialCostUSD.Coverage != (Coverage{0, 1}) || p.Delivered.PartialCostUSD.Total != nil {
+		t.Fatalf("cost without a report = %+v %+v", p.PartialCostUSD, p.Delivered.PartialCostUSD)
+	}
+}
+
+func TestPartialCostGivesNoChangeOrSignal(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		before, current func(time.Time, float64) store.TaskRecord
+	}{
+		{"partial now", merged, partly},
+		{"partial before", partly, merged},
+		{"partial in both", partly, partly},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := repo("a")
+			for i := 0; i < MinSignalTasks; i++ {
+				r.Tasks.Tasks = append(r.Tasks.Tasks, tc.before(now.AddDate(0, 0, -8), 1), tc.current(now, 10))
+			}
+			report := Calculate([]fleet.RepositoryStatistics{r}, Query{Now: now})
+			if report.Current.CostUSD.Median.Change != nil || report.Current.PartialCostUSD.Change != nil {
+				t.Fatal("compared a partial cost")
+			}
+			signalKinds(t, report)
+			at := slices.IndexFunc(report.Checks, func(s Signal) bool { return s.Kind == CostPerTask })
+			if at < 0 || report.Checks[at].State != SignalInsufficient {
+				t.Fatalf("checks = %+v", report.Checks)
+			}
+		})
+	}
+}
+
 func TestReviewFigures(t *testing.T) {
 	r := repo("a", merged(now, 1))
 	for _, rounds := range []int{2, 5} {
