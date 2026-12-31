@@ -339,7 +339,7 @@ func TestPoolCooldownExpires(t *testing.T) {
 
 func TestPoolDiscoveryWaitsForPollOnInjectedClock(t *testing.T) {
 	var nanos atomic.Int64
-	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	base := time.Now().Add(time.Hour)
 	nanos.Store(base.UnixNano())
 	reads := make(chan struct{}, 1)
 	fetched := make(chan struct{}, 1)
