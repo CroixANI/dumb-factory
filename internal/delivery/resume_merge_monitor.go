@@ -19,7 +19,7 @@ func (p *PreparedResume) mergeMonitor(result ResumeResult, logger *slog.Logger, 
 	repair.attributed = true
 	repair.issueNumber = b.issue
 	repair.logger = logger
-	writes.snapshot = p.claimSnapshot
+	writes.snapshot = reportSnapshot(repair.snapshot, p.state, p.verifyMergeClaim)
 	repair.report = newConflictReporter(logger, writes)
 
 	checkIdentity := func(snap github.PRSnapshot) error {

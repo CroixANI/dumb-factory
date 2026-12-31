@@ -42,6 +42,7 @@ const (
 	prWriteBlocked           escalationReason = "the published pull request is not eligible for automated writes"
 	conflictIneligible       escalationReason = "the work is no longer eligible after a provider quota pause"
 	featureArchiveNoRepair   escalationReason = "Feature archives are not repaired automatically"
+	repairUnconfirmed        escalationReason = "dumb-factory returned the pull request to Draft for a repair and then could not confirm that it may continue"
 )
 
 type gateResult int
@@ -132,6 +133,7 @@ type conflictRepairer struct {
 	waitProvider func(ctx context.Context, provider string) error
 	verifyRepair func(ctx context.Context, workDir, repo, branch, head string) error
 	snapshot     func(ctx context.Context, repo, prURL string) (github.PRSnapshot, error)
+	reportRead   func(ctx context.Context, repo, prURL string) (github.PRSnapshot, error)
 	revalidate   func(ctx context.Context) error
 	sleep        func(ctx context.Context, d time.Duration) error
 }
@@ -296,7 +298,7 @@ func (r *conflictRepairer) verifyPublishedHead(ctx context.Context, head string)
 	if sleep == nil {
 		sleep = sleepCtx
 	}
-	_, err := verifyHeadWithRetry(ctx, r.log(), r.previousHead, head, previousHeadRetryDelays[:], sleep, func(ctx context.Context) (string, error) {
+	_, err := verifyHeadWithRetry(ctx, r.log(), r.previousHead, head, previousHeadRetryDelays[:], scheduledWait(sleep), func(ctx context.Context) (string, error) {
 		snap, err := readPRBeforeWrite(ctx, r.log(), pr, r.snapshot, sleep)
 		if err != nil {
 			return "", fmt.Errorf("%w: %w", errPRWriteBlocked, err)
@@ -311,7 +313,8 @@ func readPRBeforeWrite(ctx context.Context, logger *slog.Logger, pr publishedPR,
 ) (github.PRSnapshot, error) {
 	for attempt := 0; ; attempt++ {
 		snap, err := readPRSnapshot(ctx, pr, read)
-		if err == nil || ctx.Err() != nil || attempt == len(previousHeadRetryDelays) {
+		var mismatch *github.HeadMismatchError
+		if err == nil || ctx.Err() != nil || errors.As(err, &mismatch) || attempt == len(previousHeadRetryDelays) {
 			return snap, err
 		}
 		delay := previousHeadRetryDelays[attempt]
@@ -323,11 +326,30 @@ func readPRBeforeWrite(ctx context.Context, logger *slog.Logger, pr publishedPR,
 }
 
 func (r *conflictRepairer) publication() publishedPR {
-	return publishedPR{repo: r.repo, url: r.prURL, branch: r.branch, draft: r.draft, recoveredLabels: r.recoveredLabels}
+	return publishedPR{repo: r.repo, url: r.prURL, branch: r.branch, draft: r.draft, recoveredLabels: r.recoveredLabels, previousHead: r.previousHead}
+}
+
+func (r *conflictRepairer) handoffSnapshot(read func(context.Context, string, string) (github.PRSnapshot, error)) func(context.Context, string, string) (github.PRSnapshot, error) {
+	if r.reportRead != nil {
+		read = r.reportRead
+	}
+	wait := r.sleep
+	if wait == nil {
+		wait = sleepCtx
+	}
+	sleep := func(ctx context.Context, d time.Duration) error {
+		if err := scheduledSleep(ctx, wait, d); err != nil && !drained(ctx) {
+			return err
+		}
+		return nil
+	}
+	return func(ctx context.Context, _, _ string) (github.PRSnapshot, error) {
+		return readPRBeforeWrite(ctx, r.log(), r.publication(), read, sleep)
+	}
 }
 
 func (r *conflictRepairer) publishedCheckResult(ctx context.Context, head string, err error) gateResult {
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || shutdown.IsStopped(err) {
 		return gateCanceled
 	}
 	if err != nil {
@@ -592,6 +614,10 @@ func scheduledSleep(ctx context.Context, sleep func(context.Context, time.Durati
 	return err
 }
 
+func scheduledWait(sleep func(context.Context, time.Duration) error) func(context.Context, time.Duration) error {
+	return func(ctx context.Context, d time.Duration) error { return scheduledSleep(ctx, sleep, d) }
+}
+
 func sleepCtx(ctx context.Context, d time.Duration) error {
 	if d <= 0 {
 		return ctx.Err()
@@ -717,7 +743,7 @@ func newConflictReporter(logger *slog.Logger, w prWrites) conflictReporter {
 		if !git.IsFullCommitSHA(head) || reason == prWriteBlocked {
 			return false
 		}
-		check := pr.escalationCheck(w.snapshot, head, reason == conflictUnsafe)
+		check := pr.escalationCheck(w.snapshot, head, reason == conflictUnsafe || reason == repairUnconfirmed)
 		return w.escalate(ctx, logger, pr.repo, pr.url, reason, check)
 	}
 }

@@ -49,15 +49,22 @@ func resolvePublishedConflict(ctx context.Context, logger *slog.Logger, r *confl
 	case gatePaused:
 		return conflictAction{stop: true, outcome: monitorEscalated}
 	case gateHeadUnconfirmed, gateBlocked:
-		return conflictAction{stop: true, outcome: monitorEscalated}
+		return r.unconfirmedAction(conflictAction{stop: true, outcome: monitorEscalated})
 	case gateEnded:
 		return conflictAction{stop: true, outcome: r.ended}
 	case gateFailed:
 		return conflictAction{stop: true, outcome: monitorEscalated, escalate: r.failure}
 	case gateChecksFailed:
-		return r.withheldChecksAction(logger)
+		return r.unconfirmedAction(r.withheldChecksAction(logger))
 	}
 	return reviewRepair(ctx, logger, r, review, newLoop)
+}
+
+func (r *conflictRepairer) unconfirmedAction(action conflictAction) conflictAction {
+	if r.draft && action.outcome == monitorEscalated && action.escalate == "" {
+		action.escalate = repairUnconfirmed
+	}
+	return action
 }
 
 func reviewRepair(ctx context.Context, logger *slog.Logger, r *conflictRepairer, review bool, newLoop func() *reviewLoop) conflictAction {
@@ -71,7 +78,7 @@ func reviewRepair(ctx context.Context, logger *slog.Logger, r *conflictRepairer,
 	if drained(ctx) {
 		return loop.leaveRepairForResume(logger, r.currentHead())
 	}
-	loop.conflicts = r
+	loop.conflicts, loop.repaired = r, true
 	switch outcome := loop.run(ctx); outcome {
 	case reviewApproved:
 		co, err := r.verifyCheckout(ctx, r.workDir, r.repo, r.branch)
@@ -88,6 +95,9 @@ func reviewRepair(ctx context.Context, logger *slog.Logger, r *conflictRepairer,
 		}
 		return conflictAction{head: co.HeadSHA}
 	case reviewCanceled:
+		if !loop.started && drained(ctx) {
+			return loop.leaveRepairForResume(logger, r.currentHead())
+		}
 		return conflictAction{stop: true, outcome: monitorCanceled}
 	case reviewMerged:
 		return conflictAction{stop: true, outcome: monitorMerged}
@@ -281,11 +291,11 @@ func (p *publishedRepair) repair(ctx context.Context, snap github.PRSnapshot, st
 	} else {
 		action = resolvePublishedConflict(ctx, logger, r, review, p.draft, newLoop)
 	}
-	pr.draft = r.draft
+	pr.draft, pr.previousHead = r.draft, r.previousHead
 	if action.stop && (action.outcome == monitorMerged || action.outcome == monitorClosed) {
 		return action, err
 	}
-	if p.attributed && r.failure == prWriteBlocked {
+	if p.attributed && r.failure == prWriteBlocked && !r.draft {
 		return conflictAction{}, errRepairSkipped
 	}
 	return action, err

@@ -225,6 +225,8 @@ func (r *conflictRepairer) runCI(ctx context.Context, s github.PRSnapshot, f *gi
 	switch r.verifyPublishedHead(ctx, s.HeadSHA) {
 	case gateEnded:
 		return conflictAction{stop: true, outcome: r.ended}, nil
+	case gateCanceled:
+		return conflictAction{stop: true, outcome: monitorCanceled}, nil
 	case gateClean:
 	default:
 		return handoff(ciUnsafe)
@@ -259,6 +261,8 @@ func (r *conflictRepairer) runCI(ctx context.Context, s github.PRSnapshot, f *gi
 	switch r.pushResolution(ctx, logger, s.HeadSHA, checked) {
 	case gateEnded:
 		return conflictAction{stop: true, outcome: r.ended}, nil
+	case gateCanceled:
+		return conflictAction{stop: true, outcome: monitorCanceled}, nil
 	case gateRepaired:
 	default:
 		return handoff(ciUnsafe)

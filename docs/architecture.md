@@ -279,9 +279,9 @@ The runner sends sanitized activity and any reported turns, tokens and cost to d
 4. On `request_changes` with only suggestion comments, stop and hand the Draft to a person. Otherwise, with rounds left, run the coder on the same branch. Push the verified fix. Check the new head before the next round.
 5. On `approve`, rerun the conflict gate. Review the new head in the same round if a repair changes it. Verify the approved Draft before marking it Ready.
 
-After a fix or repair push, the host allows bounded readback retries for a stale snapshot of the previous head. A different head stops that path. If the Ready call errors, one fresh read can confirm the expected head is Ready and still eligible. An equivalent transition by another actor in that window can look the same. If Ready remains unproven, the worker stops review and can escalate only on the eligible Draft.
+After a fix or repair push, the host allows bounded readback retries while the PR snapshot or the listing of open PRs still shows the previous head. A different head stops that path without a retry. If the Ready call errors, one fresh read can confirm the expected head is Ready and still eligible. An equivalent transition by another actor in that window can look the same. If Ready remains unproven, the worker stops review and can escalate only on the eligible Draft.
 
-At the round limit or on a technical stop, delivery can leave an escalation comment and add `automation-stopped` to the eligible Draft. Both writes use fresh PR checks. A manual `needs-human-review` hold blocks automation. The open PR continues to claim its issue after the worker releases the slot. Shutdown cancels the loop without escalation. See [review loop code](../internal/delivery/review_loop.go).
+At the round limit or on a technical stop, delivery can leave an escalation comment and add `automation-stopped` to the eligible Draft. Both writes use fresh PR checks. A technical stop after a repair returned a Ready PR to Draft is reported this way while the PR is eligible, also if the reads of its head disagree. A manual `needs-human-review` hold blocks automation. The open PR continues to claim its issue after the worker releases the slot. Shutdown cancels the loop without escalation. See [review loop code](../internal/delivery/review_loop.go).
 
 #### Resuming review state
 

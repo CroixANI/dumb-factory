@@ -13,11 +13,18 @@ import (
 
 var errPRWriteBlocked = errors.New("published PR is not eligible for automated writes")
 
+const maxReportClaimReads = 3
+
 type publishedPR struct {
 	repo, url, branch string
 	draft             bool
 	reviewedBase      string
 	recoveredLabels   map[string]struct{}
+	previousHead      string
+}
+
+func (p publishedPR) reportsPreviousHead(s github.PRSnapshot, head string) bool {
+	return p.previousHead != "" && strings.EqualFold(s.HeadSHA, p.previousHead) && !strings.EqualFold(head, p.previousHead)
 }
 
 func (p publishedPR) verifyIdentity(s github.PRSnapshot) error {
@@ -47,7 +54,7 @@ func (p publishedPR) admit(s github.PRSnapshot, head string) error {
 	if p.reviewedBase != "" && s.BaseSHA != p.reviewedBase {
 		return fmt.Errorf("%w: reviewed base changed", errPRWriteBlocked)
 	}
-	if !s.DraftKnown || s.IsDraft != p.draft {
+	if !s.DraftKnown || (s.IsDraft != p.draft && !p.reportsPreviousHead(s, head)) {
 		return fmt.Errorf("%w: expected Draft status %t", errPRWriteBlocked, p.draft)
 	}
 	if !s.LabelsComplete || AutomationHeld(s) {
@@ -80,6 +87,9 @@ func (p publishedPR) escalationCheck(read func(context.Context, string, string) 
 		if err != nil {
 			return err
 		}
+		if head != "" && p.reportsPreviousHead(snap, head) {
+			snap.HeadSHA = head
+		}
 		want, tolerate := head, allowExternal
 		if pinned != "" {
 			want, tolerate = pinned, false
@@ -96,6 +106,38 @@ func (p publishedPR) escalationCheck(read func(context.Context, string, string) 
 			pinned = snap.HeadSHA
 		}
 		return err
+	}
+}
+
+func (s *prRepairState) isFactoryHead(head string) bool {
+	return s.isPreviousHead(head) || s.isExpectedHead(head)
+}
+
+func reportSnapshot(read func(context.Context, string, string) (github.PRSnapshot, error), state *prRepairState,
+	claim func(context.Context, github.PRSnapshot) error,
+) func(context.Context, string, string) (github.PRSnapshot, error) {
+	return func(ctx context.Context, repo, url string) (github.PRSnapshot, error) {
+		s, err := read(ctx, repo, url)
+		if err != nil {
+			return s, err
+		}
+		listed := s
+		for attempt := 0; attempt < maxReportClaimReads; attempt++ {
+			err = claim(ctx, listed)
+			var mismatch *github.HeadMismatchError
+			if !errors.As(err, &mismatch) {
+				break
+			}
+			listed.HeadSHA = mismatch.Published
+		}
+		if err != nil || strings.EqualFold(listed.HeadSHA, s.HeadSHA) || state.isFactoryHead(listed.HeadSHA) {
+			return s, err
+		}
+		if !state.isFactoryHead(s.HeadSHA) {
+			return s, &github.HeadMismatchError{URL: s.URL, Published: listed.HeadSHA, Local: s.HeadSHA}
+		}
+		s.HeadSHA = listed.HeadSHA
+		return s, nil
 	}
 }
 
