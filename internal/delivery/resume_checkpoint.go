@@ -568,15 +568,17 @@ func (c *ResumeRecordCheckpoint) StepDone(ctx context.Context, d ResumeDecision,
 	legacyPreserved := b != nil && b.LegacyFix != nil && b.LandedFix != nil && b.LandedFix.Preserved
 	heldReview := (legacyPreserved || rec.RecordedPreservedHandoff()) &&
 		(verdict.Verdict == store.ReviewVerdictApprove || suggestionHandoff)
-	if unstarted || len(rec.ResumeFixes) != 0 || heldReview {
-		m := ReviewMarker{Repo: rec.Repository, PR: rec.PR, HeadSHA: rec.HeadSHA, Round: rec.Round, Kind: ReviewMarkerReview}
-		key, err := m.Key()
+	switch {
+	case unboundReviewerStop(rec, d.Handoff):
+		if rec, err = bindReviewerStop(rec, d.Handoff); err != nil {
+			return err
+		}
+	case unstarted || len(rec.ResumeFixes) != 0 || heldReview:
+		effect, err := absentReviewEffect(rec)
 		if err != nil {
 			return err
 		}
-		rec.Effects = []store.ReviewEffect{{
-			Key: key, Kind: store.ReviewEffectComment, State: store.ReviewEffectAbsent, Round: rec.Round, HeadSHA: rec.HeadSHA,
-		}}
+		rec.Effects = []store.ReviewEffect{effect}
 	}
 	return c.save(ctx, rec)
 }

@@ -33,10 +33,16 @@ func (a *ResumeEvidenceAuthorizer) PublishReview(ctx context.Context, az ResumeA
 	if !ok {
 		return ResumeAuthorization{}, unsupported("the record store cannot guard a review comment")
 	}
+	if az.Record.Phase == store.ReviewPhaseVerdict && unboundReviewerStop(az.Record, az.Decision.Handoff) {
+		var err error
+		if az, err = a.adoptReviewerStop(ctx, az, records); err != nil {
+			return ResumeAuthorization{}, err
+		}
+	}
 	rec, d := az.Record, az.Decision
 	if rec.PR != a.target.PR || rec.Issue != az.Issue.Number || rec.Branch != az.Branch ||
 		rec.HeadSHA != a.target.Head || rec.Round != d.Round || rec.Phase != store.ReviewPhaseVerdict ||
-		rec.Verdict == nil || rec.Escalation != nil || !reviewPublicationAllowed(d, rec) {
+		rec.Verdict == nil || rec.Escalation != nil && !stoppedReviewIntent(rec) || !reviewPublicationAllowed(d, rec) {
 		return ResumeAuthorization{}, unsupported("the decision is not for an eligible stored verdict at the authorized head")
 	}
 	m := ReviewMarker{Repo: rec.Repository, PR: rec.PR, HeadSHA: rec.HeadSHA, Round: rec.Round, Kind: ReviewMarkerReview}
@@ -123,6 +129,9 @@ func reviewPublicationAllowed(d ResumeDecision, rec store.ReviewRecord) bool {
 	if rec.HasRecordedHandoffApprovalIntent() || rec.HasHeldSuggestionIntent() {
 		b := rec.ResumeHandoff
 		return !d.Legacy && matchesBoundHandoff(b, d.Handoff, rec.Round-1, b.LandedFix.ReviewedSHA)
+	}
+	if stoppedReviewIntent(rec) {
+		return !d.Legacy && matchesBoundHandoff(rec.ResumeHandoff, d.Handoff, rec.Round, rec.HeadSHA)
 	}
 	return rec.ReconciliationCandidate() && rec.ResumeHandoff == nil && d.Handoff == nil && !d.Legacy
 }

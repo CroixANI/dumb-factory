@@ -307,7 +307,7 @@ func (a *ResumeEvidenceAuthorizer) read(ctx context.Context, loadRecord func(int
 }
 
 func needsRecordedHandoffTimeline(rec store.ReviewRecord) bool {
-	if rec.RecordedPreservedHandoff() {
+	if rec.RecordedPreservedHandoff() || stoppedReviewIntent(rec) {
 		return true
 	}
 	b := rec.ResumeHandoff

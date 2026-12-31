@@ -192,8 +192,8 @@ func checkReviewResumeHandoffTransition(prev, next ReviewRecord) error {
 	if next.Phase == ReviewPhaseReview || next.Phase == ReviewPhaseVerdict {
 		return checkBoundReviewerStopTransition(prev, next)
 	}
-	if before != nil && (prev.Phase == ReviewPhaseReview || prev.Phase == ReviewPhaseVerdict) {
-		return errors.New("a bound reviewer stop can only record its local verdict")
+	if before != nil && (prev.Phase == ReviewPhaseReview || prev.Phase == ReviewPhaseVerdict) && !startsStoppedReviewFix(prev, next) {
+		return errors.New("a bound reviewer stop can only record its local verdict or start the fix of its confirmed review")
 	}
 	if prev.HeadSHA != next.HeadSHA || prev.Round != next.Round || prev.MaxRounds != next.MaxRounds ||
 		!sameReviewVerdict(prev.Verdict, next.Verdict) {
