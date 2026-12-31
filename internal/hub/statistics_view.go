@@ -238,7 +238,7 @@ func (b statisticsBuilder) times(current, previous stats.TimeStats) []figureView
 
 func (b statisticsBuilder) tiles(current, previous stats.Period) []tileView {
 	return []tileView{
-		{"cost", "Cost per task", "", []figureView{unit(costText).distribution(current.CostUSD, previous.CostUSD, tasksSample).toned(true)}},
+		{"cost", "Cost per task", "", []figureView{costPerTaskFigure(current, previous)}},
 		{"delivery", "Delivery time", "", b.times(current.Seconds[stats.Delivery], previous.Seconds[stats.Delivery])},
 		{"approvals", "First-round approvals", "signal below " + shareText(stats.ApprovalFloor), []figureView{unit(shareText).figure(current.FirstApproval, previous.FirstApproval, reviewedSample).toned(false)}},
 		{"rounds", "Review rounds", "", []figureView{unit(roundsText).figure(current.ReviewRounds, previous.ReviewRounds, reviewedSample).toned(true).noted("per reviewed task")}},
@@ -246,11 +246,25 @@ func (b statisticsBuilder) tiles(current, previous stats.Period) []tileView {
 	}
 }
 
+func costPerTaskFigure(current, previous stats.Period) figureView {
+	if partial := current.PartialCostUSD; current.CostUSD.Median.Value == nil && partial.Value != nil {
+		return partialCostFigure(*partial.Value, partial.Coverage).noted("· partial")
+	}
+	return unit(costText).distribution(current.CostUSD, previous.CostUSD, tasksSample).toned(true)
+}
+
+func reportedCostFigure(totals stats.TaskTotals) figureView {
+	if partial := totals.PartialCostUSD; totals.CostUSD.Measured == 0 && partial.Total != nil {
+		return partialCostFigure(*partial.Total, stats.Coverage{Counted: partial.Measured, Total: partial.Eligible})
+	}
+	return metricFigure(costText, totals.CostUSD, tasksSample)
+}
+
 func (b statisticsBuilder) outcomes(current, previous stats.Period) tableView {
 	t := tableView{Key: "outcomes", Name: "Outcome", Head: []string{"Tasks", "Reported cost", "Tokens", "Tokens per task"}}
 	add := func(key, name string, totals stats.TaskTotals, perTask figureView) {
 		t.add(rowCells{Key: key, Name: name}, []figureView{countFigure(totals.Count)},
-			[]figureView{metricFigure(costText, totals.CostUSD, tasksSample)}, []figureView{metricFigure(tokensText, totals.Tokens, tasksSample)}, []figureView{perTask})
+			[]figureView{reportedCostFigure(totals)}, []figureView{metricFigure(tokensText, totals.Tokens, tasksSample)}, []figureView{perTask})
 	}
 	add("delivered", "Delivered", current.Delivered, unit(tokensText).distribution(current.Tokens, previous.Tokens, tasksSample).toned(true))
 	add("unmerged", "Ended without a merge", current.Unmerged, absentFigure())

@@ -86,6 +86,26 @@ type unit func(float64) string
 
 func costText(usd float64) string { return panel.CompactCost(usd) }
 
+func costBoundText(usd float64) string {
+	const roundingError = 1e-9
+	step := 0.01
+	switch {
+	case usd >= 10_000:
+		step = math.Pow(10, math.Floor(math.Log10(usd))-2)
+	case usd >= 1000:
+		step = 1
+	}
+	return "≥ " + costText(math.Floor(usd/step+roundingError)*step)
+}
+
+func partialCostFigure(usd float64, c stats.Coverage) figureView {
+	return figureView{
+		Value: costBoundText(usd), State: "partial",
+		Short:    "partial " + strconv.Itoa(c.Counted) + "/" + strconv.Itoa(c.Total),
+		Coverage: fmt.Sprintf("partial cost for %d of %s", c.Counted, tasksSample.count(c.Total)),
+	}
+}
+
 func tokensText(tokens float64) string {
 	if tokens >= math.MaxInt64 {
 		return panel.CompactCount(math.MaxInt64)
