@@ -718,6 +718,10 @@ func (w *Writer) loop() {
 		case <-w.wake:
 		case <-w.ticker.C():
 			if !w.isClosed() {
+				if w.snap.Load().OwnerPRs.proofExpired(w.opts.Now()) {
+					w.publish()
+					w.notify()
+				}
 				w.writeState(w.opts.Now(), false)
 			}
 			continue
@@ -1233,7 +1237,7 @@ func (w *Writer) publish() {
 		StorageErrors:     w.storageErrors,
 		LastError:         w.lastErr,
 	}
-	if prev := w.snap.Load(); w.changed || prev == nil || prev.Health != health {
+	if prev := w.snap.Load(); w.changed || prev == nil || prev.Health != health || prev.OwnerPRs.proofExpired(now) {
 		w.changedAt = now
 		w.changed = false
 	}
@@ -1249,7 +1253,7 @@ func (w *Writer) publish() {
 		Providers:     make([]ProviderEvent, 0, len(w.providers)),
 		Tasks:         cloneTaskSummary(w.tasks),
 		Releases:      w.releaseOutcomes,
-		OwnerPRs:      projectOwnerPRs(w.ownerPRs, w.runs),
+		OwnerPRs:      projectOwnerPRs(w.ownerPRs, w.runs, now),
 
 		ProviderLimits: CloneProviderLimits(w.limits),
 	}

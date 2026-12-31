@@ -83,14 +83,6 @@ type openPR struct {
 	UpdatedAt         string        `json:"updatedAt"`
 	BaseRefOid        string        `json:"baseRefOid"`
 	Mergeable         string        `json:"mergeable"`
-	ReviewRequests    struct {
-		TotalCount int `json:"totalCount"`
-	} `json:"reviewRequests"`
-	Reviews struct {
-		Nodes []struct {
-			State string `json:"state"`
-		} `json:"nodes"`
-	} `json:"latestOpinionatedReviews"`
 }
 
 type openPRLabels struct {

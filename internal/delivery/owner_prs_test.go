@@ -140,7 +140,7 @@ func (e ownerEnv) listed() github.OpenPR {
 	g := e.gh
 	return github.OpenPR{
 		Number: g.pr, URL: "https://github.com/o/r/pull/116", Title: "Add X", HeadRef: g.branch, HeadSHA: g.head, BaseRef: "main", BaseSHA: g.base,
-		Draft: g.draft, ViewerAuthored: true, Labels: slices.Clone(g.labels), Issues: slices.Clone(g.refs), Mergeable: g.mergeable, ReviewRequests: len(g.reviewRequests),
+		Draft: g.draft, ViewerAuthored: true, Labels: slices.Clone(g.labels), Issues: slices.Clone(g.refs), Mergeable: g.mergeable,
 	}
 }
 
@@ -205,7 +205,7 @@ func TestOwnerPRsListOnlyFactoryPRs(t *testing.T) {
 			}
 			want := []store.OwnerPR{{Number: 116, URL: pr.URL, Title: "Add X", IssueNumber: tc.issue, Status: store.OwnerPRHumanReview, HoldLabels: tc.labels}}
 			if len(got) == 1 {
-				want[0].Evidence = got[0].Evidence
+				want[0].Evidence, want[0].CheckedAt = got[0].Evidence, got[0].CheckedAt
 			}
 			if !reflect.DeepEqual(got, want) {
 				t.Errorf("got %+v, want %+v with an unknown reason and no resume hint", got, want)
@@ -526,8 +526,179 @@ func TestHeldPRIsCheckedOnlyWhenItChanges(t *testing.T) {
 		t.Errorf("after a failed check = %+v, want the reason without a hint", got)
 	}
 	refresh("before the retry", 3, false)
-	resumeErr, now = nil, now.Add(holdCheckRetry)
+	resumeErr, now = nil, now.Add(ownerPRCheckRetry)
 	refresh("retry", 4, true)
+}
+
+type ownerWatch struct {
+	ownerEnv
+	t        *testing.T
+	opts     OwnerPROptions
+	c        *OwnerPRCollector
+	ledger   *ownerPRLedger
+	now      time.Time
+	pr       github.OpenPR
+	rivals   []github.OpenPRClaim
+	resumes  int
+	working  bool
+	unproven error
+}
+
+func newOwnerWatch(t *testing.T, in ResumeInput) *ownerWatch {
+	t.Helper()
+	e := newOwnerEnv(t, in, 3)
+	w := &ownerWatch{ownerEnv: e, t: t, ledger: &ownerPRLedger{}, now: handoffAt.Add(time.Hour), pr: e.listed()}
+	w.opts = e.options()
+	w.opts.Repo, w.opts.Ledger, w.opts.Logger, w.opts.Now = "o/r", w.ledger, discardLogger(), func() time.Time { return w.now }
+	w.opts.Working = func(prURL string) bool { return w.working && prURL == w.pr.URL }
+	w.opts.List = func(context.Context) (github.OpenPRList, error) {
+		claims := append([]github.OpenPRClaim{{Number: w.pr.Number, Issues: w.pr.Issues}}, w.rivals...)
+		return github.OpenPRList{Claims: claims, PRs: []github.OpenPR{w.pr}}, nil
+	}
+	w.opts.Resume = func(ctx context.Context, target ResumeTarget) error {
+		w.resumes++
+		if w.unproven != nil {
+			return w.unproven
+		}
+		return e.resume(ctx, target)
+	}
+	w.c = NewOwnerPRCollector(w.opts)
+	return w
+}
+
+func (w *ownerWatch) refresh(step string, after time.Duration, resumes int, resumable bool) store.OwnerPR {
+	w.t.Helper()
+	w.now = w.now.Add(after)
+	w.c.Refresh(context.Background())
+	prs := w.ledger.calls[len(w.ledger.calls)-1].prs
+	if len(prs) != 1 {
+		w.t.Fatalf("%s: listed %+v, want the PR", step, prs)
+	}
+	if w.resumes != resumes || prs[0].Resumable != resumable || (prs[0].Status == store.OwnerPRResume) != (resumable && !prs[0].Held()) {
+		w.t.Fatalf("%s: %d resume checks, want %d; entry %+v, want resumable %v", step, w.resumes, resumes, prs[0], resumable)
+	}
+	return prs[0]
+}
+
+func TestOwnerPRHintFollowsResumeEvidence(t *testing.T) {
+	const lifetime = store.ResumeProofMaxAge
+	for name, stop := range map[string]escalationReason{"labelled": reviewerFailed, "unlabelled": ""} {
+		known, refused := "reviewer failed", "reviewer failed"
+		if stop == "" {
+			known, refused = "review round 1 did not finish", reasonNoResume
+		}
+		candidate := func(t *testing.T) ResumeInput {
+			in := atReview(t)
+			if stop != "" {
+				holdFor(t, stop)(&in)
+			}
+			return in
+		}
+		reason := func(t *testing.T, got store.OwnerPR, want string) {
+			t.Helper()
+			if got.Reason != want {
+				t.Errorf("reason = %q, want %q", got.Reason, want)
+			}
+		}
+		t.Run(name+" competing claim", func(t *testing.T) {
+			w := newOwnerWatch(t, candidate(t))
+			reason(t, w.refresh("first read", ownerPRsMaxAge, 1, true), known)
+			w.rivals = []github.OpenPRClaim{{Number: 118, Issues: []int{98}}}
+			w.refresh("claim of another issue", ownerPRsMaxAge, 1, true)
+			w.rivals, w.gh.contenders = []github.OpenPRClaim{{Number: 117, Issues: []int{3}}}, []int{117}
+			reason(t, w.refresh("another PR claims the issue", ownerPRsMaxAge, 2, false), refused)
+			w.refresh("the claim stays", ownerPRsMaxAge, 2, false)
+			w.rivals, w.gh.contenders = nil, nil
+			reason(t, w.refresh("the other PR is closed", ownerPRsMaxAge, 3, true), known)
+		})
+		t.Run(name+" competing claim read before the check", func(t *testing.T) {
+			w := newOwnerWatch(t, candidate(t))
+			w.refresh("first read", ownerPRsMaxAge, 1, true)
+			w.rivals = []github.OpenPRClaim{{Number: 117, Issues: []int{3}}}
+			if _, err := w.c.Claims(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			got := w.ledger.calls[len(w.ledger.calls)-1].prs
+			if len(got) != 1 || got[0].Resumable || w.resumes != 1 {
+				t.Errorf("after the shared read %+v with %d checks, want the PR without a command", got, w.resumes)
+			}
+		})
+		t.Run(name+" issue state", func(t *testing.T) {
+			w := newOwnerWatch(t, candidate(t))
+			w.refresh("first read", ownerPRsMaxAge, 1, true)
+			w.gh.issueState = "CLOSED"
+			reason(t, w.refresh("closed issue", lifetime-ownerPRsMaxAge, 2, false), refused)
+			w.gh.issueState = "OPEN"
+			reason(t, w.refresh("reopened issue", lifetime-ownerPRsMaxAge, 3, true), known)
+		})
+		t.Run(name+" new comment", func(t *testing.T) {
+			w := newOwnerWatch(t, candidate(t))
+			w.refresh("first read", ownerPRsMaxAge, 1, true)
+			w.gh.comments = append(w.gh.comments, legacyComment(30, handoffMe, "wait"))
+			w.pr.UpdatedAt = "later"
+			w.refresh("comment of a person", ownerPRsMaxAge, 2, stop == "")
+		})
+		t.Run(name+" mergeability", func(t *testing.T) {
+			w := newOwnerWatch(t, candidate(t))
+			w.gh.mergeable, w.pr.Mergeable = github.MergeableUnknown, github.MergeableUnknown
+			reason(t, w.refresh("unknown", ownerPRsMaxAge, 1, false), known)
+			w.gh.mergeable, w.pr.Mergeable = github.MergeableClean, github.MergeableClean
+			w.refresh("known", ownerPRsMaxAge, 2, true)
+			w.gh.mergeable, w.pr.Mergeable = github.MergeableUnknown, github.MergeableUnknown
+			w.refresh("unknown again", ownerPRsMaxAge, 3, false)
+			w.gh.mergeable, w.pr.Mergeable = github.MergeableConflicting, github.MergeableConflicting
+			reason(t, w.refresh("conflicting", ownerPRsMaxAge, 3, false), refused)
+		})
+		t.Run(name+" failed check and restart", func(t *testing.T) {
+			w := newOwnerWatch(t, candidate(t))
+			proven := w.refresh("first read", ownerPRsMaxAge, 1, true)
+			w.unproven = errors.New("offline")
+			reason(t, w.refresh("failed check", lifetime-ownerPRsMaxAge, 2, false), known)
+			w.refresh("before the retry", ownerPRsMaxAge, 2, false)
+
+			w.opts.Previous = &store.OwnerPRs{PRs: []store.OwnerPR{proven}}
+			w.c = NewOwnerPRCollector(w.opts)
+			reason(t, w.refresh("restart with an old answer", ownerPRsMaxAge, 3, false), known)
+			w.unproven = nil
+			w.refresh("retry", ownerPRCheckRetry, 4, true)
+		})
+		t.Run(name+" run in progress", func(t *testing.T) {
+			w := newOwnerWatch(t, candidate(t))
+			w.working = true
+			reason(t, w.refresh("working", ownerPRsMaxAge, 0, false), known)
+			w.refresh("still working", lifetime, 0, false)
+			w.working = false
+			w.refresh("run ended", ownerPRsTick, 1, true)
+		})
+	}
+}
+
+func TestDraftCommandEndsWhenItsReviewCommentChanges(t *testing.T) {
+	for name, change := range map[string]func(*authGH){
+		"edited": func(g *authGH) {
+			g.comments[0].Edited, g.comments[0].LastEditedAt = true, handoffAt.Add(time.Minute)
+		},
+		"deleted": func(g *authGH) { g.comments = nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newOwnerWatch(t, atVerdict(t))
+			w.refresh("first read", ownerPRsMaxAge, 1, true)
+			change(w.gh)
+			w.pr.UpdatedAt = "later"
+			if got := w.refresh("changed comment", ownerPRsMaxAge, 2, false); got.Reason != reasonNoResume {
+				t.Errorf("reason = %q", got.Reason)
+			}
+		})
+	}
+}
+
+func TestDraftStaysListedWithoutRecordAccess(t *testing.T) {
+	pr := openPRFrom(atReview(t))
+	pr.Labels = []string{"agent:claude"}
+	got := collectOwnerPRs(OwnerPROptions{MaxRounds: 3}, pr)
+	if len(got) != 1 || got[0].Reason != reasonRecordUnreadable || got[0].Resumable || got[0].Status != store.OwnerPRHumanReview {
+		t.Errorf("got %+v, want the Draft without a command", got)
+	}
 }
 
 func TestOwnerPRRecordEdges(t *testing.T) {

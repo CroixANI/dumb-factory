@@ -121,6 +121,64 @@ func TestCLIShowsPRsThatNeedTheOwner(t *testing.T) {
 	}
 }
 
+func TestCLIKeepsADraftWithoutAReviewer(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("requires Linux XDG paths")
+	}
+	listed, err := os.ReadFile(filepath.Join("internal", "github", "testdata", "open-prs-detailed.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, head := t.TempDir(), strings.Repeat("a", 40)
+	writeOnceFixtures(t, dir, 1)
+	testcmd.Install(t, filepath.Join(dir, "gh"), "owner-prs-gh")
+	draft := strings.NewReplacer(`,{"name":"automation-stopped"}`, "", `"headRefOid":"abc"`, `"headRefOid":"`+head+`"`).Replace(string(listed))
+	if err := os.WriteFile(filepath.Join(dir, "events.prs"), []byte(draft), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := store.AcquireRepoLock(dir, "o", "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	records, err := lock.ReviewRecords()
+	if err == nil {
+		_, err = records.Save(store.ReviewRecord{
+			Repository: "o/r", Issue: 9, PR: 20, Branch: "feat/issue-9-x", HeadSHA: head, Round: 1, MaxRounds: 3,
+			Phase: store.ReviewPhaseReview, Coverage: store.ReviewCoverageIntentsV1, Interim: true, UnstartedReview: true,
+		})
+	}
+	if err := errors.Join(err, lock.Release()); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(dir, "o", "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, start := range []string{"first start", "restart"} {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		out, err := onceCLICommand(ctx, dir, "empty", "--once").CombinedOutput()
+		cancel()
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", start, err, out)
+		}
+		state, err := st.ReadState()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if o := state.OwnerPRs; o == nil || o.FailedAt != nil || len(o.PRs) != 1 || o.PRs[0].Number != 20 || o.PRs[0].IssueNumber != 9 ||
+			o.PRs[0].Status != store.OwnerPRHumanReview || o.PRs[0].Resumable || !strings.Contains(o.PRs[0].Reason, "a resume does not apply") {
+			t.Fatalf("%s: state.json = %+v, want Draft 20 without a command\n%s", start, o, out)
+		}
+		page, err := os.ReadFile(dashboard.Path(st.Dir()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(page), `data-owner-pr="20"`) || strings.Contains(string(page), "resume --pr") {
+			t.Errorf("%s: the offline report does not show the Draft without a command", start)
+		}
+	}
+}
+
 func startOwnerPRsCLI(ctx context.Context, t *testing.T, dir string, args ...string) (*exec.Cmd, *syncBuffer) {
 	t.Helper()
 	cmd, output := onceCLICommand(ctx, dir, "empty", args...), &syncBuffer{}

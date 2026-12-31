@@ -5,8 +5,6 @@ query($owner: String!, $repo: String!, $endCursor: String) {
       nodes {
         number url title body headRefName headRefOid baseRefName baseRefOid
         updatedAt isDraft isCrossRepository viewerDidAuthor mergeable
-        reviewRequests(first: 1) { totalCount }
-        latestOpinionatedReviews(first: 100) { nodes { state } }
         labels(first: 100) { nodes { name } }
         closingIssuesReferences(first: 50) {
           pageInfo { hasNextPage endCursor }

@@ -25,7 +25,7 @@ func TestOpenPRsReportHoldStateFromOneListRead(t *testing.T) {
 		t.Errorf("gh calls = %d, want one list read", calls)
 	}
 	for _, field := range []string{"title", "isDraft", "isCrossRepository", "viewerDidAuthor", "headRefOid", "baseRefName", "labels(first: 100)",
-		"updatedAt", "baseRefOid", "mergeable", "reviewRequests(first: 1)", "latestOpinionatedReviews(first: 100)"} {
+		"updatedAt", "baseRefOid", "mergeable"} {
 		if !strings.Contains(query, field) {
 			t.Errorf("query lacks %s", field)
 		}
@@ -33,7 +33,7 @@ func TestOpenPRsReportHoldStateFromOneListRead(t *testing.T) {
 	want := []OpenPR{
 		{Number: 20, URL: "https://github.com/o/r/pull/20", Title: "Add <b>", HeadRef: "feat/issue-9-x", HeadSHA: "abc", BaseRef: "main",
 			Draft: true, ViewerAuthored: true, Labels: []string{"agent:claude", "automation-stopped"}, Issues: []int{9},
-			UpdatedAt: "2026-12-31T10:00:00Z", BaseSHA: "ba5e", Mergeable: "MERGEABLE", ReviewRequests: 1, ReviewStates: []string{"APPROVED"}},
+			UpdatedAt: "2026-12-31T10:00:00Z", BaseSHA: "ba5e", Mergeable: "MERGEABLE"},
 		{Number: 21, URL: "https://github.com/o/r/pull/21", Title: "Archive", HeadRef: "spec/archive", HeadSHA: "def", BaseRef: "main",
 			CrossRepository: true, Labels: []string{}},
 	}

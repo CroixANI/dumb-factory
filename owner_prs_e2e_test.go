@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -227,4 +228,30 @@ func TestStandaloneResumeHandoffCLIEndToEnd(t *testing.T) {
 	if repo := f.hubRepository(); repo.OwnerPRs != 1 || !repo.NeedsAttention {
 		t.Errorf("hub counts %d PRs, attention %v; want 1 and true", repo.OwnerPRs, repo.NeedsAttention)
 	}
+}
+
+func TestSecondSignalAfterReadyKeepsTheResumeResultCLIEndToEnd(t *testing.T) {
+	requireOwnerPRsE2E(t)
+	f := newDrainE2E(t)
+	f.saveDrainRecord()
+	writeCLIFile(t, f.dir, resumeE2EBlockedList, "", 0o600)
+	resume := f.start("resume-client", "resume", "--pr", "116")
+	waitForSlotsE2E(t, "the blocked final read", func() bool { return len(f.operations(resumeE2EBlockedList+"-waiting")) == 1 })
+	f.assertLockHeld()
+	forced := time.Now()
+	for _, signal := range []os.Signal{os.Interrupt, syscall.SIGTERM} {
+		if err := resume.cmd.Process.Signal(signal); err != nil {
+			t.Fatal(err)
+		}
+		if signal == os.Interrupt {
+			waitForSlotsE2E(t, "the first signal", func() bool { return strings.Contains(readResumeE2E(t, resume.log), shutdownRequestedMessage) })
+		}
+	}
+	output := resume.result(t, exitOK)
+	if took := time.Since(forced); took > 10*time.Second {
+		t.Errorf("the second signal ended the read after %s", took)
+	}
+	requireResumeE2EText(t, output, shutdownForcedMessage, "completed through verified Ready", "disposition=completed")
+	f.assertStopped()
+	f.assertDrainReady()
 }

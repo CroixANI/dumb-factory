@@ -6,7 +6,10 @@ import (
 	"time"
 )
 
-const MaxOwnerPRReasonBytes = 256
+const (
+	MaxOwnerPRReasonBytes = 256
+	ResumeProofMaxAge     = 5 * time.Minute
+)
 
 type OwnerPRStatus string
 
@@ -24,10 +27,26 @@ type OwnerPR struct {
 	Reason      string        `json:"reason,omitempty"`
 	HoldLabels  []string      `json:"hold_labels,omitempty"`
 	Resumable   bool          `json:"resumable,omitempty"`
+	CheckedAt   *time.Time    `json:"checked_at,omitempty"`
 	Evidence    string        `json:"evidence,omitempty"`
 }
 
 func (p OwnerPR) Held() bool { return len(p.HoldLabels) > 0 }
+
+func (p OwnerPR) proofExpired(now time.Time) bool {
+	if p.CheckedAt == nil {
+		return p.Resumable
+	}
+	age := now.Sub(*p.CheckedAt)
+	return age < 0 || age >= ResumeProofMaxAge
+}
+
+func (p *OwnerPR) dropProof() {
+	p.Resumable, p.CheckedAt = false, nil
+	if p.Status == OwnerPRResume {
+		p.Status = OwnerPRHumanReview
+	}
+}
 
 type OwnerPRs struct {
 	ObservedAt *time.Time `json:"observed_at,omitempty"`
@@ -41,7 +60,7 @@ func (o *OwnerPRs) Clone() *OwnerPRs {
 	}
 	out := &OwnerPRs{ObservedAt: utcPtr(o.ObservedAt), FailedAt: utcPtr(o.FailedAt), PRs: make([]OwnerPR, len(o.PRs))}
 	for i, pr := range o.PRs {
-		pr.HoldLabels = slices.Clone(pr.HoldLabels)
+		pr.HoldLabels, pr.CheckedAt = slices.Clone(pr.HoldLabels), utcPtr(pr.CheckedAt)
 		out.PRs[i] = pr
 	}
 	return out
@@ -49,6 +68,10 @@ func (o *OwnerPRs) Clone() *OwnerPRs {
 
 func (o *OwnerPRs) Includes(prURL string) bool {
 	return o != nil && prURL != "" && slices.ContainsFunc(o.PRs, func(pr OwnerPR) bool { return SamePR(pr.URL, prURL) })
+}
+
+func (o *OwnerPRs) proofExpired(now time.Time) bool {
+	return o != nil && slices.ContainsFunc(o.PRs, func(pr OwnerPR) bool { return pr.proofExpired(now) })
 }
 
 func (o *OwnerPRs) newerThan(at time.Time) bool {
@@ -99,7 +122,7 @@ func sameOwnerPRs(a, b *OwnerPRs) bool {
 	})
 }
 
-func projectOwnerPRs(observed *OwnerPRs, runs map[string]*runState) *OwnerPRs {
+func projectOwnerPRs(observed *OwnerPRs, runs map[string]*runState, now time.Time) *OwnerPRs {
 	out := observed.Clone()
 	if out == nil || len(out.PRs) == 0 {
 		return out
@@ -124,10 +147,18 @@ func projectOwnerPRs(observed *OwnerPRs, runs map[string]*runState) *OwnerPRs {
 	for i := range out.PRs {
 		pr := &out.PRs[i]
 		if slices.ContainsFunc(byPR[canonicalPRURL(pr.URL)], func(r *RunSummary) bool { return r.Status == StatusRunning }) {
-			pr.Resumable, pr.Evidence = false, ""
+			pr.dropProof()
+			pr.Evidence = ""
+		} else if pr.proofExpired(now) {
+			pr.dropProof()
 		}
 	}
 	return out
+}
+
+func (s *Snapshot) Working(prURL string) bool {
+	works := func(r RunSummary) bool { return SamePR(r.PRURL, prURL) }
+	return slices.ContainsFunc(s.Active, works) || slices.ContainsFunc(s.Waiting, works)
 }
 
 func (p OwnerPR) handledBy(r *RunSummary, observedAt time.Time) bool {

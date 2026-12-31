@@ -301,17 +301,13 @@ func (a *ResumeEvidenceAuthorizer) read(ctx context.Context, loadRecord func(int
 	if err := a.sameHead(ctx, closing.Evidence.HeadSHA); err != nil {
 		return resumeSnapshot{}, err
 	}
-	if recErr == nil && reviewedBaseMoved(rec, t.Head, closing.Evidence.BaseSHA) {
+	if recErr == nil && rec.HeadSHA == t.Head && rec.Verdict != nil && rec.Verdict.BaseSHA != "" && rec.Verdict.BaseSHA != closing.Evidence.BaseSHA {
 		return resumeSnapshot{}, resumeRefuse(ResumeRefusedBase, "the reviewed base revision changed")
 	}
 	if !closingMatches(history, closing, ids) {
 		return resumeSnapshot{}, errResumeUnstable
 	}
 	return resumeSnapshot{ev: closing.Evidence, claim: claim, history: history, record: rec, recErr: recErr, promotionEvents: closing.PromotionEvents}, nil
-}
-
-func reviewedBaseMoved(rec store.ReviewRecord, head, base string) bool {
-	return rec.HeadSHA == head && rec.Verdict != nil && rec.Verdict.BaseSHA != "" && rec.Verdict.BaseSHA != base
 }
 
 func needsRecordedHandoffTimeline(rec store.ReviewRecord) bool {

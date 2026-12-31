@@ -384,7 +384,6 @@ func (gh *slotsE2EGitHub) graphQL(t *testing.T, dir string, args []string) (stri
 				node["title"], node["body"] = gh.issue(pr.Issue).Title, pr.Body
 				node["viewerDidAuthor"], node["updatedAt"] = true, "2000-01-01T12:00:00Z"
 				node["labels"], node["closingIssuesReferences"] = resumeE2EConn(slotsE2ELabels(pr.Labels)...), resumeE2EConn(gh.issueNode(pr.Issue))
-				node["reviewRequests"], node["latestOpinionatedReviews"] = resumeE2EConn(), resumeE2EConn()
 				nodes = append(nodes, node)
 			}
 		}

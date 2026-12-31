@@ -262,9 +262,10 @@ func run() int {
 	logWorkerBindings(logger, cfg)
 	logRepositoryChecks(logger, cfg)
 
-	var reviewRecords *store.ReviewRecords
-	if cfg.Reviewer.Enabled() {
-		reviewRecords = openReviewRecords(logger, ownership)
+	records := openReviewRecords(logger, ownership)
+	reviewRecords := records
+	if !cfg.Reviewer.Enabled() {
+		reviewRecords = nil
 	}
 
 	d := delivery.New(delivery.Options{
@@ -282,7 +283,7 @@ func run() int {
 		ReviewRecords: reviewRecords,
 	})
 
-	ownerPRs := tele.ownerPRs(cfg, reviewRecords, d)
+	ownerPRs := tele.ownerPRs(cfg, records, d)
 	merged := make(map[int]int)
 	p := &factory.Pool{
 		HoldFailedIssues: cfg.HoldFailedIssues,
@@ -630,6 +631,7 @@ func (t *telemetry) ownerPRs(cfg *config.Config, records *store.ReviewRecords, d
 	}
 	if t != nil {
 		opts.Ledger, opts.Logger, opts.Previous = t.w, t.logger, t.w.Snapshot().OwnerPRs
+		opts.Working = func(prURL string) bool { return t.w.Snapshot().Working(prURL) }
 	}
 	return delivery.NewOwnerPRCollector(opts)
 }

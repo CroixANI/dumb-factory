@@ -27,6 +27,7 @@ const (
 	resumeE2EEnv    = "DF_RESUME_E2E"
 
 	resumeE2ESuggestions = "review-suggestions-only"
+	resumeE2EBlockedList = "block-open-pr-list"
 
 	resumeE2EApproval = "All five findings are resolved."
 )
@@ -145,7 +146,7 @@ func (gh *resumeE2EGitHub) run(t *testing.T, dir, head string, args []string) an
 		"headRefOid": head, "closingIssuesReferences": resumeE2EConn(e2eJSON{"number": 97, "repository": repo}),
 		"title": "Recover the original issue", "baseRefName": "main", "baseRefOid": strings.Repeat("b", 40), "updatedAt": "2000-01-01T12:00:00Z",
 		"isDraft": gh.Draft, "isCrossRepository": false, "viewerDidAuthor": true, "mergeable": "MERGEABLE",
-		"labels": resumeE2EConn(labels...), "reviewRequests": resumeE2EConn(), "latestOpinionatedReviews": resumeE2EConn()}
+		"labels": resumeE2EConn(labels...)}
 	pr := e2eJSON{
 		"number": 116, "url": resumeE2EURL, "state": state, "mergedAt": mergedAt, "isDraft": gh.Draft, "baseRefName": "main",
 		"headRefName": gh.Branch, "headRefOid": head, "isCrossRepository": false, "headRepository": repo,
@@ -211,7 +212,7 @@ func (gh *resumeE2EGitHub) run(t *testing.T, dir, head string, args []string) an
 				target = other
 			}
 		}
-		kind, response = gh.graphQL(t, args[2:], pr, claim, target, labelEvents)
+		kind, response = gh.graphQL(t, dir, args[2:], pr, claim, target, labelEvents)
 	case len(args) == 7 && slices.Equal(args[:6], []string{"pr", "comment", resumeE2EURL, "--repo", resumeE2ERepo, "--body"}):
 		kind = "comment"
 		gh.Comments = append(gh.Comments, resumeE2EComment(fmt.Sprintf("IC_review_%d", len(gh.Comments)+1), args[6], time.Now().UTC().Truncate(time.Second)))
@@ -261,7 +262,7 @@ func releaseE2EResponse(args []string) (string, any) {
 
 var resumeE2EClosingIDs = regexp.MustCompile(`nodes\(ids: \[(.*?)\]\)`)
 
-func (gh *resumeE2EGitHub) graphQL(t *testing.T, args []string, pr, claim, issue e2eJSON, labels []e2eJSON) (string, any) {
+func (gh *resumeE2EGitHub) graphQL(t *testing.T, dir string, args []string, pr, claim, issue e2eJSON, labels []e2eJSON) (string, any) {
 	t.Helper()
 	var query string
 	for _, arg := range args {
@@ -273,6 +274,10 @@ func (gh *resumeE2EGitHub) graphQL(t *testing.T, args []string, pr, claim, issue
 	repo := e2eJSON{"nameWithOwner": resumeE2ERepo}
 	data := e2eJSON{"viewer": resumeE2EActor(), "repository": repo}
 	kind := ""
+	if gate := filepath.Join(dir, resumeE2EBlockedList); strings.Contains(query, "viewerDidAuthor") && testcmd.Exists(gate) {
+		appendResumeE2E(t, gate+"-waiting", "read\n")
+		time.Sleep(time.Minute)
+	}
 	switch {
 	case strings.Contains(query, "query Launch"):
 		kind, repo["visibility"] = "access", "PRIVATE"

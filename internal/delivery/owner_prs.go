@@ -19,9 +19,11 @@ const (
 	ownerPRsTick         = 15 * time.Second
 	ownerPRsFinalTimeout = 15 * time.Second
 
-	reasonNoResume         = "the automated review stopped, and its record does not prove that a resume applies"
+	reasonNoResume         = "the automated review stopped, and a resume does not apply"
 	reasonRecordUnreadable = "the review record cannot be read"
 )
+
+var errReviewRecordsUnavailable = errors.New("the review records are unavailable")
 
 type OwnerPRLedger interface {
 	RecordOwnerPRs(at time.Time, prs []store.OwnerPR) bool
@@ -33,6 +35,7 @@ type OwnerPROptions struct {
 	List      func(ctx context.Context) (github.OpenPRList, error)
 	History   func(ctx context.Context, repo string, number int, head string) (github.PRHistory, error)
 	Resume    func(ctx context.Context, target ResumeTarget) error
+	Working   func(prURL string) bool
 	Ledger    OwnerPRLedger
 	Records   *store.ReviewRecords
 	Previous  *store.OwnerPRs
@@ -49,9 +52,9 @@ type OwnerPRCollector struct {
 	mu       sync.Mutex
 	lastRead time.Time
 	outdated bool
-	listed   []github.OpenPR
+	listed   github.OpenPRList
 	listedAt time.Time
-	holds    map[int]holdAnswer
+	answers  map[int]ownerPRAnswer
 }
 
 func NewOwnerPRCollector(opts OwnerPROptions) *OwnerPRCollector {
@@ -63,7 +66,7 @@ func NewOwnerPRCollector(opts OwnerPROptions) *OwnerPRCollector {
 	}
 	return &OwnerPRCollector{
 		opts: opts, budget: NewRequestBudget(0, 0), wake: make(chan struct{}, 1),
-		lastRead: opts.Now(), holds: previousHoldAnswers(opts.Previous),
+		lastRead: opts.Now(), answers: previousOwnerPRAnswers(opts.Previous),
 	}
 }
 
@@ -128,7 +131,7 @@ func (c *OwnerPRCollector) Refresh(ctx context.Context) {
 			c.opts.Logger.Debug("open PR refresh failed", "err", err)
 		}
 	}
-	c.checkHolds(ctx)
+	c.checkPRs(ctx, c.opts.Working)
 }
 
 func (c *OwnerPRCollector) Final(ctx context.Context) {
@@ -144,7 +147,7 @@ func (c *OwnerPRCollector) Final(ctx context.Context) {
 		}
 		return
 	}
-	c.checkHolds(ctx)
+	c.checkPRs(ctx, nil)
 }
 
 func (c *OwnerPRCollector) read(ctx context.Context) (github.OpenPRList, error) {
@@ -174,7 +177,7 @@ func (c *OwnerPRCollector) read(ctx context.Context) (github.OpenPRList, error) 
 	case err != nil || !list.Detailed():
 		c.opts.Ledger.RecordOwnerPRsFailure(at)
 	case !at.Before(c.listedAt):
-		c.listed, c.listedAt = list.PRs, at
+		c.listed, c.listedAt = list, at
 		c.publish()
 	}
 	return list, err
@@ -182,51 +185,59 @@ func (c *OwnerPRCollector) read(ctx context.Context) (github.OpenPRList, error) 
 
 func (c *OwnerPRCollector) publish() {
 	owned := []store.OwnerPR{}
-	for _, pr := range c.listed {
-		if entry, ok := c.ownerPR(pr); ok {
+	for _, pr := range c.listed.PRs {
+		rec, err := c.record(pr)
+		if entry, ok := c.ownerPR(pr, rec, err); ok {
 			owned = append(owned, entry)
 		}
 	}
 	c.opts.Ledger.RecordOwnerPRs(c.listedAt, owned)
 }
 
-func (c *OwnerPRCollector) ownerPR(pr github.OpenPR) (store.OwnerPR, bool) {
+func (c *OwnerPRCollector) ownerPR(pr github.OpenPR, rec store.ReviewRecord, err error) (store.OwnerPR, bool) {
 	held := AutomationHeld(pr)
 	if !pr.ViewerAuthored || pr.CrossRepository || !held && !pr.Draft || !matchesIdlePR(c.opts.Repo, pr.Number, pr.URL) {
 		return store.OwnerPR{}, false
 	}
-	rec, err := c.record(pr)
 	recorded := err == nil
 	if errors.Is(err, store.ErrReviewRecordMissing) && !held || len(agentProviders(pr.Labels)) == 0 && !recorded {
 		return store.OwnerPR{}, false
 	}
 	entry := store.OwnerPR{Number: pr.Number, URL: pr.URL, Title: pr.Title, IssueNumber: ownerPRIssue(pr, rec), Status: store.OwnerPRHumanReview}
+	answer := c.answers[pr.Number]
+	if answer.key != c.answerKey(pr, rec, err) {
+		answer = ownerPRAnswer{}
+	}
+	entry.Resumable = answer.resumable
+	if !answer.checkedAt.IsZero() {
+		entry.CheckedAt = &answer.checkedAt
+	}
+	if answer.retryAt.IsZero() {
+		entry.Evidence = answer.key
+	}
 	switch {
 	case held:
-		entry.HoldLabels = holdLabels(pr)
-		if answer := c.holds[pr.Number]; answer.key == holdKey(pr, rec, err, c.opts.MaxRounds) {
-			entry.Reason, entry.Resumable = answer.reason, answer.resumable
-			if answer.retryAt.IsZero() {
-				entry.Evidence = answer.key
-			}
-		}
+		entry.HoldLabels, entry.Reason = holdLabels(pr), answer.reason
 	case !recorded:
 		entry.Reason = reasonRecordUnreadable
 	case releasedByPerson(rec):
 		return store.OwnerPR{}, false
 	case rec.Escalation != nil:
 		entry.Reason = stopReason(escalationReason(rec.Escalation.Reason), rec.Round, rec.MaxRounds)
-	case recordedResume(c.opts.Repo, pr, rec, c.opts.MaxRounds):
-		entry.Status, entry.Reason, entry.Resumable = store.OwnerPRResume, interruptedStep(rec, pr.HeadSHA), true
-	default:
+	case c.resumeExcluded(pr) || entry.CheckedAt != nil && !entry.Resumable:
 		entry.Reason = reasonNoResume
+	default:
+		entry.Reason = interruptedStep(rec, pr.HeadSHA)
+	}
+	if entry.Resumable && !held {
+		entry.Status = store.OwnerPRResume
 	}
 	return entry, true
 }
 
 func (c *OwnerPRCollector) record(pr github.OpenPR) (store.ReviewRecord, error) {
 	if c.opts.Records == nil {
-		return store.ReviewRecord{}, store.ErrReviewRecordMissing
+		return store.ReviewRecord{}, errReviewRecordsUnavailable
 	}
 	rec, err := c.opts.Records.Load(pr.Number)
 	if err == nil && rec.Branch != pr.HeadRef {
