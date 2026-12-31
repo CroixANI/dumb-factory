@@ -118,7 +118,7 @@ func New(opts Options) *Delivery {
 	repair.updates = worker.updates
 	if worker.repairReady == nil {
 		client := github.NewClient(nil)
-		slotWorker := readyRepairWorker{publishedRepair: repair, worktrees: opts.Worktrees, client: client, ciPath: ciPath, claim: client.VerifyPRIssueClaim, authorize: gate.authorize}
+		slotWorker := readyRepairWorker{publishedRepair: repair, worktrees: opts.Worktrees, client: client, ciPath: ciPath, claim: client.VerifyPRIssueClaim, listedClaim: client.VerifyListedPRIssueClaim, authorize: gate.authorize}
 		worker.repairReady = slotWorker.run
 	}
 	recovered := *repair

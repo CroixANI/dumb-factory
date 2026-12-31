@@ -80,6 +80,7 @@ The host SHALL save the review state of a Draft that a shutdown leaves without a
 #### Scenario: Review or fix delivered before exit
 - **WHEN** a shutdown stopped after a review comment or a pushed fix
 - **THEN** explicit resume continues with the fix, the promotion or the next review without repeating the comment, fix or push
+- **AND** a review that follows the repair of a Ready PR has no such state, so the host hands its Draft over as a [stop after a repair](../issue-claim-tracking/spec.md)
 
 #### Scenario: State cannot be saved
 - **WHEN** the review state of a published Draft cannot be saved

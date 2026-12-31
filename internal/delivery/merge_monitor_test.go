@@ -563,10 +563,11 @@ func TestResolvePublishedConflictReviewStoppedByPause(t *testing.T) {
 		snap github.PRSnapshot
 		wait bool
 		want monitorOutcome
+		stop escalationReason
 	}{
-		{"merged", github.PRSnapshot{State: "MERGED", Merged: true, HeadSHA: publishedSHA(1)}, true, monitorMerged},
-		{"closed", github.PRSnapshot{State: "CLOSED", HeadSHA: publishedSHA(1)}, true, monitorClosed},
-		{"no wait", github.PRSnapshot{}, false, monitorEscalated},
+		{"merged", github.PRSnapshot{State: "MERGED", Merged: true, HeadSHA: publishedSHA(1)}, true, monitorMerged, ""},
+		{"closed", github.PRSnapshot{State: "CLOSED", HeadSHA: publishedSHA(1)}, true, monitorClosed, ""},
+		{"no wait", github.PRSnapshot{}, false, monitorEscalated, repairQuotaExhausted},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -591,8 +592,8 @@ func TestResolvePublishedConflictReviewStoppedByPause(t *testing.T) {
 
 			action := resolvePublishedConflict(context.Background(), discardLogger(), r, true, draft,
 				func() *reviewLoop { return l })
-			if !action.stop || action.outcome != tc.want || action.escalate != "" {
-				t.Fatalf("action = %+v, want stop with %v and no report", action, tc.want)
+			if !action.stop || action.outcome != tc.want || action.escalate != tc.stop {
+				t.Fatalf("action = %+v, want stop with %v and reason %q", action, tc.want, tc.stop)
 			}
 			if len(gh.comments) != 0 || len(gh.labels) != 0 {
 				t.Fatalf("comments=%q labels=%v", gh.comments, gh.labels)

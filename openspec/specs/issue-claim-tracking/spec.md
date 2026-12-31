@@ -169,6 +169,19 @@ Background monitoring SHALL use existing backoff and exclusive ownership. Its on
 - **WHEN** an authorized repair pushes a verified resolution on the same branch
 - **THEN** configured review repeats on the new head before Ready and only one monitor resumes with the remaining budget
 
+#### Scenario: GitHub reads lag behind a repair push
+- **WHEN** the PR snapshot or the listing of open PRs still shows the previous head right after the push of a repair, while the other read shows the pushed head
+- **THEN** the host SHALL repeat the reads within one fixed count and time that also cover failed reads, and either shutdown signal SHALL end the wait
+- **AND** a head that is neither the previous nor the pushed head SHALL stop every push, review and Ready transition without a retry, and SHALL allow only the handoff comment and the `automation-stopped` label
+
+#### Scenario: Stop after a repair returned the PR to Draft
+- **WHEN** the host pushed a repair, returned the PR to Draft and cannot confirm that it may continue, reaches a provider usage limit under `--once`, or stops on the first shutdown signal without saved state for `resume`
+- **THEN** it SHALL post the reason and attempt to add `automation-stopped`, also if someone else moved the head before the comment
+- **AND** it SHALL NOT add the label if the head moved again after the check before the comment
+- **AND** it SHALL repeat a failed read before the comment or the label within a fixed count and time, in every worker that made the repair
+- **AND** one listing of open PRs SHALL confirm the claim if it shows the previous or the pushed head
+- **AND** it SHALL write nothing to a PR that is closed, merged, held or no longer a Draft, or to a PR that released its slot and has no verified claim on its issue
+
 #### Scenario: Cancellation and restart
 - **WHEN** shutdown occurs with waiting or queued work
 - **THEN** monitors stop, pending work starts no new coder and active workers drain before repository ownership is released

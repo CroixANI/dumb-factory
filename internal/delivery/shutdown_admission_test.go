@@ -427,7 +427,7 @@ func TestAdmittedDeliveryRetryOutlivesFirstStep(t *testing.T) {
 		return snap("MERGEABLE", "OPEN", publishedSHA(0)), nil
 	}
 	pr := publishedPR{repo: "o/r", url: testPRURL}
-	if _, err := readPRBeforeWrite(c.Execution(), discardLogger(), pr, read, sleepCtx); err != nil || reads != 2 {
+	if _, err := readPRBeforeWrite(c.Execution(), discardLogger(), pr, read, &readRetries{}, sleepCtx); err != nil || reads != 2 {
 		t.Fatalf("delivery read = %v after %d reads, want success after a retry", err, reads)
 	}
 }

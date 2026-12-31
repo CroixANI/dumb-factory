@@ -324,7 +324,7 @@ func (w *issueWorker) issueGateResult(ctx context.Context, logger *slog.Logger, 
 		return ResultFailed
 	}
 	if published.supplied {
-		report := newConflictReporter(logger, prWrites{snapshot: repairer.snapshot, comment: github.CommentPR, addLabel: github.AddPRLabelIf})
+		report := newConflictReporter(logger, repairer.reportWrites())
 		report(ctx, repairer.publication(), repairer.expectedHead, repairer.failure)
 		return ResultEscalated
 	}
@@ -430,7 +430,7 @@ func (w *issueWorker) newRepairer(issue *github.Issue, task taskPrompts, dir, br
 
 func (w *issueWorker) newMonitor(issue *github.Issue, task taskPrompts, dir, branch, prURL string, repairer *conflictRepairer, logger *slog.Logger) *mergeMonitor {
 	repo := w.cfg.Repo
-	report := newConflictReporter(logger, prWrites{snapshot: repairer.snapshot, comment: github.CommentPR, addLabel: github.AddPRLabelIf})
+	report := newConflictReporter(logger, repairer.reportWrites())
 	return &mergeMonitor{
 		mergeObserver: mergeObserver{
 			repo: repo, prURL: prURL, branch: branch, poll: w.poll,

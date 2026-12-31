@@ -93,6 +93,8 @@ type reviewLoop struct {
 
 	escalation  escalationReason
 	writeFailed bool
+	repaired    bool
+	reviewed    bool
 }
 
 func (l *reviewLoop) run(ctx context.Context) reviewOutcome {
@@ -125,8 +127,8 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 			return outcome
 		}
 
-		headSHA, err := l.roundHead(ctx, rlog, previousSHA, previousHeadRetryDelays[:]...)
-		if ctx.Err() != nil {
+		headSHA, err := l.roundHead(ctx, rlog, previousSHA)
+		if ctx.Err() != nil || shutdown.IsStopped(err) {
 			return reviewCanceled
 		}
 		if err != nil {
@@ -159,6 +161,7 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 		if !ok {
 			return outcome
 		}
+		l.reviewed = true
 		rlog.Info("review finished",
 			"verdict", res.Verdict,
 			"comments", len(res.Comments),
@@ -194,7 +197,7 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 			repaired, outcome, ok := l.gateConflicts(ctx, rlog, round, maxRounds)
 			if !ok {
 				if outcome == reviewCanceled && !repaired && drained(ctx) {
-					rlog.Info("approval saved during shutdown; the Draft PR stays unpromoted; run resume --pr to continue")
+					l.resumeHint(rlog, "approval saved during shutdown; the Draft PR stays unpromoted; run resume --pr to continue")
 				}
 				return outcome
 			}
@@ -232,7 +235,7 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 			return l.escalate(ctx, rlog, round, maxRounds, roundsExhausted)
 		}
 		if shutdown.SchedulingStopped(ctx) {
-			rlog.Info("review delivered during shutdown; run resume --pr to start its fix")
+			l.resumeHint(rlog, "review delivered during shutdown; run resume --pr to start its fix")
 			return reviewCanceled
 		}
 
@@ -240,7 +243,7 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 			return outcome
 		}
 		if shutdown.SchedulingStopped(ctx) {
-			rlog.Info("review fix pushed during shutdown; run resume --pr to start the next review")
+			l.resumeHint(rlog, "review fix pushed during shutdown; run resume --pr to start the next review")
 			return reviewCanceled
 		}
 		round++
@@ -259,7 +262,7 @@ func (l *reviewLoop) gateConflicts(ctx context.Context, logger *slog.Logger, rou
 		return false, 0, true
 	case gateRepaired:
 		if drained(ctx) {
-			logger.Info("conflict repair pushed during shutdown; run resume --pr to start the next review")
+			l.resumeHint(logger, "conflict repair pushed during shutdown; run resume --pr to start the next review")
 			return true, reviewCanceled, false
 		}
 		return true, 0, true
@@ -268,11 +271,9 @@ func (l *reviewLoop) gateConflicts(ctx context.Context, logger *slog.Logger, rou
 	case gatePaused:
 		return false, reviewPaused, false
 	case gateHeadUnconfirmed:
-		l.escalation = headUnverified
-		return false, reviewEscalated, false
+		return false, l.stopUnconfirmed(ctx, logger, round, maxRounds, headUnverified), false
 	case gateBlocked:
-		l.escalation = prWriteBlocked
-		return false, reviewEscalated, false
+		return false, l.stopUnconfirmed(ctx, logger, round, maxRounds, prWriteBlocked), false
 	case gateEnded:
 		if l.conflicts.ended == monitorMerged {
 			return false, reviewMerged, false
@@ -284,12 +285,25 @@ func (l *reviewLoop) gateConflicts(ctx context.Context, logger *slog.Logger, rou
 		case action.outcome == monitorCanceled:
 			return false, reviewCanceled, false
 		case action.escalate == "":
-			l.escalation = prWriteBlocked
-			return false, reviewEscalated, false
+			return false, l.stopUnconfirmed(ctx, logger, round, maxRounds, prWriteBlocked), false
 		}
 		return false, l.escalate(ctx, logger, round, maxRounds, action.escalate), false
 	}
 	return false, l.escalate(ctx, logger, round, maxRounds, l.conflicts.failure), false
+}
+
+func (l *reviewLoop) stopUnconfirmed(ctx context.Context, logger *slog.Logger, round, maxRounds int, reason escalationReason) reviewOutcome {
+	if l.repaired {
+		return l.escalate(ctx, logger, round, maxRounds, repairUnconfirmed)
+	}
+	l.escalation = reason
+	return reviewEscalated
+}
+
+func (l *reviewLoop) resumeHint(logger *slog.Logger, message string) {
+	if !l.repaired {
+		logger.Info(message)
+	}
 }
 
 func (l *reviewLoop) checkHead(ctx context.Context, logger *slog.Logger, round, maxRounds int, reviewedSHA, base string) (reviewOutcome, bool) {
@@ -333,7 +347,7 @@ func (l *reviewLoop) reconcileReady(ctx context.Context, logger *slog.Logger, ro
 func (l *reviewLoop) publication() publishedPR {
 	pr := publishedPR{repo: l.repo, url: l.prURL, branch: l.branch, draft: true}
 	if l.conflicts != nil {
-		pr.recoveredLabels = l.conflicts.recoveredLabels
+		pr.recoveredLabels, pr.previousHead = l.conflicts.recoveredLabels, l.conflicts.previousHead
 	}
 	return pr
 }
@@ -355,7 +369,7 @@ func (l *reviewLoop) verifyFixHead(ctx context.Context, logger *slog.Logger, hea
 	}
 	pr := l.publication()
 	pr.reviewedBase = base
-	snap, err := readPRBeforeWrite(ctx, logger, pr, l.snapshot, sleep)
+	snap, err := readPRBeforeWrite(ctx, logger, pr, l.snapshot, &readRetries{}, sleep)
 	if err != nil {
 		return fmt.Errorf("%w: %w", errPRWriteBlocked, err)
 	}
@@ -390,7 +404,7 @@ func (l *reviewLoop) rejectWrite(ctx context.Context, logger *slog.Logger, round
 		return outcome
 	}
 	logger.Warn("could not admit automated PR write", "err", err)
-	if errors.Is(err, errPRWriteBlocked) || errors.Is(err, errPreviousPRHead) {
+	if !l.repaired && (errors.Is(err, errPRWriteBlocked) || errors.Is(err, errPreviousPRHead)) {
 		l.escalation = reason
 		return reviewEscalated
 	}
@@ -612,7 +626,11 @@ func (l *reviewLoop) awaitResume(ctx context.Context, logger *slog.Logger, round
 		attrs = append(attrs, "reset_known", qe.ResetKnown())
 	}
 	if l.waitProvider == nil {
-		logger.Warn("review stopped by provider quota; leaving Draft PR without escalation", attrs...)
+		message := "review stopped by provider quota; leaving Draft PR without escalation"
+		if l.repaired {
+			message = "review stopped by provider quota"
+		}
+		logger.Warn(message, attrs...)
 		return reviewPaused, false
 	}
 	logger.Warn("review paused by provider quota; keeping round, findings and worktree", attrs...)
@@ -676,9 +694,18 @@ func (l *reviewLoop) escalate(ctx context.Context, logger *slog.Logger, round, m
 func (l *reviewLoop) escalateAtHead(ctx context.Context, logger *slog.Logger, round, maxRounds int, reason escalationReason, head string) reviewOutcome {
 	l.escalation = reason
 	pr := l.publication()
-	allowExternal := reason == headUnverified || reason == headChanged || reason == pauseHeadMoved || reason == conflictUnsafe
-	check := pr.escalationCheck(l.snapshot, head, allowExternal)
+	allowExternal := reason == headUnverified || reason == headChanged || reason == pauseHeadMoved ||
+		reason.toleratesMovedHead()
+	read := l.snapshot
+	if l.repaired {
+		read = l.conflicts.handoffSnapshot(read)
+	}
+	check := pr.escalationCheck(read, head, allowExternal)
 	if err := check(ctx); ctx.Err() != nil || err != nil {
+		var moved *github.HeadMismatchError
+		if l.repaired && !allowExternal && ctx.Err() == nil && errors.As(err, &moved) {
+			return l.escalateAtHead(ctx, logger, round, maxRounds, headChanged, head)
+		}
 		return l.escalationBlocked(ctx, logger, err)
 	}
 	l.checkpoint.escalationIntent(round, reason)
@@ -769,12 +796,18 @@ func buildReviewFixPrompt(workflowPrompt, branch, prURL string, round, maxRounds
 	return data.Render()
 }
 
-func (l *reviewLoop) roundHead(ctx context.Context, logger *slog.Logger, previous string, delays ...time.Duration) (string, error) {
+func (l *reviewLoop) roundHead(ctx context.Context, logger *slog.Logger, previous string) (string, error) {
 	var expected string
+	retries := &readRetries{}
 	if l.conflicts != nil {
 		previous, expected = l.conflicts.previousHead, l.conflicts.expectedHead
+		retries = l.conflicts.readbackRetries()
 	}
-	sha, err := verifyHeadWithRetry(ctx, logger, previous, expected, delays, sleepCtx, func(ctx context.Context) (string, error) {
+	sleep := l.sleep
+	if sleep == nil {
+		sleep = sleepCtx
+	}
+	sha, err := verifyHeadWithRetry(ctx, logger, previous, expected, retries, scheduledWait(sleep), func(ctx context.Context) (string, error) {
 		return l.verifyReviewHead(ctx, "", "")
 	})
 	if err == nil && l.conflicts != nil {
@@ -783,7 +816,7 @@ func (l *reviewLoop) roundHead(ctx context.Context, logger *slog.Logger, previou
 	return sha, err
 }
 
-func verifyHeadWithRetry(ctx context.Context, logger *slog.Logger, previous, expected string, delays []time.Duration,
+func verifyHeadWithRetry(ctx context.Context, logger *slog.Logger, previous, expected string, retries *readRetries,
 	sleep func(context.Context, time.Duration) error, verify func(context.Context) (string, error),
 ) (string, error) {
 	for attempt := 0; ; attempt++ {
@@ -801,14 +834,23 @@ func verifyHeadWithRetry(ctx context.Context, logger *slog.Logger, previous, exp
 			return sha, nil
 		}
 		var mismatch *github.HeadMismatchError
-		if previous == "" || !errors.As(err, &mismatch) || !strings.EqualFold(mismatch.Published, previous) {
+		if previous == "" || !errors.As(err, &mismatch) {
 			return "", err
 		}
-		if attempt == len(delays) || (expected != "" && !strings.EqualFold(mismatch.Local, expected)) {
+		staleSnapshot := expected != "" && strings.EqualFold(mismatch.Published, expected) && strings.EqualFold(mismatch.Local, previous)
+		if !staleSnapshot && !strings.EqualFold(mismatch.Published, previous) {
+			return "", err
+		}
+		if !staleSnapshot && expected != "" && !strings.EqualFold(mismatch.Local, expected) {
 			return "", fmt.Errorf("%w: %w", errPreviousPRHead, err)
 		}
-		expected = mismatch.Local
-		delay := delays[attempt]
+		delay, ok := retries.next()
+		if !ok {
+			return "", fmt.Errorf("%w: %w", errPreviousPRHead, err)
+		}
+		if !staleSnapshot {
+			expected = mismatch.Local
+		}
 		logger.Info("PR still reports previous head after push; retrying verification", "previous_sha", previous, "expected_sha", expected, "delay", delay)
 		if err := sleep(ctx, delay); err != nil {
 			return "", err

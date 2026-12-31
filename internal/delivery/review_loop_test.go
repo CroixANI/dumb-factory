@@ -795,7 +795,7 @@ func TestVerifyHeadRetriesOnlyPreviousCommit(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			gh := &fakeGH{headFn: tc.sequence}
-			got, err := verifyHeadWithRetry(context.Background(), slog.Default(), tc.previous, "", []time.Duration{0, 0, 0}, sleepCtx, func(ctx context.Context) (string, error) {
+			got, err := verifyHeadWithRetry(context.Background(), slog.Default(), tc.previous, "", &readRetries{}, noWait, func(ctx context.Context) (string, error) {
 				return gh.checkoutHead(ctx, "", "", "")
 			})
 			if got != tc.want || (err == nil) != (tc.want != "") || gh.verifies != tc.calls {
@@ -812,7 +812,7 @@ func TestVerifyHeadRetryCancellation(t *testing.T) {
 		cancel()
 		return "", &github.HeadMismatchError{Published: publishedSHA(0), Local: publishedSHA(1)}
 	}}
-	_, err := verifyHeadWithRetry(ctx, slog.Default(), publishedSHA(0), "", []time.Duration{time.Hour}, sleepCtx, func(ctx context.Context) (string, error) {
+	_, err := verifyHeadWithRetry(ctx, slog.Default(), publishedSHA(0), "", &readRetries{}, sleepCtx, func(ctx context.Context) (string, error) {
 		return gh.checkoutHead(ctx, "", "", "")
 	})
 	if !errors.Is(err, context.Canceled) || gh.verifies != 1 {

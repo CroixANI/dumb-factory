@@ -14,7 +14,10 @@ import (
 	"dumb-factory/internal/shutdown"
 )
 
-const minMonitorRetry = 10 * time.Second
+const (
+	minMonitorRetry        = 10 * time.Second
+	previousHeadRetryLimit = 7 * time.Second
+)
 
 var (
 	previousHeadRetryDelays = [...]time.Duration{time.Second, 2 * time.Second, 4 * time.Second}

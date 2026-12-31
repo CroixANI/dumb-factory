@@ -49,6 +49,8 @@ func conflictNote(reason escalationReason) string {
 	switch reason {
 	case ciUnsafe, ciBlocked, ciExhausted:
 		name = "ci-stopped"
+	case repairUnconfirmed, repairQuotaExhausted, repairReviewUnsaved:
+		name = "repair-stopped"
 	}
 	return renderComment(name, stopCommentData{Reason: reason, Label: automationStoppedLabel})
 }

@@ -1,0 +1,5 @@
+## Repair — automation stopped
+
+dumb-factory stopped work on this pull request: a provider usage limit stopped the repair or its review, and this run does not wait for the limit to reset.
+
+The PR remains a **Draft**. Resolve the cause before resuming automation (`automation-stopped`).

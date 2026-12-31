@@ -23,6 +23,7 @@ func resolvePublishedConflict(ctx context.Context, logger *slog.Logger, r *confl
 	before := func(ctx context.Context) escalationReason {
 		traceFrom(ctx).phase(store.RepairConflict, r.currentHead())
 		if !review || r.draft {
+			r.returnedToDraft = r.draft
 			return ""
 		}
 		if err := draft(ctx, r.repo, r.prURL); err != nil {
@@ -31,33 +32,47 @@ func resolvePublishedConflict(ctx context.Context, logger *slog.Logger, r *confl
 			}
 			return conflictDraftFailed
 		}
-		r.draft = true
+		r.draft, r.returnedToDraft = true, true
 		traceFrom(ctx).phase(store.RepairDraft, r.currentHead())
 		logger.Info("returned conflicting PR to Draft for repair", "pr_url", r.prURL)
 		return ""
 	}
 	published := r.currentHead()
+	canceled := func() conflictAction {
+		if review && r.draft && !strings.EqualFold(r.currentHead(), published) && drained(ctx) {
+			return reviewRepair(ctx, logger, r, review, newLoop)
+		}
+		return conflictAction{stop: true, outcome: monitorCanceled}
+	}
 	switch r.ensureClean(ctx, before) {
 	case gateClean:
 		logger.Info("GitHub reports a conflict but the local merge check is clean; rechecking later")
 		return conflictAction{}
 	case gateCanceled:
-		if review && r.draft && !strings.EqualFold(r.currentHead(), published) && drained(ctx) {
-			return reviewRepair(ctx, logger, r, review, newLoop)
-		}
-		return conflictAction{stop: true, outcome: monitorCanceled}
+		return canceled()
 	case gatePaused:
-		return conflictAction{stop: true, outcome: monitorEscalated}
+		return r.draftStop(conflictAction{stop: true, outcome: monitorEscalated}, repairQuotaExhausted)
 	case gateHeadUnconfirmed, gateBlocked:
-		return conflictAction{stop: true, outcome: monitorEscalated}
+		return r.draftStop(conflictAction{stop: true, outcome: monitorEscalated}, repairUnconfirmed)
 	case gateEnded:
 		return conflictAction{stop: true, outcome: r.ended}
 	case gateFailed:
 		return conflictAction{stop: true, outcome: monitorEscalated, escalate: r.failure}
 	case gateChecksFailed:
-		return r.withheldChecksAction(logger)
+		action := r.withheldChecksAction(logger)
+		if action.outcome == monitorCanceled {
+			return canceled()
+		}
+		return r.draftStop(action, repairUnconfirmed)
 	}
 	return reviewRepair(ctx, logger, r, review, newLoop)
+}
+
+func (r *conflictRepairer) draftStop(action conflictAction, reason escalationReason) conflictAction {
+	if r.draft && action.escalate == "" {
+		action.escalate = reason
+	}
+	return action
 }
 
 func reviewRepair(ctx context.Context, logger *slog.Logger, r *conflictRepairer, review bool, newLoop func() *reviewLoop) conflictAction {
@@ -71,7 +86,7 @@ func reviewRepair(ctx context.Context, logger *slog.Logger, r *conflictRepairer,
 	if drained(ctx) {
 		return loop.leaveRepairForResume(logger, r.currentHead())
 	}
-	loop.conflicts = r
+	loop.conflicts, loop.repaired = r, true
 	switch outcome := loop.run(ctx); outcome {
 	case reviewApproved:
 		co, err := r.verifyCheckout(ctx, r.workDir, r.repo, r.branch)
@@ -88,13 +103,16 @@ func reviewRepair(ctx context.Context, logger *slog.Logger, r *conflictRepairer,
 		}
 		return conflictAction{head: co.HeadSHA}
 	case reviewCanceled:
+		if drained(ctx) {
+			return loop.leaveRepairForResume(logger, r.currentHead())
+		}
 		return conflictAction{stop: true, outcome: monitorCanceled}
 	case reviewMerged:
 		return conflictAction{stop: true, outcome: monitorMerged}
 	case reviewClosed:
 		return conflictAction{stop: true, outcome: monitorClosed}
 	case reviewPaused:
-		return conflictAction{stop: true, outcome: monitorEscalated}
+		return conflictAction{stop: true, outcome: monitorEscalated, escalate: repairQuotaExhausted}
 	default:
 		if loop.handedOff() {
 			return conflictAction{stop: true, outcome: monitorHandoff}
@@ -281,11 +299,11 @@ func (p *publishedRepair) repair(ctx context.Context, snap github.PRSnapshot, st
 	} else {
 		action = resolvePublishedConflict(ctx, logger, r, review, p.draft, newLoop)
 	}
-	pr.draft = r.draft
+	pr.draft, pr.previousHead = r.draft, r.previousHead
 	if action.stop && (action.outcome == monitorMerged || action.outcome == monitorClosed) {
 		return action, err
 	}
-	if p.attributed && r.failure == prWriteBlocked {
+	if p.attributed && r.failure == prWriteBlocked && !r.draft {
 		return conflictAction{}, errRepairSkipped
 	}
 	return action, err

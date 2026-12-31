@@ -3,11 +3,13 @@ package delivery
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"dumb-factory/internal/config"
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/readypr"
@@ -276,11 +278,33 @@ func TestDrainGateRepairAfterApprovalStartsNoReview(t *testing.T) {
 	}
 }
 
+func TestDrainConflictRepairWithheldAfterPushLeavesResumableDraft(t *testing.T) {
+	d := newDrainRepair(t, false)
+	d.env.onCoder = nil
+	d.env.conflicts[publishedSHA(1)] = true
+	checked := 0
+	d.r.checks = &hostChecks{
+		repository: &config.RepositoryConfig{}, logger: d.logger, dir: "/w",
+		verifyCheckout: func(context.Context, string) error {
+			if checked++; len(d.gh.pushes) == 1 {
+				d.c.Stop()
+				return fmt.Errorf("%w: stopped", errCheckCanceled)
+			}
+			return nil
+		},
+	}
+	action := resolvePublishedConflict(d.c.Execution(), d.logger, d.r, true, d.toDraft, d.loop)
+	if action != (conflictAction{stop: true, outcome: monitorCanceled}) || len(d.gh.pushes) != 1 || checked == 0 || d.rev.calls != 0 {
+		t.Fatalf("action %+v, pushes %v, checks %d, reviews %d\n%s", action, d.gh.pushes, checked, d.rev.calls, logText(d.logs))
+	}
+	d.requirePendingReview(t, publishedSHA(1))
+}
+
 func TestDrainRepairRecordFailureNeedsManualHandling(t *testing.T) {
 	d := newDrainRepair(t, false)
 	d.records = nil
 	action := resolvePublishedConflict(d.c.Execution(), d.logger, d.r, true, d.toDraft, d.loop)
-	if action != (conflictAction{stop: true, outcome: monitorEscalated}) || len(d.gh.pushes) != 1 || d.rev.calls != 0 {
+	if action != (conflictAction{stop: true, outcome: monitorEscalated, escalate: repairReviewUnsaved}) || len(d.gh.pushes) != 1 || d.rev.calls != 0 {
 		t.Fatalf("action %+v, pushes %v, reviews %d", action, d.gh.pushes, d.rev.calls)
 	}
 	d.requireLog(t, "Draft PR repaired during shutdown needs manual handling: its review record was not saved")

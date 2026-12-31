@@ -473,7 +473,7 @@ When the configured harness reports a verified usage limit, `dumb-factory` pause
 - New dispatch and idle reconciliation stop while the coder provider is paused (`dispatch paused: coder provider quota`, then `dispatch resumed after quota pause`). PR merge monitoring continues.
 - The pause lives in memory. A restart loses the timer, and the next call tests the provider again.
 
-**`--once`.** The batch never waits for the reset. The first verified quota failure marks the provider exhausted, later calls to it (including idle reconciliation) are skipped, other work drains, and the run exits `1`. The last line lists `quota_exhausted=<provider>@<reset>`.
+**`--once`.** The batch never waits for the reset. The first verified quota failure marks the provider exhausted, later calls to it (including idle reconciliation) are skipped, other work drains, and the run exits `1`. The last line lists `quota_exhausted=<provider>@<reset>`. A Ready PR that a repair returned to Draft gets a comment with the reason and `automation-stopped`.
 
 Events and logs contain only the fields above. Raw harness output, prompts and transcript paths stay in the local per-run logs. The offline regression `go test -race -run TestTwoSlot ./internal/delivery` runs two slots against fake `claude` scripts and a fake clock. It needs no credentials or network.
 

@@ -36,7 +36,10 @@ type PRIssueClaim struct {
 	IssueNumber int
 }
 
-const claimMaxReads = 50
+const (
+	claimMaxReads = 50
+	anyListedHead = ""
+)
 
 type claimConn[T any] struct {
 	connection[T]
@@ -304,12 +307,27 @@ func (c *Client) VerifyPRIssueClaim(ctx context.Context, repo string, number int
 	if !git.IsCommitID(wantHead) {
 		return PRIssueClaim{}, fmt.Errorf("verify PR issue claim: invalid expected head %q", wantHead)
 	}
+	return c.boundedClaim(ctx, owner, name, number, wantHead)
+}
+
+func (c *Client) VerifyListedPRIssueClaim(ctx context.Context, repo string, number int) (PRIssueClaim, error) {
+	owner, name, err := repoid.ParsePath(repo)
+	if err != nil {
+		return PRIssueClaim{}, fmt.Errorf("verify listed PR issue claim: %w", err)
+	}
+	if number <= 0 {
+		return PRIssueClaim{}, fmt.Errorf("verify listed PR issue claim: invalid pull request number %d", number)
+	}
+	return c.boundedClaim(ctx, owner, name, number, anyListedHead)
+}
+
+func (c *Client) boundedClaim(ctx context.Context, owner, name string, number int, wantHead string) (PRIssueClaim, error) {
 	claim, err := c.limitedReads(claimMaxReads).verifyClaim(ctx, owner, name, number, wantHead)
 	if err == nil {
 		err = ctx.Err()
 	}
 	if err != nil {
-		return PRIssueClaim{}, fmt.Errorf("verify claim of %s#%d: %w", repo, number, err)
+		return PRIssueClaim{}, fmt.Errorf("verify claim of %s/%s#%d: %w", owner, name, number, err)
 	}
 	return claim, nil
 }
@@ -329,7 +347,7 @@ func (c *Client) verifyClaim(ctx context.Context, owner, name string, number int
 	if target == nil {
 		return PRIssueClaim{}, &PRNotOpenError{URL: "https://github.com/" + repo + "/pull/" + strconv.Itoa(number), State: "missing from the open listing"}
 	}
-	if target.head != wantHead {
+	if wantHead != anyListedHead && target.head != wantHead {
 		return PRIssueClaim{}, &HeadMismatchError{URL: target.URL, Published: target.head, Local: wantHead}
 	}
 
