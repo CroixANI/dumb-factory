@@ -121,3 +121,57 @@ func TestFastForward(t *testing.T) {
 		t.Fatalf("branch = %s, want a clean checkout of %s", head, updated)
 	}
 }
+
+func TestFastForwardHandlesIgnoredFiles(t *testing.T) {
+	const tracked, secret = "local.cfg", "local settings\n"
+	for name, tc := range map[string]struct {
+		local               string
+		accept, late, moved bool
+	}{
+		"counted as work":          {local: tracked},
+		"not touched by the merge": {local: "other.cfg"},
+		"created before the merge": {local: tracked, late: true},
+		"accepted by declaration":  {local: tracked, accept: true, moved: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, clone, dev, previous, _ := newBranchUpdate(t)
+			m.AcceptIgnoredFiles(tc.accept)
+			gittest.Git(t, dev, false, "checkout", "-q", "-B", "main", "origin/main")
+			gittest.WriteFile(t, dev, tracked, "tracked\n")
+			gittest.CommitAll(t, dev, "track local.cfg")
+			gittest.Git(t, dev, false, "push", "-q", "origin", "main")
+			gittest.Git(t, dev, false, "checkout", "-q", updateBranch)
+			gittest.Git(t, dev, false, "merge", "-q", "--no-ff", "--no-edit", "origin/main")
+			gittest.Git(t, dev, false, "push", "-q", "origin", updateBranch)
+			updated := gittest.Git(t, dev, false, "rev-parse", "HEAD")
+			gittest.Git(t, clone, false, "fetch", "-q", "origin")
+			gittest.Git(t, clone, false, "checkout", "-q", "-b", updateBranch, previous)
+			gittest.WriteFile(t, clone, ".git/info/exclude", tc.local+"\n")
+			if tc.late {
+				run := m.runGit
+				m.runGit = func(ctx context.Context, dir string, args ...string) (string, error) {
+					if args[0] == "merge" {
+						gittest.WriteFile(t, clone, tc.local, secret)
+					}
+					return run(ctx, dir, args...)
+				}
+			} else {
+				gittest.WriteFile(t, clone, tc.local, secret)
+			}
+			err := m.FastForward(context.Background(), clone, previous, updated)
+			wantHead, wantFile := previous, secret
+			if tc.moved {
+				wantHead, wantFile = updated, "tracked\n"
+			}
+			if (err == nil) != tc.moved {
+				t.Fatalf("fast-forward = %v", err)
+			}
+			if head := gittest.Git(t, clone, false, "rev-parse", "HEAD"); head != wantHead {
+				t.Fatalf("HEAD = %s, want %s", head, wantHead)
+			}
+			if got := readTestFile(t, clone, tc.local); got != wantFile {
+				t.Fatalf("%s = %q, want %q", tc.local, got, wantFile)
+			}
+		})
+	}
+}

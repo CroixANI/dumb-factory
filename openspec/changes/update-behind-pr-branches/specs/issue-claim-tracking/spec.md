@@ -8,7 +8,7 @@ While a factory PR waits for merge, the host SHALL update its branch from `main`
 - **THEN** the host requests a branch update that names the expected head
 
 #### Scenario: Up-to-date branches not required
-- **WHEN** neither a ruleset nor classic protection requires up-to-date branches
+- **WHEN** neither a ruleset nor classic protection requires up-to-date branches, or the strict ruleset has no required status check and therefore no effect
 - **THEN** the host leaves the branch unchanged
 
 #### Scenario: Rule cannot be read
@@ -17,6 +17,10 @@ While a factory PR waits for merge, the host SHALL update its branch from `main`
 
 #### Scenario: Ineligible PR
 - **WHEN** the PR is a Draft, is held, or has an unexpected head, branch, base or source repository
+- **THEN** the host does not request an update
+
+#### Scenario: Resumed PR loses its claim
+- **WHEN** another open PR claims the issue of a resumed PR, or the claim cannot be verified against a fresh PR read right before the request
 - **THEN** the host does not request an update
 
 #### Scenario: PR without a worker
@@ -28,7 +32,7 @@ While a factory PR waits for merge, the host SHALL update its branch from `main`
 - **THEN** the host reads the PR again before another request, limits repeated requests and does not escalate the PR
 
 ### Requirement: Verify ownership of an updated head
-The host SHALL accept a new head after its own update request only if the commit merges a commit of `main` into the previous factory head and its tree equals the clean merge of these two commits. An accepted head SHALL be a factory head for CI recovery, conflict repair, change sizes and statistics.
+The host SHALL accept a new head after its own update request only if the commit merges a commit of `main` into the previous factory head and its tree equals the clean merge of these two commits. GitHub SHALL also report the account of the host as the author, with a commit date in the interval of a request that GitHub accepted or whose result is unknown. An accepted head SHALL be a factory head for CI recovery, conflict repair, change sizes and statistics.
 
 #### Scenario: Update lands
 - **WHEN** a later read shows a new head that passes verification
@@ -38,6 +42,10 @@ The host SHALL accept a new head after its own update request only if the commit
 - **WHEN** the head changed before the update, or the new head has other parents or other content
 - **THEN** the host applies the existing handling of external changes
 
+#### Scenario: Manual update after failed requests
+- **WHEN** a person updates the branch by hand and every factory request was rejected, was never sent or ended long before
+- **THEN** the host treats the new head as an external change
+
 #### Scenario: Update conflicts
 - **WHEN** GitHub cannot merge `main` into the branch
 - **THEN** the branch stays unchanged and the PR remains eligible for conflict repair
@@ -45,3 +53,7 @@ The host SHALL accept a new head after its own update request only if the commit
 #### Scenario: Verification interrupted
 - **WHEN** the host cannot fetch or inspect the new head
 - **THEN** it tries again without accepting the head or escalating an open PR
+
+#### Scenario: Local files block the updated head
+- **WHEN** the worktree holds uncommitted work, including ignored files if no repository command is declared
+- **THEN** the host keeps the files and the local head and does not start a repair

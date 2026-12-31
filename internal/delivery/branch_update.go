@@ -24,15 +24,22 @@ const (
 )
 
 type branchUpdate struct {
-	head, main string
-	attempts   int
-	last       time.Time
-	mayLand    bool
-	unverified int
+	head, main  string
+	attempts    int
+	last        time.Time
+	from, until time.Time
+	unverified  int
 }
 
 func (b branchUpdate) pending(head string) bool {
-	return b.mayLand && b.head != "" && strings.EqualFold(b.head, head)
+	return !b.from.IsZero() && b.head != "" && strings.EqualFold(b.head, head)
+}
+
+func (b *branchUpdate) requested(started, finished time.Time) {
+	if started.After(b.until) {
+		b.from = started
+	}
+	b.until = finished.Add(branchUpdateSettle)
 }
 
 type branchUpdater struct {
@@ -87,7 +94,7 @@ func (u *branchUpdater) required(ctx context.Context) bool {
 
 func (m *mergeObserver) updateSettling() bool {
 	return m.updates != nil && m.state.update.pending(m.state.expectedHead) &&
-		m.updates.now().Sub(m.state.update.last) < branchUpdateSettle
+		m.updates.now().Before(m.state.update.until)
 }
 
 func (m *mergeObserver) updateBehind(ctx context.Context, snap github.PRSnapshot) bool {
@@ -107,7 +114,18 @@ func (m *mergeObserver) updateBehind(ctx context.Context, snap github.PRSnapshot
 		return false
 	}
 	fresh, err := m.snapshot(ctx, m.repo, m.prURL)
-	if err != nil || fresh.Conflicting() || !m.admitsUpdate(fresh) || shutdown.SchedulingStopped(ctx) {
+	if err != nil || fresh.Conflicting() || !m.admitsUpdate(fresh) {
+		return false
+	}
+	if m.claimed != nil {
+		if err := m.claimed(ctx, fresh); err != nil {
+			if ctx.Err() == nil {
+				logger.Warn("issue claim is not verified; leaving the PR branch unchanged", "err", err)
+			}
+			return false
+		}
+	}
+	if shutdown.SchedulingStopped(ctx) {
 		return false
 	}
 	update := &m.state.update
@@ -119,7 +137,11 @@ func (m *mergeObserver) updateBehind(ctx context.Context, snap github.PRSnapshot
 		logger.Warn("GitHub did not update the PR branch", "behind", behind, "main", main, "err", err)
 		return false
 	}
-	update.mayLand = true
+	if errors.Is(err, github.ErrUpdateNotStarted) {
+		logger.Warn("could not request the PR branch update; retrying later", "attempt", update.attempts, "err", err)
+		return true
+	}
+	update.requested(update.last, u.now())
 	if err != nil {
 		logger.Warn("result of the PR branch update is unknown; reading the PR before another attempt", "attempt", update.attempts, "err", err)
 		return true
@@ -156,7 +178,10 @@ func (m *mergeObserver) settleUpdate(ctx context.Context, snap github.PRSnapshot
 	}
 	logger := u.logger.With("pr_url", m.prURL, "previous_head", previous, "head", snap.HeadSHA)
 	err := u.verify(ctx, m.branch, strings.ToLower(previous), snap.HeadSHA)
-	if errors.Is(err, git.ErrNotBranchUpdate) {
+	if err == nil {
+		err = u.client.ConfirmBranchUpdate(ctx, m.repo, snap.HeadSHA, m.state.update.from, m.state.update.until)
+	}
+	if errors.Is(err, git.ErrNotBranchUpdate) || errors.Is(err, github.ErrUpdateNotRequested) {
 		m.state.update = branchUpdate{}
 		logger.Warn("the new PR head is not the requested update", "err", err)
 		return nil

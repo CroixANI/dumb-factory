@@ -329,12 +329,15 @@ Ambiguous ownership blocks writes. An external head change blocks repair and pus
 
 The merge monitor compares the PR head with `main` through the GitHub compare API. It does not rely on `mergeStateStatus`, which holds one state and can name another obstacle. It sends the update-branch request with the expected head SHA, so GitHub rejects it if the head changed. The request is asynchronous. A later PR read confirms the new head.
 
+For a PR continued with `resume`, the host verifies the exclusive issue claim again before the request. If it cannot, it sends nothing.
+
 The host fetches the new head and accepts it as its own only under these conditions:
 
 - It is a merge commit with exactly two parents in order: the previous factory head and a commit on `origin/main`.
 - Its tree equals the result of `git merge-tree --write-tree` for these two commits.
+- GitHub reports the `gh` account as its author, and its commit date lies between the start of a request and one minute after its answer, with a tolerance of 5 seconds. A request that GitHub rejected, or that never reached GitHub, does not count.
 
-Any other head is an external change. After a failed fetch or check the monitor reads the PR and tries again. The update runs without a coder, a reviewer or a conflict repair. The host records the change size of the accepted head and does not count it as an external push. The local checkout moves to the accepted head by fast-forward before a CI or conflict repair.
+Any other head is an external change. After a failed fetch or check the monitor reads the PR and tries again. The update runs without a coder, a reviewer or a conflict repair. The host records the change size of the accepted head and does not count it as an external push. The local checkout moves to the accepted head by fast-forward before a CI or conflict repair. The fast-forward needs a clean checkout under the [policy for ignored files](operations.md#files-left-by-commands). Otherwise the checkout stays unchanged and no repair starts.
 
 See [branch update](../internal/delivery/branch_update.go), [head verification](../internal/git/branch_update.go) and [operator behavior](operations.md#branches-behind-main).
 

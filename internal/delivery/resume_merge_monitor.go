@@ -37,6 +37,7 @@ func (p *PreparedResume) mergeMonitor(result ResumeResult, logger *slog.Logger, 
 				_, eligible := readyRepairLabels(snap)
 				return eligible
 			},
+			claimed: p.verifyMergeClaim,
 		},
 		logger: logger, branchHead: fetchBranchHead,
 		onCI: func(ctx context.Context, s github.PRSnapshot, state *prRepairState) (conflictAction, error) {

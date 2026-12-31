@@ -40,6 +40,9 @@ var createdPRQuery string
 //go:embed queries/comment-reconcile.graphql
 var commentReconcileQuery string
 
+//go:embed queries/branch-update.graphql
+var branchUpdateQuery string
+
 //go:embed queries/dispatch-state.graphql
 var dispatchStateQuery string
 

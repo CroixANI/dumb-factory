@@ -41,6 +41,7 @@ type mergeObserver struct {
 	previousReads         int
 	updates               *branchUpdater
 	updatable             func(github.PRSnapshot) bool
+	claimed               func(context.Context, github.PRSnapshot) error
 }
 
 func (m *mergeObserver) delay(retry bool) time.Duration {

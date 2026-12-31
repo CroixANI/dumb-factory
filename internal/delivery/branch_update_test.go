@@ -37,10 +37,13 @@ type fakeUpdates struct {
 	rules, puts   int
 	compares      int
 	verified      []string
+	created       time.Time
+	author        string
+	confirmErr    error
 }
 
 func newFakeUpdates(t *testing.T) *fakeUpdates {
-	f := &fakeUpdates{t: t, now: time.Now(), logs: &syncBuffer{}, strict: true, protectionErr: errors.New("gh: Branch not protected (HTTP 404)"), main: publishedSHA(5)}
+	f := &fakeUpdates{t: t, now: time.Now(), logs: &syncBuffer{}, strict: true, protectionErr: errors.New("gh: Branch not protected (HTTP 404)"), main: publishedSHA(5), author: "factory"}
 	f.behind = func(head string) int {
 		if head == publishedSHA(0) {
 			return 1
@@ -56,7 +59,7 @@ func (f *fakeUpdates) run(_ context.Context, args ...string) (string, error) {
 	switch {
 	case strings.Contains(call, "/rules/branches/main"):
 		f.rules++
-		return fmt.Sprintf(`[{"type":"required_status_checks","parameters":{"strict_required_status_checks_policy":%t}}]`, f.strict), f.rulesErr
+		return fmt.Sprintf(`[{"type":"required_status_checks","parameters":{"strict_required_status_checks_policy":%t,"required_status_checks":[{"context":"test"}]}}]`, f.strict), f.rulesErr
 	case strings.Contains(call, "/protection/required_status_checks"):
 		return f.protection, f.protectionErr
 	case strings.Contains(call, "/compare/main..."):
@@ -66,7 +69,12 @@ func (f *fakeUpdates) run(_ context.Context, args ...string) (string, error) {
 	case strings.Contains(call, "/update-branch"):
 		f.puts++
 		_, head, _ := strings.Cut(call, "expected_head_sha=")
+		f.created = f.now
 		return "{}", f.put(head)
+	case strings.HasPrefix(call, "api graphql ") && strings.Contains(call, " commit="):
+		_, commit, _ := strings.Cut(call, " commit=")
+		return fmt.Sprintf(`{"data":{"viewer":{"login":"factory"},"repository":{"object":{"oid":"%s","committedDate":"%s","author":{"user":{"login":"%s"}}}}}}`,
+			commit, f.created.UTC().Format(time.RFC3339), f.author), f.confirmErr
 	}
 	f.t.Fatalf("unexpected call %q", call)
 	return "", nil
@@ -287,7 +295,7 @@ func TestMergeWaitRereadsPRAfterUnknownResult(t *testing.T) {
 				if landed || u.puts == 2 {
 					u.pr.HeadSHA = publishedSHA(1)
 				}
-				return errors.New("net/http: TLS handshake timeout")
+				return errors.New("read tcp 10.0.0.2:5000->10.0.0.1:443: read: connection reset by peer")
 			}
 			u.mergeAfter(12)
 			want := 2
@@ -298,6 +306,71 @@ func TestMergeWaitRereadsPRAfterUnknownResult(t *testing.T) {
 				t.Fatalf("outcome = %v, updates = %d, reports = %v, state = %+v", got, u.puts, u.reports, u.m.state)
 			}
 		})
+	}
+}
+
+func TestMergeWaitDoesNotAdoptManualUpdate(t *testing.T) {
+	unsent := errors.New("net/http: TLS handshake timeout")
+	unknown := errors.New("gh: Bad Gateway (HTTP 502)")
+	rejected := errors.New("gh: expected head sha didn’t match current head ref. (HTTP 422)")
+	for name, tc := range map[string]struct {
+		failures []error
+		after    time.Duration
+		author   string
+		verified int
+	}{
+		"requests never sent":                {failures: []error{unsent, unsent, unsent}, after: time.Hour, author: "factory"},
+		"requests never sent, at once":       {failures: []error{unsent, unsent, unsent}, author: "factory"},
+		"long after unknown results":         {failures: []error{unknown, unknown, unknown}, after: time.Hour, author: "factory", verified: 1},
+		"long after unknown and rejected":    {failures: []error{unknown, rejected}, after: time.Hour, author: "factory", verified: 1},
+		"another account, unknown result":    {failures: []error{unknown}, author: "person", verified: 1},
+		"another account, accepted requests": {failures: []error{nil}, author: "person", verified: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			u := newUpdateRun(t)
+			var pressed bool
+			u.put = func(string) error {
+				if u.puts > len(tc.failures) {
+					return unsent
+				}
+				return tc.failures[u.puts-1]
+			}
+			u.onPoll = func(int) {
+				switch {
+				case pressed:
+					u.pr.Mergeable = "CONFLICTING"
+				case u.puts >= len(tc.failures):
+					u.now = u.now.Add(tc.after)
+					u.created, u.author, u.pr.HeadSHA, pressed = u.now, tc.author, publishedSHA(1), true
+				}
+			}
+			if got := u.m.run(context.Background()); got != monitorEscalated {
+				t.Fatalf("outcome = %v", got)
+			}
+			if u.puts != len(tc.failures) || len(u.verified) != tc.verified || u.m.state.expectedHead != publishedSHA(0) ||
+				!reflect.DeepEqual(u.reports, []escalationReason{conflictUnsafe}) {
+				t.Fatalf("updates = %d, verified = %v, reports = %v, state = %+v", u.puts, u.verified, u.reports, u.m.state)
+			}
+		})
+	}
+}
+
+func TestMergeWaitAdoptsUpdateSeenLate(t *testing.T) {
+	u := newUpdateRun(t)
+	u.put = func(string) error { u.err = errors.New("gh: Bad Gateway (HTTP 502)"); return u.err }
+	u.onPoll = func(n int) {
+		switch n {
+		case 2:
+			u.now = u.now.Add(time.Hour)
+			u.err, u.confirmErr, u.pr.HeadSHA = nil, errors.New("gh: Bad Gateway (HTTP 502)"), publishedSHA(1)
+		case 3:
+			u.confirmErr = nil
+		case 5:
+			u.pr.State = "MERGED"
+		}
+	}
+	if got := u.m.run(context.Background()); got != monitorMerged || u.puts != 1 || len(u.verified) != 2 || u.m.state.expectedHead != publishedSHA(1) {
+		t.Fatalf("outcome = %v, updates = %d, verified = %v, state = %+v", got, u.puts, u.verified, u.m.state)
 	}
 }
 
@@ -466,6 +539,47 @@ func TestResumedWaitUpdatesABehindBranch(t *testing.T) {
 	}
 	if got := m.run(context.Background()); got != monitorMerged || u.puts != 1 || len(u.verified) != 1 {
 		t.Fatalf("monitor = %v, updates = %d, verified = %v", got, u.puts, u.verified)
+	}
+}
+
+func TestResumedWaitNeedsTheIssueClaimToUpdate(t *testing.T) {
+	for name, lose := range map[string]func(*authEnv){
+		"claimed by another PR": func(e *authEnv) { e.gh.contenders = []int{118} },
+		"claim unreadable": func(e *authEnv) {
+			e.gh.fail = func(kind string, _ int) error {
+				if kind == "claim" {
+					return errors.New("temporary upstream failure")
+				}
+				return nil
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newAuthEnv(t, atReview(t))
+			p := reserveResumeFixture(t, e)
+			u := newFakeUpdates(t)
+			u.behind = func(string) int { return 1 }
+			u.put = func(string) error { t.Error("updated a branch without a verified issue claim"); return nil }
+			current := readyResumeSnapshot(p, e.auth.target.Head)
+			current.Mergeable = "MERGEABLE"
+			p.d.repair.updates = u.updater()
+			p.d.repair.snapshot = func(context.Context, string, string) (github.PRSnapshot, error) { return current, nil }
+			lose(e)
+			m := p.mergeMonitor(ResumeResult{Target: e.auth.target}, discardLogger(), prWrites{})
+			polls := 0
+			m.sleep = func(context.Context, time.Duration) error {
+				if polls++; polls == 3 {
+					current.State = "MERGED"
+				} else if polls > 3 {
+					t.Fatal("monitor did not finish")
+				}
+				return nil
+			}
+			if got := m.run(context.Background()); got != monitorMerged || u.puts != 0 || u.compares == 0 ||
+				!strings.Contains(logText(u.logs), "issue claim is not verified") {
+				t.Fatalf("monitor = %v, updates = %d, comparisons = %d, logs = %s", got, u.puts, u.compares, logText(u.logs))
+			}
+		})
 	}
 }
 

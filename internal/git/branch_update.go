@@ -67,6 +67,14 @@ func (m *WorktreeManager) FastForward(ctx context.Context, dir, from, to string)
 		return err
 	}
 	defer m.mu.Unlock()
+	acceptIgnored := m.acceptIgnored.Load()
+	dirty, err := uncleanReason(ctx, m.runGit, dir, acceptIgnored)
+	if err != nil {
+		return err
+	}
+	if dirty != "" {
+		return fmt.Errorf("fast-forward checkout to %s: %s", to, dirty)
+	}
 	ok, err := NewChecker(m.runGit).IsAncestor(ctx, dir, from, to)
 	if err != nil {
 		return err
@@ -74,7 +82,11 @@ func (m *WorktreeManager) FastForward(ctx context.Context, dir, from, to string)
 	if !ok {
 		return fmt.Errorf("%w: %s does not contain %s", ErrCheckoutMismatch, to, from)
 	}
-	if _, err := m.runGit(ctx, dir, "merge", "--ff-only", "--quiet", to); err != nil {
+	args := []string{"merge", "--ff-only", "--quiet"}
+	if !acceptIgnored {
+		args = append(args, "--no-overwrite-ignore")
+	}
+	if _, err := m.runGit(ctx, dir, append(args, to)...); err != nil {
 		return fmt.Errorf("fast-forward checkout to %s: %w", to, err)
 	}
 	return nil

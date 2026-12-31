@@ -20,7 +20,7 @@ The merge monitor compares each PR head with the head that the factory published
 
 ### Read the rule, then compare
 
-The factory reads the active rules of `main` and, if they are not strict, classic protection. It keeps the answer for 10 minutes for all PRs of the repository, because the rule changes rarely. If the rule cannot be read, the branch stays unchanged. Guessing would add commits and CI runs to repositories that do not need them.
+The factory reads the active rules of `main` and, if they are not strict, classic protection. A strict ruleset without a required status check has no effect on GitHub, so it does not count. It keeps the answer for 10 minutes for all PRs of the repository, because the rule changes rarely. If the rule cannot be read, the branch stays unchanged. Guessing would add commits and CI runs to repositories that do not need them.
 
 Only with a strict rule does a poll add one compare request. `mergeStateStatus` was rejected as the signal: it holds one state, so a missing review can hide that the branch is behind.
 
@@ -28,13 +28,17 @@ Only with a strict rule does a poll add one compare request. `mergeStateStatus` 
 
 The factory uses the update-branch API with `expected_head_sha`. A local merge and push was rejected: it needs a worktree, and a PR without a slot has none. GitHub rejects the request if the head moved, so the update cannot overwrite an external push.
 
-The API only accepts a request. The monitor reads the PR again before each new request and before it accepts a head. A request with an unknown result counts as one that can still land. For one minute after a request, CI and conflict recovery wait, so they do not start on a head that is about to change.
+A resumed PR can lose its issue to another PR while it waits. The monitor verifies the exclusive claim against the fresh PR read right before the request, and sends nothing if the claim is lost or uncertain.
+
+The API only accepts a request. The monitor reads the PR again before each new request and before it accepts a head. A request with an unknown result counts as one that can still land. A request that GitHub rejected, or that failed before it was sent, does not. For one minute after a request that can land, CI and conflict recovery wait, so they do not start on a head that is about to change.
 
 ### Verify the new head
 
 The monitor fetches the new head and checks its parents and its tree against a local `git merge-tree`. Trusting any head that appears after a request was rejected: another push can land in the same interval. A head that fails the check gets the present handling of external changes. A fetch error is not a verdict, so the monitor tries again. For a merged or closed PR it stops after three attempts, so the worker can finish.
 
-A person can press the button while a factory request has an unknown result. The commits are then identical in content, and the factory accepts the result.
+Matching content does not show who made the merge, because the **Update branch** button creates the same one. The monitor therefore also reads the commit from GitHub. Its author must be the `gh` account. Its commit date must lie between the start of a request that can land and one minute after its answer, with a tolerance of 5 seconds. The date of the commit counts, not the time of the read, so an update that is seen late after an outage is still accepted. Everything else is an external change.
+
+GitHub offers no other mark of a request. A person who presses the button with the same account inside that interval cannot be told apart. An update that GitHub creates later than that is treated as external.
 
 ### Bound the requests
 

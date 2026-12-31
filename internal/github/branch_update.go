@@ -5,13 +5,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"time"
 
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/repoid"
 )
 
-var ErrUpdateRejected = errors.New("GitHub rejected the branch update")
+var (
+	ErrUpdateRejected     = errors.New("GitHub rejected the branch update")
+	ErrUpdateNotStarted   = errors.New("the branch update did not start")
+	ErrUpdateNotRequested = errors.New("commit does not come from the requested branch update")
+)
+
+var beforeTransmission = []string{"tls handshake timeout", "tls: failed to verify certificate", "dial tcp", "no such host", "error connecting to "}
 
 func (c *Client) RequiresUpToDateMain(ctx context.Context, repo string) (bool, error) {
 	if _, _, err := repoid.ParsePath(repo); err != nil {
@@ -32,7 +40,8 @@ func (c *Client) rulesRequireUpToDateMain(ctx context.Context, repo string) (boo
 	type rule struct {
 		Type       string `json:"type"`
 		Parameters struct {
-			Strict bool `json:"strict_required_status_checks_policy"`
+			Strict bool              `json:"strict_required_status_checks_policy"`
+			Checks []json.RawMessage `json:"required_status_checks"`
 		} `json:"parameters"`
 	}
 	rules, err := restList[rule](ctx, c, fmt.Sprintf("repos/%s/rules/branches/main", repo))
@@ -40,7 +49,7 @@ func (c *Client) rulesRequireUpToDateMain(ctx context.Context, repo string) (boo
 		return false, fmt.Errorf("read rulesets of main: %w", err)
 	}
 	for _, r := range rules {
-		if r.Type == "required_status_checks" && r.Parameters.Strict {
+		if r.Type == "required_status_checks" && r.Parameters.Strict && len(r.Parameters.Checks) > 0 {
 			return true, nil
 		}
 	}
@@ -106,8 +115,60 @@ func (c *Client) UpdatePRBranch(ctx context.Context, repo string, number int, ex
 		return nil
 	}
 	err = classifyAPIError(err)
-	if errors.Is(err, ErrForbidden) || errors.Is(err, ErrNotFound) || strings.Contains(strings.ToLower(err.Error()), "(http 422)") {
+	msg := strings.ToLower(err.Error())
+	if errors.Is(err, ErrForbidden) || errors.Is(err, ErrNotFound) || strings.Contains(msg, "(http 422)") {
 		return fmt.Errorf("%w: %w", ErrUpdateRejected, err)
 	}
+	if errors.Is(err, ErrRateLimited) || slices.ContainsFunc(beforeTransmission, func(cause string) bool { return strings.Contains(msg, cause) }) {
+		return fmt.Errorf("%w: %w", ErrUpdateNotStarted, err)
+	}
 	return fmt.Errorf("update branch of %s#%d: %w", repo, number, err)
+}
+
+func (c *Client) ConfirmBranchUpdate(ctx context.Context, repo, commit string, from, until time.Time) error {
+	owner, name, err := repoid.ParsePath(repo)
+	if err != nil {
+		return err
+	}
+	if !git.IsFullCommitSHA(commit) || from.IsZero() || until.Before(from) {
+		return errors.New("confirm branch update: incomplete expectation")
+	}
+	out, err := c.run(ctx, "api", "graphql", "-f", "query="+branchUpdateQuery,
+		"-f", "owner="+owner, "-f", "name="+name, "-f", "commit="+commit)
+	if err != nil {
+		return fmt.Errorf("confirm branch update: %w", classifyAPIError(err))
+	}
+	var resp struct {
+		Errors []json.RawMessage `json:"errors"`
+		Data   struct {
+			Viewer struct {
+				Login string `json:"login"`
+			} `json:"viewer"`
+			Repository struct {
+				Object struct {
+					OID           string    `json:"oid"`
+					CommittedDate time.Time `json:"committedDate"`
+					Author        *struct {
+						User *struct {
+							Login string `json:"login"`
+						} `json:"user"`
+					} `json:"author"`
+				} `json:"object"`
+			} `json:"repository"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(out), &resp); err != nil {
+		return fmt.Errorf("decode branch update commit: %w", err)
+	}
+	viewer, got := resp.Data.Viewer.Login, resp.Data.Repository.Object
+	if len(resp.Errors) > 0 || viewer == "" || !strings.EqualFold(got.OID, commit) || got.CommittedDate.IsZero() || got.Author == nil {
+		return fmt.Errorf("confirm branch update: %w", ErrIncomplete)
+	}
+	if got.Author.User == nil || !strings.EqualFold(got.Author.User.Login, viewer) {
+		return fmt.Errorf("%w: another account created %s", ErrUpdateNotRequested, commit)
+	}
+	if got.CommittedDate.Before(from.Add(-PRWriteTimeTolerance)) || got.CommittedDate.After(until.Add(PRWriteTimeTolerance)) {
+		return fmt.Errorf("%w: %s was created at %s, outside the request", ErrUpdateNotRequested, commit, got.CommittedDate.Format(time.RFC3339))
+	}
+	return nil
 }
