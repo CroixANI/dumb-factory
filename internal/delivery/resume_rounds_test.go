@@ -170,6 +170,44 @@ func TestResumeKeepsADiscardedVerdictOutOfTheRound(t *testing.T) {
 	}
 }
 
+func TestResumeKeepsRejectedAnswersOutOfTheRound(t *testing.T) {
+	for name, tc := range map[string]struct {
+		row     func(*testing.T, string) ResumeInput
+		label   string
+		outcome string
+	}{
+		"unfinished review": {unstartedReview, "", store.ReviewRoundPending},
+		"rejected twice":    {reviewerStopFor(reviewerRejected, 1), automationStoppedLabel, store.ReviewRoundFailed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newResumeRoundsFixture(t, tc.row, tc.label, nil, nil, nil, requestChanges(), approve())
+			f.work.reviewer.errs = []error{unreadableAnswer(), unreadableAnswer(), unreadableAnswer()}
+			f.firstRun(store.ReviewRound{Round: 1, HeadSHA: f.work.head})
+
+			if err := f.resume(context.Background()); !runner.IsRejectedAnswer(err) {
+				t.Fatalf("resume with two rejected answers = %v", err)
+			}
+			task, runs := f.task(1)
+			got := task.ReviewRounds[0]
+			wantResumedRound(t, got, 1, f.work.head, tc.outcome)
+			if got.Verdict != "" || got.Findings != 0 || task.Steps.ChangeRequests != 0 || got.Review.Executions != 2 || len(runs[1].Steps) != 2 {
+				t.Fatalf("task = %+v, run = %+v", task, runs[1])
+			}
+
+			if err := f.resume(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			task, _ = f.task(2)
+			first, second := task.ReviewRounds[0], task.ReviewRounds[1]
+			wantResumedRound(t, first, 1, f.work.head, store.ReviewRoundChangesRequested)
+			wantResumedRound(t, second, 2, f.work.remoteHead(), store.ReviewRoundApproved)
+			if first.Review.Executions != 4 || second.Review.Executions != 1 || task.Steps.ChangeRequests != 1 || f.work.reviewer.calls != 5 {
+				t.Fatalf("reviews = %d, task = %+v", f.work.reviewer.calls, task)
+			}
+		})
+	}
+}
+
 func TestResumeRecordsTheVerdictOfTheLastAllowedRound(t *testing.T) {
 	f := newResumeRoundsFixture(t, unstartedReview, "", requestChanges())
 	f.cfg.Reviewer.MaxRounds = 1

@@ -66,6 +66,8 @@ func runDeliveryCommand(c testcmd.Command) int {
 			return 1
 		}
 		fmt.Print(env("REVIEWS_PR_" + number))
+	case "print":
+		fmt.Print(c.Data[0])
 	case "agy-quota-reviewer":
 		c.Input()
 		testcmd.Append(c.File("calls"), "review\n")

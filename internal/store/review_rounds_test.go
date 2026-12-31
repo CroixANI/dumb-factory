@@ -33,14 +33,15 @@ func TestProjectReviewRoundCountsSeveritiesAndFilesWithoutContent(t *testing.T) 
 		ReviewFinding{File: "pkg/b.go", Line: 4, Severity: "minor", Comment: "private four"},
 		ReviewFinding{Severity: "suggestion", Comment: "private general"},
 		ReviewFinding{File: "c.go", Severity: "urgent", Comment: "private five"},
+		ReviewFinding{File: "c.go", Severity: " Nit ", Comment: "private six"},
 	)
 	rec.Verdict.Provider = "codex\x07"
 	got, ok := ProjectReviewRound(rec, "")
 	if !ok {
 		t.Fatal("projection refused a valid record")
 	}
-	want := ReviewSeverities{Blocker: 1, Critical: 1, Major: 1, Minor: 1, Suggestion: 1, Other: 1}
-	if got.Findings != 6 || got.Files != 3 || got.Severities != want {
+	want := ReviewSeverities{Blocker: 1, Critical: 1, Major: 1, Minor: 1, Suggestion: 2, Other: 1}
+	if got.Findings != 7 || got.Files != 3 || got.Severities != want {
 		t.Errorf("totals: findings %d files %d severities %+v", got.Findings, got.Files, got.Severities)
 	}
 	if got.Outcome != ReviewRoundChangesRequested || got.Verdict != ReviewVerdictRequestChanges || got.Provider != "codex" ||

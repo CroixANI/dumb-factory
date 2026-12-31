@@ -74,8 +74,7 @@ func TestReviewSchemaVariants(t *testing.T) {
 	if severity == nil || string(severity.Type) != `"string"` || !slices.Equal(severity.Enum, []string{"critical", "major", "minor", "suggestion"}) {
 		t.Fatal("unexpected submit_review severity contract")
 	}
-	severity.Enum = nil
 	if !reflect.DeepEqual(submit, reviewer) {
-		t.Error("submit_review must otherwise match the reviewer schema")
+		t.Error("submit_review must match the reviewer schema")
 	}
 }

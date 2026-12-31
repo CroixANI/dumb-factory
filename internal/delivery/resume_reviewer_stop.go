@@ -9,9 +9,13 @@ import (
 	"dumb-factory/internal/store"
 )
 
+func reviewerStopReason(reason string) bool {
+	return reason == string(reviewerFailed) || reason == string(reviewerRejected)
+}
+
 func reviewerStopRecord(rec store.ReviewRecord) bool {
 	return rec.Escalation != nil && rec.Escalation.Kind == store.ReviewEscalationTechnical &&
-		rec.Escalation.Reason == string(reviewerFailed) && rec.ReconciliationCandidate()
+		reviewerStopReason(rec.Escalation.Reason) && rec.ReconciliationCandidate()
 }
 
 func unboundReviewerStop(rec store.ReviewRecord, p *HandoffProof) bool {

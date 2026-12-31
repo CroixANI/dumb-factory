@@ -445,8 +445,8 @@ func decodeAgentOutput(raw []byte, role, payloadKey string, edits bool) (*decode
 	env := &out.env
 
 	if env.IsError || hasErrorPrefix(env.Subtype) || hasErrorPrefix(env.Type) {
-		return nil, fmt.Errorf("%s returned error envelope (type=%q, subtype=%q, turns=%d): %s",
-			role, env.Type, env.Subtype, env.NumTurns, truncate(env.Result, 400))
+		return nil, reportedFailureError{fmt.Errorf("%s returned error envelope (type=%q, subtype=%q, turns=%d): %s",
+			role, env.Type, env.Subtype, env.NumTurns, truncate(env.Result, 400))}
 	}
 
 	hasStructured := len(env.StructuredOutput) > 0 && !isJSONNull(env.StructuredOutput)
@@ -458,8 +458,8 @@ func decodeAgentOutput(raw []byte, role, payloadKey string, edits bool) (*decode
 			return nil, fmt.Errorf("decode %s envelope: status must be a string: %w", role, err)
 		}
 		if !isSuccessEnvelopeStatus(env.Status) {
-			return nil, fmt.Errorf("%s returned failed envelope (status=%q, subtype=%q): %s",
-				role, env.Status, env.Subtype, truncate(env.Result, 400))
+			return nil, reportedFailureError{fmt.Errorf("%s returned failed envelope (status=%q, subtype=%q): %s",
+				role, env.Status, env.Subtype, truncate(env.Result, 400))}
 		}
 	}
 

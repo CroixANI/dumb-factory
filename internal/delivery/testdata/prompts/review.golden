@@ -9,6 +9,13 @@ skill {{.Title}}
 
 **Branch:** topic
 
+## Severity and verdict
+
+This section overrides any other severity scale, including one in the review procedure above or in the rules of the repository.
+
+- Set `severity` to exactly one of `critical`, `major`, `minor` or `suggestion`. Map any other scale to these values. Report a nit or another non-blocking remark as `suggestion`.
+- An `approve` verdict may carry only `suggestion` comments, or none. With any `critical`, `major` or `minor` comment, return `request_changes`.
+
 ## GitHub Issue #9
 
 **Title:** title

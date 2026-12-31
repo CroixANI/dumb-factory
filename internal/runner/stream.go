@@ -373,7 +373,10 @@ func (s *lineSplitter) emit() {
 	s.dropping = false
 }
 
-var errNoTerminalResult = errors.New("stream ended without a terminal result")
+var (
+	errNoTerminalResult   = errors.New("stream ended without a terminal result")
+	errNoStructuredOutput = errors.New("no structured output")
+)
 
 func missingResultErr(provider string, exceededLimit int) error {
 	if exceededLimit > 0 {
@@ -585,7 +588,7 @@ func (d *claudeDecoder) result() ([]byte, bool, error) {
 	case d.contradiction != "":
 		return nil, false, fmt.Errorf("contradictory claude stream with %d terminal results: %s", d.totals.results, d.contradiction)
 	case d.totals.results > 1 && !d.structured:
-		return nil, false, fmt.Errorf("the last of %d claude terminal results has no structured output", d.totals.results)
+		return nil, false, fmt.Errorf("the last of %d claude terminal results has %w", d.totals.results, errNoStructuredOutput)
 	case d.totals.results > 0:
 		return d.payload, false, nil
 	case !d.sawEvent && d.exceededLimit == 0:

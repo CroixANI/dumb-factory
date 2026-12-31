@@ -281,6 +281,8 @@ func stopReason(reason escalationReason, round, maxRounds int) string {
 		return fmt.Sprintf("review limit reached (%d/%d)", round, maxRounds)
 	case reviewerFailed:
 		return "reviewer failed"
+	case reviewerRejected:
+		return "reviewer answer rejected"
 	case ciBlocked:
 		return "CI is blocked: " + string(ciBlocked)
 	}

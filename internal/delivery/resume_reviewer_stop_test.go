@@ -17,13 +17,17 @@ import (
 )
 
 func reviewerStopAt(round int) func(*testing.T, string) ResumeInput {
+	return reviewerStopFor(reviewerFailed, round)
+}
+
+func reviewerStopFor(reason escalationReason, round int) func(*testing.T, string) ResumeInput {
 	return func(t *testing.T, head string) ResumeInput {
 		in := decisionInputAt(t, store.ReviewPhaseReview, "", round, head)
 		in.History.Comments = []github.PRComment{legacyComment(1, handoffMe, "Please review this change.")}
 		if round > 1 {
 			in.History.Comments = []github.PRComment{reviewOfHead(t, 1, round-1, decB)}
 		}
-		holdForAt(t, reviewerFailed, head)(&in)
+		holdForAt(t, reason, head)(&in)
 		return retarget(in)
 	}
 }
@@ -121,24 +125,26 @@ func TestRunResumeReviewerStopReachesReady(t *testing.T) {
 		{"request for changes", 1, 2, []*runner.ReviewResult{requestChanges(), approve()}, 2, 1, []string{"comment", "push", "comment", "remove", "ready"}},
 		{"request for changes in a later round", 2, 3, []*runner.ReviewResult{requestChanges(), approve()}, 2, 1, []string{"comment", "push", "comment", "remove", "ready"}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newReviewerStopFixture(t, reviewerStopAt(tc.round), tc.results...)
-			f.cfg.Reviewer.MaxRounds = 3
-			f.work.coderDoes(func(_ int, prompt, dir string) (*runner.CoderResult, error) {
-				rec := f.record()
-				if rec.Phase != store.ReviewPhaseFix || rec.Round != tc.round || rec.Effects[0].State != store.ReviewEffectConfirmed ||
-					!strings.Contains(prompt, fmt.Sprintf("%d/3", tc.round)) {
-					t.Fatalf("Developer started from the wrong record: %+v", rec)
+		for _, stop := range []escalationReason{reviewerFailed, reviewerRejected} {
+			t.Run(tc.name+"/"+stopReason(stop, tc.round, 3), func(t *testing.T) {
+				f := newReviewerStopFixture(t, reviewerStopFor(stop, tc.round), tc.results...)
+				f.cfg.Reviewer.MaxRounds = 3
+				f.work.coderDoes(func(_ int, prompt, dir string) (*runner.CoderResult, error) {
+					rec := f.record()
+					if rec.Phase != store.ReviewPhaseFix || rec.Round != tc.round || rec.Effects[0].State != store.ReviewEffectConfirmed ||
+						!strings.Contains(prompt, fmt.Sprintf("%d/3", tc.round)) {
+						t.Fatalf("Developer started from the wrong record: %+v", rec)
+					}
+					commitFix(t, dir, "resume-fix.txt")
+					return fixSuccess()
+				})
+				result, err := f.run(context.Background(), f.work.head)
+				if err != nil {
+					t.Fatal(err)
 				}
-				commitFix(t, dir, "resume-fix.txt")
-				return fixSuccess()
+				f.verifyStoppedResult(t, result, tc.final, tc.wantReviews, tc.wantFixes, tc.effects...)
 			})
-			result, err := f.run(context.Background(), f.work.head)
-			if err != nil {
-				t.Fatal(err)
-			}
-			f.verifyStoppedResult(t, result, tc.final, tc.wantReviews, tc.wantFixes, tc.effects...)
-		})
+		}
 	}
 }
 

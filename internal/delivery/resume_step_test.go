@@ -18,6 +18,8 @@ import (
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/hostcmd"
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/shutdown"
+	"dumb-factory/internal/testcmd"
 )
 
 const (
@@ -435,9 +437,94 @@ func TestResumeStepReviewChangedCheckoutVoidsVerdict(t *testing.T) {
 func TestResumeStepReviewRejectsInvalidVerdict(t *testing.T) {
 	f := newResumeStepFixture(t)
 	f.in.Decision = f.reviewDecision(f.head)
-	f.reviewer.results = []*runner.ReviewResult{{Verdict: "maybe"}}
-	wantOutcome(t, f.run(context.Background()), ResumeStepFailed, ResumeStepBadResult)
+	f.reviewer.results = []*runner.ReviewResult{{Verdict: "maybe"}, {Verdict: "maybe"}}
+	res := f.run(context.Background())
+	wantOutcome(t, res, ResumeStepFailed, ResumeStepBadResult)
+	if res.Calls != 2 || f.reviewer.calls != 2 || !strings.Contains(res.Err.Error(), "the reviewer answer was rejected") {
+		t.Errorf("calls = %d, reviews = %d, err = %v", res.Calls, f.reviewer.calls, res.Err)
+	}
 	f.assertGone(f.wtPath())
+}
+
+func TestResumeStepRepeatsARejectedReviewOnce(t *testing.T) {
+	rejected := &runner.RejectedAnswerError{Err: errors.New("no JSON object in reviewer output")}
+	for name, tc := range map[string]struct {
+		errs    []error
+		outcome ResumeStepOutcome
+		reason  ResumeStepReason
+		calls   int
+		waits   int
+	}{
+		"accepted":                            {[]error{rejected, nil}, ResumeStepDone, "", 2, 0},
+		"quota pause before the rejection":    {[]error{quotaErr(time.Time{}), rejected, nil}, ResumeStepDone, "", 3, 1},
+		"quota pause after the rejection":     {[]error{rejected, quotaErr(time.Time{}), nil}, ResumeStepDone, "", 3, 1},
+		"rejected again after a quota pause":  {[]error{rejected, quotaErr(time.Time{}), rejected}, ResumeStepFailed, ResumeStepBadResult, 3, 1},
+		"another failure in the new attempt":  {[]error{rejected, errors.New("crashed")}, ResumeStepFailed, ResumeStepHarness, 2, 0},
+		"another failure in the first answer": {[]error{errors.New("crashed")}, ResumeStepFailed, ResumeStepHarness, 1, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newResumeStepFixture(t)
+			f.in.Decision = f.reviewDecision(f.head)
+			f.reviewer.errs = tc.errs
+			f.reviewer.results = []*runner.ReviewResult{nil, approve(), approve()}
+			res := f.run(context.Background())
+			wantOutcome(t, res, tc.outcome, tc.reason)
+			if f.reviewer.calls != tc.calls || res.Calls != tc.calls || f.waits != tc.waits || res.Round != 2 {
+				t.Errorf("reviews = %d, calls = %d, waits = %d, round = %d", f.reviewer.calls, res.Calls, f.waits, res.Round)
+			}
+			if done := tc.outcome == ResumeStepDone; done != (len(f.cp.done) == 1) || done != (res.Err == nil) {
+				t.Errorf("done = %d, err = %v", len(f.cp.done), res.Err)
+			}
+			for _, prompt := range f.reviewer.prompts {
+				if !strings.Contains(prompt, "Review round 2/3") {
+					t.Errorf("an attempt left its round: %q", prompt)
+				}
+			}
+		})
+	}
+}
+
+func TestResumeStepStartsNoNewReviewAttempt(t *testing.T) {
+	rejected := &runner.RejectedAnswerError{Err: errors.New("unreadable")}
+	t.Run("after a shutdown", func(t *testing.T) {
+		f := newResumeStepFixture(t)
+		f.in.Decision = f.reviewDecision(f.head)
+		c := shutdown.New(context.Background())
+		f.reviewer.errs = []error{rejected}
+		f.reviewer.onCall = func() { c.Stop() }
+		f.step.NewReviewer = func(int) runner.Reviewer {
+			return gatedReviewer{gate: nil, inner: f.reviewer, provider: "codex"}
+		}
+		wantOutcome(t, f.run(c.Execution()), ResumeStepCanceled, ResumeStepStopRequested)
+		if f.reviewer.calls != 1 {
+			t.Errorf("reviews = %d", f.reviewer.calls)
+		}
+	})
+	t.Run("in a changed checkout", func(t *testing.T) {
+		f := newResumeStepFixture(t)
+		f.in.Decision = f.reviewDecision(f.head)
+		f.reviewer.errs = []error{rejected}
+		f.reviewer.onCall = func() { writeFixture(t, f.wtPath(), "partial.txt", "half\n") }
+		wantOutcome(t, f.run(context.Background()), ResumeStepRefused, ResumeStepCheckout)
+		if f.reviewer.calls != 1 {
+			t.Errorf("reviews = %d", f.reviewer.calls)
+		}
+	})
+	t.Run("without a fresh authorization", func(t *testing.T) {
+		f := newResumeStepFixture(t)
+		f.in.Decision = f.reviewDecision(f.head)
+		f.reviewer.errs = []error{rejected}
+		f.authorize = func(int) (ResumeDecision, error) {
+			if f.reviewer.calls > 0 {
+				return ResumeDecision{}, &ResumeRefusal{Code: ResumeRefusedHandoff, Detail: "the hold changed"}
+			}
+			return f.in.Decision, nil
+		}
+		wantOutcome(t, f.run(context.Background()), ResumeStepRefused, ResumeStepUnauthorized)
+		if f.reviewer.calls != 1 {
+			t.Errorf("reviews = %d", f.reviewer.calls)
+		}
+	})
 }
 
 func TestResumeStepRejectsApprovalWithUnknownSeverity(t *testing.T) {
@@ -445,7 +532,7 @@ func TestResumeStepRejectsApprovalWithUnknownSeverity(t *testing.T) {
 	f.in.Decision = f.reviewDecision(f.head)
 	result := approve()
 	result.Comments = []runner.ReviewComment{{File: "a.go", Severity: "high", Comment: "bug"}}
-	f.reviewer.results = []*runner.ReviewResult{result}
+	f.reviewer.results = []*runner.ReviewResult{result, result}
 	res := f.run(context.Background())
 	wantOutcome(t, res, ResumeStepFailed, ResumeStepBadResult)
 	if res.Review != nil || len(f.cp.done) != 0 {
@@ -899,6 +986,22 @@ func TestIssueWorkerResumeStepUsesTheRealGate(t *testing.T) {
 	cfg2 := &config.Config{Repo: "o/r", Coder: config.AgentConfig{Provider: "claude"}}
 	if (&issueWorker{cfg: cfg2}).resumeStep(discardLogger()).NewReviewer != nil {
 		t.Error("a reviewer exists without a configured reviewer")
+	}
+}
+
+func TestResumeStepRetainsAClaudeFixWithAnEmptyFollowUp(t *testing.T) {
+	f := newResumeStepFixture(t)
+	stream := `{"type":"result","subtype":"success","is_error":false,"session_id":"s1","structured_output":{"status":"success","prUrl":null,"branch":"` + rsBranch + `","summary":"s"}}
+{"type":"result","subtype":"success","is_error":false,"session_id":"s1","result":"","origin":{"kind":"task-notification"}}`
+	binary := testcmd.Install(t, filepath.Join(t.TempDir(), "claude"), "print", stream)
+	f.step.NewCoder = func(int) runner.Coder { return &runner.SubprocessCoder{Binary: binary, SuppressStderr: true} }
+	res := f.run(context.Background())
+	wantOutcome(t, res, ResumeStepFailed, ResumeStepHarness)
+	if !strings.Contains(res.Err.Error(), "no structured output") || runner.IsRejectedAnswer(res.Err) {
+		t.Fatalf("err = %v", res.Err)
+	}
+	if res.Calls != 1 || res.Retained == nil || res.Retained.Path != f.wtPath() {
+		t.Fatalf("calls = %d, retained = %v", res.Calls, res.Retained)
 	}
 }
 

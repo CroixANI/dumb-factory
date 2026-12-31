@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"dumb-factory/internal/runner"
 )
 
 const (
@@ -115,7 +117,7 @@ func countFindings(findings []ReviewFinding) (int, ReviewSeverities, int) {
 	var sev ReviewSeverities
 	files := map[string]struct{}{}
 	for _, f := range findings {
-		switch strings.ToLower(strings.TrimSpace(f.Severity)) {
+		switch runner.CanonicalSeverity(f.Severity) {
 		case "blocker":
 			sev.Blocker++
 		case "critical":

@@ -641,6 +641,11 @@ func TestReviewRecordBoundsAndText(t *testing.T) {
 		{"approval with unknown severity", func(r *ReviewRecord) {
 			r.Verdict = &ReviewVerdict{Verdict: ReviewVerdictApprove, Findings: []ReviewFinding{ok}}
 		}, false},
+		{"approval with a nit", func(r *ReviewRecord) {
+			f := ok
+			f.Severity = " Nit "
+			r.Verdict = &ReviewVerdict{Verdict: ReviewVerdictApprove, Findings: []ReviewFinding{f}}
+		}, true},
 		{"finding comment at bound", func(r *ReviewRecord) {
 			f := ok
 			f.Comment = long(MaxReviewFindingBytes)

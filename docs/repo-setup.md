@@ -116,7 +116,7 @@ A custom skill should cover:
 }
 ```
 
-`verdict` is `approve` or `request_changes`; `severity` is one of `critical`, `major`, `minor`, `suggestion` (only `suggestion` is allowed with `approve`).
+`verdict` is `approve` or `request_changes`; `severity` is one of `critical`, `major`, `minor`, `suggestion` (only `suggestion` is allowed with `approve`). The host adds these values and this rule to every review prompt, so a skill or a `REVIEW.md` with another scale does not replace them. The host reads `nit` as `suggestion`.
 
 ### PR Milestone and Development links
 

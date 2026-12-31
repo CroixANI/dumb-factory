@@ -519,7 +519,57 @@ func TestParseReviewOutputValidation(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("expected error containing %q, got %v", tc.wantErr, err)
 			}
+			if reported := strings.HasSuffix(tc.wantErr, "envelope"); IsRejectedAnswer(err) == reported {
+				t.Fatalf("rejected answer = %t for %v", !reported, err)
+			}
 		})
+	}
+}
+
+func TestParseReviewOutputSeparatesUnreadableAndMissingAnswers(t *testing.T) {
+	for raw, rejected := range map[string]bool{
+		"":                   false,
+		" \n":                false,
+		"The change is fine": true,
+		`{"verdict":`:        true,
+		`{"type":"result","subtype":"success","is_error":false,"result":"The change is fine"}`:  true,
+		`{"type":"result","subtype":"error_max_turns","is_error":true,"result":"out of turns"}`: false,
+	} {
+		if _, err := ParseReviewOutput([]byte(raw)); err == nil || IsRejectedAnswer(err) != rejected {
+			t.Errorf("output %q: err = %v, want rejected = %t", raw, err, rejected)
+		}
+	}
+}
+
+func TestRejectedVerdictErrorBoundsReviewerText(t *testing.T) {
+	long := strings.Repeat("x", 4096) + "\n"
+	for name, res := range map[string]*ReviewResult{
+		"verdict": {Verdict: "\n" + long},
+		"finding": {Verdict: VerdictApprove, Comments: []ReviewComment{{File: "\n" + long, Severity: "\n" + long, Comment: "secret"}}},
+	} {
+		err := res.ValidateVerdict()
+		if !IsRejectedAnswer(err) || len(err.Error()) > 512 || strings.ContainsAny(err.Error(), "\r\n") || strings.Contains(err.Error(), "secret") {
+			t.Errorf("%s: unbounded or raw reviewer text in %q", name, err)
+		}
+	}
+}
+
+func TestUnreadableAnswerErrorBoundsReviewerText(t *testing.T) {
+	long := strings.Repeat("x", 10000)
+	for name, raw := range map[string]string{
+		"type":           `{"type":"` + long + `","result":"fine"}`,
+		"subtype":        `{"type":"result","subtype":"` + long + `","result":"fine"}`,
+		"escaped type":   `{"type":"` + strings.Repeat(`\u0001`, 10000) + `"}`,
+		"result":         `{"type":"result","result":"` + long + `"}`,
+		"plain text":     long,
+		"broken JSON":    `{"verdict":"` + long,
+		"verdict":        `{"verdict":"` + long + `","summary":"s","comments":[]}`,
+		"nested verdict": `{"type":"` + long + `","structured_output":{"verdict":"` + long + `","summary":"s","comments":[]}}`,
+	} {
+		_, err := ParseReviewOutput([]byte(raw))
+		if !IsRejectedAnswer(err) || len(err.Error()) > maxRejectedAnswerLogSize+len("…") {
+			t.Errorf("%s: rejected = %t, error of %d bytes", name, IsRejectedAnswer(err), len(fmt.Sprint(err)))
+		}
 	}
 }
 
@@ -532,6 +582,10 @@ func TestParseReviewOutputFindingSeverities(t *testing.T) {
 	}{
 		{"empty array", nil, true, true},
 		{"suggestion", []string{"suggestion"}, true, true},
+		{"nit", []string{"nit"}, true, true},
+		{"normalized nits", []string{" Nit ", "NIT", "suggestion"}, true, true},
+		{"nit with a blocking finding", []string{"Nit", "minor"}, false, true},
+		{"word that starts with nit", []string{"nitpick"}, false, true},
 		{"normalized suggestions", []string{" SuGgEsTiOn ", "suggestion"}, true, true},
 		{"critical", []string{"critical"}, false, true},
 		{"major", []string{"major"}, false, true},
@@ -562,6 +616,21 @@ func TestParseReviewOutputFindingSeverities(t *testing.T) {
 					res, err := ParseReviewOutput([]byte(raw))
 					if (err == nil) != valid || valid && (res.Verdict != verdict || len(res.Comments) != len(comments)) {
 						t.Errorf("%s %s: result=%+v err=%v, want valid=%t", format, verdict, res, err, valid)
+					}
+					if IsRejectedAnswer(err) == valid {
+						t.Errorf("%s %s: err=%v, want a rejected answer only for an invalid one", format, verdict, err)
+					}
+					if err != nil {
+						continue
+					}
+					for i, c := range res.Comments {
+						want := tc.severities[i]
+						if IsSuggestionSeverity(want) {
+							want = SeveritySuggestion
+						}
+						if c.Severity != want {
+							t.Errorf("%s %s: severity %q became %q, want %q", format, verdict, tc.severities[i], c.Severity, want)
+						}
 					}
 				}
 			}

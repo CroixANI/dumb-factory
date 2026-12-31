@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -163,6 +164,7 @@ func (r *SubprocessReviewer) Review(ctx context.Context, prompt, workDir string)
 	})
 
 	res, parseErr := parseHarnessOutput(run, ParseReviewOutput)
+	parseErr = classifyReviewStreamError(parseErr)
 	logPath := run.finish(parseErr)
 	failed := func(err error) (*ReviewResult, error) {
 		return failedReviewResult(run, logPath), err
@@ -218,11 +220,31 @@ const (
 	SeveritySuggestion = "suggestion"
 )
 
+const (
+	severityNit             = "nit"
+	maxRejectedValueLogSize = 120
+)
+
+func CanonicalSeverity(severity string) string {
+	severity = strings.ToLower(strings.TrimSpace(severity))
+	if severity == severityNit {
+		return SeveritySuggestion
+	}
+	return severity
+}
+
 func IsSuggestionSeverity(severity string) bool {
-	return strings.ToLower(strings.TrimSpace(severity)) == SeveritySuggestion
+	return CanonicalSeverity(severity) == SeveritySuggestion
 }
 
 func (r *ReviewResult) ValidateVerdict() error {
+	if err := r.checkVerdict(); err != nil {
+		return &RejectedAnswerError{Err: err}
+	}
+	return nil
+}
+
+func (r *ReviewResult) checkVerdict() error {
 	if r == nil {
 		return errors.New("missing review result")
 	}
@@ -230,17 +252,35 @@ func (r *ReviewResult) ValidateVerdict() error {
 	case VerdictApprove:
 		for i, c := range r.Comments {
 			if !IsSuggestionSeverity(c.Severity) {
-				return fmt.Errorf("contradictory review result: approval contains blocking %q finding at comments[%d] (%s:%d)", c.Severity, i, c.File, c.Line)
+				return fmt.Errorf("contradictory review result: approval contains blocking %q finding at comments[%d] (%q, line %d)",
+					truncate(c.Severity, maxRejectedValueLogSize), i, truncate(c.File, maxRejectedValueLogSize), c.Line)
 			}
 		}
 	case VerdictRequestChanges:
 	default:
-		return fmt.Errorf("invalid review verdict %q (expected %q or %q)", r.Verdict, VerdictApprove, VerdictRequestChanges)
+		return fmt.Errorf("invalid review verdict %q (expected %q or %q)",
+			truncate(r.Verdict, maxRejectedValueLogSize), VerdictApprove, VerdictRequestChanges)
 	}
 	return nil
 }
 
 func ParseReviewOutput(raw []byte) (*ReviewResult, error) {
+	res, err := parseReviewAnswer(raw)
+	var reported reportedFailureError
+	if err == nil || errors.As(err, &reported) || len(bytes.TrimSpace(raw)) == 0 {
+		return res, err
+	}
+	return nil, &RejectedAnswerError{Err: err}
+}
+
+func classifyReviewStreamError(err error) error {
+	if errors.Is(err, errNoStructuredOutput) {
+		return &RejectedAnswerError{Err: err}
+	}
+	return err
+}
+
+func parseReviewAnswer(raw []byte) (*ReviewResult, error) {
 	dec, err := decodeAgentOutput(raw, "reviewer", "verdict", false)
 	if err != nil {
 		return nil, err
@@ -290,7 +330,7 @@ func validateReviewPayload(obj map[string]json.RawMessage) (*ReviewResult, error
 		}
 		res.Comments = append(res.Comments, c)
 	}
-	if err := res.ValidateVerdict(); err != nil {
+	if err := res.checkVerdict(); err != nil {
 		return nil, err
 	}
 	return res, nil
@@ -320,6 +360,9 @@ func validateReviewComment(item map[string]json.RawMessage) (ReviewComment, erro
 	}
 	if strings.TrimSpace(c.Severity) == "" {
 		return c, fmt.Errorf("field %q must not be empty", "severity")
+	}
+	if IsSuggestionSeverity(c.Severity) {
+		c.Severity = SeveritySuggestion
 	}
 	if c.Comment, err = requireString(item, "comment"); err != nil {
 		return c, err

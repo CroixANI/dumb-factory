@@ -21,6 +21,8 @@ func TestSuggestionOnlyDecision(t *testing.T) {
 		want          bool
 	}{
 		{"normalized", runner.VerdictRequestChanges, []string{" Suggestion ", "SUGGESTION"}, true},
+		{"nits", runner.VerdictRequestChanges, []string{" Nit ", "suggestion"}, true},
+		{"approval nit", runner.VerdictApprove, []string{"Nit"}, false},
 		{"mixed", runner.VerdictRequestChanges, []string{"suggestion", "minor"}, false},
 		{"unknown", runner.VerdictRequestChanges, []string{"suggestion", "unknown"}, false},
 		{"empty", runner.VerdictRequestChanges, nil, false},

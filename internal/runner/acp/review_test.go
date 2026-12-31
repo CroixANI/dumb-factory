@@ -20,7 +20,11 @@ func peerReview(mode string) *runner.ReviewResult {
 	if mode == "uninspected" || mode == "approved" {
 		return &runner.ReviewResult{Verdict: runner.VerdictApprove, Summary: "typed", Comments: []runner.ReviewComment{}}
 	}
-	return &runner.ReviewResult{Verdict: runner.VerdictRequestChanges, Summary: "typed", Comments: []runner.ReviewComment{
+	verdict := runner.VerdictRequestChanges
+	if mode == "rejected" {
+		verdict = runner.VerdictApprove
+	}
+	return &runner.ReviewResult{Verdict: verdict, Summary: "typed", Comments: []runner.ReviewComment{
 		{File: "load.go", Line: 7, Severity: "major", Comment: "milliseconds passed as seconds"},
 		{File: "window.go", Line: 5, Severity: "minor", Comment: "end must be exclusive"},
 	}}
@@ -60,7 +64,8 @@ func TestScopedReview(t *testing.T) {
 	a := fixture(dir)
 	scope := store.AttemptScope{Repository: "owner/repo", Issue: 7, Run: "run-1", Role: "reviewer", Round: 2, Base: strings.Repeat("c", 40), Head: a.Head}
 	seen := map[string]bool{}
-	for _, mode := range []string{"quota", "missing", "invalid", "exit", "incomplete", "denied", "cleanup", "ok", "twice", "late", "stale", "uninspected", "approved"} {
+	const blocked = "unexpected"
+	for _, mode := range []string{"quota", "missing", "invalid", "exit", "incomplete", "denied", "rejected", "rejected cleanup", "cleanup", "ok", "twice", "late", "stale", "uninspected", "approved"} {
 		t.Run(mode, func(t *testing.T) {
 			var attemptDir string
 			got, report, err := ReviewMeasured(context.Background(), root, scope, a, func(_ context.Context, turn Attempt, _ ...string) (*exec.Cmd, error) {
@@ -76,8 +81,8 @@ func TestScopedReview(t *testing.T) {
 					t.Fatalf("unexpected server %+v", server)
 				}
 				seen[id] = true
-				if mode == "cleanup" {
-					if err := os.WriteFile(filepath.Join(attemptDir, "unexpected"), nil, 0600); err != nil {
+				if strings.HasSuffix(mode, "cleanup") {
+					if err := os.WriteFile(filepath.Join(attemptDir, blocked), nil, 0600); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -91,7 +96,7 @@ func TestScopedReview(t *testing.T) {
 				}
 				cmd := exec.Command(os.Args[0], "-test.run=^TestFakePeer$")
 				cmd.Dir = dir
-				cmd.Env = append(os.Environ(), "ACP_TEST_PEER="+mode, "ACP_TEST_SCOPE="+string(scopeJSON), "ACP_TEST_SERVER="+string(raw), "GORACE=atexit_sleep_ms=0")
+				cmd.Env = append(os.Environ(), "ACP_TEST_PEER="+strings.TrimSuffix(mode, " cleanup"), "ACP_TEST_SCOPE="+string(scopeJSON), "ACP_TEST_SERVER="+string(raw), "GORACE=atexit_sleep_ms=0")
 				return cmd, nil
 			}, &testInventory{mode: mode})
 			if report.Attempt.AttemptID == "" || report.Attempt.SessionID == "" || report.Attempt.Version != "1.6.1" || report.Model != "test" || report.Attempt.Effort != "high" {
@@ -160,6 +165,9 @@ func TestScopedReview(t *testing.T) {
 			if _, ok := runner.AsQuotaError(err); ok != (mode == "quota") {
 				t.Fatalf("quota classification: %v", err)
 			}
+			if runner.IsRejectedAnswer(err) != (mode == "rejected") {
+				t.Fatalf("rejected answer classification: %v", err)
+			}
 			if mode == "uninspected" && !strings.Contains(err.Error(), "incomplete ACP inspection") {
 				t.Fatal(err)
 			}
@@ -181,7 +189,14 @@ func TestScopedReview(t *testing.T) {
 			if mode == "denied" && !errors.Is(err, errDenied) {
 				t.Fatalf("denial: %v", err)
 			}
-			if mode != "cleanup" {
+			if mode == "rejected cleanup" && (!errors.Is(err, errDenied) || !strings.Contains(err.Error(), "invalid review submission") || !strings.Contains(err.Error(), attemptDir)) {
+				t.Fatalf("the error hides the rejection or the cleanup failure: %v", err)
+			}
+			if strings.HasSuffix(mode, "cleanup") {
+				if _, err := os.Stat(filepath.Join(attemptDir, blocked)); err != nil {
+					t.Fatalf("cleanup did not fail: %v", err)
+				}
+			} else {
 				if _, err := os.Stat(attemptDir); !errors.Is(err, os.ErrNotExist) {
 					t.Fatalf("attempt cleanup: %v", err)
 				}
@@ -205,6 +220,15 @@ func TestReviewGateRejectsInvalidSeverity(t *testing.T) {
 		gate := reviewGate{submissionGate: submissionGate{tool: tool}}
 		if gate.authorize(toolCall{ToolCallID: "submit", RawInput: raw}) {
 			t.Fatalf("accepted %s with %s", tc.verdict, tc.severity)
+		}
+		if gate.rejected == nil || runner.IsRejectedAnswer(gate.rejected) {
+			t.Fatalf("a parse error of a submission is already classified: %v", gate.rejected)
+		}
+		if err := gate.finish(errDenied); !runner.IsRejectedAnswer(err) {
+			t.Fatalf("a denied invalid submission is not a rejected answer: %v", err)
+		}
+		if err := gate.finish(errors.New("connection lost")); runner.IsRejectedAnswer(err) {
+			t.Fatalf("another failure is a rejected answer: %v", err)
 		}
 	}
 }

@@ -131,6 +131,12 @@ func TestReviewEscalationRecordKeepsWhyTheFactoryStopped(t *testing.T) {
 			kind:  store.ReviewEscalationTechnical, reason: reviewerFailed, phase: store.ReviewPhaseReview, round: 1,
 		},
 		{
+			name: "reviewer answer rejected twice", rounds: 3,
+			rev:   func() *fakeReviewer { return rejectedReviews(2) },
+			coder: successCoder,
+			kind:  store.ReviewEscalationTechnical, reason: reviewerRejected, phase: store.ReviewPhaseReview, round: 1,
+		},
+		{
 			name: "coder failed", rounds: 3,
 			rev:   func() *fakeReviewer { return &fakeReviewer{results: []*runner.ReviewResult{requestChanges()}} },
 			coder: func() *fakeCoder { return &fakeCoder{err: boom} },
@@ -197,7 +203,8 @@ func TestReviewEscalationReasonIsRecordedWithoutCommentReads(t *testing.T) {
 func TestReviewEscalationClassesFailClosed(t *testing.T) {
 	for reason, want := range map[escalationReason]store.ReviewEscalationKind{
 		promptFailed: store.ReviewEscalationTechnical, reviewerFailed: store.ReviewEscalationTechnical,
-		readyFailed: store.ReviewEscalationTechnical, fixFailed: store.ReviewEscalationTechnical,
+		reviewerRejected: store.ReviewEscalationTechnical,
+		readyFailed:      store.ReviewEscalationTechnical, fixFailed: store.ReviewEscalationTechnical,
 		fixIncomplete: store.ReviewEscalationTechnical, wrongFixBranch: store.ReviewEscalationTechnical,
 		pushFailed: store.ReviewEscalationTechnical, headUnverified: store.ReviewEscalationTechnical,
 		conflictCheckFailed: store.ReviewEscalationTechnical, conflictRepairFailed: store.ReviewEscalationTechnical,

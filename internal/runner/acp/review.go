@@ -68,7 +68,7 @@ func review(ctx context.Context, runtimeRoot string, scope store.AttemptScope, a
 		err = ctx.Err()
 	}
 	if err != nil {
-		return nil, errors.Join(err, attempt.Cleanup())
+		return nil, joinCleanup(err, attempt.Cleanup())
 	}
 	report.Attempt.FailurePhase = "submission"
 	submission, err := attempt.Consume()
@@ -89,4 +89,12 @@ func review(ctx context.Context, runtimeRoot string, scope store.AttemptScope, a
 		return nil, err
 	}
 	return submission.Review, nil
+}
+
+func joinCleanup(err, cleanupErr error) error {
+	var rejected *runner.RejectedAnswerError
+	if cleanupErr != nil && errors.As(err, &rejected) {
+		err = rejected.Err
+	}
+	return errors.Join(err, cleanupErr)
 }

@@ -69,6 +69,7 @@ type submissionGate struct {
 	expected  runner.Submission
 	submitID  string
 	confirmed bool
+	rejected  error
 }
 
 func (g *submissionGate) authorize(call toolCall) bool {
@@ -86,6 +87,7 @@ func (g *submissionGate) authorize(call toolCall) bool {
 	}
 	sub, err := tool.Parse(tool.Name(), input.Arguments)
 	if err != nil {
+		g.rejected = err
 		return false
 	}
 	if _, err := g.attempt.CheckPublished(); !errors.Is(err, os.ErrNotExist) {

@@ -267,6 +267,7 @@ func TestOwnerPRHintAgreesWithResume(t *testing.T) {
 		{name: "foreign commit", base: foreign, status: store.OwnerPRHumanReview, reason: reasonNoResume},
 		{name: "round limit", base: atLast, stop: roundsExhausted, status: store.OwnerPRHumanReview, reason: "review limit reached (3/3)"},
 		{name: "reviewer failure", base: atReview, stop: reviewerFailed, status: store.OwnerPRHumanReview, reason: "reviewer failed", resumable: true},
+		{name: "rejected reviewer answer", base: atReview, stop: reviewerRejected, status: store.OwnerPRHumanReview, reason: "reviewer answer rejected", resumable: true},
 		{name: "fix failure", base: atFix, stop: fixFailed, status: store.OwnerPRHumanReview, reason: string(fixFailed), resumable: true},
 		{name: "conflict", base: atReview, stop: conflictAmbiguous, status: store.OwnerPRHumanReview, reason: string(conflictAmbiguous)},
 		{name: "CI recovery limit", base: atReview, stop: ciExhausted, status: store.OwnerPRHumanReview, reason: string(ciExhausted)},
@@ -863,6 +864,7 @@ func TestStopCommentsNameTheReason(t *testing.T) {
 	for want, gh := range map[string]*fakeGH{
 		"review limit reached (2/2)":          loop(2, &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), requestChanges()}}),
 		"reviewer failed":                     loop(3, &fakeReviewer{results: []*runner.ReviewResult{nil}, errs: []error{errors.New("boom")}}),
+		"reviewer answer rejected":            loop(3, rejectedReviews(2)),
 		string(conflictAmbiguous):             conflict(conflictAmbiguous),
 		"CI is blocked: " + string(ciBlocked): conflict(ciBlocked),
 	} {
