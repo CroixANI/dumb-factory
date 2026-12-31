@@ -78,7 +78,8 @@
 {{define "review-card"}}<li class="task-tile" data-review-round="{{.Round}}" data-outcome="{{.Outcome}}">
 <div class="task-tile-head"><strong class="mono"{{if .MaxRounds}} title="Round {{.Round}} of {{.MaxRounds}}"{{end}}>Round {{.Round}}</strong><span class="chip is-{{.Chip.Class}}"><span aria-hidden="true">{{.Chip.Glyph}}</span>{{.Label}}</span></div>
 <p class="task-facts">{{if .Reviewer}}{{.Reviewer}}{{else}}reviewer <span class="unknown">unknown</span>{{end}} · head {{if .Head}}<span title="{{.HeadSHA}}">{{.Head}}</span>{{else}}<span class="unknown">unknown</span>{{end}}{{template "round-runs" .Review}}</p>
-<p>{{template "findings" .}}{{if .ReviewURL}} · <a href="{{.ReviewURL}}" target="_blank" rel="noopener">review <span aria-hidden="true">↗</span></a>{{end}}</p>
+{{if .Verdict}}<p class="task-facts" data-verdict-at>verdict {{template "time" .VerdictAt}}</p>
+{{end}}<p>{{template "findings" .}}{{if .ReviewURL}} · <a href="{{.ReviewURL}}" target="_blank" rel="noopener">review <span aria-hidden="true">↗</span></a>{{end}}</p>
 {{if .Escalation}}<p class="partial">Escalation: {{.Escalation}}</p>
 {{end}}{{if or .FixURL .Fix.Executions}}<p class="task-facts" data-fix>{{if .FixURL}}<a href="{{.FixURL}}" target="_blank" rel="noopener">fix {{.FixSHA}} <span aria-hidden="true">↗</span></a>{{else}}fix{{end}}{{if .Fix.Executions}}{{template "round-runs" .Fix}}{{end}}</p>
 {{end}}</li>{{end}}

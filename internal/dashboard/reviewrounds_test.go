@@ -301,7 +301,13 @@ func TestRoundTileCoversResumedRuns(t *testing.T) {
 		return r
 	}
 	const unconfirmed = `<p><span class="unknown">Verdict not confirmed</span></p>`
+	verdictTime := func(minute int) string {
+		at := slotAt(minute).Format(time.RFC3339)
+		return `data-verdict-at>verdict <time datetime="` + at + `">`
+	}
 	verdict := []string{"codex / gpt-5 · head ", "2 minor findings in 1 file", `href="` + slotPR + `#issuecomment-7"`}
+	untimed := reached(slotHead, 31, 36, store.ReviewVerdictApprove)
+	untimed.VerdictAt, untimed.ReviewURL = nil, ""
 	const approved, requested, inReview, noVerdict = "approved/approved", "changes requested/changes_requested", "in review/pending", "no verdict/unknown"
 	for name, c := range map[string]struct {
 		runs   []store.RunSummary
@@ -348,15 +354,18 @@ func TestRoundTileCoversResumedRuns(t *testing.T) {
 		"an escalated review approved by an older resume": {
 			[]store.RunSummary{escalated(), ready(resume(2, 30, nil, approve))}, "review failed/failed", "7m/complete", "1 of 1", []string{unconfirmed}},
 		"the resumed review approved": {
-			[]store.RunSummary{first(one, interrupted), ready(recorded(resume(2, 30, nil, approve), reached(slotHead, 31, 36, store.ReviewVerdictApprove)))}, approved, "7m/complete", "1 of 1", verdict},
+			[]store.RunSummary{first(one, interrupted), ready(recorded(resume(2, 30, nil, approve), reached(slotHead, 31, 36, store.ReviewVerdictApprove)))}, approved, "7m/complete", "1 of 1", append([]string{verdictTime(36)}, verdict...)},
 		"the escalated review approved after the resume": {
-			[]store.RunSummary{escalated(), ready(recorded(resume(2, 30, nil, approve), reached(slotHead, 31, 36, store.ReviewVerdictApprove)))}, approved, "7m/complete", "1 of 1", verdict},
+			[]store.RunSummary{escalated(), ready(recorded(resume(2, 30, nil, approve), reached(slotHead, 31, 36, store.ReviewVerdictApprove)))}, approved, "7m/complete", "1 of 1", append([]string{verdictTime(36)}, verdict...)},
 		"the second resume approved": {
 			[]store.RunSummary{first(one, interrupted), end(recorded(resume(2, 30, nil, slotStep("review", 1, 1, 32, 34, store.StepStatusInterrupted)), roundRecord(slotPR, 1, slotHead, 31, "")), store.StatusInterrupted, store.StageReviewing, 35),
-				ready(recorded(resume(3, 40, nil, codex(slotStep("review", 1, 1, 41, 45, store.ReviewVerdictApprove))), reached(slotHead, 40, 45, store.ReviewVerdictApprove)))}, approved, "9m/complete", "1 of 1", append([]string{" · 3 executions · "}, verdict...)},
+				ready(recorded(resume(3, 40, nil, codex(slotStep("review", 1, 1, 41, 45, store.ReviewVerdictApprove))), reached(slotHead, 40, 45, store.ReviewVerdictApprove)))}, approved, "9m/complete", "1 of 1", append([]string{" · 3 executions · ", verdictTime(45)}, verdict...)},
 		"the resumed review requested changes and the fix runs": {
 			[]store.RunSummary{first(one, interrupted), recorded(resume(2, 30, slotActiveStep("fix", 1, 1, 37), codex(slotStep("review", 1, 1, 32, 36, store.StepStatusChangesRequested))), reached(slotHead, 31, 36, changes))}, requested, "7m/complete", "1 of 1",
-			append([]string{"2 executions", `<p class="task-facts" data-fix>fix · 1 running` + pending}, verdict...)},
+			append([]string{"2 executions", verdictTime(36), `<p class="task-facts" data-fix>fix · 1 running` + pending}, verdict...)},
+		"a recorded verdict without a time": {
+			[]store.RunSummary{first(one, interrupted), ready(recorded(resume(2, 30, nil, approve), untimed))}, approved, "7m/complete", "1 of 1",
+			append([]string{`data-verdict-at>verdict <span class="unknown">unknown</span></p>`}, verdict[:2]...)},
 		"the checkout verification discarded the approval": {
 			[]store.RunSummary{first(one, interrupted), end(recorded(resume(2, 30, nil, approve), roundRecord(slotPR, 1, slotHead, 31, "")), store.StatusFailed, store.StageFailed, 37)}, noVerdict, "7m/complete", "1 of 1",
 			[]string{" · 2 executions · ", unconfirmed}},
@@ -390,6 +399,9 @@ func TestRoundTileCoversResumedRuns(t *testing.T) {
 		tile := between(t, taskBlock(t, article, "reviews"), `<li class="task-tile" data-review-round="1"`, "</li>")
 		requireAll(t, name, tile, c.tile...)
 		times := between(t, article, `<tr data-round-times="1">`, "</tr>")
+		if v.Reviews[0].Verdict == "" && strings.Contains(tile, "data-verdict-at") {
+			t.Errorf("%s: the tile shows a verdict time without a verdict: %s", name, tile)
+		}
 		if v.Reviews[0].Unaccepted {
 			for _, outcome := range []string{"approved", "changes requested", "No findings", "codex"} {
 				if strings.Contains(tile, outcome) {
