@@ -141,29 +141,41 @@ func TestConfirmBranchUpdate(t *testing.T) {
 	commit := strings.Repeat("c", 40)
 	from := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
 	until := from.Add(time.Minute)
+	signedResponse := func(viewer, author, date, signature string) string {
+		return `{"data":{"viewer":{"login":"` + viewer + `"},"repository":{"object":{"oid":"` + commit + `","committedDate":"` + date + `","author":{"user":` + author + `},"signature":` + signature + `}}}}`
+	}
 	response := func(viewer, author, date string) string {
-		return `{"data":{"viewer":{"login":"` + viewer + `"},"repository":{"object":{"oid":"` + commit + `","committedDate":"` + date + `","author":{"user":` + author + `}}}}}`
+		return signedResponse(viewer, author, date, `{"state":"VALID","wasSignedByGitHub":true}`)
 	}
 	factory := `{"login":"Factory"}`
+	signedBy := func(signature string) string {
+		return signedResponse("factory", factory, "2026-12-31T10:00:20Z", signature)
+	}
 	for name, tc := range map[string]struct {
 		out     string
 		fail    error
 		want    error
 		failure bool
 	}{
-		"requested":       {out: response("factory", factory, "2026-12-31T10:00:20Z")},
-		"clock tolerance": {out: response("factory", factory, "2026-12-31T09:59:56Z")},
-		"later":           {out: response("factory", factory, "2026-12-31T11:00:00Z"), want: ErrUpdateNotRequested},
-		"earlier":         {out: response("factory", factory, "2026-12-31T09:59:00Z"), want: ErrUpdateNotRequested},
-		"another account": {out: response("factory", `{"login":"person"}`, "2026-12-31T10:00:20Z"), want: ErrUpdateNotRequested},
-		"unknown account": {out: response("factory", "null", "2026-12-31T10:00:20Z"), want: ErrUpdateNotRequested},
-		"no viewer":       {out: response("", factory, "2026-12-31T10:00:20Z"), want: ErrIncomplete},
-		"no commit":       {out: `{"data":{"viewer":{"login":"factory"},"repository":{"object":null}}}`, want: ErrIncomplete},
-		"read failure":    {fail: errors.New("gh: Bad Gateway (HTTP 502)"), failure: true},
+		"requested":              {out: response("factory", factory, "2026-12-31T10:00:20Z")},
+		"clock tolerance":        {out: response("factory", factory, "2026-12-31T09:59:56Z")},
+		"later":                  {out: response("factory", factory, "2026-12-31T11:00:00Z"), want: ErrUpdateNotRequested},
+		"earlier":                {out: response("factory", factory, "2026-12-31T09:59:00Z"), want: ErrUpdateNotRequested},
+		"another account":        {out: response("factory", `{"login":"person"}`, "2026-12-31T10:00:20Z"), want: ErrUpdateNotRequested},
+		"unknown account":        {out: response("factory", "null", "2026-12-31T10:00:20Z"), want: ErrUpdateNotRequested},
+		"unsigned local merge":   {out: signedBy("null"), want: ErrUpdateNotRequested},
+		"signed by a person":     {out: signedBy(`{"state":"VALID","wasSignedByGitHub":false}`), want: ErrUpdateNotRequested},
+		"invalid signature":      {out: signedBy(`{"state":"INVALID","wasSignedByGitHub":true}`), want: ErrUpdateNotRequested},
+		"signature check down":   {out: signedBy(`{"state":"GPGVERIFY_UNAVAILABLE","wasSignedByGitHub":false}`), want: ErrIncomplete},
+		"signature check failed": {out: signedBy(`{"state":"GPGVERIFY_ERROR","wasSignedByGitHub":true}`), want: ErrIncomplete},
+		"no viewer":              {out: response("", factory, "2026-12-31T10:00:20Z"), want: ErrIncomplete},
+		"no commit":              {out: `{"data":{"viewer":{"login":"factory"},"repository":{"object":null}}}`, want: ErrIncomplete},
+		"read failure":           {fail: errors.New("gh: Bad Gateway (HTTP 502)"), failure: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := NewClient(func(_ context.Context, args ...string) (string, error) {
-				if !hasSeq(args, "-f", "owner=o", "-f", "name=r", "-f", "commit="+commit) {
+				if !hasSeq(args, "-f", "query="+branchUpdateQuery, "-f", "owner=o", "-f", "name=r", "-f", "commit="+commit) ||
+					!strings.Contains(branchUpdateQuery, "signature{state wasSignedByGitHub}") {
 					t.Fatalf("call = %q", args)
 				}
 				return tc.out, tc.fail

@@ -180,7 +180,7 @@ GitHub can require a branch to be up to date before merge. The setting is **Requ
 - **Unreadable rule.** GitHub shows classic branch protection only to repository administrators. If the factory cannot read the rule, it leaves the branch unchanged. It logs `cannot read whether main requires up-to-date branches` once for each reason. Use a ruleset, which needs only read access, or give the `gh` account admin access.
 - **Timing.** The factory reads the rule at most every 10 minutes, or after one minute if a temporary error prevented the read. It sends up to three requests for the same head and `main` commit and then waits 10 minutes. A temporary API error does not escalate the PR.
 - **Result.** The new commit starts CI again. CI and conflict recovery continue on it. The update starts no agent and uses no conflict repair.
-- **Conflict or foreign change.** A branch that conflicts with `main` goes to conflict repair. The factory treats a head as an external change if anyone else moved it, including with the **Update branch** button. The commit must come from the `gh` account and from the time of a factory request. A person who uses the button with the same account within a minute of such a request cannot be told apart.
+- **Conflict or foreign change.** A branch that conflicts with `main` goes to conflict repair. The factory treats a head as an external change if anyone else moved it, including with the **Update branch** button. The commit must be created and signed by GitHub, come from the `gh` account and date from the time of a factory request. A person who uses the button with the same account within a minute of such a request cannot be told apart.
 
 ## Milestone completion retries
 

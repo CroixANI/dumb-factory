@@ -39,6 +39,7 @@ type fakeUpdates struct {
 	verified      []string
 	created       time.Time
 	author        string
+	unsigned      bool
 	confirmErr    error
 }
 
@@ -73,8 +74,12 @@ func (f *fakeUpdates) run(_ context.Context, args ...string) (string, error) {
 		return "{}", f.put(head)
 	case strings.HasPrefix(call, "api graphql ") && strings.Contains(call, " commit="):
 		_, commit, _ := strings.Cut(call, " commit=")
-		return fmt.Sprintf(`{"data":{"viewer":{"login":"factory"},"repository":{"object":{"oid":"%s","committedDate":"%s","author":{"user":{"login":"%s"}}}}}}`,
-			commit, f.created.UTC().Format(time.RFC3339), f.author), f.confirmErr
+		signature := `{"state":"VALID","wasSignedByGitHub":true}`
+		if f.unsigned {
+			signature = "null"
+		}
+		return fmt.Sprintf(`{"data":{"viewer":{"login":"factory"},"repository":{"object":{"oid":"%s","committedDate":"%s","author":{"user":{"login":"%s"}},"signature":%s}}}}`,
+			commit, f.created.UTC().Format(time.RFC3339), f.author, signature), f.confirmErr
 	}
 	f.t.Fatalf("unexpected call %q", call)
 	return "", nil
@@ -317,6 +322,7 @@ func TestMergeWaitDoesNotAdoptManualUpdate(t *testing.T) {
 		failures []error
 		after    time.Duration
 		author   string
+		unsigned bool
 		verified int
 	}{
 		"requests never sent":                {failures: []error{unsent, unsent, unsent}, after: time.Hour, author: "factory"},
@@ -325,6 +331,7 @@ func TestMergeWaitDoesNotAdoptManualUpdate(t *testing.T) {
 		"long after unknown and rejected":    {failures: []error{unknown, rejected}, after: time.Hour, author: "factory", verified: 1},
 		"another account, unknown result":    {failures: []error{unknown}, author: "person", verified: 1},
 		"another account, accepted requests": {failures: []error{nil}, author: "person", verified: 1},
+		"local merge, unknown result":        {failures: []error{unknown}, author: "factory", unsigned: true, verified: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			u := newUpdateRun(t)
@@ -341,7 +348,7 @@ func TestMergeWaitDoesNotAdoptManualUpdate(t *testing.T) {
 					u.pr.Mergeable = "CONFLICTING"
 				case u.puts >= len(tc.failures):
 					u.now = u.now.Add(tc.after)
-					u.created, u.author, u.pr.HeadSHA, pressed = u.now, tc.author, publishedSHA(1), true
+					u.created, u.author, u.unsigned, u.pr.HeadSHA, pressed = u.now, tc.author, tc.unsigned, publishedSHA(1), true
 				}
 			}
 			if got := u.m.run(context.Background()); got != monitorEscalated {

@@ -19,6 +19,8 @@ var (
 	ErrUpdateNotRequested = errors.New("commit does not come from the requested branch update")
 )
 
+var signatureCheckUnavailable = []string{"GPGVERIFY_UNAVAILABLE", "GPGVERIFY_ERROR"}
+
 var beforeTransmission = []string{"tls handshake timeout", "tls: failed to verify certificate", "dial tcp", "no such host", "error connecting to "}
 
 func (c *Client) RequiresUpToDateMain(ctx context.Context, repo string) (bool, error) {
@@ -153,6 +155,10 @@ func (c *Client) ConfirmBranchUpdate(ctx context.Context, repo, commit string, f
 							Login string `json:"login"`
 						} `json:"user"`
 					} `json:"author"`
+					Signature *struct {
+						State             string `json:"state"`
+						WasSignedByGitHub bool   `json:"wasSignedByGitHub"`
+					} `json:"signature"`
 				} `json:"object"`
 			} `json:"repository"`
 		} `json:"data"`
@@ -169,6 +175,12 @@ func (c *Client) ConfirmBranchUpdate(ctx context.Context, repo, commit string, f
 	}
 	if got.CommittedDate.Before(from.Add(-PRWriteTimeTolerance)) || got.CommittedDate.After(until.Add(PRWriteTimeTolerance)) {
 		return fmt.Errorf("%w: %s was created at %s, outside the request", ErrUpdateNotRequested, commit, got.CommittedDate.Format(time.RFC3339))
+	}
+	if got.Signature != nil && slices.Contains(signatureCheckUnavailable, got.Signature.State) {
+		return fmt.Errorf("confirm branch update: signature check of %s is unavailable: %w", commit, ErrIncomplete)
+	}
+	if got.Signature == nil || got.Signature.State != "VALID" || !got.Signature.WasSignedByGitHub {
+		return fmt.Errorf("%w: %s has no valid GitHub signature", ErrUpdateNotRequested, commit)
 	}
 	return nil
 }

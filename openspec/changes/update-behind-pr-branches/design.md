@@ -38,6 +38,8 @@ The monitor fetches the new head and checks its parents and its tree against a l
 
 Matching content does not show who made the merge, because the **Update branch** button creates the same one. The monitor therefore also reads the commit from GitHub. Its author must be the `gh` account. Its commit date must lie between the start of a request that can land and one minute after its answer, with a tolerance of 5 seconds. The date of the commit counts, not the time of the read, so an update that is seen late after an outage is still accepted. Everything else is an external change.
 
+The author and the date alone are not evidence: both come from the commit, and GitHub finds the author by email. A person can push a local merge with matching values. GitHub signs the commits that update-branch creates with its own key, so the monitor also requires a valid signature with `wasSignedByGitHub`. GitHub does not document this for update-branch. It was confirmed on public commits that this API request created with a personal access token, for example [`3d3cd1c`](https://github.com/fclairamb/ftpserverlib/commit/3d3cd1c3ffb52e74eb7907a4990d776df0664356) from [this workflow run](https://github.com/fclairamb/ftpserverlib/actions/runs/48182081048). If GitHub reports that its signature check is unavailable or failed, there is no verdict and the monitor tries again.
+
 GitHub offers no other mark of a request. A person who presses the button with the same account inside that interval cannot be told apart. An update that GitHub creates later than that is treated as external.
 
 ### Bound the requests
@@ -52,6 +54,7 @@ The factory sends up to three requests for one head and `main` commit, then wait
 
 - Each move of `main` can start CI on every waiting PR → GitHub requires this for a strict rule, and other repositories are not affected.
 - GitHub and local Git could compute different trees for the same merge → the factory treats the head as external and leaves the PR to a person.
+- GitHub could stop signing these commits → the factory treats its own updates as external and leaves the PR to a person.
 - Only administrators can read classic protection → the factory logs the cause once, and the documentation recommends a ruleset.
 
 ## Migration Plan

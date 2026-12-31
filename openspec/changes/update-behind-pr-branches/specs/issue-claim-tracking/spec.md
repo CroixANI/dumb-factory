@@ -32,7 +32,7 @@ While a factory PR waits for merge, the host SHALL update its branch from `main`
 - **THEN** the host reads the PR again before another request, limits repeated requests and does not escalate the PR
 
 ### Requirement: Verify ownership of an updated head
-The host SHALL accept a new head after its own update request only if the commit merges a commit of `main` into the previous factory head and its tree equals the clean merge of these two commits. GitHub SHALL also report the account of the host as the author, with a commit date in the interval of a request that GitHub accepted or whose result is unknown. An accepted head SHALL be a factory head for CI recovery, conflict repair, change sizes and statistics.
+The host SHALL accept a new head after its own update request only if the commit merges a commit of `main` into the previous factory head and its tree equals the clean merge of these two. GitHub SHALL also report its own valid signature, the host account as the author, and a commit date in the interval of a request that was accepted or whose result is unknown. An accepted head SHALL be a factory head for CI recovery, conflict repair, change sizes and statistics.
 
 #### Scenario: Update lands
 - **WHEN** a later read shows a new head that passes verification
@@ -46,12 +46,16 @@ The host SHALL accept a new head after its own update request only if the commit
 - **WHEN** a person updates the branch by hand and every factory request was rejected, was never sent or ended long before
 - **THEN** the host treats the new head as an external change
 
+#### Scenario: Local merge with a matching author and date
+- **WHEN** the result of a request is unknown and a person pushes a clean local merge with the author email of the host account and a commit date in the interval of the request
+- **THEN** the host treats the new head as an external change
+
 #### Scenario: Update conflicts
 - **WHEN** GitHub cannot merge `main` into the branch
 - **THEN** the branch stays unchanged and the PR remains eligible for conflict repair
 
 #### Scenario: Verification interrupted
-- **WHEN** the host cannot fetch or inspect the new head
+- **WHEN** the host cannot fetch or inspect the new head, or GitHub cannot check its signature at the moment
 - **THEN** it tries again without accepting the head or escalating an open PR
 
 #### Scenario: Local files block the updated head

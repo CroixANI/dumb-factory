@@ -6,6 +6,7 @@ query($owner:String!,$name:String!,$commit:GitObjectID!){
         oid
         committedDate
         author{user{login}}
+        signature{state wasSignedByGitHub}
       }
     }
   }
