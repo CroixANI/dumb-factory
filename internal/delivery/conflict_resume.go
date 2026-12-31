@@ -389,6 +389,7 @@ type conflictReconciler struct {
 	unknownRetry time.Duration
 	updates      *branchUpdater
 	claim        claimReader
+	tele         *Telemetry
 
 	attempted map[string]string
 }
@@ -400,13 +401,21 @@ const (
 
 func (c *conflictReconciler) observer(pr github.PullRequest, state *prRepairState) *mergeObserver {
 	return &mergeObserver{
-		repo: c.repo, prURL: pr.URL, branch: pr.HeadRef, state: state, snapshot: c.snapshot, updates: c.updates,
+		repo: c.repo, prURL: pr.URL, branch: pr.HeadRef, state: state, snapshot: c.snapshot, updates: c.updates, tele: c.tele,
 		updatable: func(snap github.PRSnapshot) bool { return eligibleForIdleRepair(pr, snap) },
 		claimed: func(ctx context.Context, snap github.PRSnapshot) error {
 			if isArchiveBranch(snap.HeadRefName) {
 				return nil
 			}
-			return verifyRepairClaim(ctx, c.claim, c.repo, issueFromBranch(snap.HeadRefName), snap)
+			issue, err := claimedIssue(ctx, c.claim, c.repo, snap)
+			if err != nil {
+				return err
+			}
+			if hint := issueFromBranch(snap.HeadRefName); hint != 0 && hint != issue {
+				return github.ErrUnverifiedClaim
+			}
+			state.update.issue = issue
+			return nil
 		},
 	}
 }
@@ -443,9 +452,6 @@ func (c *conflictReconciler) settledSnapshot(ctx context.Context, logger *slog.L
 		if !eligibleForIdleRepair(pr, snap) ||
 			state.externalHead != "" || compareIdleHeads(pr.HeadSHA, snap.HeadSHA, state.expectedHead) != idleHeadMatches {
 			return snap, nil
-		}
-		if state.expectedHead == "" {
-			state.expectedHead = snap.HeadSHA
 		}
 		if snap.MergeableKnown() || read >= reconcileUnknownReads {
 			return snap, nil
@@ -517,6 +523,9 @@ func (c *conflictReconciler) reconcilePR(ctx context.Context, logger *slog.Logge
 		return conflictAction{}, nil
 	}
 	defer c.registry.release(pr.URL)
+	if state.expectedHead == "" && state.externalHead == "" {
+		state.expectedHead = pr.HeadSHA
+	}
 	observer := c.observer(pr, state)
 	snap, err := c.settledSnapshot(ctx, logger, pr, observer)
 	if err != nil {

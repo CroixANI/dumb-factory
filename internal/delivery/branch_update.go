@@ -28,6 +28,7 @@ type branchUpdate struct {
 	attempts    int
 	last        time.Time
 	account     int64
+	issue       int
 	from, until time.Time
 	unverified  int
 }
@@ -206,9 +207,13 @@ func (m *mergeObserver) settleUpdate(ctx context.Context, snap github.PRSnapshot
 		}
 		return fmt.Errorf("verify the updated PR head: %w", err)
 	}
+	tr := traceFrom(ctx)
+	if tr == nil {
+		tr = m.tele.beginUpdate(snap, m.state.update.issue)
+		defer tr.finish(store.StatusSucceeded, store.StageCompleted, store.SummaryBranchUpdated)
+	}
 	m.state.recordPush(previous, snap.HeadSHA)
 	m.state.update = branchUpdate{}
-	tr := traceFrom(ctx)
 	tr.recordChangeSize(ctx, u.repoDir, snap.HeadSHA)
 	tr.milestone(store.MilestoneHeadChanged, m.prURL, snap.HeadSHA)
 	if snap.DraftKnown && !snap.IsDraft {

@@ -539,10 +539,15 @@ func TestUpdatedHeadIsNotForeignAfterMergeWait(t *testing.T) {
 	}
 }
 
-func TestArchiveWaitUpdatesABehindBranch(t *testing.T) {
-	pr := testArchivePR(testPRURL, 2)
-	pr.HeadSHA = publishedSHA(0)
-	publish := func(head, state string) {
+func fakeArchiveSnapshots(t *testing.T, pr github.ArchivePR) func(head, state string) {
+	t.Helper()
+	dir := t.TempDir()
+	testcmd.Install(t, filepath.Join(dir, "gh"), "archive-external-head-gh")
+	t.Setenv("PATH", dir)
+	t.Setenv("ARCHIVE_CALLS", filepath.Join(dir, "calls"))
+	t.Setenv("ARCHIVE_VIEWED", filepath.Join(dir, "viewed"))
+	t.Setenv("ARCHIVE_COMMENTED", filepath.Join(dir, "commented"))
+	return func(head, state string) {
 		raw := renderResponse("archive-external-head.json", map[string]any{
 			"Number": pr.Number, "URL": pr.URL, "State": state, "Branch": pr.Branch, "Head": head, "Labels": `[{"name":"agent:claude"}]`,
 		})
@@ -550,12 +555,12 @@ func TestArchiveWaitUpdatesABehindBranch(t *testing.T) {
 		t.Setenv("ARCHIVE_SNAPSHOT", raw)
 		t.Setenv("ARCHIVE_BEFORE_COMMENT", raw)
 	}
-	dir := t.TempDir()
-	testcmd.Install(t, filepath.Join(dir, "gh"), "archive-external-head-gh")
-	t.Setenv("PATH", dir)
-	t.Setenv("ARCHIVE_CALLS", filepath.Join(dir, "calls"))
-	t.Setenv("ARCHIVE_VIEWED", filepath.Join(dir, "viewed"))
-	t.Setenv("ARCHIVE_COMMENTED", filepath.Join(dir, "commented"))
+}
+
+func TestArchiveWaitUpdatesABehindBranch(t *testing.T) {
+	pr := testArchivePR(testPRURL, 2)
+	pr.HeadSHA = publishedSHA(0)
+	publish := fakeArchiveSnapshots(t, pr)
 	publish(publishedSHA(0), "OPEN")
 
 	u := newFakeUpdates(t)
@@ -841,5 +846,57 @@ func TestBranchUpdateIsRecordedAsFactoryWork(t *testing.T) {
 	}
 	if !reflect.DeepEqual(kinds, []string{store.MilestoneHeadChanged, store.MilestoneReady}) {
 		t.Fatalf("milestones of the updated head = %v", kinds)
+	}
+}
+
+func TestIdleBranchUpdateIsRecordedAsFactoryWork(t *testing.T) {
+	e := newUpdatedIssuePR(t)
+	env := startTeleEnv(t, 1, nil)
+	first := env.tele.beginIssue(1, e.in.Issue)
+	first.published(rsPR, rsBranch)
+	first.finishStopped()
+
+	listed := trackedPR(116, e.head)
+	listed.HeadRef = rsBranch
+	c := &conflictReconciler{
+		repo: "o/r", logger: discardLogger(), registry: newPRRegistry(), updates: e.worker.updates, tele: env.tele,
+		listOpen: func(context.Context) ([]github.PullRequest, error) { return []github.PullRequest{listed}, nil },
+		snapshot: func(ctx context.Context, repo, url string) (github.PRSnapshot, error) {
+			s, err := e.snapshot(ctx, repo, url)
+			s.Labels = listed.Labels
+			return s, err
+		},
+		claim: func(_ context.Context, repo string, number int, head string) (github.PRIssueClaim, error) {
+			return github.PRIssueClaim{Repo: repo, PRNumber: number, PRURL: rsPR, HeadRef: rsBranch, HeadSHA: head, IssueNumber: e.in.Issue.Number}, nil
+		},
+	}
+	for i := 0; i < 3; i++ {
+		if res := c.onIdle(context.Background()); res != (IdleResult{}) {
+			t.Fatalf("idle pass %d = %+v, logs = %s", i, res, logText(e.updates.logs))
+		}
+	}
+	updated := e.remoteHead()
+	if e.updates.puts != 1 || updated == e.head {
+		t.Fatalf("updates = %d, head = %s", e.updates.puts, updated)
+	}
+	var accepted store.RunSummary
+	runs := env.runs()
+	for _, r := range runs {
+		if r.RunID != first.sum.RunID {
+			accepted = r
+		}
+	}
+	if len(runs) != 2 || accepted.IssueNumber != e.in.Issue.Number || accepted.Status != store.StatusSucceeded || !accepted.SlotReleased() || len(accepted.Steps) != 0 {
+		t.Fatalf("runs = %+v, want one finished update without a slot", runs)
+	}
+	if len(accepted.ChangeSizes) != 1 || accepted.ChangeSizes[0].HeadSHA != updated || accepted.ChangeSizes[0].Other.Added == 0 {
+		t.Fatalf("change sizes = %+v, want %s", accepted.ChangeSizes, updated)
+	}
+	if got := milestoneKinds(accepted); !reflect.DeepEqual(got, []string{store.MilestoneHeadChanged, store.MilestoneReady}) || accepted.DeliveryMilestones[0].HeadSHA != updated {
+		t.Fatalf("milestones = %+v", accepted.DeliveryMilestones)
+	}
+	outcomes := store.ReduceCycles(runs, nil, time.Now())
+	if len(outcomes) != 1 || outcomes[0].Status != store.TaskWaiting {
+		t.Fatalf("tasks = %+v, want one task that waits for merge", outcomes)
 	}
 }

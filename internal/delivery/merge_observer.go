@@ -40,6 +40,7 @@ type mergeObserver struct {
 	poll, minRetry, retry time.Duration
 	previousReads         int
 	updates               *branchUpdater
+	tele                  *Telemetry
 	updatable             func(github.PRSnapshot) bool
 	claimed               func(context.Context, github.PRSnapshot) error
 }

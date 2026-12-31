@@ -133,14 +133,22 @@ func (p *PreparedResume) verifyMergeClaim(ctx context.Context, snap github.PRSna
 type claimReader func(context.Context, string, int, string) (github.PRIssueClaim, error)
 
 func verifyRepairClaim(ctx context.Context, read claimReader, repo string, issue int, snap github.PRSnapshot) error {
+	claimed, err := claimedIssue(ctx, read, repo, snap)
+	if err == nil && claimed != issue {
+		err = github.ErrUnverifiedClaim
+	}
+	return err
+}
+
+func claimedIssue(ctx context.Context, read claimReader, repo string, snap github.PRSnapshot) (int, error) {
 	claim, err := read(ctx, repo, snap.Number, snap.HeadSHA)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	if claim.IssueNumber != issue || claim.HeadRef != snap.HeadRefName || claim.PRNumber != snap.Number ||
+	if claim.IssueNumber <= 0 || claim.HeadRef != snap.HeadRefName || claim.PRNumber != snap.Number ||
 		!strings.EqualFold(claim.Repo, repo) || !matchesIdlePR(repo, snap.Number, claim.PRURL) ||
 		!strings.EqualFold(claim.HeadSHA, snap.HeadSHA) {
-		return github.ErrUnverifiedClaim
+		return 0, github.ErrUnverifiedClaim
 	}
-	return ctx.Err()
+	return claim.IssueNumber, ctx.Err()
 }

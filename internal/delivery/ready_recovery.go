@@ -30,6 +30,20 @@ func (d *Delivery) recoverReady(ctx context.Context, gh *github.Client, listed g
 		git.ValidateBranchName(ev.HeadRef) != nil || !automationAdmitsBranch(ev.HeadRef, 0) {
 		return nil, nil
 	}
+	state := d.registry.acquire(listed.URL)
+	if state == nil {
+		return nil, nil
+	}
+	watching := false
+	defer func() {
+		if !watching {
+			d.registry.release(listed.URL)
+		}
+	}()
+	if state.externalHead != "" || state.expectedHead != "" && !state.isExpectedHead(ev.HeadSHA) {
+		return nil, nil
+	}
+	state.expectedHead = ev.HeadSHA
 	claim, err := gh.VerifyPRIssueClaim(ctx, repo, listed.Number, ev.HeadSHA)
 	if errors.Is(err, github.ErrUnverifiedClaim) {
 		return nil, nil
@@ -52,15 +66,7 @@ func (d *Delivery) recoverReady(ctx context.Context, gh *github.Client, listed g
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	state := d.registry.acquire(listed.URL)
-	if state == nil {
-		return nil, nil
-	}
-	if state.externalHead != "" || state.expectedHead != "" && !state.isExpectedHead(ev.HeadSHA) {
-		d.registry.release(listed.URL)
-		return nil, nil
-	}
-	state.expectedHead = ev.HeadSHA
+	watching = true
 	labels, _ := idleRepairLabels(ev.Labels)
 	pr := publishedPR{repo: repo, url: ev.URL, branch: ev.HeadRef, recoveredLabels: labels}
 	return &readypr.Recovered{

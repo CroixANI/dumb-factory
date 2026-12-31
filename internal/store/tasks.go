@@ -453,7 +453,8 @@ func physicalTaskStatus(r *RunSummary) TaskStatus {
 		}
 		return TaskInterrupted
 	case StatusSucceeded:
-		if r.Summary == SummaryReady || r.Summary == SummaryConflictRepaired {
+		switch r.Summary {
+		case SummaryReady, SummaryConflictRepaired, SummaryBranchUpdated:
 			return TaskWaiting
 		}
 	}

@@ -149,6 +149,7 @@ func New(opts Options) *Delivery {
 			repair:     recovered.repair,
 			onCI:       recovered.checkCI,
 			updates:    worker.updates,
+			tele:       opts.Telemetry,
 			claim:      github.NewClient(nil).VerifyPRIssueClaim,
 			report:     reconcilerReport(logger, cfg.Repo, recovered.report, writes),
 		},

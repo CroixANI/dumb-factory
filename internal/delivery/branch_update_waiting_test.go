@@ -11,10 +11,12 @@ import (
 	"testing"
 	"time"
 
+	"dumb-factory/internal/git"
 	"dumb-factory/internal/git/gittest"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/readypr"
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/store"
 )
 
 func claimOf(issue int) claimReader {
@@ -311,6 +313,31 @@ func TestRestartedWatchUpdatesAndKeepsUnprovenHeadExternal(t *testing.T) {
 	})
 }
 
+func TestRecoveryKeepsItsFirstHeadAcrossRetries(t *testing.T) {
+	e := newAuthEnv(t, atReview(t))
+	e.gh.draft, e.gh.labels = false, []string{"agent:codex"}
+	first, moved := e.gh.head, publishedSHA(1)
+	e.gh.hook = func(kind string, n int) {
+		if kind == "claim" && n == 1 {
+			e.gh.set(func(g *authGH) { g.head = moved })
+		}
+	}
+	d := New(Options{Config: e.cfg, Owner: "o", Repo: "r", RepairReady: unexpectedReadyRepair(t)})
+	listed := github.OpenPRClaim{Repo: "o/r", Number: e.gh.pr, URL: fmt.Sprintf("https://github.com/o/r/pull/%d", e.gh.pr), Issues: []int{e.gh.issue}}
+	gh := github.NewClient(e.admissionClient)
+	var changed *github.HeadMismatchError
+	if recovered, err := d.recoverReady(context.Background(), gh, listed); recovered != nil || !errors.As(err, &changed) {
+		t.Fatalf("recovery during a push = %+v, %v", recovered, err)
+	}
+	if recovered, err := d.recoverReady(context.Background(), gh, listed); recovered != nil || err != nil {
+		t.Fatalf("recovery after a push = %+v, %v", recovered, err)
+	}
+	state := d.registry.acquire(listed.URL)
+	if state == nil || state.expectedHead != first {
+		t.Fatalf("state = %+v, want the first head %s", state, first)
+	}
+}
+
 type idleWatch struct {
 	*fakeUpdates
 	c       *conflictReconciler
@@ -448,6 +475,92 @@ func TestRestartedIdleReconciliationKeepsUnprovenHeadExternal(t *testing.T) {
 			}
 			if len(w.verified) != 0 {
 				t.Fatalf("verified = %v without a known request", w.verified)
+			}
+		})
+	}
+}
+
+func TestRestartedIdleReconciliationKeepsListedHeadAfterFailedRead(t *testing.T) {
+	w := newIdleWatch(t)
+	w.behind = func(string) int { return 1 }
+	read := w.c.snapshot
+	w.c.snapshot = func(context.Context, string, string) (github.PRSnapshot, error) {
+		return github.PRSnapshot{}, errors.New("gh: Bad Gateway (HTTP 502)")
+	}
+	if res := w.pass(time.Minute); !res.Failed {
+		t.Fatalf("pass with a failed read = %+v", res)
+	}
+	w.c.snapshot = read
+	w.listed.HeadSHA, w.current.HeadSHA = publishedSHA(1), publishedSHA(1)
+	w.pass(time.Minute)
+	if state := w.state(); w.puts != 0 || state.expectedHead != publishedSHA(0) || state.externalHead != publishedSHA(1) {
+		t.Fatalf("updates = %d, state = %+v", w.puts, state)
+	}
+}
+
+func TestIdleReconciliationUpdatesAPRClaimedOnlyInItsBody(t *testing.T) {
+	for name, tc := range map[string]struct {
+		claimed string
+		puts    int
+	}{
+		"verified claim":        {claimed: "feat/search", puts: 1},
+		"claim of other branch": {claimed: "feat/other"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newIdleWatch(t)
+			env := startTeleEnv(t, 1, nil)
+			w.listed.HeadRef = "feat/search"
+			w.current = idleSnapshot(w.listed, "MERGEABLE")
+			w.c.tele = env.tele
+			w.c.claim = func(ctx context.Context, repo string, number int, head string) (github.PRIssueClaim, error) {
+				claim, err := claimOf(9)(ctx, repo, number, head)
+				claim.HeadRef = tc.claimed
+				return claim, err
+			}
+			w.pass(time.Minute)
+			w.pass(time.Minute)
+			if w.puts != tc.puts {
+				t.Fatalf("updates = %d, logs = %s", w.puts, logText(w.logs))
+			}
+			if tc.puts == 0 {
+				return
+			}
+			if w.state().expectedHead != publishedSHA(1) {
+				t.Fatalf("state = %+v", w.state())
+			}
+			if got := milestoneKinds(runForIssue(t, env.runs(), 9)); !reflect.DeepEqual(got, []string{store.MilestoneHeadChanged, store.MilestoneReady}) {
+				t.Fatalf("milestones = %v", got)
+			}
+		})
+	}
+}
+
+func TestArchiveWaitVerifiesAnUpdateRequestedByIdleReconciliation(t *testing.T) {
+	for name, tc := range map[string]struct {
+		verify error
+		want   PROutcome
+		head   string
+	}{
+		"own update":      {want: PRMerged, head: publishedSHA(1)},
+		"external change": {verify: git.ErrNotBranchUpdate, want: PRClosed, head: publishedSHA(0)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pr := testArchivePR(testPRURL, 2)
+			w := newIdleWatch(t)
+			w.verify = func(string, string) error { return tc.verify }
+			w.listed.HeadRef, w.listed.MilestoneNumber = pr.Branch, pr.MilestoneNumber
+			w.current = idleSnapshot(w.listed, "MERGEABLE")
+			if w.pass(0); w.puts != 1 {
+				t.Fatalf("updates = %d, logs = %s", w.puts, logText(w.logs))
+			}
+			fakeArchiveSnapshots(t, pr)(publishedSHA(1), "MERGED")
+			pr.HeadSHA = publishedSHA(1)
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			repair := &publishedRepair{repo: "o/r", logger: discardLogger(), updates: w.c.updates}
+			got := waitForArchiveMerge(ctx, "o/r", pr, 0, discardLogger(), w.c.registry, repair)
+			if got != tc.want || len(w.verified) != 1 || w.state().expectedHead != tc.head {
+				t.Fatalf("archive wait = %v, verified = %v, state = %+v", got, w.verified, w.state())
 			}
 		})
 	}
