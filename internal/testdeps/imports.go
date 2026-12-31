@@ -7,6 +7,7 @@ import (
 	"go/token"
 	"io/fs"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -27,7 +28,26 @@ func ForbidImports(t *testing.T, scope Scope, forbidden ...string) {
 	}
 }
 
+func AllowInternalImports(t *testing.T, allowed ...string) {
+	t.Helper()
+	if err := checkInternalImports(os.DirFS("."), allowed...); err != nil {
+		t.Error(err)
+	}
+}
+
 func checkImports(dir fs.FS, scope Scope, forbidden ...string) error {
+	return scanImports(dir, scope, "%s imports %s; %s must not depend on it", func(path string) bool {
+		return forbiddenImport(path, forbidden)
+	})
+}
+
+func checkInternalImports(dir fs.FS, allowed ...string) error {
+	return scanImports(dir, ProductionOnly, "%s imports %s; it is not an allowed internal import of %s", func(path string) bool {
+		return strings.HasPrefix(path, "dumb-factory/internal/") && !slices.Contains(allowed, path)
+	})
+}
+
+func scanImports(dir fs.FS, scope Scope, message string, violates func(string) bool) error {
 	files, err := fs.Glob(dir, "*.go")
 	if err != nil {
 		return err
@@ -58,8 +78,8 @@ func checkImports(dir fs.FS, scope Scope, forbidden ...string) error {
 			if err != nil {
 				return fmt.Errorf("%s: %w", fset.Position(imp.Pos()), err)
 			}
-			if forbiddenImport(path, forbidden) {
-				violations = append(violations, fmt.Errorf("%s imports %s; %s must not depend on it", file, path, strings.TrimSuffix(pkg, "_test")))
+			if violates(path) {
+				violations = append(violations, fmt.Errorf(message, file, path, strings.TrimSuffix(pkg, "_test")))
 			}
 		}
 	}

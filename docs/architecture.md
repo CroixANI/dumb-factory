@@ -478,6 +478,11 @@ flowchart TD
     Release --> Git["Git"]
     Delivery --> Git
     Delivery --> Runner["Runner"]
+    Delivery --> ACP["ACP sessions"]
+    ACP --> Runner
+    ACP --> Git
+    ACP --> Host
+    ACP --> Store
     Delivery --> Host["Host commands"]
     Runner --> Host
     Dashboard --> Store
@@ -489,7 +494,19 @@ flowchart TD
 
 The root injects worker callbacks, idle steps and quota policy into the scheduler. Delivery and release return their own outcomes. Root wiring maps them to scheduler results. Delivery receives a telemetry recorder and a review record handle from the owner. The root starts the writer and dashboard. For `dumb-factory hub`, the root starts [separate readers](../hub_cli.go) for the overview and statistics. The [end-to-end test](../hub_e2e_test.go) covers two factories and one hub through a crash, a stop and a hub restart. See [delivery wiring](../delivery_wiring.go), [release wiring](../release_wiring.go) and [runner dependency tests](../internal/runner/boundary_test.go).
 
-Boundary tests (`internal/<package>/boundary_test.go`) check direct production imports on all platforms. They skip `_test.go` files and allow transitive dependencies. They keep `scheduling` and `shutdown` free of internal packages and I/O, `store`, `config`, `fleet`, `hub`, `panel` and `dashboard` free of orchestration, Git, GitHub and subprocess launches, `factory` limited to GitHub and `scheduling` with delivery and release behind callbacks, and `limits` away from scheduling, delivery, Git, GitHub and the dashboard, so a reading cannot affect work.
+Boundary tests (`boundary_test.go` in the package directory) check direct production imports on all platforms. They allow transitive dependencies. They skip `_test.go` files, except that `release` checks all of them and `delivery` checks those in its own package.
+
+Some packages may import only the listed internal packages. A new internal import fails the test.
+
+| Package | Allowed internal imports |
+|---|---|
+| `store` | `atomicfile`, `repoid`, `runner`. `os/exec` is forbidden. |
+| `factory` | `config`, `github`, `launch`, `readypr`, `scheduling`, `shutdown`, `store` |
+| `git` | `config`, `hostcmd`, `repoid` |
+| `github` | `git`, `hostcmd`, `repoid` |
+| `runner/acp` | `git`, `hostcmd`, `jsonwire`, `launch`, `prompts`, `runner`, `shutdown`, `store` |
+
+Other tests forbid listed imports. They keep `scheduling` and `shutdown` free of internal packages and I/O, `config`, `fleet`, `hub`, `panel` and `dashboard` free of orchestration, Git, GitHub and subprocess launches, and `limits` away from scheduling, delivery, Git, GitHub and the dashboard, so a reading cannot affect work. They also keep `stats` free of I/O, the hub, the dashboard and the runner, `runner` free of orchestration, Git and GitHub, `delivery` free of the factory and release, and `release` free of the factory.
 
 ## What `dumb-factory` Requires
 
