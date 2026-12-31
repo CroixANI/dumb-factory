@@ -115,7 +115,15 @@ func (c *OwnerPRCollector) Claims(ctx context.Context) ([]github.OpenPRClaim, er
 	if err == nil {
 		c.signal()
 	}
-	return list.Claims, err
+	held := map[int]bool{}
+	for _, pr := range list.PRs {
+		held[pr.Number] = pr.Draft || AutomationHeld(pr)
+	}
+	claims := slices.Clone(list.Claims)
+	for i := range claims {
+		claims[i].Held = held[claims[i].Number]
+	}
+	return claims, err
 }
 
 func (c *OwnerPRCollector) Refresh(ctx context.Context) {

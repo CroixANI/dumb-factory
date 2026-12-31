@@ -187,11 +187,44 @@ func TestMergeWaitLeavesBranchWithoutStrictRule(t *testing.T) {
 	if got := u.m.run(context.Background()); got != monitorMerged || u.puts != 0 || u.compares != 0 {
 		t.Fatalf("outcome = %v, updates = %d, comparisons = %d", got, u.puts, u.compares)
 	}
-	if u.rules != 1 {
-		t.Fatalf("read the rule %d times in 9 minutes, want once", u.rules)
+	if u.rules != 9 {
+		t.Fatalf("read the rule %d times in 9 polls, want at every poll", u.rules)
 	}
 	if text := logText(u.logs); text != "" {
 		t.Fatalf("logs = %s", text)
+	}
+}
+
+func TestBranchRuleRefreshFollowsItsAnswer(t *testing.T) {
+	forbidden := errors.New("gh: Resource not accessible by personal access token (HTTP 403)")
+	for name, tc := range map[string]struct {
+		change func(*fakeUpdates)
+		reads  int
+	}{
+		"required":     {change: func(*fakeUpdates) {}, reads: 1},
+		"not required": {change: func(f *fakeUpdates) { f.strict = false }, reads: 10},
+		"unreadable":   {change: func(f *fakeUpdates) { f.strict, f.protectionErr = false, forbidden }, reads: 10},
+		"rules temporarily unavailable": {change: func(f *fakeUpdates) {
+			f.strict, f.rulesErr, f.protectionErr = false, errors.New("gh: Bad Gateway (HTTP 502)"), forbidden
+		}, reads: 10},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeUpdates(t)
+			tc.change(f)
+			u := f.updater()
+			for i := 0; i < 20; i++ {
+				u.required(context.Background())
+				f.now = f.now.Add(15 * time.Second)
+			}
+			if f.rules != tc.reads {
+				t.Fatalf("read the rule %d times in 5 minutes, want %d", f.rules, tc.reads)
+			}
+			f.strict, f.rulesErr = true, nil
+			f.now = f.now.Add(branchRuleRetry)
+			if !u.required(context.Background()) {
+				t.Fatal("did not notice the required rule within 30 seconds")
+			}
+		})
 	}
 }
 

@@ -100,6 +100,37 @@ func TestReleasedSlotHoldsRepairsWhileAnUpdateLands(t *testing.T) {
 	}
 }
 
+func TestReleasedSlotSendsOneUpdateUntilItSettles(t *testing.T) {
+	w := newReleasedWatch(t, claimOf(7))
+	w.put = func(string) error { return nil }
+	var sent []time.Time
+	for i := 0; i < 100; i++ {
+		before, at := w.puts, w.now
+		if o := w.pending.Observe(context.Background()); o.Repair.Head != "" || o.Err != nil {
+			t.Fatalf("observation = %+v", o)
+		}
+		if w.puts != before {
+			sent = append(sent, at)
+		}
+		if i%2 == 1 {
+			w.now = w.now.Add(minMonitorRetry)
+		}
+	}
+	if len(sent) != branchUpdateAttempts {
+		t.Fatalf("updates at %v, want %d", sent, branchUpdateAttempts)
+	}
+	for i := 1; i < len(sent); i++ {
+		if wait := sent[i].Sub(sent[i-1]); wait < branchUpdateSettle {
+			t.Fatalf("update %d repeated after %v", i, wait)
+		}
+	}
+	w.pr.HeadSHA = publishedSHA(1)
+	w.observe()
+	if state := w.pending.observer.state; state.expectedHead != publishedSHA(1) || state.externalHead != "" {
+		t.Fatalf("the delayed head was not accepted: %+v", state)
+	}
+}
+
 func TestReleasedSlotRepairsFailedCIBeforeAnUpdate(t *testing.T) {
 	w := newReleasedWatch(t, claimOf(7))
 	w.failed = &github.FailedRunAttempt{RunID: 7, Attempt: 1}
@@ -338,6 +369,42 @@ func TestRecoveryKeepsItsFirstHeadAcrossRetries(t *testing.T) {
 	}
 }
 
+func TestWatchReportsWhoOwnsTheSlotDecision(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change      func(*releasedWatch)
+		hold        readypr.Hold
+		provisional bool
+	}{
+		"ready":            {change: func(*releasedWatch) {}, hold: readypr.HoldAbsent},
+		"draft":            {change: func(w *releasedWatch) { w.pr.IsDraft = true }, hold: readypr.HoldPresent},
+		"needs a person":   {change: func(w *releasedWatch) { w.pr.Labels = []string{needsHumanReviewLabel} }, hold: readypr.HoldPresent},
+		"stopped":          {change: func(w *releasedWatch) { w.pr.Labels = []string{automationStoppedLabel} }, hold: readypr.HoldPresent},
+		"partial labels":   {change: func(w *releasedWatch) { w.pr.LabelsComplete = false }, hold: readypr.HoldUnknown, provisional: true},
+		"unknown merge":    {change: func(w *releasedWatch) { w.pr.Mergeable = "UNKNOWN" }, hold: readypr.HoldAbsent, provisional: true},
+		"foreign head":     {change: func(w *releasedWatch) { w.pr.HeadSHA = publishedSHA(2) }, hold: readypr.HoldAbsent, provisional: true},
+		"first conflict":   {change: func(w *releasedWatch) { w.pr.Mergeable = "CONFLICTING" }, hold: readypr.HoldAbsent, provisional: true},
+		"unreadable state": {change: func(w *releasedWatch) { w.pending.observer.snapshot = failedSnapshot }, provisional: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newReleasedWatch(t, claimOf(7))
+			tc.change(w)
+			if o := w.observe(); o.Hold != tc.hold || o.Provisional != tc.provisional {
+				t.Fatalf("observation = %+v, want hold %d and provisional %v", o, tc.hold, tc.provisional)
+			}
+			if name != "first conflict" {
+				return
+			}
+			if o := w.observe(); !o.Repair.Conflict || o.Provisional {
+				t.Fatalf("confirmed conflict = %+v", o)
+			}
+		})
+	}
+}
+
+func failedSnapshot(context.Context, string, string) (github.PRSnapshot, error) {
+	return github.PRSnapshot{}, errors.New("gh: Bad Gateway (HTTP 502)")
+}
+
 type idleWatch struct {
 	*fakeUpdates
 	c       *conflictReconciler
@@ -453,6 +520,46 @@ func TestIdleReconciliationUpdatesAnArchivePRWithoutAClaim(t *testing.T) {
 	w.c.claim = contendedClaim
 	if w.pass(0); w.puts != 1 {
 		t.Fatalf("updates = %d, logs = %s", w.puts, logText(w.logs))
+	}
+}
+
+func TestArchiveUpdatesRunBesideBusySlots(t *testing.T) {
+	archive := func(w *idleWatch) {
+		w.listed.HeadRef, w.listed.MilestoneNumber = github.ArchiveBranchName(5), 5
+		w.current = idleSnapshot(w.listed, "MERGEABLE")
+		w.c.claim = contendedClaim
+	}
+	for name, tc := range map[string]struct {
+		change func(*idleWatch)
+		puts   int
+	}{
+		"behind":     {change: archive, puts: 1},
+		"issue PR":   {change: func(*idleWatch) {}},
+		"conflict":   {change: func(w *idleWatch) { archive(w); w.current.Mergeable = "CONFLICTING" }},
+		"unknown":    {change: func(w *idleWatch) { archive(w); w.current.Mergeable = "UNKNOWN" }},
+		"held":       {change: func(w *idleWatch) { archive(w); w.current.Labels = append(w.current.Labels, needsHumanReviewLabel) }},
+		"other head": {change: func(w *idleWatch) { archive(w); w.current.HeadSHA = publishedSHA(2) }},
+		"unreadable": {change: func(w *idleWatch) { archive(w); w.c.snapshot = failedSnapshot }},
+		"watched":    {change: func(w *idleWatch) { archive(w); w.c.registry.acquire(w.listed.URL) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newIdleWatch(t)
+			tc.change(w)
+			for i := 0; i < 3; i++ {
+				w.c.updateArchives(context.Background())
+				w.now = w.now.Add(30 * time.Second)
+			}
+			if w.puts != tc.puts || len(w.checked)+len(w.repairs)+len(w.reports) != 0 {
+				t.Fatalf("updates = %d, want %d; checked %v, repaired %v, reported %v", w.puts, tc.puts, w.checked, w.repairs, w.reports)
+			}
+			if tc.puts == 0 {
+				return
+			}
+			w.listed.HeadSHA = publishedSHA(1)
+			if w.pass(0); w.state().expectedHead != publishedSHA(1) || w.state().externalHead != "" || len(w.verified) != 1 {
+				t.Fatalf("idle reconciliation lost the update: state = %+v, verified = %v", w.state(), w.verified)
+			}
+		})
 	}
 }
 

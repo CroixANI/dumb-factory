@@ -2,6 +2,7 @@ package delivery
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -25,10 +26,10 @@ func TestRecoverReadyVerifiesOwnershipBeforeWatching(t *testing.T) {
 			listed := github.OpenPRClaim{
 				Repo: "O/R", Number: g.pr, URL: fmt.Sprintf("https://github.com/o/r/pull/%d", g.pr), Issues: []int{g.issue},
 			}
-			wantError := false
+			wantError, wantHeld := false, false
 			switch scenario {
 			case "draft":
-				g.draft = true
+				g.draft, wantHeld = true, true
 			case "manual":
 				g.labels = nil
 			case "other author":
@@ -36,9 +37,9 @@ func TestRecoverReadyVerifiesOwnershipBeforeWatching(t *testing.T) {
 			case "ambiguous attribution":
 				g.labels = append(g.labels, "agent:claude")
 			case "human hold":
-				g.labels = append(g.labels, needsHumanReviewLabel)
+				g.labels, wantHeld = append(g.labels, needsHumanReviewLabel), true
 			case "stopped":
-				g.labels = append(g.labels, automationStoppedLabel)
+				g.labels, wantHeld = append(g.labels, automationStoppedLabel), true
 			case "archive":
 				g.branch = github.ArchiveBranchName(3)
 			case "contended":
@@ -75,7 +76,7 @@ func TestRecoverReadyVerifiesOwnershipBeforeWatching(t *testing.T) {
 				return ""
 			}})
 			recovered, err := d.recoverReady(ctx, gh, listed)
-			if wantError != (err != nil) {
+			if (wantError || wantHeld) != (err != nil) || wantHeld != errors.Is(err, readypr.ErrHeld) {
 				t.Fatalf("recovery error = %v", err)
 			}
 			if scenario != "eligible" {
@@ -91,7 +92,7 @@ func TestRecoverReadyVerifiesOwnershipBeforeWatching(t *testing.T) {
 				t.Fatal("resume or idle repair could acquire a recovered PR")
 			}
 			again, err := d.recoverReady(ctx, gh, listed)
-			if err != nil || again != nil {
+			if !errors.Is(err, readypr.ErrHeld) || again != nil {
 				t.Fatalf("duplicate recovery = %+v, %v", again, err)
 			}
 			pending := recovered.Monitor.(*PendingReadyPR)

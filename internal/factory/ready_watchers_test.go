@@ -16,11 +16,17 @@ type testReadyMonitor struct {
 	observe func(context.Context) readypr.Observation
 	repair  func(context.Context, int, readypr.Repair) readypr.Outcome
 	finish  func(readypr.Outcome)
+	assign  func(int)
 }
 
 func (m *testReadyMonitor) Observe(ctx context.Context) readypr.Observation { return m.observe(ctx) }
 func (m *testReadyMonitor) Repair(ctx context.Context, slot int, request readypr.Repair) readypr.Outcome {
 	return m.repair(ctx, slot, request)
+}
+func (m *testReadyMonitor) Assign(slot int) {
+	if m.assign != nil {
+		m.assign(slot)
+	}
 }
 func (m *testReadyMonitor) Finish(outcome readypr.Outcome) { m.finish(outcome) }
 

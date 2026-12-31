@@ -97,10 +97,11 @@ func TestIdleCheckExcludesConcurrentIdleAndResume(t *testing.T) {
 		return IdleResult{Changed: true}
 	}}
 	slots := newSlotClaims(1)
+	run := poolRun{claims: slots}
 	first := make(chan IdleResult, 1)
-	go func() { first <- p.idle(context.Background(), context.Background(), slots) }()
+	go func() { first <- p.idle(context.Background(), context.Background(), &run, discardLogger(), time.Now) }()
 	waitDone(t, entered)
-	second := p.idle(context.Background(), context.Background(), slots)
+	second := p.idle(context.Background(), context.Background(), &run, discardLogger(), time.Now)
 	admitted := slots.canResume()
 	close(release)
 	if !(<-first).Changed || second.Changed || admitted || calls.Load() != 1 || !slots.canResume() {

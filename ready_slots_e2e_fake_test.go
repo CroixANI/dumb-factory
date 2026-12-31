@@ -21,11 +21,13 @@ import (
 const (
 	slotsE2EStateFile = "slots-github.json"
 	slotsE2ETraceFile = "slots-trace"
+	slotsE2ELock      = "slots-github.lock"
 	slotsE2EHoldFile  = "hold-second-coder"
 	slotsE2EViewer    = "factory-bot"
 	slotsE2ELabel     = "agent:claude"
 	slotsE2EStopped   = "automation-stopped"
 	slotsE2EPRBase    = 100
+	slotsE2EAccount   = 7
 )
 
 type slotsE2EIssue struct {
@@ -61,6 +63,8 @@ type slotsE2EGitHub struct {
 	Limit    int
 	PeakPRs  int
 	Parallel bool
+	Strict   bool
+	Updated  map[string]time.Time
 }
 
 var (
@@ -70,12 +74,14 @@ var (
 	slotsE2EJobsPath     = regexp.MustCompile(`^repos/o/r/actions/runs/(\d+)/attempts/(\d+)/jobs\?per_page=100$`)
 	slotsE2ENotesPath    = regexp.MustCompile(`^repos/o/r/check-runs/(\d+)/annotations$`)
 	slotsE2ERerunPath    = regexp.MustCompile(`^repos/o/r/actions/runs/(\d+)/rerun-failed-jobs$`)
+	slotsE2EComparePath  = regexp.MustCompile(`^repos/o/r/compare/main\.\.\.([0-9a-f]{40})\?per_page=1$`)
+	slotsE2EUpdatePath   = regexp.MustCompile(`^repos/o/r/pulls/(\d+)/update-branch$`)
 	slotsE2EIssueBranch  = regexp.MustCompile(`^work/issue-(\d+)-`)
 )
 
 func updateSlotsE2E(t *testing.T, dir string, change func(*slotsE2EGitHub) bool) {
 	t.Helper()
-	lock := filepath.Join(dir, "slots-github.lock")
+	lock := filepath.Join(dir, slotsE2ELock)
 	deadline := time.Now().Add(20 * time.Second)
 	for {
 		err := os.Mkdir(lock, 0o700)
@@ -155,7 +161,7 @@ func runSlotsE2EGitHub(t *testing.T, dir string, args []string) {
 	updateSlotsE2E(t, dir, func(gh *slotsE2EGitHub) bool {
 		kind, response = gh.serve(t, dir, args)
 		switch kind {
-		case "create", "add-label", "comment", "rerun":
+		case "create", "add-label", "comment", "rerun", "update-branch":
 			return true
 		}
 		return false
@@ -241,6 +247,22 @@ func (gh *slotsE2EGitHub) serve(t *testing.T, dir string, args []string) (string
 		run.Attempt, run.Failed = run.Attempt+1, false
 		gh.trace(t, dir, "rerun #%d", run.PR)
 		return "rerun", e2eJSON{}
+	case gh.Strict && slices.Equal(args, []string{"api", "repos/o/r/rules/branches/main?per_page=100&page=1"}):
+		return "main-rules", []e2eJSON{{"type": "required_status_checks", "parameters": e2eJSON{
+			"strict_required_status_checks_policy": true, "required_status_checks": []e2eJSON{{"context": "test"}},
+		}}}
+	case len(args) == 4 && args[0] == "api" && args[2] == "--jq" && slotsE2EComparePath.MatchString(args[1]):
+		remote, head := filepath.Join(dir, "remote.git"), slotsE2EComparePath.FindStringSubmatch(args[1])[1]
+		behind, err := strconv.Atoi(gittest.Git(t, remote, false, "rev-list", "--count", head+"..refs/heads/main"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return "compare", e2eJSON{"behind": behind, "main": slotsE2EHead(t, dir, "main")}
+	case len(args) == 6 && slices.Equal(args[:5], []string{"api", "--hostname", "github.com", "graphql", "-f"}) && strings.Contains(args[5], "viewer{databaseId}"):
+		return "account", e2eJSON{"data": e2eJSON{"viewer": e2eJSON{"databaseId": slotsE2EAccount}}}
+	case len(args) == 8 && slices.Equal(args[:5], []string{"api", "--hostname", "github.com", "--method", "PUT"}) && slotsE2EUpdatePath.MatchString(args[5]):
+		number, _ := strconv.Atoi(slotsE2EUpdatePath.FindStringSubmatch(args[5])[1])
+		return gh.updateBranch(t, dir, number, strings.TrimPrefix(args[7], "expected_head_sha="))
 	case len(args) == 7 && args[0] == "issue" && args[1] == "view" && command.Option("--repo") == resumeE2ERepo:
 		number, _ := strconv.Atoi(args[2])
 		issue := gh.issue(number)
@@ -285,6 +307,24 @@ func (gh *slotsE2EGitHub) serve(t *testing.T, dir string, args []string) (string
 		return "unexpected", nil
 	}
 	return releaseE2EResponse(args)
+}
+
+func (gh *slotsE2EGitHub) updateBranch(t *testing.T, dir string, number int, expected string) (string, any) {
+	t.Helper()
+	pr := gh.pr(number)
+	if pr == nil || pr.Merged || slotsE2EHead(t, dir, pr.Branch) != expected {
+		return "unexpected", nil
+	}
+	git := func(args ...string) string { return gittest.Git(t, filepath.Join(dir, "remote.git"), false, args...) }
+	main := slotsE2EHead(t, dir, "main")
+	head := git("commit-tree", git("merge-tree", "--write-tree", expected, main), "-p", expected, "-p", main, "-m", "Merge branch 'main' into "+pr.Branch)
+	git("update-ref", "refs/heads/"+pr.Branch, head, expected)
+	if gh.Updated == nil {
+		gh.Updated = map[string]time.Time{}
+	}
+	gh.Updated[head] = time.Now().UTC().Truncate(time.Second)
+	gh.trace(t, dir, "update #%d", number)
+	return "update-branch", e2eJSON{}
 }
 
 func (gh *slotsE2EGitHub) create(t *testing.T, dir string, command testcmd.Command) (string, any) {
@@ -374,6 +414,12 @@ func (gh *slotsE2EGitHub) graphQL(t *testing.T, dir string, args []string) (stri
 	data := e2eJSON{"viewer": e2eJSON{"__typename": "User", "login": slotsE2EViewer}, "repository": repo}
 	kind := ""
 	switch {
+	case vars["commit"] != "":
+		kind, repo["object"] = "update-commit", e2eJSON{
+			"oid": vars["commit"], "committedDate": gh.Updated[vars["commit"]],
+			"author":    e2eJSON{"user": e2eJSON{"databaseId": slotsE2EAccount}},
+			"signature": e2eJSON{"state": "VALID", "wasSignedByGitHub": true},
+		}
 	case strings.Contains(query, "query Launch"):
 		kind, repo["visibility"] = "access", "PRIVATE"
 	case strings.Contains(query, "pullRequests(states: OPEN"):
@@ -423,7 +469,7 @@ func (gh *slotsE2EGitHub) graphQL(t *testing.T, dir string, args []string) (stri
 		kind, repo["pullRequest"] = "eligibility", e2eJSON{
 			"number": pr.Number, "url": view["url"], "state": state, "isDraft": false, "baseRefName": "main",
 			"baseRefOid": view["baseRefOid"], "headRefName": pr.Branch, "headRefOid": view["headRefOid"], "isCrossRepository": false,
-			"headRepository": repo, "author": e2eJSON{"__typename": "User", "login": slotsE2EViewer}, "mergeable": view["mergeable"],
+			"headRepository": e2eJSON{"nameWithOwner": resumeE2ERepo}, "author": e2eJSON{"__typename": "User", "login": slotsE2EViewer}, "mergeable": view["mergeable"],
 			"labels": resumeE2EConn(slotsE2ELabels(pr.Labels)...), "reviewRequests": resumeE2EConn(), "latestOpinionatedReviews": resumeE2EConn(),
 		}
 	case strings.Contains(query, "pullRequest(number:$number)"):

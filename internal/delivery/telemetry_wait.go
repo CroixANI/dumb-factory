@@ -77,11 +77,35 @@ func (tr *runTrace) releaseSlot() {
 	if tr.finished || tr.sum.CurrentSlot() <= 0 || tr.sum.PRURL == "" || tr.blueprint != store.BlueprintIssue {
 		return
 	}
+	tr.moveMergeWaitLocked(0, "released", store.EventSlotReleased)
+}
+
+func (tr *runTrace) holdSlot(slot int) {
+	if tr == nil {
+		return
+	}
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	if tr.finished || tr.sum.CurrentSlot() == slot && tr.mergeWait != nil {
+		return
+	}
+	tr.moveMergeWaitLocked(slot, "assigned", store.EventSlotAssigned)
+}
+
+func (tr *runTrace) waitInSlot(slot int) {
+	if slot > 0 {
+		tr.holdSlot(slot)
+		return
+	}
+	tr.releaseSlot()
+}
+
+func (tr *runTrace) moveMergeWaitLocked(slot int, outcome, event string) {
 	now := tr.t.w.Now()
-	tr.endMergeWaitLocked(now, "released")
+	tr.endMergeWaitLocked(now, outcome)
 	tr.transitionLocked(now, store.StageTransition{Stage: store.StageWaitingMerge, StageID: stageIDMergeWait,
 		Attempt: tr.sum.NextAttempt(stageIDMergeWait), Reason: store.ReasonReady})
-	tr.recordSlotLocked(now, 0, store.StageWaitingMerge, store.EventSlotReleased)
+	tr.recordSlotLocked(now, slot, store.StageWaitingMerge, event)
 	tr.beginMergeWaitLocked(now)
 }
 
@@ -95,7 +119,7 @@ func (tr *runTrace) assignRepairSlotFor(slot int, reason string) {
 	}
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
-	if tr.finished || !tr.sum.SlotReleased() {
+	if tr.finished || !tr.sum.SlotReleased() && (tr.sum.CurrentSlot() != slot || tr.mergeWait == nil) {
 		return
 	}
 	now := tr.t.w.Now()
@@ -140,7 +164,7 @@ func (tr *runTrace) repairStarted(slot int, prURL, head, reason string) {
 	tr.assignRepairSlotFor(slot, reason)
 }
 
-func (tr *runTrace) readyAgain(prURL, head string) {
+func (tr *runTrace) readyAgain(prURL, head string, slot int) {
 	tr.phaseMilestone(store.MilestoneReady, prURL, head, store.ReadyConfirmed)
-	tr.releaseSlot()
+	tr.waitInSlot(slot)
 }

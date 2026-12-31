@@ -52,6 +52,7 @@ const (
 	EventStep           = "step"
 	EventInterrupted    = "interrupted"
 	EventSlotReleased   = "slot_released"
+	EventSlotAssigned   = "slot_assigned"
 	EventRepairAssigned = "repair_assigned"
 	EventResumeAccepted = "resume_accepted"
 	EventResumeOutcome  = "resume_outcome"

@@ -96,6 +96,7 @@ type OpenPRClaim struct {
 	Number int
 	URL    string
 	Issues []int
+	Held   bool
 }
 
 func (c *Client) OpenPRClaimedIssues(ctx context.Context, owner, repo string) (map[int]string, error) {

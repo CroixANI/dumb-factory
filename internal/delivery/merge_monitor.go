@@ -40,6 +40,7 @@ const (
 	monitorCanceled
 	monitorEscalated
 	monitorHandoff
+	monitorTransferred
 )
 
 func (o monitorOutcome) String() string {
@@ -54,6 +55,8 @@ func (o monitorOutcome) String() string {
 		return "escalated"
 	case monitorHandoff:
 		return "handoff"
+	case monitorTransferred:
+		return "transferred"
 	}
 	return fmt.Sprintf("monitorOutcome(%d)", int(o))
 }
@@ -88,6 +91,14 @@ type conflictAction struct {
 	head     string
 }
 
+type heldTransfer int
+
+const (
+	heldTransferRefused heldTransfer = iota
+	heldTransferRetry
+	heldTransferDone
+)
+
 type mergeMonitor struct {
 	mergeObserver
 	onCI         ciHandler
@@ -95,6 +106,7 @@ type mergeMonitor struct {
 	checkoutHead func(ctx context.Context) (string, error)
 	branchHead   func(ctx context.Context, repo, branch string) (string, error)
 	onConflict   func(ctx context.Context, snap github.PRSnapshot) conflictAction
+	onHold       func(snap github.PRSnapshot) heldTransfer
 	report       func(ctx context.Context, snap github.PRSnapshot, head string, reason escalationReason) bool
 	sleep        func(ctx context.Context, d time.Duration) error
 }
@@ -121,6 +133,7 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 		observation := m.read(ctx)
 		snap := observation.snapshot
 		wait := observation.after
+		transfer := heldTransferRefused
 		switch observation.kind {
 		case observedUnknown, observedClean, observedConflict:
 			if confirmTerminal {
@@ -129,6 +142,13 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 			}
 			if m.state.externalHead == "" && m.state.expectedHead == "" && m.matchesBranch(snap) {
 				m.state.expectedHead = snap.HeadSHA
+			}
+			if m.onHold != nil && m.matchesLiveSource(snap) && holdState(snap) == readypr.HoldPresent {
+				transfer = m.onHold(snap)
+			}
+			if transfer == heldTransferDone {
+				logger.Info("PR is a Draft or waits for a person; watching it without a slot")
+				return monitorTransferred
 			}
 		}
 		switch observation.kind {
@@ -182,6 +202,10 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 			logger.Info("waiting for PR merge", "state", snap.State, "mergeable", snap.Mergeable,
 				"merge_state", snap.MergeStateStatus, "poll", wait.String())
 		case observedConflict:
+			if transfer == heldTransferRetry {
+				wait = m.delay(false)
+				break
+			}
 			if m.state.externalHead != "" || AutomationHeld(snap) {
 				if m.state.externalHead != "" && m.canEscalateExternalHead(ctx, snap) {
 					if ctx.Err() != nil {

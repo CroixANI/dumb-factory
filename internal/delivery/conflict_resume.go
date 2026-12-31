@@ -481,6 +481,47 @@ func (c *conflictReconciler) settledSnapshot(ctx context.Context, logger *slog.L
 	}
 }
 
+func (c *conflictReconciler) updateArchives(ctx context.Context) {
+	logger := c.logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	prs, err := c.listOpen(ctx)
+	if err != nil {
+		if !idleStopped(ctx) {
+			logger.Warn("listing open archive PRs failed; retrying later", "err", err)
+		}
+		return
+	}
+	for _, pr := range prs {
+		if idleStopped(ctx) {
+			return
+		}
+		if isArchiveBranch(pr.HeadRef) && c.tracked(pr) {
+			c.updateArchive(ctx, logger.With("pr_url", pr.URL), pr)
+		}
+	}
+}
+
+func (c *conflictReconciler) updateArchive(ctx context.Context, logger *slog.Logger, pr github.PullRequest) {
+	state := c.registry.acquire(pr.URL)
+	if state == nil {
+		return
+	}
+	defer c.registry.release(pr.URL)
+	if state.expectedHead == "" && state.externalHead == "" {
+		state.expectedHead = pr.HeadSHA
+	}
+	observer := c.observer(pr, state)
+	o := observer.read(ctx)
+	if o.err != nil && ctx.Err() == nil {
+		logger.Warn("archive PR observation incomplete", "err", o.err)
+	}
+	if o.kind == observedClean && !observer.updateSettling() {
+		observer.updateBehind(ctx, o.snapshot)
+	}
+}
+
 func (c *conflictReconciler) onIdle(ctx context.Context) IdleResult {
 	if idleStopped(ctx) {
 		return IdleResult{}
