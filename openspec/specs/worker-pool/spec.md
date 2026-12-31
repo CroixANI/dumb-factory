@@ -40,6 +40,7 @@ The system SHALL limit the effective worker count to 1 through 64 inclusive. An 
 
 ### Requirement: Bounded concurrent execution and slot occupancy
 The system SHALL run at most `slots` concurrent issue workers, including repairs. It SHALL retain the slot through merge or closure unless work fails, is escalated, or continuous mode with positive `max_open_issue_prs` completes a verified Ready handoff. A handoff SHALL release the slot only after monitoring accepts ownership and worktree cleanup succeeds.
+In continuous mode the factory SHALL recover its open Ready PRs before it starts new issues. Without a positive `max_open_issue_prs`, a recovered PR SHALL hold a slot through merge or closure, and new issues SHALL start only when no recovered PR waits for a slot. A free slot SHALL NOT go to a recovered PR or a new issue while other recovered PRs that could take it still have to be read, within the limit of read attempts. A Draft or held PR SHALL NOT hold a slot while it waits for merge, except when it was continued with `resume`, and SHALL NOT delay idle work.
 
 #### Scenario: Parallel dispatch of independent issues
 - **WHEN** `slots` is `2` and two unblocked, unclaimed issues (`#10` and `#11`) are open with sufficient capacity
@@ -48,6 +49,41 @@ The system SHALL run at most `slots` concurrent issue workers, including repairs
 #### Scenario: Slot remains occupied while awaiting PR merge
 - **WHEN** the setting is omitted or zero, or the factory runs with `--once` regardless of the setting
 - **THEN** a worker waiting for merge retains its slot until merge or closure under the existing failure and escalation rules
+- **AND** without `--once` a PR that waits for a person leaves the slot
+
+#### Scenario: Ready PR returns to its slot after a restart
+- **WHEN** the factory restarts in continuous mode without a PR limit, one slot, an open Ready PR of the factory and another eligible issue
+- **THEN** the PR occupies the slot and the issue starts only after the PR is merged or closed
+- **AND** with two slots the PR occupies one and the issue starts in the other
+
+#### Scenario: More Ready PRs than slots after a restart
+- **WHEN** more eligible Ready PRs are open than slots are configured
+- **THEN** the remaining PRs are observed in the background and their branches are updated without a slot
+- **AND** a freed slot goes first to a PR that needs a repair, then to the other waiting PRs, then to new issues
+
+#### Scenario: Person takes over a PR that waits for merge
+- **WHEN** a recovered PR or the PR of the worker that opened it waits for merge in a slot without a PR limit and returns to Draft or gets `automation-stopped` or `needs-human-review`
+- **THEN** it leaves the slot after its worktree is removed, stays observed and waits for a slot again after the hold is removed
+- **AND** if the worktree cannot be removed, the PR keeps the slot and each later check of the held PR repeats the removal, also when the PR conflicts with `main`
+
+#### Scenario: Person returns a PR while the last slot is busy
+- **WHEN** the hold of an observed PR is removed and a slot becomes free before the next read of that PR
+- **THEN** the PR is read again before a new issue starts and takes the slot
+- **AND** if three reads do not confirm that the hold is gone, new issues start
+
+#### Scenario: Person returns more PRs than slots are free
+- **WHEN** the list of open PRs shows that several observed PRs lost their holds and fewer slots are free
+- **THEN** a PR without a repair takes a slot only after every returned PR has been read or three reads did not confirm that its hold is gone
+- **AND** a PR with a confirmed repair takes a free slot without waiting for these reads
+
+#### Scenario: Person returns a PR that was held at the restart
+- **WHEN** a PR that was a Draft or held when the factory started becomes Ready without a hold label
+- **THEN** the factory verifies and observes it within `poll_interval`, also while all slots are busy
+
+#### Scenario: Ready PRs cannot be read after a restart
+- **WHEN** the list of open PRs cannot be read
+- **THEN** no new issue starts, the failure is logged and the read is repeated every `poll_interval`
+- **AND** if the list is readable but single PRs stay unreadable after five attempts, new issues start with a warning while those PRs are read again and keep their issue claims
 
 #### Scenario: Blocked issue waits for dependency
 - **WHEN** issue #10 has reached Ready and #11 has `Blocked by #10`

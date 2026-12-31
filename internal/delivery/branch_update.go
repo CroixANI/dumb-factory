@@ -17,7 +17,7 @@ import (
 
 const (
 	branchRuleRefresh    = 10 * time.Minute
-	branchRuleRetry      = time.Minute
+	branchRuleRetry      = 30 * time.Second
 	branchUpdateAttempts = 3
 	branchUpdateSettle   = time.Minute
 	branchUpdateCooldown = 10 * time.Minute
@@ -81,12 +81,12 @@ func (u *branchUpdater) required(ctx context.Context) bool {
 	if ctx.Err() != nil {
 		return false
 	}
-	u.strict, u.next = strict, now.Add(branchRuleRefresh)
+	u.strict, u.next = strict, now.Add(branchRuleRetry)
+	if strict {
+		u.next = now.Add(branchRuleRefresh)
+	}
 	if err == nil {
 		return strict
-	}
-	if !errors.Is(err, github.ErrForbidden) && !errors.Is(err, github.ErrNotFound) {
-		u.next = now.Add(branchRuleRetry)
 	}
 	if reason := err.Error(); !u.reported[reason] {
 		if u.reported == nil {

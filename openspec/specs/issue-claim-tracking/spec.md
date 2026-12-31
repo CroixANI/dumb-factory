@@ -180,7 +180,7 @@ Background monitoring SHALL use existing backoff and exclusive ownership. Its on
 - **AND** it SHALL NOT add the label if the head moved again after the check before the comment
 - **AND** it SHALL repeat a failed read before the comment or the label within a fixed count and time, in every worker that made the repair
 - **AND** one listing of open PRs SHALL confirm the claim if it shows the previous or the pushed head
-- **AND** it SHALL write nothing to a PR that is closed, merged, held or no longer a Draft, or to a PR that released its slot and has no verified claim on its issue
+- **AND** it SHALL write nothing to a PR that is closed, merged, held or no longer a Draft, or to a PR that has a background monitor and no verified claim on its issue
 
 #### Scenario: Cancellation and restart
 - **WHEN** shutdown occurs with waiting or queued work

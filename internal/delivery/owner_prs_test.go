@@ -791,7 +791,7 @@ func TestOwnerPRCollectorReads(t *testing.T) {
 	}
 	c.Refresh(context.Background())
 	last(0, false)
-	if claims, err := c.Claims(context.Background()); err != nil || len(claims) != 1 {
+	if claims, err := c.Claims(context.Background()); err != nil || len(claims) != 1 || !claims[0].Held {
 		t.Fatalf("claims = %v, %v", claims, err)
 	}
 	last(1, false)

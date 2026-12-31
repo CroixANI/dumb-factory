@@ -133,7 +133,7 @@ func (p *PreparedResume) runContinuous(ctx context.Context, slot int, req store.
 	}
 	logger.Info("resume review ended", ended...)
 	if err != nil {
-		if h := readypr.FromContext(ctx); h != nil && result.LastStep.Retained != nil {
+		if h := readypr.FromContext(ctx); h != nil && h.Quarantine != nil && result.LastStep.Retained != nil {
 			h.Quarantine(result.LastStep.Retained)
 			return ResultFailed
 		}
@@ -161,7 +161,7 @@ func (p *PreparedResume) runContinuous(ctx context.Context, slot int, req store.
 
 func (p *PreparedResume) transferReady(ctx context.Context, result ResumeResult) (Result, bool) {
 	w := p.d.worker
-	if readypr.FromContext(ctx) == nil || w.repairReady == nil {
+	if h := readypr.FromContext(ctx); h == nil || h.Accept == nil || w.repairReady == nil {
 		return 0, false
 	}
 	previous := p.state.expectedHead

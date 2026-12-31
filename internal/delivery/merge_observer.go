@@ -172,6 +172,9 @@ type readyPRObservation struct {
 	ci       github.CIStatus
 	after    time.Duration
 	err      error
+
+	hold        readypr.Hold
+	provisional bool
 }
 
 func newReadyPRObserver(pr publishedPR, state *prRepairState, poll time.Duration, client *github.Client) *readyPRObserver {
@@ -200,6 +203,8 @@ func (m *readyPRObserver) observe(ctx context.Context) readyPRObservation {
 	previousConflict := m.conflictHead
 	m.conflictHead = ""
 	switch merge.kind {
+	case observedPrevious, observedUnknown:
+		result.provisional, result.hold = true, holdState(snap)
 	case observedCanceled:
 		result.terminal = PRCanceled
 	case observedMerged:
@@ -207,6 +212,7 @@ func (m *readyPRObserver) observe(ctx context.Context) readyPRObservation {
 	case observedClosed:
 		result.terminal = PRClosed
 	case observedClean, observedConflict:
+		result.hold = holdState(snap)
 		if m.state.externalHead != "" || snap.IsDraft || AutomationHeld(snap) {
 			result.after = m.delay(false)
 			return result
@@ -219,6 +225,7 @@ func (m *readyPRObserver) observe(ctx context.Context) readyPRObservation {
 		result.clean = merge.kind == observedClean
 		if merge.kind == observedConflict {
 			result.conflict = !settling && strings.EqualFold(previousConflict, snap.HeadSHA)
+			result.provisional = !settling && !result.conflict
 			m.conflictHead = snap.HeadSHA
 		}
 		result.ci, result.err = m.ciStatus(ctx, m.repo, snap)
@@ -231,4 +238,14 @@ func (m *readyPRObserver) observe(ctx context.Context) readyPRObservation {
 		result.after = m.delay(result.err != nil || merge.kind == observedConflict && !result.conflict)
 	}
 	return result
+}
+
+func holdState(snap github.PRSnapshot) readypr.Hold {
+	switch {
+	case snap.DraftKnown && snap.IsDraft || AutomationHeld(snap):
+		return readypr.HoldPresent
+	case !snap.DraftKnown || !snap.LabelsComplete:
+		return readypr.HoldUnknown
+	}
+	return readypr.HoldAbsent
 }

@@ -3,6 +3,7 @@ package delivery
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"sync"
 
 	"dumb-factory/internal/github"
@@ -19,13 +20,16 @@ type PendingReadyPR struct {
 	trace    *runTrace
 	repair   ReadyRepairFunc
 	lastCI   github.FailedRunAttempt
+	slot     int
 	once     sync.Once
 }
 
 func (p *PendingReadyPR) Observe(ctx context.Context) readypr.Observation {
 	ctx = withTrace(ctx, p.trace)
 	o := p.observer.observe(ctx)
-	result := readypr.Observation{Terminal: o.terminal, After: o.after, Err: o.err}
+	result := readypr.Observation{
+		Terminal: o.terminal, After: o.after, Err: o.err, Hold: o.hold, Provisional: o.provisional || o.err != nil,
+	}
 	if o.terminal == PRMerged {
 		p.trace.observeMerge(o.snapshot)
 	}
@@ -39,10 +43,15 @@ func (p *PendingReadyPR) Observe(ctx context.Context) readypr.Observation {
 		result.Repair = readypr.Repair{Head: o.snapshot.HeadSHA, Failed: o.failed}
 	}
 	p.lastCI = github.FailedRunAttempt{}
-	if o.clean && result.Repair.Head == "" && p.observer.updateBehind(ctx, o.snapshot) {
+	if o.clean && result.Repair.Head == "" && (p.observer.updateSettling() || p.observer.updateBehind(ctx, o.snapshot)) {
 		result.After = p.observer.delay(true)
 	}
 	return result
+}
+
+func (p *PendingReadyPR) Assign(slot int) {
+	p.slot = slot
+	p.trace.waitInSlot(slot)
 }
 
 func (p *PendingReadyPR) Repair(ctx context.Context, slot int, request readypr.Repair) readypr.Outcome {
@@ -53,7 +62,7 @@ func (p *PendingReadyPR) Repair(ctx context.Context, slot int, request readypr.R
 		if request.Failed != nil && p.observer.state.isExpectedHead(request.Head) {
 			p.lastCI = *request.Failed
 		}
-		p.trace.readyAgain(p.observer.pr.url, p.observer.state.currentHead())
+		p.trace.readyAgain(p.observer.pr.url, p.observer.state.currentHead(), p.slot)
 	}
 	return outcome
 }
@@ -119,6 +128,11 @@ func (w *issueWorker) transferReady(ctx context.Context, issue int, pr published
 	if ctx.Err() != nil {
 		return ResultCanceled, true
 	}
+	w.watchReady(ctx, handoff, id, issue, pr, state)
+	return ResultTransferred, true
+}
+
+func (w *issueWorker) watchReady(ctx context.Context, handoff *readypr.Handoff, id readypr.Identity, issue int, pr publishedPR, state *prRepairState) {
 	tr := traceFrom(ctx)
 	tr.releaseSlot()
 	client := github.NewClient(nil)
@@ -128,5 +142,29 @@ func (w *issueWorker) transferReady(ctx context.Context, issue int, pr published
 		observer: newReadyPRObserver(pr, state, w.poll, client).updateWith(w.updates, client.VerifyPRIssueClaim, issue),
 		issue:    issue, registry: w.registry, trace: tr,
 	}
-	return ResultTransferred, true
+}
+
+func (w *issueWorker) transferHeld(ctx context.Context, logger *slog.Logger, issue int, repairer *conflictRepairer, cleanup func() error) func(github.PRSnapshot) heldTransfer {
+	handoff := readypr.FromContext(ctx)
+	if handoff == nil || handoff.AcceptHeld == nil || w.repairReady == nil || w.registry == nil {
+		return nil
+	}
+	reported := false
+	return func(snap github.PRSnapshot) heldTransfer {
+		pr := repairer.publication()
+		pr.draft = false
+		id := readypr.Identify(pr.repo, snap.Number)
+		if pr.verifyIdentity(snap) != nil || !handoff.AcceptHeld(id) {
+			return heldTransferRefused
+		}
+		if err := cleanup(); err != nil {
+			if !reported {
+				logger.Warn("PR waits for a person but keeps its slot: the worktree could not be cleaned up", "pr_url", pr.url, "err", err)
+				reported = true
+			}
+			return heldTransferRetry
+		}
+		w.watchReady(ctx, handoff, id, issue, pr, repairer.prRepairState)
+		return heldTransferDone
+	}
 }

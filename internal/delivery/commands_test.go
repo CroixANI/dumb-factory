@@ -353,6 +353,9 @@ func publicationGH(c testcmd.Command) int {
 		} else if branch == "spec/archive-milestone-5" {
 			milestone = `{"number":5}`
 		}
+		if marker := env("FIXTURE_HELD_AFTER_CLOSE"); marker != "" && testcmd.Exists(marker) {
+			draft, labels = env("FIXTURE_HELD_DRAFT"), env("FIXTURE_HELD_LABELS")
+		}
 		fmt.Println(renderResponse("publication.json", map[string]any{
 			"Number": c.Arg(2), "URL": "https://github.com/o/r/pull/" + c.Arg(2),
 			"Draft":     draft,

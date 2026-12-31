@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
-	"sync"
 	"time"
 
 	"dumb-factory/internal/config"
@@ -103,7 +102,7 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 			w.registry.release(watchedPR)
 		}
 	}()
-	cleanup := sync.OnceValue(func() error { return w.wm.Cleanup(issue.Number) })
+	cleanup := untilDone(func() error { return w.wm.Cleanup(issue.Number) })
 	defer func() {
 		if err := cleanup(); err != nil {
 			logger.Warn("failed to clean up worktree", "worktree", dir, "err", err)
@@ -201,10 +200,28 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 		return result
 	}
 	endWait := tr.waitMerge()
-	outcome := w.newMonitor(&issue, task, dir, branch, prURL, repairer, logger).run(ctx)
+	monitor := w.newMonitor(&issue, task, dir, branch, prURL, repairer, logger)
+	monitor.onHold = w.transferHeld(ctx, logger, issue.Number, repairer, cleanup)
+	outcome := monitor.run(ctx)
+	if outcome == monitorTransferred {
+		watchedPR = ""
+		return ResultTransferred
+	}
 	endWait(outcome.String())
 	logger.Info("PR wait completed", "pr_url", prURL, "outcome", outcome)
 	return issueMonitorResult(outcome)
+}
+
+func untilDone(run func() error) func() error {
+	done := false
+	return func() error {
+		if done {
+			return nil
+		}
+		err := run()
+		done = err == nil
+		return err
+	}
 }
 
 func issueMonitorResult(outcome monitorOutcome) Result {
