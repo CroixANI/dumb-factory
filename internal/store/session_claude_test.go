@@ -160,6 +160,49 @@ func TestClaudeCostAfterUnreportedCostStaysUnknownForThatDay(t *testing.T) {
 	}})
 }
 
+func TestClaudeCostAfterUnreportedCostOnSameDayIsRecovered(t *testing.T) {
+	log := `{"type":"user","timestamp":"2026-12-31T10:00:00Z"}` + "\n" +
+		`{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":10,"outputTokens":1,"cacheReadInputTokens":0,"cacheCreationInputTokens":0}}}` + "\n" +
+		`{"type":"user","timestamp":"2026-12-31T11:00:00Z"}` + "\n" +
+		`{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":20,"outputTokens":2,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":5}}}` + "\n" +
+		`{"type":"user","timestamp":"2027-01-01T10:00:00Z"}` + "\n" +
+		`{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":30,"outputTokens":3,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":7}}}` + "\n"
+	got, err := ReadClaudeSessionTotals(strings.NewReader(log))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertClaudeUsage(t, got, SessionLogUsage{Usage: []SessionUsage{
+		{Day: "2026-12-31", Model: "claude-opus-5-5", SessionTokens: claudeSessionTokens(20, 2, 0, 0), CostUSD: sessionCost(5)},
+		{Day: "2027-01-01", Model: "claude-opus-5-5", SessionTokens: claudeSessionTokens(10, 1, 0, 0), CostUSD: sessionCost(2)},
+	}})
+}
+
+func TestClaudeCostGapWithoutSameDayRecoveryStaysUnknown(t *testing.T) {
+	for name, closing := range map[string]string{
+		"never reported": `{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":30,"outputTokens":3,"cacheReadInputTokens":0,"cacheCreationInputTokens":0}}}`,
+		"falling cost":   `{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":30,"outputTokens":3,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":0.5}}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			log := `{"type":"user","timestamp":"2027-01-01T09:00:00Z"}` + "\n" +
+				`{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":10,"outputTokens":1,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":1}}}` + "\n" +
+				`{"type":"user","timestamp":"2027-01-01T10:00:00Z"}` + "\n" +
+				`{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":20,"outputTokens":2,"cacheReadInputTokens":0,"cacheCreationInputTokens":0}}}` + "\n" +
+				`{"type":"user","timestamp":"2027-01-01T11:00:00Z"}` + "\n" +
+				closing + "\n"
+			got, err := ReadClaudeSessionTotals(strings.NewReader(log))
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertClaudeUsage(t, got, SessionLogUsage{
+				Partial: name == "falling cost",
+				Usage: []SessionUsage{
+					{Day: "2027-01-01", Model: "claude-opus-5-5", SessionTokens: claudeSessionTokens(30, 3, 0, 0)},
+				},
+			})
+		})
+	}
+}
+
 func TestClaudeModelRecoveredOnLaterDayHasApproximateDays(t *testing.T) {
 	for name, gapEntry := range map[string]string{
 		"missing": ``,

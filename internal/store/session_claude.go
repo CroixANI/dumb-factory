@@ -44,10 +44,33 @@ func (c claudeCounts) zero() bool {
 }
 
 type claudeModelMark struct {
-	counts         claudeCounts
-	cost           float64
-	costKnown      bool
-	unresolvedFrom string
+	counts            claudeCounts
+	cost              float64
+	costMissing       bool
+	costMissingDays   []string
+	costUnrecoverable bool
+	unresolvedFrom    string
+}
+
+func (m *claudeModelMark) noteCostMissingDay(day string) {
+	if day == "" {
+		m.costUnrecoverable = true
+		return
+	}
+	if !slices.Contains(m.costMissingDays, day) {
+		m.costMissingDays = append(m.costMissingDays, day)
+	}
+}
+
+func (m *claudeModelMark) closeCostGap() []string {
+	var unknownDays []string
+	if m.costUnrecoverable || len(m.costMissingDays) > 1 {
+		unknownDays = m.costMissingDays
+	}
+	m.costMissing = false
+	m.costMissingDays = nil
+	m.costUnrecoverable = false
+	return unknownDays
 }
 
 func (m *claudeModelMark) leaveUnresolved(day string) {
@@ -68,21 +91,22 @@ func earlierDay(a, b string) string {
 }
 
 type claudeContribution struct {
-	model     string
-	counts    claudeCounts
-	cost      float64
-	costKnown bool
-	since     string
+	model        string
+	counts       claudeCounts
+	cost         float64
+	costReported bool
+	closesGap    bool
+	since        string
 }
 
 func (c claudeContribution) zero() bool {
-	return c.counts.zero() && (!c.costKnown || c.cost == 0)
+	return c.counts.zero() && c.cost == 0
 }
 
 type claudeBucket struct {
-	counts    claudeCounts
-	cost      float64
-	costKnown bool
+	counts      claudeCounts
+	cost        float64
+	costUnknown bool
 }
 
 type claudeTotalsReader struct {
@@ -114,6 +138,11 @@ func ReadClaudeSessionTotals(r io.Reader) (SessionLogUsage, error) {
 	}
 	if reader.totals == 0 {
 		return SessionLogUsage{}, ErrNoClaudeSessionTotals
+	}
+	for model, mark := range reader.marks {
+		if mark.costMissing {
+			reader.forgetCosts(model, mark.costMissingDays)
+		}
 	}
 	reader.result.Usage = reader.usage()
 	if len(reader.result.Usage) == 0 {
@@ -165,7 +194,7 @@ func (r *claudeTotalsReader) total(models map[string]json.RawMessage) {
 			r.result.Partial = true
 		}
 		contribution.since = mark.resolve(intervalDay)
-		if !contribution.zero() {
+		if !contribution.zero() || contribution.closesGap {
 			contributions = append(contributions, contribution)
 		}
 	}
@@ -181,7 +210,7 @@ func (r *claudeTotalsReader) total(models map[string]json.RawMessage) {
 func (r *claudeTotalsReader) mark(model string) *claudeModelMark {
 	mark := r.marks[model]
 	if mark == nil {
-		mark = &claudeModelMark{costKnown: true}
+		mark = &claudeModelMark{}
 		r.marks[model] = mark
 	}
 	return mark
@@ -206,17 +235,20 @@ func advanceClaudeMark(mark *claudeModelMark, model string, total claudeModelTot
 		cacheWrite: advanceCount(&mark.counts.cacheWrite, total.CacheCreationInputTokens),
 	}
 	if total.CostUSD == nil {
-		mark.costKnown = false
+		mark.costMissing = true
 		return contribution, fell
 	}
-	contribution.costKnown = mark.costKnown
+	contribution.costReported = true
+	contribution.closesGap = mark.costMissing
 	if cost := *total.CostUSD; cost < mark.cost {
 		fell = true
+		if mark.costMissing {
+			mark.costUnrecoverable = true
+		}
 	} else {
 		contribution.cost = cost - mark.cost
 		mark.cost = cost
 	}
-	mark.costKnown = true
 	return contribution, fell
 }
 
@@ -226,25 +258,53 @@ func (r *claudeTotalsReader) assign(contributions []claudeContribution) {
 	}
 	if r.lastTime.IsZero() {
 		r.result.Partial = true
+		for _, c := range contributions {
+			r.settleCost(c, "")
+		}
 		return
 	}
 	day := SessionDay(r.lastTime)
 	for _, c := range contributions {
-		if c.since != "" && c.since < day {
-			r.result.ApproximateDays = true
+		if !c.zero() {
+			if c.since != "" && c.since < day {
+				r.result.ApproximateDays = true
+			}
+			r.add(day, c)
 		}
-		key := [2]string{day, c.model}
-		bucket := r.buckets[key]
-		if bucket == nil {
-			bucket = &claudeBucket{costKnown: true}
-			r.buckets[key] = bucket
+		r.settleCost(c, day)
+	}
+}
+
+func (r *claudeTotalsReader) add(day string, c claudeContribution) {
+	key := [2]string{day, c.model}
+	bucket := r.buckets[key]
+	if bucket == nil {
+		bucket = &claudeBucket{}
+		r.buckets[key] = bucket
+	}
+	bucket.counts.input += c.counts.input
+	bucket.counts.output += c.counts.output
+	bucket.counts.cacheRead += c.counts.cacheRead
+	bucket.counts.cacheWrite += c.counts.cacheWrite
+	bucket.cost += c.cost
+}
+
+func (r *claudeTotalsReader) settleCost(c claudeContribution, day string) {
+	mark := r.marks[c.model]
+	if !mark.costMissing || c.zero() && !c.closesGap {
+		return
+	}
+	mark.noteCostMissingDay(day)
+	if c.closesGap {
+		r.forgetCosts(c.model, mark.closeCostGap())
+	}
+}
+
+func (r *claudeTotalsReader) forgetCosts(model string, days []string) {
+	for _, day := range days {
+		if bucket := r.buckets[[2]string{day, model}]; bucket != nil {
+			bucket.costUnknown = true
 		}
-		bucket.counts.input += c.counts.input
-		bucket.counts.output += c.counts.output
-		bucket.counts.cacheRead += c.counts.cacheRead
-		bucket.counts.cacheWrite += c.counts.cacheWrite
-		bucket.cost += c.cost
-		bucket.costKnown = bucket.costKnown && c.costKnown
 	}
 }
 
@@ -262,7 +322,7 @@ func (r *claudeTotalsReader) usage() []SessionUsage {
 				CacheWriteTokens: &bucket.counts.cacheWrite,
 			},
 		}
-		if bucket.costKnown {
+		if !bucket.costUnknown {
 			entry.CostUSD = &bucket.cost
 		}
 		usage = append(usage, entry)
