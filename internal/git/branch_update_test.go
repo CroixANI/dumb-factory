@@ -175,6 +175,26 @@ func TestVerifyBranchUpdateAfterTheBranchIsDeleted(t *testing.T) {
 	}
 }
 
+func TestVerifyBranchUpdateLeavesSimilarlyNamedBranches(t *testing.T) {
+	m, clone, dev, previous, _ := newBranchUpdate(t)
+	moved, deleted := updateBranch+"-backup", updateBranch+"-old"
+	gittest.Git(t, dev, false, "push", "-q", "origin", previous+":refs/heads/"+moved, previous+":refs/heads/"+deleted)
+	gittest.Git(t, clone, false, "fetch", "-q", "origin")
+	gittest.Git(t, clone, false, "config", "fetch.prune", "true")
+	mergeMain(t, dev)
+	updated := gittest.Git(t, dev, false, "rev-parse", "HEAD")
+	gittest.Git(t, dev, false, "push", "-q", "origin", "HEAD:"+updateBranch, "HEAD:"+moved, ":refs/heads/"+deleted)
+
+	if err := m.VerifyBranchUpdate(context.Background(), updateBranch, previous, updated); err != nil {
+		t.Fatalf("verify = %v", err)
+	}
+	for ref, want := range map[string]string{updateBranch: updated, moved: previous, deleted: previous} {
+		if got := gittest.Git(t, clone, false, "rev-parse", "refs/remotes/origin/"+ref); got != want {
+			t.Fatalf("origin/%s = %s, want %s", ref, got, want)
+		}
+	}
+}
+
 func mergeMain(t *testing.T, dev string) {
 	t.Helper()
 	gittest.Git(t, dev, false, "merge", "-q", "--no-ff", "--no-edit", "origin/main")

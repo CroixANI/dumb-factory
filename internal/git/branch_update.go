@@ -21,7 +21,15 @@ func (m *WorktreeManager) VerifyBranchUpdate(ctx context.Context, branch, previo
 	}
 	defer m.mu.Unlock()
 	if err := retryFetch(ctx, m.wait, func() error {
-		_, err := m.git(ctx, "fetch", "origin", "main", updated, liveTrackingRefspec(branch))
+		args := []string{"fetch", "origin", "main", updated}
+		live, err := m.remoteHasBranch(ctx, branch)
+		if err != nil {
+			return err
+		}
+		if live {
+			args = append(args, "+"+BranchRef(branch)+":refs/remotes/origin/"+branch)
+		}
+		_, err = m.git(ctx, args...)
 		return err
 	}); err != nil {
 		return err
@@ -59,8 +67,18 @@ func (m *WorktreeManager) VerifyBranchUpdate(ctx context.Context, branch, previo
 	return nil
 }
 
-func liveTrackingRefspec(branch string) string {
-	return "+refs/heads/" + branch + "*:refs/remotes/origin/" + branch + "*"
+func (m *WorktreeManager) remoteHasBranch(ctx context.Context, branch string) (bool, error) {
+	ref := BranchRef(branch)
+	out, err := m.git(ctx, "ls-remote", "--refs", "origin", ref)
+	if err != nil {
+		return false, err
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if _, got, ok := strings.Cut(line, "\t"); ok && got == ref {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (m *WorktreeManager) FastForward(ctx context.Context, dir, from, to string) error {
