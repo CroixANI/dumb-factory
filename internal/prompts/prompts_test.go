@@ -57,7 +57,10 @@ func TestIssueChecksListing(t *testing.T) {
 	}
 	issue.Checks = []Check{{Name: "test", Run: []string{"npm", "test"}}, {Name: "quoted", Run: []string{"env", `A="<b> & c"`}}}
 	got := issue.Render()
-	for _, want := range []string{"## Repository checks", "- `test`: `[\"npm\",\"test\"]`\n", "- `quoted`: `[\"env\",\"A=\\\"<b> & c\\\"\"]`\n"} {
+	for _, want := range []string{"## Repository checks",
+		"This list takes precedence over checklists in the issue, task or repository rules that name the same checks.",
+		"If the list includes a test command, it replaces any request for a broader or full run of that test suite: do not run the full suite yourself.",
+		"- `test`: `[\"npm\",\"test\"]`\n", "- `quoted`: `[\"env\",\"A=\\\"<b> & c\\\"\"]`\n"} {
 		if strings.Count(got, want) != 1 {
 			t.Errorf("prompt missing %q once:\n%s", want, got)
 		}
@@ -69,6 +72,21 @@ func TestIssueChecksListing(t *testing.T) {
 	review := Review{Issue: issue, PR: "pr", Branch: "topic", Round: 1, MaxRounds: 2}.Render()
 	if strings.Contains(review, "Repository checks") {
 		t.Errorf("review prompt lists checks:\n%s", review)
+	}
+}
+
+func TestHostCommitCheckPrecedence(t *testing.T) {
+	const precedence = "takes precedence over any request in the workflow, issue, task or repository rules to repeat those checks. If they include a test command, it also replaces any request for a broader or full run of that test suite."
+	withChecks := HostCommit("topic", "assignment", true)
+	if strings.Count(withChecks, precedence) != 1 || strings.Contains(withChecks, "run the full required test suite") {
+		t.Errorf("host checks do not replace a full test run:\n%s", withChecks)
+	}
+	if strings.Contains(withChecks, "run them more broadly") {
+		t.Errorf("host checks replace broader runs of checks other than tests:\n%s", withChecks)
+	}
+	withoutChecks := HostCommit("topic", "assignment", false)
+	if strings.Contains(withoutChecks, precedence) || !strings.Contains(withoutChecks, "run the full required test suite once") {
+		t.Errorf("coder without host checks is not responsible for the full suite:\n%s", withoutChecks)
 	}
 }
 

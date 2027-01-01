@@ -1,6 +1,6 @@
 # Tasks
 
-Each task is one pull request with its tests and documentation. Before each pull request run the AGENTS.md checks: `gofmt -l .`, `golangci-lint run ./...` with 2.16.0, `go vet ./...`, `go test -run '^TestSource(Comments|Assets)' .`, `go test -race ./...` and `CGO_ENABLED=0 go build ./...`.
+Each task is one pull request with its tests and documentation. Before each pull request run the AGENTS.md checks: `gofmt -l .`, `golangci-lint run ./...` with 2.16.0, `go vet ./...`, `go test -run '^TestSource(Comments|Assets)' .`, `go test -short -race ./...` and `CGO_ENABLED=0 go build ./...`.
 
 All tasks are blocked by [session usage](../session-usage/tasks.md), which must be in `main` first. Only the maintainer check 1.1 can start earlier.
 

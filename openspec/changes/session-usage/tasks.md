@@ -2,7 +2,7 @@
 
 Each engineering task is one PR with tests. Estimates cover changed lines of code and tests, excluding test data. Use synthetic files in package-local `testdata`. Only the maintainer checks real sessions. Leave maintainer steps without `agent:ready`. Record only versions, findings and discrepancies, never logs, identifiers or conversation text.
 
-Run the [repository checks](../../../AGENTS.md#before-opening-a-pull-request) for every PR. Require empty `gofmt -l .` output, `golangci-lint run ./...` with 2.16.0, `go vet ./...`, `go test -run '^TestSource(Comments|Assets)' .`, `go test -race ./...`, `go build ./...` and `CGO_ENABLED=0 go build ./...`.
+Run the [repository checks](../../../AGENTS.md#before-opening-a-pull-request) for every PR. Require empty `gofmt -l .` output, `golangci-lint run ./...` with 2.16.0, `go vet ./...`, `go test -run '^TestSource(Comments|Assets)' .`, `go test -short -race ./...`, `go build ./...` and `CGO_ENABLED=0 go build ./...`.
 
 Dependencies use task IDs until the release graph assigns issue numbers. The record, provider readers and Statistics page can progress separately. Keep the two readers in separate files. Serialize CLI changes and coordinate edits to the setup, operations and architecture guides with the other 0.0.13 tasks.
 

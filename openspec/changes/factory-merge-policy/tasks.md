@@ -1,6 +1,6 @@
 # Tasks
 
-Every task needs unit tests and the full `AGENTS.md` check list: `gofmt -l .`, `golangci-lint run ./...` (2.16.0), `go vet ./...`, `go test -run '^TestSource(Comments|Assets)' .`, `go test -race ./...` and `CGO_ENABLED=0 go build ./...`.
+Every task needs unit tests and the full `AGENTS.md` check list: `gofmt -l .`, `golangci-lint run ./...` (2.16.0), `go vet ./...`, `go test -run '^TestSource(Comments|Assets)' .`, `go test -short -race ./...` and `CGO_ENABLED=0 go build ./...`.
 
 The work has two stages. Stage 1 is groups 1 to 3 and ships `report` mode. Stage 2 is groups 4 to 6 and ships `merge` mode. Create the issues of stage 2 only after the review in "Workflow follow-up".
 

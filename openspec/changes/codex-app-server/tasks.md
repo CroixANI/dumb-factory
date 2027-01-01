@@ -2,7 +2,7 @@
 
 Each numbered engineering task is one PR with tests. Estimates cover changed lines of code and tests, excluding test data. Use synthetic fixtures and `internal/testcmd`. Keep both opt-ins unavailable until their respective wiring tasks. Maintainer steps require separate permission for live runs and never receive `agent:ready`.
 
-Run the [repository checks](../../../AGENTS.md#before-opening-a-pull-request) for every PR. Require empty `gofmt -l .` output, `golangci-lint run ./...` with 2.16.0, `go vet ./...`, `go test -run '^TestSource(Comments|Assets)' .`, `go test -race ./...`, `go build ./...` and `CGO_ENABLED=0 go build ./...`.
+Run the [repository checks](../../../AGENTS.md#before-opening-a-pull-request) for every PR. Require empty `gofmt -l .` output, `golangci-lint run ./...` with 2.16.0, `go vet ./...`, `go test -run '^TestSource(Comments|Assets)' .`, `go test -short -race ./...`, `go build ./...` and `CGO_ENABLED=0 go build ./...`.
 
 Dependencies use task IDs until the release graph assigns issue numbers. Keep the protocol and observation tests in separate files. Serialize edits to review and coder routing. Coordinate changes to the runtime and setup guides with session usage and tool version reporting.
 

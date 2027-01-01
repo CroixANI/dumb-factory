@@ -56,7 +56,8 @@ func TestIssueWorkPromptsListChecksAndArchivePromptsDoNot(t *testing.T) {
 		"conflict repair": buildConflictPrompt(workflow, "subject", "topic", "pr", mc, 1, 2),
 		"ci repair":       prompts.CIRepair{Workflow: workflow, PR: "pr", Branch: "topic", Head: "head", Attempt: 1, MaxAttempts: 2}.Render(),
 	}
-	listing := []string{"## Repository checks", "Run focused tests", "Do not repeat these checks", "- `test`: `[\"npm\",\"test\"]`", "- `lint`: `[\"npm\",\"run\",\"lint\"]`",
+	listing := []string{"## Repository checks", "Run focused tests", "Do not repeat these checks",
+		"This list takes precedence over checklists", "it replaces any request for a broader or full run of that test suite", "- `test`: `[\"npm\",\"test\"]`", "- `lint`: `[\"npm\",\"run\",\"lint\"]`",
 		"- `env check`: `[\"env\",\"A=<b>\",\"make\",\"check\"]`"}
 	for name, prompt := range issueWork {
 		for _, want := range listing {
