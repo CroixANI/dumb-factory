@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"dumb-factory/internal/folderpath"
 )
 
 const (
@@ -188,6 +190,7 @@ func readClaudeLogHead(path string) (claudeLogHead, error) {
 func ClaudeRootSessionsInFolder(logs ClaudeLogs, folder string) ([]string, int) {
 	var ids []string
 	unreadable := 0
+	selected := resolvedSessionFolder(folder)
 	for _, path := range logs.Paths {
 		if _, subagent := claudeSubagentOwner(path); subagent {
 			continue
@@ -196,12 +199,19 @@ func ClaudeRootSessionsInFolder(logs ClaudeLogs, folder string) ([]string, int) 
 		switch {
 		case err != nil:
 			unreadable++
-		case meta.ID == claudeLogID(path) && filepath.Clean(meta.Folder) == filepath.Clean(folder):
+		case meta.ID == claudeLogID(path) && resolvedSessionFolder(meta.Folder) == selected:
 			ids = append(ids, meta.ID)
 		}
 	}
 	slices.Sort(ids)
 	return ids, unreadable
+}
+
+func resolvedSessionFolder(folder string) string {
+	if resolved, err := folderpath.Resolve(folder); err == nil {
+		return resolved
+	}
+	return filepath.Clean(folder)
 }
 
 func ReadClaudeSessionTreeUsage(home, sessionID string, checkFolder func(string) error) (ClaudeSessionUsage, error) {

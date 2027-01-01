@@ -61,6 +61,7 @@ type claudeModelMark struct {
 	costMissingDays   []string
 	costUnrecoverable bool
 	unresolvedFrom    string
+	inheritedBaseline bool
 }
 
 func (m *claudeModelMark) noteCostMissingDay(day string) {
@@ -120,15 +121,16 @@ type claudeBucket struct {
 }
 
 type claudeTotalsReader struct {
-	marks       map[string]*claudeModelMark
-	buckets     map[[2]string]*claudeBucket
-	lastTime    time.Time
-	earliestDay string
-	totals      int
-	messages    claudeMessages
-	requests    map[string]bool
-	child       bool
-	result      SessionLogUsage
+	marks         map[string]*claudeModelMark
+	buckets       map[[2]string]*claudeBucket
+	lastTime      time.Time
+	earliestDay   string
+	totals        int
+	messages      claudeMessages
+	requests      map[string]bool
+	localRequests bool
+	child         bool
+	result        SessionLogUsage
 }
 
 func ReadClaudeSessionUsage(r io.Reader) (SessionLogUsage, error) {
@@ -187,6 +189,7 @@ func (r *claudeTotalsReader) observe(line []byte) {
 	}
 	if entry.Type == claudeRequestEntryType && entry.ID != "" {
 		r.requests[entry.ID] = true
+		r.localRequests = r.localRequests || !r.child
 	}
 	if entry.Type == claudeTotalsEntryType {
 		if r.child {
@@ -207,7 +210,10 @@ func (r *claudeTotalsReader) observe(line []byte) {
 	r.lastTime = at
 	r.earliestDay = earlierDay(r.earliestDay, SessionDay(at))
 	if r.totals == 0 && entry.Type == claudeMessageEntryType {
-		r.messages.observe(at, entry.Message, entry.RequestRef)
+		r.messages.observe(at, entry.Message, claudeMessageSource{
+			requestRef:          entry.RequestRef,
+			beforeLocalRequests: !r.child && !r.localRequests,
+		})
 	}
 }
 
@@ -243,15 +249,20 @@ func (r *claudeTotalsReader) total(models map[string]json.RawMessage) {
 	var contributions []claudeContribution
 	for model, total := range read {
 		mark := r.mark(model)
+		baseline := inherited || mark.inheritedBaseline
+		mark.inheritedBaseline = false
 		contribution, fell := advanceClaudeMark(mark, model, total)
 		if fell {
 			r.result.Partial = true
 		}
 		contribution.since = mark.resolve(intervalDay)
-		if inherited && mark.costMissing {
-			mark.noteCostMissingDay("")
+		if baseline {
+			r.result.Partial = true
+			if mark.costMissing {
+				mark.noteCostMissingDay("")
+			}
 		}
-		if !inherited && (!contribution.zero() || contribution.closesGap) {
+		if !baseline && (!contribution.zero() || contribution.closesGap) {
 			contributions = append(contributions, contribution)
 		}
 	}
@@ -259,6 +270,7 @@ func (r *claudeTotalsReader) total(models map[string]json.RawMessage) {
 		if _, ok := read[model]; !ok {
 			r.result.Partial = true
 			mark.leaveUnresolved(intervalDay)
+			mark.inheritedBaseline = mark.inheritedBaseline || inherited
 		}
 	}
 	if inherited {

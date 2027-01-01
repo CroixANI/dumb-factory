@@ -500,9 +500,9 @@ Some packages may import only the listed internal packages. A new internal impor
 
 | Package | Allowed internal imports |
 |---|---|
-| `store` | `atomicfile`, `repoid`, `runner`. `os/exec` is forbidden. |
+| `store` | `atomicfile`, `folderpath`, `repoid`, `runner`. `os/exec` is forbidden. |
 | `factory` | `config`, `github`, `launch`, `readypr`, `scheduling`, `shutdown`, `store` |
-| `git` | `config`, `hostcmd`, `repoid` |
+| `git` | `config`, `folderpath`, `hostcmd`, `repoid` |
 | `github` | `git`, `hostcmd`, `repoid` |
 | `runner/acp` | `git`, `hostcmd`, `jsonwire`, `launch`, `prompts`, `runner`, `shutdown`, `store` |
 

@@ -40,15 +40,21 @@ func (u *claudeMessageUsage) counts() (claudeCounts, bool) {
 }
 
 type claudeMessageCount struct {
-	day        string
-	model      string
-	counts     claudeCounts
-	requestRef string
+	day                 string
+	model               string
+	counts              claudeCounts
+	requestRef          string
+	beforeLocalRequests bool
+}
+
+type claudeMessageSource struct {
+	requestRef          string
+	beforeLocalRequests bool
 }
 
 type claudeMessages map[string]*claudeMessageCount
 
-func (m claudeMessages) observe(at time.Time, raw json.RawMessage, requestRef string) {
+func (m claudeMessages) observe(at time.Time, raw json.RawMessage, source claudeMessageSource) {
 	var message claudeMessage
 	if json.Unmarshal(raw, &message) != nil || message.ID == "" || !sessionModelPattern.MatchString(message.Model) {
 		return
@@ -59,11 +65,12 @@ func (m claudeMessages) observe(at time.Time, raw json.RawMessage, requestRef st
 	}
 	seen := m[message.ID]
 	if seen == nil {
-		m[message.ID] = &claudeMessageCount{day: SessionDay(at), model: message.Model, counts: counts, requestRef: requestRef}
+		m[message.ID] = &claudeMessageCount{day: SessionDay(at), model: message.Model, counts: counts,
+			requestRef: source.requestRef, beforeLocalRequests: source.beforeLocalRequests}
 		return
 	}
 	if seen.requestRef == "" {
-		seen.requestRef = requestRef
+		seen.requestRef = source.requestRef
 	}
 	seen.counts = claudeCounts{
 		input:      max(seen.counts.input, counts.input),
@@ -74,12 +81,16 @@ func (m claudeMessages) observe(at time.Time, raw json.RawMessage, requestRef st
 }
 
 func (m claudeMessages) inherited(requests map[string]bool) bool {
+	copied, local := false, false
 	for _, message := range m {
-		if message.requestRef != "" && !requests[message.requestRef] {
-			return true
+		switch {
+		case requests[message.requestRef]:
+			local = true
+		case message.requestRef != "" && message.beforeLocalRequests:
+			copied = true
 		}
 	}
-	return false
+	return copied && local
 }
 
 func (m claudeMessages) provablyLocal(requests map[string]bool) claudeMessages {

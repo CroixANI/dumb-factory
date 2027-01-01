@@ -214,12 +214,63 @@ func TestClaudeMatchedRequestsKeepTheZeroBaseline(t *testing.T) {
 func TestClaudeForkWithoutFirstCostKeepsLaterCostUnknown(t *testing.T) {
 	log := strings.Join([]string{
 		`{"type":"assistant","timestamp":"2027-01-01T09:00:00Z","requestRef":"req_original","message":{"id":"msg_0","model":"claude-opus-5-5","usage":{"input_tokens":500,"output_tokens":0}}}`,
-		`{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":500,"outputTokens":0,"cacheReadInputTokens":0,"cacheCreationInputTokens":0}}}`,
+		`{"type":"api-request","id":"req_local"}`,
+		`{"type":"assistant","timestamp":"2027-01-01T09:05:00Z","requestRef":"req_local","message":{"id":"msg_local","model":"claude-opus-5-5","usage":{"input_tokens":10,"output_tokens":0}}}`,
+		`{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":510,"outputTokens":0,"cacheReadInputTokens":0,"cacheCreationInputTokens":0}}}`,
 		`{"type":"assistant","timestamp":"2027-01-02T09:00:00Z","message":{"id":"msg_1","model":"claude-opus-5-5","usage":{"input_tokens":40,"output_tokens":0}}}`,
-		`{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":540,"outputTokens":0,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":9}}}`,
+		`{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":550,"outputTokens":0,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":9}}}`,
 	}, "\n")
 	assertClaudeUsage(t, mustReadClaudeUsage(t, log), SessionLogUsage{Partial: true, Usage: []SessionUsage{
+		{Day: "2027-01-01", Model: claudeTestModel, SessionTokens: claudeSessionTokens(10, 0, 0, 0)},
 		{Day: "2027-01-02", Model: claudeTestModel, SessionTokens: claudeSessionTokens(40, 0, 0, 0)},
+	}})
+}
+
+func TestClaudeUnmatchedRequestAloneKeepsTheZeroBaseline(t *testing.T) {
+	logs := map[string][]string{
+		"missing request entry": {
+			`{"type":"api-request","id":"req_1"}`,
+			`{"type":"assistant","timestamp":"2027-01-01T09:00:00Z","requestRef":"req_1","message":{"id":"msg_1","model":"claude-opus-5-5","usage":{"input_tokens":30,"output_tokens":0}}}`,
+			`{"type":"assistant","timestamp":"2027-01-01T09:01:00Z","requestRef":"req_missing","message":{"id":"msg_2","model":"claude-opus-5-5","usage":{"input_tokens":10,"output_tokens":0}}}`,
+		},
+		"no request entries": {
+			`{"type":"assistant","timestamp":"2027-01-01T09:00:00Z","requestRef":"req_1","message":{"id":"msg_1","model":"claude-opus-5-5","usage":{"input_tokens":30,"output_tokens":0}}}`,
+			`{"type":"assistant","timestamp":"2027-01-01T09:01:00Z","requestRef":"req_2","message":{"id":"msg_2","model":"claude-opus-5-5","usage":{"input_tokens":10,"output_tokens":0}}}`,
+		},
+	}
+	for name, lines := range logs {
+		t.Run(name+" with totals", func(t *testing.T) {
+			assertClaudeUsage(t, mustReadClaudeUsage(t, strings.Join(append(slices.Clone(lines), claudeTestTotal(t, 40)), "\n")), SessionLogUsage{Usage: []SessionUsage{
+				{Day: "2027-01-01", Model: claudeTestModel, SessionTokens: claudeSessionTokens(40, 0, 0, 0), CostUSD: sessionCost(0.4)},
+			}})
+		})
+		t.Run(name+" without totals", func(t *testing.T) {
+			assertClaudeUsage(t, mustReadClaudeUsage(t, strings.Join(lines, "\n")), SessionLogUsage{Partial: true, Usage: []SessionUsage{
+				{Day: "2027-01-01", Model: claudeTestModel, SessionTokens: claudeSessionTokens(40, 0, 0, 0)},
+			}})
+		})
+	}
+}
+
+func TestClaudeForkModelWithUnreadableFirstTotalTakesItsBaselineLater(t *testing.T) {
+	log := strings.Join([]string{
+		`{"type":"assistant","timestamp":"2027-01-01T08:00:00Z","requestRef":"req_original","message":{"id":"msg_0","model":"claude-sonnet-5-5","usage":{"input_tokens":300,"output_tokens":0}}}`,
+		`{"type":"api-request","id":"req_1"}`,
+		`{"type":"assistant","timestamp":"2027-01-01T09:00:00Z","requestRef":"req_1","message":{"id":"msg_1","model":"claude-opus-5-5","usage":{"input_tokens":10,"output_tokens":0}}}`,
+		`{"type":"api-request","id":"req_2"}`,
+		`{"type":"assistant","timestamp":"2027-01-01T09:01:00Z","requestRef":"req_2","message":{"id":"msg_2","model":"claude-sonnet-5-5","usage":{"input_tokens":20,"output_tokens":0}}}`,
+		`{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":510,"outputTokens":0,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":5},"claude-sonnet-5-5":{"inputTokens":"unreadable"}}}`,
+		`{"type":"user","timestamp":"2027-01-02T09:00:00Z"}`,
+		`{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":530,"outputTokens":0,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":7},"claude-sonnet-5-5":{"inputTokens":820,"outputTokens":0,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":8}}}`,
+		`{"type":"user","timestamp":"2027-01-03T09:00:00Z"}`,
+		`{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":540,"outputTokens":0,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":8},"claude-sonnet-5-5":{"inputTokens":827,"outputTokens":0,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":10}}}`,
+	}, "\n")
+	assertClaudeUsage(t, mustReadClaudeUsage(t, log), SessionLogUsage{Partial: true, Usage: []SessionUsage{
+		{Day: "2027-01-01", Model: claudeTestModel, SessionTokens: claudeSessionTokens(10, 0, 0, 0)},
+		{Day: "2027-01-01", Model: "claude-sonnet-5-5", SessionTokens: claudeSessionTokens(20, 0, 0, 0)},
+		{Day: "2027-01-02", Model: claudeTestModel, SessionTokens: claudeSessionTokens(20, 0, 0, 0), CostUSD: sessionCost(2)},
+		{Day: "2027-01-03", Model: claudeTestModel, SessionTokens: claudeSessionTokens(10, 0, 0, 0), CostUSD: sessionCost(1)},
+		{Day: "2027-01-03", Model: "claude-sonnet-5-5", SessionTokens: claudeSessionTokens(7, 0, 0, 0), CostUSD: sessionCost(2)},
 	}})
 }
 
@@ -257,6 +308,34 @@ func TestClaudeRootSessionsInFolderMatchTheInitialFolderExactly(t *testing.T) {
 	wantClaudeTestTree(t, readClaudeTestTree(t, home, "dash"), "dash", 10, false, true)
 	if ids, _ := ClaudeRootSessionsInFolder(logs, "/work/a-b"); !reflect.DeepEqual(ids, []string{"dash"}) {
 		t.Fatalf("sessions in /work/a-b = %q", ids)
+	}
+}
+
+func TestClaudeRootSessionsInFolderResolveLinks(t *testing.T) {
+	base := t.TempDir()
+	real := filepath.Join(base, "real")
+	if err := os.Mkdir(real, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("cannot create a link: %v", err)
+	}
+	home := t.TempDir()
+	writeClaudeTestLog(t, home, "-base-link/via-link.jsonl", claudeTestHead(t, "via-link", "", link), claudeTestTotal(t, 10))
+	writeClaudeTestLog(t, home, "-base-real/via-real.jsonl", claudeTestHead(t, "via-real", "", real), claudeTestTotal(t, 20))
+	writeClaudeTestLog(t, home, "-base-other/other.jsonl", claudeTestHead(t, "other", "", filepath.Join(base, "other")), claudeTestTotal(t, 30))
+	logs, err := ListClaudeLogs(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, folder := range []string{real, link, link + string(filepath.Separator)} {
+		if ids, unreadable := ClaudeRootSessionsInFolder(logs, folder); !reflect.DeepEqual(ids, []string{"via-link", "via-real"}) || unreadable != 0 {
+			t.Errorf("sessions in %s = %q (%d unreadable), want via-link and via-real", folder, ids, unreadable)
+		}
+	}
+	if ids, _ := ClaudeRootSessionsInFolder(logs, filepath.Join(link, "..", "other")); !reflect.DeepEqual(ids, []string{"other"}) {
+		t.Errorf("sessions in the deleted folder = %q, want other", ids)
 	}
 }
 
