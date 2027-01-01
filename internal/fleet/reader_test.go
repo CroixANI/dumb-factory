@@ -291,24 +291,10 @@ func TestScanDropsUnreadableLimits(t *testing.T) {
 func TestScanChangesNothing(t *testing.T) {
 	d := newStateDir(t)
 	d.writeStatistics("o/r")
-	list := func() []string {
-		t.Helper()
-		var entries []string
-		err := filepath.Walk(d.root, func(path string, info os.FileInfo, err error) error {
-			if err == nil {
-				entries = append(entries, path+" "+info.Mode().String()+" "+info.ModTime().String())
-			}
-			return err
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return entries
-	}
-	before := list()
+	before := fileTree(t, d.root)
 	d.scan(d.reader())
 	scanStatistics(t, NewStatisticsReader(d.root, Options{}))
-	if after := list(); !reflect.DeepEqual(before, after) {
+	if after := fileTree(t, d.root); !reflect.DeepEqual(before, after) {
 		t.Errorf("scan changed files:\n%v\n%v", before, after)
 	}
 }

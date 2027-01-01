@@ -40,7 +40,7 @@ Dependencies use task IDs until the release graph assigns issue numbers. The rec
 
 ## 5. Statistics page
 
-- [ ] 5.1 Blocked by 1.2. Read session records separately in `internal/fleet`. Test a factory owner named `sessions`, a scan that skips `.sessions`, an empty directory, many records, atomic replacement, damaged files and unknown versions. Verify that the hub writes nothing. Estimate 290 lines.
+- [x] 5.1 Blocked by 1.2. Read session records separately in `internal/fleet`. Test a factory owner named `sessions`, a scan that skips `.sessions`, an empty directory, many records, atomic replacement, damaged files and unknown versions. Verify that the hub writes nothing. Estimate 290 lines.
 - [ ] 5.2 Blocked by 5.1. Aggregate sessions in `internal/stats` by category and provider/model. Test both periods, repository selection, missing repositories, two models over two days, known and unknown cost, a measured zero, partial records and approximate days together. Verify unchanged factory totals and signals. Estimate 320 lines.
 - [ ] 5.3 Blocked by 5.2. Render [Sessions outside factories](design.md#page) and document coverage in the statistics guide. Test no listed or usable factory, no sessions, omitted records, refresh, escaping, mixed cost coverage, both marks, a 360-pixel viewport and unchanged repository counts. Estimate 340 lines.
 - [ ] 5.4 Blocked by 4.5 and 5.2. Aggregate each session once by its exact label set. Test one PR across providers, two orchestrators sharing two labels in different orders, unlabeled sessions, period and repository filters, incomplete costs and task rows that sum to the section total. Estimate 230 lines.
