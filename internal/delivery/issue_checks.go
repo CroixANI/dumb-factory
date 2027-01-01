@@ -50,6 +50,8 @@ type issueChecks struct {
 	openSession sessionOpener
 	reviewRound int
 	ciAttempt   int
+
+	recheckPublished func(ctx context.Context) error
 }
 
 type checkFailure struct {
@@ -126,7 +128,7 @@ func (c *issueChecks) checkHead(ctx context.Context, head, noRepair string) (boo
 		return false, fmt.Errorf("%w: check %q failed on %s and no check repair starts: %w", errChecksFailed, name, head, err)
 	}
 	c.repairs++
-	if err := c.repair(ctx, head, *failure); errors.Is(err, errCoderHandoff) {
+	if err := c.repair(ctx, head, *failure); errors.Is(err, errCoderHandoff) || errors.Is(err, errPublishedStale) {
 		c.repairs--
 		return false, err
 	} else if err != nil {
@@ -271,7 +273,7 @@ func (c *issueChecks) runRepairCoder(ctx context.Context, head, prompt string) (
 	turn := c.w.gate.coderTurn(ctx)
 	interrupted := false
 	for attempt := 1; ; attempt++ {
-		resp, provider, err := c.runRepairTurn(ctx, turn, head, prompt)
+		resp, provider, err := c.runRepairTurn(ctx, turn, head, prompt, attempt > 1)
 		if errors.Is(err, errCoderChanged) {
 			c.logger.Info("coder settings changed before launch; rechecking the check repair", "check_repair", c.repairs)
 			if err := c.recheckRepair(ctx, turn, head, interrupted); err != nil {
@@ -308,7 +310,12 @@ func (c *issueChecks) runRepairCoder(ctx context.Context, head, prompt string) (
 }
 
 func (c *issueChecks) recheckRepair(ctx context.Context, turn *agentTurn, head string, interrupted bool) error {
-	if err := c.w.revalidateAfterPause(ctx, c.logger, c.issue, c.dir); err != nil {
+	if err := c.revalidate(ctx); err != nil {
+		if turn != nil && interrupted && ctx.Err() == nil {
+			if cause := c.verifyWorktree(ctx, head); cause != nil {
+				err = errors.Join(err, c.w.wm.Hold(c.dir, cause.Error()))
+			}
+		}
 		return err
 	}
 	if turn.refresh() {
@@ -319,13 +326,31 @@ func (c *issueChecks) recheckRepair(ctx context.Context, turn *agentTurn, head s
 			return err
 		}
 	}
-	if err := c.verifyWorktree(ctx, head); err != nil {
+	if err := c.verifyContinued(ctx, turn, head); err != nil {
 		return fmt.Errorf("after a pause: %w", err)
 	}
 	return nil
 }
 
-func (c *issueChecks) runRepairTurn(ctx context.Context, turn *agentTurn, head, prompt string) (*runner.CoderResult, string, error) {
+func (c *issueChecks) revalidate(ctx context.Context) error {
+	if !c.published() {
+		return c.w.revalidateAfterPause(ctx, c.logger, c.issue, c.dir)
+	}
+	if c.recheckPublished == nil {
+		return errors.New("the check repair cannot revalidate its published pull request")
+	}
+	return c.recheckPublished(ctx)
+}
+
+func (c *issueChecks) verifyContinued(ctx context.Context, turn *agentTurn, head string) error {
+	err := c.verifyWorktree(ctx, head)
+	if err == nil || turn == nil || ctx.Err() != nil {
+		return err
+	}
+	return c.w.refuseHandoff(c.logger, c.dir, err)
+}
+
+func (c *issueChecks) runRepairTurn(ctx context.Context, turn *agentTurn, head, prompt string, continued bool) (*runner.CoderResult, string, error) {
 	if turn != nil {
 		session, err := selectSession(ctx, c.session, turn, c.openSession, c.branch, head)
 		c.session = session
@@ -335,6 +360,9 @@ func (c *issueChecks) runRepairTurn(ctx context.Context, turn *agentTurn, head, 
 		ctx = turn.enter(ctx)
 	}
 	verify := func(ctx context.Context) error { return c.verifyWorktree(ctx, head) }
+	if continued {
+		verify = func(ctx context.Context) error { return c.verifyContinued(ctx, turn, head) }
+	}
 	if c.session != nil {
 		resp, err := c.session.run(ctx, stepCheckRepair, c.issue.Number, c.dir, c.branch, head, prompt, verify)
 		return resp, c.session.agent.Provider, err

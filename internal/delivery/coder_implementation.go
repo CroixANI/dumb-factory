@@ -20,26 +20,37 @@ type implementationRun struct {
 	base   string
 	turn   *agentTurn
 	edits  *git.EditSession
+
+	headlessStarted bool
+	waited          bool
 }
 
 func (w *issueWorker) runImplementation(ctx context.Context, logger *slog.Logger, issue *github.Issue, prompt, dir, base string,
 	coder *runner.SubprocessCoder, turn *agentTurn, open sessionOpener,
 ) (*runner.CoderResult, *issueCoderSession, error) {
 	edits := w.wm.EditSession(w.cfg.Repo, fmt.Sprintf("work/issue-%d-", issue.Number), turn.provider(""))
+	edits.Expect("", base)
 	beginEditsAs(coder, edits)
-	run := implementationRun{w: w, logger: logger, issue: issue, dir: dir, base: base, turn: turn, edits: edits}
-	headlessStarted := false
+	run := &implementationRun{w: w, logger: logger, issue: issue, dir: dir, base: base, turn: turn, edits: edits}
+	begin := coder.BeginEdits
+	coder.BeginEdits = func(ctx context.Context, dir string) (string, func(context.Context, []string, string) error, error) {
+		branch, commit, err := begin(ctx, dir)
+		run.headlessStarted = run.headlessStarted || err == nil
+		return branch, commit, err
+	}
 	var session *issueCoderSession
 	for {
 		if !turn.usesACP() {
-			resp, err := w.implement(turn.enter(ctx), logger, issue, prompt, dir, coder, turn.provider(""), edits.ImplementationSnapshot)
-			if !errors.Is(err, errCoderTransport) {
-				return resp, nil, err
+			resp, err := w.implementVerified(turn.enter(ctx), logger, issue, prompt, dir, coder, turn.provider(""), run.headlessSnapshot, run.verifyFreshHeadless)
+			switch {
+			case errors.Is(err, errCoderTransport):
+				continue
+			case ctx.Err() == nil && (errors.Is(err, errCheckoutUnsafe) || errors.Is(err, git.ErrCheckoutMoved)):
+				err = w.refuseHandoff(logger, dir, err)
 			}
-			headlessStarted = edits.Branch() != ""
-			continue
+			return resp, nil, err
 		}
-		if err := run.admitACP(ctx, headlessStarted); err != nil {
+		if err := run.admitACP(ctx); err != nil {
 			return nil, nil, err
 		}
 		if session == nil || session.agent != turn.agent {
@@ -54,15 +65,37 @@ func (w *issueWorker) runImplementation(ctx context.Context, logger *slog.Logger
 	}
 }
 
-func (r implementationRun) admitACP(ctx context.Context, headlessStarted bool) error {
+func (r *implementationRun) headlessSnapshot(ctx context.Context, dir string) (git.ImplementationSnapshot, error) {
+	snapshot, err := r.edits.ImplementationSnapshot(ctx, dir)
+	if err != nil {
+		err = fmt.Errorf("%w: %w", errCheckoutUnsafe, err)
+	}
+	return snapshot, err
+}
+
+func (r *implementationRun) verifyFreshHeadless(ctx context.Context, waited bool) error {
+	if !waited && !r.waited {
+		return nil
+	}
+	head := r.base
+	if r.edits.Branch() != "" {
+		head = r.edits.BaseHead()
+	}
+	if err := r.w.wm.VerifyHeadlessWorktree(ctx, r.dir, r.w.cfg.Repo, r.edits.Branch(), head); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("%w: %w", errCheckoutUnsafe, err)
+	}
+	return nil
+}
+
+func (r *implementationRun) admitACP(ctx context.Context) error {
 	var err error
-	switch {
-	case headlessStarted:
+	if r.headlessStarted {
 		err = fmt.Errorf("a headless attempt already uses branch %s, and a new ACP implementation needs a clean detached checkout", r.edits.Branch())
-	case r.edits.Branch() != "":
+	} else {
 		err = r.verifyUntouched(ctx)
-	default:
-		err = r.w.wm.VerifyIssueWorktree(ctx, r.issue.Number, r.w.cfg.Repo, r.base)
 	}
 	if err == nil {
 		return nil
@@ -73,21 +106,39 @@ func (r implementationRun) admitACP(ctx context.Context, headlessStarted bool) e
 	return r.w.refuseHandoff(r.logger, r.dir, err)
 }
 
-func (r implementationRun) verifyUntouched(ctx context.Context) error {
+func (r *implementationRun) verifyUntouched(ctx context.Context) error {
+	if r.edits.Branch() == "" {
+		return r.w.wm.VerifyIssueWorktree(ctx, r.issue.Number, r.w.cfg.Repo, r.base)
+	}
 	return r.w.wm.VerifyBranchWorktree(ctx, r.dir, r.w.cfg.Repo, r.edits.Branch(), r.edits.BaseHead())
 }
 
-func (r implementationRun) afterACP(ctx context.Context, err error) (bool, error) {
+func (r *implementationRun) verifyStoppedACP(ctx context.Context, err error, quota *runner.QuotaError) error {
+	switch {
+	case quota.Unreaped:
+		return errors.New("a process of the interrupted ACP coder may still run")
+	case errors.Is(err, errACPCommit):
+		return errors.New("the interrupted ACP coder already reached its commit")
+	}
+	return r.verifyUntouched(ctx)
+}
+
+func (r *implementationRun) afterACP(ctx context.Context, err error) (bool, error) {
+	quota, stopped := runner.AsQuotaError(err)
 	skipped, changed := errors.Is(err, errProviderPaused), errors.Is(err, errCoderChanged)
-	if ctx.Err() != nil || (!skipped && !changed) {
-		if _, quota := runner.AsQuotaError(err); quota && ctx.Err() == nil {
-			if cause := r.verifyUntouched(ctx); cause != nil && ctx.Err() == nil {
-				return false, errors.Join(r.w.refuseHandoff(r.logger, r.dir, cause), err)
-			}
-		}
+	if ctx.Err() != nil || (!stopped && !skipped && !changed) {
 		return false, err
 	}
-	if skipped {
+	if stopped && !skipped {
+		if cause := r.verifyStoppedACP(ctx, err, quota); cause != nil {
+			if ctx.Err() != nil {
+				return false, ctx.Err()
+			}
+			return false, errors.Join(r.w.refuseHandoff(r.logger, r.dir, cause), err)
+		}
+	}
+	r.waited = true
+	if stopped || skipped {
 		r.logger.Info("implementation waiting for provider quota pause; keeping slot, claim and worktree",
 			"provider", r.turn.agent.Provider, "worktree", r.dir)
 		if err := r.w.gate.waitAvailable(r.turn.enter(ctx), r.turn.agent.Provider); err != nil {

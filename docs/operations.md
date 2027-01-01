@@ -536,9 +536,13 @@ A quota can stop a coder after it changed files. What happens next depends on th
 | headless | headless | The current coder continues with the verified edits. |
 | headless, in an implementation | ACP | No coder starts once the headless coder ran and created its branch. |
 | headless, in a fix or repair | ACP | The current coder continues only in a clean checkout at the expected commit. |
-| ACP | any | Uncommitted edits stay for inspection, and no coder starts. |
+| ACP | any | Uncommitted edits stay for inspection, and no coder starts. A clean checkout at the expected commit continues with a fresh session. |
 
-A headless check repair also needs a clean checkout before it continues.
+Before each continuation the factory compares the checkout with the branch and commit of the step. This also applies to a step that waited before its first call. No coder starts if the branch or commit changed. A headless check repair also needs a clean checkout before it continues.
+
+A CI repair keeps its attempt and its edits during a quota pause. The factory rechecks the failed run, the PR and the edits before the current coder continues. If the repair is no longer needed, the factory ends it and gives the attempt back.
+
+After the PR exists, a check repair continues only if the PR keeps its head, issue and approval and no label holds it.
 
 When no coder starts, the log line `the coder did not start` gives the worktree path and the reason. The worktree, its edits, branch and commits stay unchanged, also after the factory stops. The attempt uses no review round or repair. An issue without a PR is not started again until the factory restarts. A Draft gets a comment with the reason and the label `automation-stopped`. A later change of settings does not continue this work. Inspect the worktree and keep what you need before you remove it.
 

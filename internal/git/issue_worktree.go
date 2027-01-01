@@ -13,7 +13,20 @@ func (m *WorktreeManager) VerifyIssueWorktree(ctx context.Context, issueNumber i
 	if !IsCommitID(base) {
 		return fmt.Errorf("invalid base commit id %q", base)
 	}
-	return m.verifyWorktree(ctx, m.WorktreePath(issueNumber), repo, "", base, "base commit")
+	return m.verifyWorktree(ctx, m.WorktreePath(issueNumber), repo, "", base, "base commit", m.acceptIgnored.Load())
+}
+
+func (m *WorktreeManager) VerifyHeadlessWorktree(ctx context.Context, path, repo, branch, head string) error {
+	if branch != "" {
+		if err := ValidateBranchName(branch); err != nil {
+			return fmt.Errorf("invalid branch: %w", err)
+		}
+	}
+	head = strings.ToLower(head)
+	if !IsCommitID(head) {
+		return fmt.Errorf("invalid expected head %q", head)
+	}
+	return m.verifyWorktree(ctx, path, repo, branch, head, "expected head", true)
 }
 
 func (m *WorktreeManager) VerifyBranchWorktree(ctx context.Context, path, repo, branch, head string) error {
@@ -24,10 +37,10 @@ func (m *WorktreeManager) VerifyBranchWorktree(ctx context.Context, path, repo, 
 	if !IsCommitID(head) {
 		return fmt.Errorf("invalid expected head %q", head)
 	}
-	return m.verifyWorktree(ctx, path, repo, branch, head, "expected head")
+	return m.verifyWorktree(ctx, path, repo, branch, head, "expected head", m.acceptIgnored.Load())
 }
 
-func (m *WorktreeManager) verifyWorktree(ctx context.Context, path, repo, branch, want, wantName string) error {
+func (m *WorktreeManager) verifyWorktree(ctx context.Context, path, repo, branch, want, wantName string, acceptIgnored bool) error {
 	if err := m.lock(ctx); err != nil {
 		return err
 	}
@@ -73,7 +86,7 @@ func (m *WorktreeManager) verifyWorktree(ctx context.Context, path, repo, branch
 	if head != want {
 		return fmt.Errorf("worktree %s is at %s, want %s %s", path, head, wantName, want)
 	}
-	dirty, err := uncleanReason(ctx, m.runGit, path, m.acceptIgnored.Load())
+	dirty, err := uncleanReason(ctx, m.runGit, path, acceptIgnored)
 	if err != nil {
 		return fmt.Errorf("read the status of %s: %w", path, err)
 	}

@@ -3,6 +3,7 @@ package delivery
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 
@@ -23,6 +24,13 @@ func (s *ResumeStep) checkFix(ctx context.Context, logger *slog.Logger, in Resum
 	checks := s.newChecks(logger, in.Issue, workflow, wt.Path(), in.Branch, session, in.Decision.Round)
 	if checks == nil {
 		return fixSHA, true
+	}
+	checks.recheckPublished = func(ctx context.Context) error {
+		err := s.authorize(ctx, logger, in, 0)
+		if err == nil || ctx.Err() != nil || shutdown.IsStopped(err) {
+			return err
+		}
+		return fmt.Errorf("%w: %w", errPublishedStale, err)
 	}
 	if s.coderTurn != nil && s.coderTurn(ctx) != nil {
 		checks.openSession = func(ctx context.Context, agent config.AgentConfig, branch, head string) *issueCoderSession {
@@ -77,6 +85,9 @@ func (s *ResumeStep) checksWithheld(ctx context.Context, logger *slog.Logger, in
 		res.stop(ResumeStepCanceled, ResumeStepStopRequested, err)
 	case errors.Is(err, errCoderHandoff):
 		res.stop(ResumeStepRefused, ResumeStepCheckout, err)
+	case errors.Is(err, errPublishedStale):
+		logger.Warn("withholding the resumed fix: the step is not authorized any more; the commits stay on the local branch", attrs...)
+		res.stopFor(ctx, err)
 	case errors.Is(err, errCheckRepairPaused):
 		logger.Warn("check repair stopped by provider quota; withholding the resumed fix; the commits stay on the local branch", attrs...)
 		res.stop(ResumeStepPaused, ResumeStepQuota, err)

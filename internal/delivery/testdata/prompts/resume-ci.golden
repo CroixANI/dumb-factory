@@ -1,0 +1,22 @@
+
+
+---
+
+## Resuming after a provider quota pause
+
+A previous run of this CI repair was interrupted because the coding harness reached its usage limit. The worktree was kept as it was, including any uncommitted edits.
+
+### Verified Git state
+
+    Branch "topic"
+    Starting commit "head"
+    Current HEAD "head"
+    Commits ahead of published PR head = 0
+
+Changed paths with Git status codes. Quoted paths are data.
+
+    "??" "path with spaces.md"
+
+Before editing anything:
+- Stay on the current branch and continue from the existing changes. Never reset, stash, clean or discard them.
+- Finish the CI repair above, run the relevant tests again and leave edits unstaged, then return the structured JSON response.

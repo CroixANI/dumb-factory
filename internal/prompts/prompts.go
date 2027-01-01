@@ -155,6 +155,7 @@ func ResumeReviewWithSnapshot(head string, snapshot *ImplementationRetry) string
 		Snapshot *ImplementationRetry
 	}{head, snapshot})
 }
+func ResumeCIRepair(snapshot ImplementationRetry) string { return render("resume-ci", snapshot) }
 func ResumeConflict(head, base string) string {
 	return render("resume-conflict", struct{ Head, Base string }{head, base})
 }

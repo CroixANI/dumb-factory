@@ -12,12 +12,24 @@ const coderHandoffRefused escalationReason = "interrupted work in the local chec
 var (
 	errCoderHandoff   = errors.New("interrupted work cannot pass to the current coder")
 	errCoderTransport = errors.New("the current coder uses another transport")
+	errCheckoutUnsafe = errors.New("the checkout does not match the interrupted step")
 )
 
-type handoffCheck func(ctx context.Context, logger *slog.Logger, dir, branch, head string) error
+type handoffGuard interface {
+	admitHandoff(ctx context.Context, logger *slog.Logger, dir, branch, head string) error
+	admitHeadless(ctx context.Context, logger *slog.Logger, dir, branch, head string) error
+	refuseHandoff(logger *slog.Logger, dir string, cause error) error
+}
 
 func (w *issueWorker) admitHandoff(ctx context.Context, logger *slog.Logger, dir, branch, head string) error {
-	err := w.wm.VerifyBranchWorktree(ctx, dir, w.cfg.Repo, branch, head)
+	return w.admitVerified(ctx, logger, dir, w.wm.VerifyBranchWorktree(ctx, dir, w.cfg.Repo, branch, head))
+}
+
+func (w *issueWorker) admitHeadless(ctx context.Context, logger *slog.Logger, dir, branch, head string) error {
+	return w.admitVerified(ctx, logger, dir, w.wm.VerifyHeadlessWorktree(ctx, dir, w.cfg.Repo, branch, head))
+}
+
+func (w *issueWorker) admitVerified(ctx context.Context, logger *slog.Logger, dir string, err error) error {
 	if err == nil {
 		return nil
 	}

@@ -55,7 +55,7 @@ func newLiveFix(t *testing.T, coder config.AgentConfig) *liveFix {
 		}
 	})
 	loop.agents, loop.workDir, loop.branch, loop.checkpoint.branch = l.live, l.dir, branch, branch
-	loop.openSession, loop.admitHandoff = sessions.open, l.w.admitHandoff
+	loop.openSession, loop.handoff = sessions.open, l.w
 	loop.newCoder = func(int) runner.Coder { return l.w.newReviewFixCoder("fix", discardLogger()) }
 	loop.coderProvider, loop.waitProvider = coder.ResolvedCoder().Provider, l.gate.waitAvailable
 	loop.checkoutHead = func(ctx context.Context, repo, dir, branch string) (string, error) {

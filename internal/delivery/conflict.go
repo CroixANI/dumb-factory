@@ -141,7 +141,11 @@ type conflictRepairer struct {
 	snapshot     func(ctx context.Context, repo, prURL string) (github.PRSnapshot, error)
 	reportRead   func(ctx context.Context, repo, prURL string) (github.PRSnapshot, error)
 	revalidate   func(ctx context.Context) error
-	sleep        func(ctx context.Context, d time.Duration) error
+	handoff      handoffGuard
+	verifyClaim  claimCheck
+
+	authorizeRepair func(ctx context.Context) error
+	sleep           func(ctx context.Context, d time.Duration) error
 }
 
 func (r *conflictRepairer) log() *slog.Logger {
@@ -761,6 +765,7 @@ func (r *conflictRepairer) resumeAfterPause(g *providerGate, revalidate func(ctx
 	r.coderTurn = g.coderTurn
 	r.waitProvider = g.waitAvailable
 	r.revalidate = revalidate
+	r.authorizeRepair = func(ctx context.Context) error { return g.authorizeLaunch(ctx, roleFix) }
 	return r
 }
 

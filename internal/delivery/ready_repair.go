@@ -110,6 +110,7 @@ func (w readyRepairWorker) repairReady(ctx context.Context, logger *slog.Logger,
 	r.snapshot = w.checkedSnapshot(o, *issue, s.Number)
 	r.reportRead = w.reportSnapshot(o, *issue, s.Number)
 	w.checkCIFixes(r, logger, issue, task, w.authorize)
+	r.verifyClaim = nil
 	r.checks = w.recoveredChecks(logger, wt.Path(), pr.branch, *issue, w.authorize)
 	fresh, outcome, err := o.readRepairRequest(ctx, request, r.snapshot)
 	if err != nil || outcome != "" || fresh == nil {
@@ -120,7 +121,7 @@ func (w readyRepairWorker) repairReady(ctx context.Context, logger *slog.Logger,
 	}
 	newLoop := func() *reviewLoop {
 		loop := w.newReviewLoop(issue, task, wt.Path(), pr.branch, pr.url, logger)
-		loop.snapshot = r.snapshot
+		loop.snapshot, loop.verifyClaim = r.snapshot, nil
 		return loop
 	}
 	action, err := w.recover(ctx, r, *fresh, request, newLoop)

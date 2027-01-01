@@ -35,6 +35,7 @@ type issueWorker struct {
 	registry    *prRegistry
 	gate        *providerGate
 	revalidate  func(ctx context.Context, issue int) error
+	claim       claimReader
 	tele        *Telemetry
 	records     *store.ReviewRecords
 	updates     *branchUpdater
@@ -478,6 +479,7 @@ func (w *issueWorker) newRepairer(issue *github.Issue, task taskPrompts, dir, br
 	r.newCIChecks = func(attempt int) *issueChecks {
 		return w.newCIChecks(logger, issue, task.implement, dir, branch, attempt)
 	}
+	r.handoff, r.verifyClaim = w, w.claimCheck(issue)
 	var revalidate func(ctx context.Context) error
 	if w.revalidate != nil {
 		revalidate = func(ctx context.Context) error { return w.revalidate(ctx, issue.Number) }
@@ -608,7 +610,8 @@ func (w *issueWorker) newReviewLoop(issue *github.Issue, task taskPrompts, dir, 
 			return co.HeadSHA, err
 		},
 		coderProvider: w.cfg.Coder.ResolvedCoder().Provider,
-		admitHandoff:  w.admitHandoff,
+		handoff:       w,
+		verifyClaim:   w.claimCheck(issue),
 		snapshot:      github.FetchPRSnapshot,
 		retryDelay:    w.poll,
 		records:       w.records,

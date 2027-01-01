@@ -38,8 +38,7 @@ func (w *issueWorker) ciCoder(logger *slog.Logger, task taskPrompts) func(int) r
 	return func(n int) runner.Coder {
 		coder := w.newCoder(fmt.Sprintf("ci-fix-%d", n), logger)
 		coder.HostChecks = coder.HostChecks && !task.archive
-		configureEdits(coder, w.cfg, w.wm, "")
-		return w.gate.gateCoder(coder, roleFix)
+		return w.continuableFixCoder(coder)
 	}
 }
 
@@ -215,9 +214,19 @@ func (r *conflictRepairer) runCI(ctx context.Context, s github.PRSnapshot, f *gi
 	if r.coderTurn != nil {
 		turn = r.coderTurn(ctx)
 	}
-	resp, runErr := r.newCICoder(b.Attempts).Run(turn.enter(ctx), prompt, r.workDir)
+	attempt := ciAttempt{r: r, logger: logger, turn: turn, snap: s, failed: f, client: client, number: b.Attempts}
+	resp, runErr := attempt.run(ctx, prompt)
 	if turn != nil && ctx.Err() == nil {
+		outcome, ended := endedPR(runErr)
 		switch {
+		case ended:
+			return conflictAction{stop: true, outcome: outcome}, unreserved.save(path)
+		case errors.Is(runErr, errCoderHandoff):
+			b = unreserved
+			return handoff(ciUnsafe)
+		case errors.Is(runErr, errCIObsolete):
+			logger.Info("interrupted CI recovery is no longer needed; its attempt is not spent", "attempts", unreserved.Attempts, "err", runErr)
+			return conflictAction{}, unreserved.save(path)
 		case errors.Is(runErr, errProviderPaused):
 			logger.Info("CI recovery waits for provider quota; keeping its attempt", "provider", turn.agent.Provider, "attempts", unreserved.Attempts)
 			return conflictAction{}, unreserved.save(path)
@@ -259,7 +268,7 @@ func (r *conflictRepairer) runCI(ctx context.Context, s github.PRSnapshot, f *gi
 	if runErr != nil || resp == nil || resp.Status != "success" || (deref(resp.Branch) != "" && deref(resp.Branch) != r.branch) {
 		return handoff(ciUnsafe)
 	}
-	checked, failedCheck, err := r.checkCIFix(ctx, logger, b.Attempts, co.HeadSHA)
+	checked, failedCheck, err := r.checkCIFix(ctx, logger, b.Attempts, s.HeadSHA, co.HeadSHA)
 	if err != nil {
 		return r.ciChecksWithheld(ctx, logger, failedCheck, err, handoff)
 	}

@@ -21,7 +21,10 @@ func (m *WorktreeManager) Hold(path, reason string) error {
 		return err
 	}
 	defer m.mu.Unlock()
-	if m.leases[path] != nil {
+	if lease := m.leases[path]; lease != nil {
+		if lease.held == "" {
+			lease.held = reason
+		}
 		return nil
 	}
 	if m.held == nil {

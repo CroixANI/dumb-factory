@@ -15,11 +15,14 @@ import (
 	"dumb-factory/internal/config"
 )
 
+var ErrCheckoutMoved = errors.New("checkout differs from the expected one")
+
 type EditSession struct {
 	manager                   *WorktreeManager
 	repo, newBranch, provider string
 	dir, private              string
 	checkout                  VerifiedCheckout
+	expected                  VerifiedCheckout
 	committed                 string
 	strict                    bool
 }
@@ -29,6 +32,10 @@ func (s *EditSession) BaseHead() string { return s.checkout.HeadSHA }
 func (s *EditSession) CommittedHead() string { return s.committed }
 
 func (s *EditSession) Branch() string { return s.checkout.Branch }
+
+func (s *EditSession) Expect(branch, head string) {
+	s.expected = VerifiedCheckout{Branch: branch, HeadSHA: head}
+}
 
 func (s *EditSession) Attempt(provider string, clean bool) {
 	s.provider, s.strict = provider, clean
@@ -82,9 +89,12 @@ func (s *EditSession) Begin(ctx context.Context, dir string) (string, func(conte
 			return "", nil, errors.New("edit session worktree changed")
 		}
 		if err := s.verifyBase(ctx); err != nil {
-			return "", nil, err
+			return "", nil, fmt.Errorf("%w: %w", ErrCheckoutMoved, err)
 		}
 		return s.checkout.Branch, s.commit, nil
+	}
+	if err := s.verifyExpected(ctx, dir); err != nil {
+		return "", nil, err
 	}
 	if newBranch != "" {
 		if strings.HasSuffix(newBranch, "-") {
@@ -122,6 +132,33 @@ func (s *EditSession) Begin(ctx context.Context, dir string) (string, func(conte
 	}
 	s.dir, s.private, s.checkout = dir, private, checkout
 	return checkout.Branch, s.commit, nil
+}
+
+func (s *EditSession) verifyExpected(ctx context.Context, dir string) error {
+	want := s.expected
+	if want.HeadSHA == "" {
+		return nil
+	}
+	query := []string{"rev-parse", "--abbrev-ref", "HEAD"}
+	if want.Branch != "" {
+		query = []string{"rev-parse", "--symbolic-full-name", "HEAD"}
+	}
+	ref, err := s.manager.runGit(ctx, dir, query...)
+	if err != nil {
+		return err
+	}
+	head, err := NewChecker(s.manager.runGit).ResolveCommit(ctx, dir, "HEAD")
+	if err != nil {
+		return err
+	}
+	wantRef := "HEAD"
+	if want.Branch != "" {
+		wantRef = BranchRef(want.Branch)
+	}
+	if ref != wantRef || !strings.EqualFold(head, want.HeadSHA) {
+		return fmt.Errorf("%w: %s at %s, want %s at %s", ErrCheckoutMoved, ref, head, wantRef, want.HeadSHA)
+	}
+	return nil
 }
 
 func (s *EditSession) verifyBase(ctx context.Context) error {

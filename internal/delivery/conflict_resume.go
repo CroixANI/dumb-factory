@@ -159,6 +159,7 @@ type publishedRepair struct {
 	setUp         func(ctx context.Context, logger *slog.Logger, dir, branch, head string, approve func(context.Context) error) error
 	approve       func(ctx context.Context, issue github.Issue) error
 	newCIChecks   func(logger *slog.Logger, issue *github.Issue, workflow, dir, branch string, attempt int) *issueChecks
+	claimCheck    func(issue *github.Issue) claimCheck
 	repository    *config.RepositoryConfig
 	verifyBranch  func(ctx context.Context, path, repo, branch, head string) error
 	updates       *branchUpdater
@@ -336,6 +337,9 @@ func (p *publishedRepair) checkCIFixes(r *conflictRepairer, logger *slog.Logger,
 ) {
 	if issue == nil || p.newCIChecks == nil {
 		return
+	}
+	if p.claimCheck != nil {
+		r.verifyClaim = p.claimCheck(issue)
 	}
 	dir, branch := r.workDir, r.branch
 	r.newCIChecks = func(attempt int) *issueChecks {
@@ -677,7 +681,7 @@ func reconcilerReport(logger *slog.Logger, repo string, recovered conflictReport
 func newPublishedRepair(cfg *config.Config, owner, repo, repoRoot, logDir string, slots int, wm *git.WorktreeManager, logger *slog.Logger,
 	gate *providerGate, records *store.ReviewRecords,
 ) *publishedRepair {
-	w := &issueWorker{cfg: cfg, repoRoot: repoRoot, logDir: logDir, slots: slots, wm: wm, logger: logger, gate: gate, records: records}
+	w := &issueWorker{cfg: cfg, repoRoot: repoRoot, logDir: logDir, slots: slots, wm: wm, logger: logger, gate: gate, records: records, claim: github.NewClient(nil).VerifyPRIssueClaim}
 	return &publishedRepair{
 		repo:          cfg.Repo,
 		reviewEnabled: reviewEnabled(cfg),
@@ -720,7 +724,7 @@ func newPublishedRepair(cfg *config.Config, owner, repo, repoRoot, logDir string
 			})
 			r.provider = cfg.Coder.ResolvedCoder().Provider
 			r.newCICoder = w.ciCoder(logger, task)
-			r.prURL = prURL
+			r.prURL, r.handoff = prURL, w
 			return r.resumeAfterPause(gate, nil)
 		},
 		draft: github.DraftPR,
@@ -730,6 +734,7 @@ func newPublishedRepair(cfg *config.Config, owner, repo, repoRoot, logDir string
 		setUp:        branchSetup(cfg, wm),
 		approve:      issueApproval(gate),
 		newCIChecks:  w.newCIChecks,
+		claimCheck:   w.claimCheck,
 		repository:   cfg.Repository,
 		verifyBranch: wm.VerifyBranchWorktree,
 	}

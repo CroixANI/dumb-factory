@@ -61,7 +61,7 @@ func runLiveCoder(c testcmd.Command) int {
 		testcmd.Write(events+".branch", branch)
 	}
 	if action == liveEdit || action == liveEditQuota {
-		testcmd.Write(name+".txt", name+"\n")
+		testcmd.Append(name+".txt", name+"\n")
 	}
 	if action != liveEdit {
 		fmt.Println(limitEnvelope)

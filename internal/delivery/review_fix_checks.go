@@ -19,6 +19,11 @@ func (l *reviewLoop) checkFix(ctx context.Context, logger *slog.Logger, round, m
 		return "", 0, true
 	}
 	checks.openSession = l.openSession
+	checks.recheckPublished = func(ctx context.Context) error {
+		step := publishedStep{pr: l.publication(), head: publishedSHA, snapshot: l.snapshot, verifyClaim: l.verifyClaim, approve: checks.approve, retryDelay: l.retryDelay}
+		_, err := step.await(ctx, logger)
+		return err
+	}
 	head, err := l.localFixHead(ctx)
 	if ctx.Err() != nil {
 		return "", reviewCanceled, false
@@ -66,6 +71,9 @@ func (l *reviewLoop) checksWithheld(ctx context.Context, logger *slog.Logger, ro
 		return reviewCanceled
 	case errors.Is(err, errCoderHandoff):
 		return l.escalate(ctx, logger, round, maxRounds, coderHandoffRefused)
+	case errors.Is(err, errPublishedStale):
+		logger.Warn("withholding the review fix push: the published pull request changed during the check repair; the commits stay on the local branch", attrs...)
+		return l.rejectWrite(ctx, logger, round, maxRounds, headChanged, err)
 	case errors.Is(err, errCheckRepairPaused):
 		logger.Warn("check repair stopped by provider quota; withholding the review fix push; the commits stay on the local branch", attrs...)
 		return reviewPaused

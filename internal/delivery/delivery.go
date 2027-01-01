@@ -114,6 +114,7 @@ func New(opts Options) *Delivery {
 		registry:   registry,
 		gate:       gate,
 		revalidate: githubIssueRevalidator(owner, repo),
+		claim:      github.NewClient(nil).VerifyPRIssueClaim,
 		records:    opts.ReviewRecords,
 
 		repairReady: opts.RepairReady,

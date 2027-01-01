@@ -211,3 +211,46 @@ func TestCleanEditSessionRetainsHiddenPartialWork(t *testing.T) {
 		t.Fatalf("lost partial work: %q, %v", data, err)
 	}
 }
+
+func TestEditSessionRefusesAnUnexpectedCheckout(t *testing.T) {
+	clone, _ := gittest.NewOriginClone(t)
+	m, err := newWorktreeManager(clone, t.TempDir(), "o", "r", time.Now(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	dir, err := m.Prepare(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	git := func(args ...string) string { return gittest.Git(t, dir, false, args...) }
+	git("remote", "set-url", "origin", "https://github.com/o/r.git")
+	base := git("rev-parse", "HEAD")
+	begin := func(newBranch, branch, head string) (*EditSession, error) {
+		s := m.EditSession("o/r", newBranch, "claude")
+		s.Expect(branch, head)
+		_, _, err := s.Begin(ctx, dir)
+		return s, err
+	}
+	git("commit", "-q", "--allow-empty", "-m", "someone else")
+	moved := git("rev-parse", "HEAD")
+	if _, err := begin("work/issue-1-", "", base); !errors.Is(err, ErrCheckoutMoved) || git("branch", "--show-current") != "" {
+		t.Fatalf("moved base = %v", err)
+	}
+	started, err := begin("work/issue-1-", "", moved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range [][2]string{{"work/other", moved}, {started.Branch(), base}, {"", moved}} {
+		if _, err := begin("", want[0], want[1]); !errors.Is(err, ErrCheckoutMoved) {
+			t.Fatalf("checkout expected at %v = %v", want, err)
+		}
+	}
+	if _, err := begin("", started.Branch(), moved); err != nil {
+		t.Fatal(err)
+	}
+	git("commit", "-q", "--allow-empty", "-m", "again")
+	if _, _, err := started.Begin(ctx, dir); !errors.Is(err, ErrCheckoutMoved) {
+		t.Fatalf("continued edits on a moved head = %v", err)
+	}
+}

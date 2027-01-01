@@ -346,6 +346,12 @@ func (g *providerGate) gateReviewer(r *runner.SubprocessReviewer) runner.Reviewe
 var errImplementationStale = errors.New("issue no longer eligible after quota pause")
 
 func (w *issueWorker) implement(ctx context.Context, logger *slog.Logger, issue *github.Issue, prompt, dir string, coder runner.Coder, provider string, collect implementationSnapshot) (*runner.CoderResult, error) {
+	return w.implementVerified(ctx, logger, issue, prompt, dir, coder, provider, collect, nil)
+}
+
+func (w *issueWorker) implementVerified(ctx context.Context, logger *slog.Logger, issue *github.Issue, prompt, dir string, coder runner.Coder, provider string,
+	collect implementationSnapshot, verifyFresh func(ctx context.Context, waited bool) error,
+) (*runner.CoderResult, error) {
 	g := w.gate
 	if g == nil {
 		return tracedCoderRun(ctx, coder, roleImplementation, canonicalProvider(provider), prompt, dir)
@@ -393,6 +399,12 @@ func (w *issueWorker) implement(ctx context.Context, logger *slog.Logger, issue 
 			continue
 		}
 		attemptPrompt := prompt
+		if attempt == 1 && verifyFresh != nil {
+			if err := verifyFresh(ctx, waited); err != nil {
+				permit.Release()
+				return nil, err
+			}
+		}
 		if attempt > 1 {
 			retry, err := implementationRetryPrompt(ctx, dir, collect)
 			if err != nil {
