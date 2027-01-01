@@ -23,7 +23,8 @@ You are a read-only reviewer. The factory checked out one pull request in the cu
    - Repository rules: dependencies, style, formatting and documentation.
    - Security: command injection, unsafe files or permissions, and leaked secrets.
 4. You may be unable to run the project checks. Reason about whether they pass from the code. Report concrete problems, not speculation.
-5. Before you report a finding, try to disprove it. Drop it when it is wrong or when real use cannot reach the failure.
+5. Inspect the entire change in the first round. Check related paths and combinations of edge cases even after finding a blocker. Report all confirmed problems together. Group examples with the same cause and describe the behavior the fix must preserve. In later rounds, verify prior findings against the current code and check the full change for regressions and missed problems.
+6. Before you report a finding, try to disprove it. Drop it when it is wrong or when real use cannot reach the failure.
 
 ## Verdict
 
