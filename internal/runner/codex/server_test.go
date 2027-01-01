@@ -29,6 +29,7 @@ const (
 	deafMode   = "codex-deaf"
 	exitMode   = "codex-exit"
 	hangUpMode = "codex-hang-up"
+	threadMode = "codex-thread"
 
 	initializationSteps = 3
 	unexpectedExitCode  = 5
@@ -62,6 +63,8 @@ func runPeer(c testcmd.Command) int {
 		return codexpeer.Run(c)
 	case recordMode:
 		return recordLaunch(c)
+	case threadMode:
+		return serveThread(c)
 	case floodMode:
 		flood := []byte(strings.Repeat(stderrMarker, floodPrefix/len(stderrMarker)))
 		testcmd.Must(writeAll(os.Stderr, flood))
@@ -164,7 +167,17 @@ func replayInitialization(args []string, in io.Reader) error {
 		return err
 	}
 	frames := bufio.NewScanner(in)
-	for i, step := range steps[:initializationSteps] {
+	if err := replaySteps(frames, steps[:initializationSteps]); err != nil {
+		return err
+	}
+	if frames.Scan() {
+		return errors.New("unexpected client frame after initialization")
+	}
+	return frames.Err()
+}
+
+func replaySteps(frames *bufio.Scanner, steps []codexpeer.Step) error {
+	for i, step := range steps {
 		if step.From == codexpeer.FromServer {
 			if err := writeAll(os.Stdout, append(slices.Clip(step.Frame), '\n')); err != nil {
 				return err
@@ -175,10 +188,7 @@ func replayInitialization(args []string, in io.Reader) error {
 			return fmt.Errorf("step %d: missing or unexpected client frame: %w", i+1, frames.Err())
 		}
 	}
-	if frames.Scan() {
-		return errors.New("unexpected client frame after initialization")
-	}
-	return frames.Err()
+	return nil
 }
 
 func answerInitialize(userAgent string) {
