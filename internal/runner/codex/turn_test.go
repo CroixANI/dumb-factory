@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -82,6 +83,21 @@ func scoped(method, thread, turn string) map[string]any {
 
 func errorEvent(willRetry any) map[string]any {
 	return notice(errorNotice, map[string]any{"threadId": "thread-fixture-1", "turnId": "turn-fixture-1", "willRetry": willRetry, "error": map[string]any{"message": agentMarker}})
+}
+
+func errorDetailsEvent(details any) map[string]any {
+	event := errorEvent(true)
+	params(event)["error"] = details
+	return event
+}
+
+func fillerItems(f *turnFrames, count, idLength int) []any {
+	frames := []any{f.response, f.started}
+	for i := 0; i < count; i++ {
+		item := map[string]any{"type": "agentMessage", "id": fmt.Sprintf("%0*d", idLength, i), "text": agentMarker}
+		frames = append(frames, notice(itemStartedMethod, map[string]any{"threadId": "thread-fixture-1", "turnId": "turn-fixture-1", "item": item}))
+	}
+	return append(frames, f.itemStarted, f.itemCompleted, f.usage, f.completed)
 }
 
 func duringTurn(f *turnFrames, event map[string]any) []any {
@@ -172,6 +188,14 @@ func TestRunTurnMatchesTheAssignedTurn(t *testing.T) {
 				done := copyFrame(t, message)
 				done["method"] = itemCompletedMethod
 				f.frames = []any{f.response, f.started, message, f.itemStarted, done, f.itemCompleted, f.completed}
+			},
+		},
+		"items at the count limit": {
+			edit: func(_ *threadReply, f *turnFrames) { f.frames = fillerItems(f, maxTurnItems-1, 0) },
+		},
+		"item IDs at the size limit": {
+			edit: func(_ *threadReply, f *turnFrames) {
+				f.frames = fillerItems(f, 3, (maxItemIDBytes-len("item-fixture-1"))/3)
 			},
 		},
 		"default effort": {
@@ -332,6 +356,43 @@ func turnOrderCases() map[string]rejectedTurn {
 				f.frames = duringTurn(f, event)
 			},
 			want: errMalformed,
+		},
+		"retryable error with false details": {
+			edit: func(f *turnFrames) { f.frames = duringTurn(f, errorDetailsEvent(false)) },
+			want: errMalformed,
+		},
+		"retryable error with null details": {
+			edit: func(f *turnFrames) { f.frames = duringTurn(f, errorDetailsEvent(nil)) },
+			want: errMalformed,
+		},
+		"retryable error with text details": {
+			edit: func(f *turnFrames) { f.frames = duringTurn(f, errorDetailsEvent(agentMarker)) },
+			want: errMalformed,
+		},
+		"retryable error with a list of details": {
+			edit: func(f *turnFrames) { f.frames = duringTurn(f, errorDetailsEvent([]any{agentMarker})) },
+			want: errMalformed,
+		},
+		"retryable error without a message": {
+			edit: func(f *turnFrames) { f.frames = duringTurn(f, errorDetailsEvent(map[string]any{})) },
+			want: errMalformed,
+		},
+		"retryable error with a null message": {
+			edit: func(f *turnFrames) { f.frames = duringTurn(f, errorDetailsEvent(map[string]any{"message": nil})) },
+			want: errMalformed,
+		},
+		"retryable error with a numeric message": {
+			edit: func(f *turnFrames) { f.frames = duringTurn(f, errorDetailsEvent(map[string]any{"message": 1})) },
+			want: errMalformed,
+		},
+		"early retryable error with malformed details": {
+			edit: func(f *turnFrames) { f.frames = append([]any{errorDetailsEvent(false)}, f.frames...) },
+			want: errMalformed,
+		},
+		"too many items": {edit: func(f *turnFrames) { f.frames = fillerItems(f, maxTurnItems, 0) }, want: errTurn},
+		"too many item ID bytes": {
+			edit: func(f *turnFrames) { f.frames = fillerItems(f, 4, maxItemIDBytes/4) },
+			want: errTurn,
 		},
 		"lifecycle without params": {
 			edit: func(f *turnFrames) { f.frames = []any{f.response, map[string]any{"method": turnStartedMethod}} },

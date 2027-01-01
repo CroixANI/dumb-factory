@@ -19,6 +19,8 @@ const (
 	failedStatus        = "failed"
 	interruptedStatus   = "interrupted"
 	maxEarlyEvents      = 32
+	maxTurnItems        = 4096
+	maxItemIDBytes      = 1 << 18
 )
 
 var (
@@ -63,6 +65,10 @@ type itemInfo struct {
 	ID string `json:"id"`
 }
 
+type errorDetails struct {
+	Message *string `json:"message"`
+}
+
 type lifecycleEvent struct {
 	ThreadID  string          `json:"threadId"`
 	TurnID    string          `json:"turnId"`
@@ -81,6 +87,7 @@ type turnState struct {
 	done    bool
 	outcome error
 	items   map[string]bool
+	idBytes int
 }
 
 func (s *session) runTurn(ctx context.Context, prompt string) (Turn, error) {
@@ -210,11 +217,7 @@ func (t *turnState) advance(m message) error {
 	}
 	completed, known := t.items[e.Item.ID]
 	if m.method == itemStartedMethod {
-		if known {
-			return fmt.Errorf("%w: repeated item start", errTurn)
-		}
-		t.items[e.Item.ID] = false
-		return nil
+		return t.track(e.Item.ID, known)
 	}
 	if !known || completed {
 		return fmt.Errorf("%w: unmatched item completion", errTurn)
@@ -223,8 +226,21 @@ func (t *turnState) advance(m message) error {
 	return nil
 }
 
+func (t *turnState) track(id string, known bool) error {
+	if known {
+		return fmt.Errorf("%w: repeated item start", errTurn)
+	}
+	if len(t.items) == maxTurnItems || t.idBytes+len(id) > maxItemIDBytes {
+		return fmt.Errorf("%w: too many items", errTurn)
+	}
+	t.items[id] = false
+	t.idBytes += len(id)
+	return nil
+}
+
 func turnError(e lifecycleEvent) error {
-	if e.WillRetry == nil || len(e.Error) == 0 || string(e.Error) == "null" {
+	var details errorDetails
+	if e.WillRetry == nil || len(e.Error) == 0 || json.Unmarshal(e.Error, &details) != nil || details.Message == nil {
 		return errMalformed
 	}
 	if !*e.WillRetry {
