@@ -143,6 +143,9 @@ func (s *session) runTurn(ctx context.Context, prompt string) (Turn, error) {
 		return Turn{}, errors.Join(err, cleanupAttempt(s.attempt))
 	}
 	submission, err := t.gate.consume()
+	if ctx.Err() != nil {
+		return Turn{}, errors.Join(fmt.Errorf("stop Codex App Server turn: %w", context.Cause(ctx)), err)
+	}
 	if err != nil {
 		return Turn{}, err
 	}

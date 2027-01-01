@@ -1,9 +1,15 @@
 package hostcmd
 
 import (
+	"errors"
 	"os/exec"
 	"sync"
+	"time"
 )
+
+const survivorPoll = 10 * time.Millisecond
+
+var ErrSurvivors = errors.New("processes survived the process tree termination")
 
 type ProcessTree struct {
 	cmd     *exec.Cmd
@@ -71,6 +77,42 @@ func (t *ProcessTree) Kill() error {
 		return t.cmd.Process.Kill()
 	}
 	return t.terminate()
+}
+
+func (t *ProcessTree) Stop(limit time.Duration) error {
+	if err := t.terminateTree(); err != nil {
+		return err
+	}
+	for deadline := time.Now().Add(limit); ; time.Sleep(survivorPoll) {
+		alive, err := t.hasSurvivors()
+		switch {
+		case err != nil:
+			return err
+		case !alive:
+			return nil
+		case time.Now().After(deadline):
+			return ErrSurvivors
+		}
+	}
+}
+
+func (t *ProcessTree) terminateTree() error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.killed = true
+	if !t.started {
+		return nil
+	}
+	return t.terminateDescendants()
+}
+
+func (t *ProcessTree) hasSurvivors() (bool, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.started {
+		return false, nil
+	}
+	return t.survivors()
 }
 
 func (t *ProcessTree) Close() {

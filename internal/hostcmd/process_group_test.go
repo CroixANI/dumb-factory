@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -66,6 +67,28 @@ func TestRunProcessGroupEndsOnTimeout(t *testing.T) {
 		}
 	}
 	testcmd.AssertHeartbeatStopped(t, heartbeat)
+}
+
+func TestStopEndsADescendantThatOutlivesTheParent(t *testing.T) {
+	dir := t.TempDir()
+	heartbeat := filepath.Join(dir, "heartbeat")
+	program := testcmd.Install(t, filepath.Join(dir, "program"), "orphan-heartbeat", heartbeat)
+	tree := NewProcessTree(exec.Command(program))
+	if err := tree.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer tree.Close()
+	if err := tree.Command().Wait(); err != nil {
+		t.Fatalf("parent: %v", err)
+	}
+	testcmd.AwaitHeartbeat(t, heartbeat)
+	if err := tree.Stop(10 * time.Second); err != nil {
+		t.Fatalf("Stop = %v, want verified termination", err)
+	}
+	testcmd.AssertHeartbeatStopped(t, heartbeat)
+	if err := tree.Stop(time.Second); err != nil {
+		t.Errorf("repeated Stop = %v, want no survivors", err)
+	}
 }
 
 func TestConverseProcessGroupEndsOnCancellation(t *testing.T) {

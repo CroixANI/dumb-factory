@@ -3,6 +3,8 @@
 package hostcmd
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"syscall"
@@ -36,4 +38,16 @@ func (t *ProcessTree) terminate() error {
 	err := t.cmd.Process.Kill()
 	_ = syscall.Kill(-t.cmd.Process.Pid, syscall.SIGKILL)
 	return err
+}
+
+func (t *ProcessTree) terminateDescendants() error {
+	if err := syscall.Kill(-t.cmd.Process.Pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+		return fmt.Errorf("terminate process group: %w", err)
+	}
+	return nil
+}
+
+func (t *ProcessTree) survivors() (bool, error) {
+	err := syscall.Kill(-t.cmd.Process.Pid, 0)
+	return !errors.Is(err, syscall.ESRCH), nil
 }

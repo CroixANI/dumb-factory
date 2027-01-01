@@ -23,6 +23,7 @@ const (
 	clientName    = "dumb-factory"
 	clientVersion = "0"
 	shutdownGrace = 2 * time.Second
+	survivorLimit = 2 * time.Second
 )
 
 var (
@@ -30,6 +31,7 @@ var (
 	errUnsupportedPeer = errors.New("unsupported Codex App Server peer")
 	errForcedStop      = errors.New("forced stop of Codex App Server after its input closed")
 	errServerExit      = errors.New("unsuccessful exit of Codex App Server")
+	errProcessCleanup  = errors.New("unverified stop of Codex App Server processes")
 
 	peerAgent         = regexp.MustCompile(`^[A-Za-z0-9_.-]+/([0-9]+\.[0-9]+\.[0-9]+)(?: |$)`)
 	supportedVersions = map[string]bool{"0.177.3": true}
@@ -64,12 +66,13 @@ type initializeResult struct {
 }
 
 type server struct {
-	conn    *conn
-	cmd     *exec.Cmd
-	tree    *hostcmd.ProcessTree
-	input   io.WriteCloser
-	output  io.ReadCloser
-	version string
+	conn     *conn
+	cmd      *exec.Cmd
+	tree     *hostcmd.ProcessTree
+	stopTree func(time.Duration) error
+	input    io.WriteCloser
+	output   io.ReadCloser
+	version  string
 
 	release func() bool
 	mu      sync.Mutex
@@ -103,7 +106,7 @@ func start(ctx context.Context, l Launch) (*server, error) {
 		_ = output.Close()
 		return nil, fmt.Errorf("start Codex App Server: %w", err)
 	}
-	s := &server{cmd: cmd, tree: tree, input: input, output: output, conn: newConn(output, input)}
+	s := &server{cmd: cmd, tree: tree, stopTree: tree.Stop, input: input, output: output, conn: newConn(output, input)}
 	s.release = context.AfterFunc(ctx, s.abort)
 	if err := s.initialize(ctx); err != nil {
 		_ = s.close()
@@ -197,7 +200,7 @@ func (s *server) close() error {
 		s.mu.Lock()
 		s.grace.Stop()
 		s.mu.Unlock()
-		_ = s.tree.Kill()
+		stopErr := s.stopTree(survivorLimit)
 		s.tree.Close()
 		s.conn.close()
 		switch {
@@ -205,6 +208,9 @@ func (s *server) close() error {
 			s.err = errForcedStop
 		case waitErr != nil:
 			s.err = exitFailure(waitErr)
+		}
+		if stopErr != nil {
+			s.err = errors.Join(s.err, fmt.Errorf("%w: %w", errProcessCleanup, stopErr))
 		}
 	})
 	return s.err

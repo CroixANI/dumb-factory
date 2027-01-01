@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"dumb-factory/internal/hostcmd"
 	"dumb-factory/internal/testcmd"
 	"dumb-factory/internal/testcmd/codexpeer"
 )
@@ -210,6 +211,54 @@ func TestCancellationAfterASuccessfulTurnPreventsAcceptance(t *testing.T) {
 	got := cancelAtMarker(t, a, nil)
 	assertStopped(t, got, true)
 	assertNoAssignment(t, a)
+	testcmd.AssertHeartbeatStopped(t, peerFile(a, heartbeatFile))
+	assertEmpty(t, root)
+}
+
+type consumptionCancel struct {
+	context.Context
+	cancel context.CancelFunc
+	dir    string
+}
+
+func (c consumptionCancel) Err() error {
+	if !testcmd.Exists(c.dir) {
+		c.cancel()
+	}
+	return c.Context.Err()
+}
+
+func TestCancellationDuringConsumptionDiscardsTheSubmission(t *testing.T) {
+	a, root := turnAttempt(t, nil)
+	s, err := openSession(context.Background(), a)
+	if err != nil {
+		t.Fatalf("openSession: %v", err)
+	}
+	inner, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ctx := consumptionCancel{Context: inner, cancel: cancel, dir: s.attempt.Dir()}
+	turn, err := s.runTurn(ctx, fixturePrompt(t))
+	if turn != (Turn{}) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("runTurn = %+v, %v; want cancellation to win over the consumed verdict", turn, err)
+	}
+	assertEmpty(t, root)
+}
+
+func TestCancellationReportsASurvivingProcess(t *testing.T) {
+	a, root := turnAttempt(t, func(r *threadReply, f *turnFrames) {
+		f.frames = submittedTurn(f)
+		r.after = [][]any{{acknowledgement(), interrupted(t, f)}}
+	})
+	got := cancelAtMarker(t, a, func(s *session) {
+		stop := s.server.stopTree
+		s.server.stopTree = func(limit time.Duration) error {
+			return errors.Join(stop(limit), hostcmd.ErrSurvivors)
+		}
+	})
+	assertStopped(t, got, false)
+	if !errors.Is(got.err, errProcessCleanup) || !errors.Is(got.err, hostcmd.ErrSurvivors) || errors.Is(got.err, errCleanup) {
+		t.Fatalf("runTurn = %v, want only a process cleanup failure", got.err)
+	}
 	testcmd.AssertHeartbeatStopped(t, peerFile(a, heartbeatFile))
 	assertEmpty(t, root)
 }
