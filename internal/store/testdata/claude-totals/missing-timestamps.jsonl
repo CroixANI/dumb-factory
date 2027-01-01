@@ -1,0 +1,7 @@
+{"type":"summary","summary":"synthetic summary"}
+{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":70,"outputTokens":30,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":2}}}
+{"type":"user","sessionId":"synthetic-session","message":{"role":"user","content":"synthetic prompt"}}
+{"type":"assistant","timestamp":"not a time","sessionId":"synthetic-session","message":{"id":"msg_1","model":"claude-opus-5-5"}}
+{"type":"assistant","timestamp":"2027-01-01T12:00:00.000Z","sessionId":"synthetic-session","message":{"id":"msg_2","model":"claude-opus-5-5"}}
+{"type":"user","sessionId":"synthetic-session","message":{"role":"user","content":"synthetic prompt"}}
+{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":90,"outputTokens":45,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":2.5}}}

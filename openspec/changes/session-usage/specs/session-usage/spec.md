@@ -121,6 +121,11 @@ The command SHALL take tokens and cost only from the session files of the harnes
 - **WHEN** a Claude Code log has messages after its last total, and the session is recorded again after the next total
 - **THEN** the first record leaves these messages out, and the second one counts them once
 
+#### Scenario: Claude Code reports an invalid model map
+- **WHEN** a readable Claude Code 2.1.346 total is followed by `{"type":"cost-state","modelUsage":[]}`
+- **THEN** the reader keeps the earlier usage and marks coverage partial
+- **AND** if the next readable increase covers messages on two UTC days, the reader marks the days approximate
+
 #### Scenario: Unknown format
 - **WHEN** a new harness version writes files without readable usage
 - **THEN** the command fails, names the harness and stores nothing

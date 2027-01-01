@@ -1,0 +1,6 @@
+{"type":"user","timestamp":"2027-01-01T09:00:00Z","sessionId":"fixture-root","version":"2.1.346"}
+{"type":"cost-state","sessionId":"fixture-root","totalCostUSD":1,"modelUsage":{"claude-opus-5-5":{"inputTokens":10,"outputTokens":1,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":1}}}
+{"type":"assistant","timestamp":"2027-01-01T11:00:00Z"}
+{"type":"cost-state","modelUsage":[]}
+{"type":"user","timestamp":"2027-01-02T09:00:00Z"}
+{"type":"cost-state","sessionId":"fixture-root","totalCostUSD":1.5,"modelUsage":{"claude-opus-5-5":{"inputTokens":15,"outputTokens":3,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":1.5}}}
