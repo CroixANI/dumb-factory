@@ -2,3 +2,4 @@ internal/openspec/testdata/** text eol=lf
 internal/openspec/templates/** text eol=lf
 internal/openspec/testdata/replay/** -text
 internal/gitobject/testdata/** text eol=lf
+internal/testcmd/codexpeer/testdata/** text eol=lf

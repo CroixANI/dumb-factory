@@ -44,10 +44,18 @@ For approval the host matches completed tool output against each full per-file t
 
 1. **Review first.** [Antigravity ACP](../openspec/changes/archive/2026-12-22-antigravity-acp/proposal.md) lets the agent inspect a pinned checkout on demand. [Per-attempt MCP](../openspec/changes/archive/2026-12-22-ephemeral-stdio-mcp/proposal.md) delivers the verdict. A larger pipe alone cannot guarantee complete review.
 2. **Issue coding.** Antigravity supports scoped edit turns and verified continuation across fixes. The offline CLI fixture exercises an independent headless reviewer, restart during a fix and failure after submission. [CLI fixture](../acp_coder_e2e_test.go) · [Installed harness qualification procedure](operations.md#qualify-an-installed-acp-coder)
-3. **Second protocol.** Use Codex App Server over stdio. Compare its turn, item, interrupt and usage semantics with ACP before extracting a common interface. Require an adapter compatibility test for each supported version.
+3. **Second protocol.** Use Codex App Server over stdio. Compare its turn, item, interrupt and usage semantics with ACP before extracting a common interface. Require an adapter compatibility test for each supported version. [Offline Codex fixtures](#offline-codex-app-server-fixtures)
 4. **Claude.** Test session hooks and scoped MCP in trusted worktrees. Require reliable unattended prompts, cancellation, permissions and completion without terminal scraping or a required shared daemon. Keep the existing transport if these conditions fail.
 
 Roll out per role. Unsupported combinations fail before dispatch. Allow an explicit operator rollback for future runs. Never replay a failed paid invocation on a different transport automatically. Keep transient state private to the attempt, independent of slot and checkout reuse.
+
+## Offline Codex App Server fixtures
+
+Codex App Server support is planned. Tests use an offline peer in [`internal/testcmd/codexpeer`](../internal/testcmd/codexpeer) in place of the Codex CLI. For each CLI version, `testdata/<version>/exchange.jsonl` holds a synthetic exchange: initialization, an ephemeral thread, the MCP inventory, one tool call, token usage and the terminal turn event. The peer answers `--version` with `codex-cli <version>` and accepts only `app-server`. It writes the server frames in order and exits with status 1 when a client frame differs from the fixture.
+
+`testdata/<version>/contract.json` lists the required fields of each frame according to the CLI schema. `go test ./internal/testcmd/codexpeer` checks the fixture against this file without the CLI. It also sends the fixture's `submit_review` arguments to the factory's MCP server and requires the same input schema and acknowledgement as the fixture.
+
+To check the fixture against an installed CLI, run `CODEX_APP_SERVER_CLI=codex go test -run TestFixtureMatchesInstalledSchema ./internal/testcmd/codexpeer`. The test requires the fixture version from `codex --version`. It runs `codex app-server generate-json-schema` in a temporary directory and starts no thread or turn, so it makes no model call. It fails on undeclared methods or fields, type and enum mismatches and a stale `contract.json`. Add `CODEX_APP_SERVER_UPDATE=1` to rewrite `contract.json`. For a new CLI version, copy the fixture directory to the new version, update the version constant in the package and edit the frames until the check passes. Keep paths, IDs, prompts and user agents synthetic.
 
 ## Measurements from the first adapter
 
