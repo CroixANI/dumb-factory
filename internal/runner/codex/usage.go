@@ -91,18 +91,29 @@ func (u *usageMeter) checkSubset(part, whole int, wholeObserved bool) {
 	if !wholeObserved {
 		return
 	}
-	p, w := u.counters[part].value(), u.counters[whole].value()
-	if p != nil && w != nil && *p > *w {
+	if u.subsetExceedsWhole(part, whole) {
 		u.counters[part].invalid = true
 	}
+}
+
+func (u *usageMeter) subsetExceedsWhole(part, whole int) bool {
+	p, w := u.counters[part].value(), u.counters[whole].value()
+	return p != nil && w != nil && *p > *w
+}
+
+func (u *usageMeter) subsetValue(part, whole int) *int64 {
+	if u.subsetExceedsWhole(part, whole) {
+		return nil
+	}
+	return u.counters[part].value()
 }
 
 func (u *usageMeter) metrics() runner.Metrics {
 	return runner.Metrics{
 		InputTokens:     u.counters[inputCounter].value(),
-		CacheReadTokens: u.counters[cachedInputCounter].value(),
+		CacheReadTokens: u.subsetValue(cachedInputCounter, inputCounter),
 		OutputTokens:    u.counters[outputCounter].value(),
-		ReasoningTokens: u.counters[reasoningCounter].value(),
+		ReasoningTokens: u.subsetValue(reasoningCounter, outputCounter),
 	}
 }
 

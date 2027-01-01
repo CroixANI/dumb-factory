@@ -121,6 +121,22 @@ func TestUsageMeterNormalizesCumulativeTotals(t *testing.T) {
 			},
 			want: usageWant{output: tokens(40), reasoning: tokens(15)},
 		},
+		"attempt ends after a partial cache update": {
+			baseline: true,
+			readings: []usageReading{
+				reading(`{"inputTokens":40,"outputTokens":10}`),
+				reading(`{"cachedInputTokens":60}`),
+			},
+			want: usageWant{input: tokens(40), output: tokens(10)},
+		},
+		"attempt ends after a partial reasoning update": {
+			baseline: true,
+			readings: []usageReading{
+				reading(`{"inputTokens":40,"outputTokens":10}`),
+				reading(`{"reasoningOutputTokens":15}`),
+			},
+			want: usageWant{input: tokens(40), output: tokens(10)},
+		},
 		"later totals below earlier subsets": {
 			baseline: true,
 			readings: []usageReading{
