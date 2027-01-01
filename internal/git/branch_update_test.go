@@ -87,6 +87,119 @@ func TestVerifyBranchUpdate(t *testing.T) {
 	}
 }
 
+func TestVerifyBranchUpdateKeepsNewerTrackingRef(t *testing.T) {
+	for name, tc := range map[string]struct {
+		update    func(t *testing.T, dev string)
+		candidate func(snapshot, live string) string
+		fetched   bool
+		want      error
+	}{
+		"older clean merge": {
+			update:    mergeMain,
+			candidate: func(snapshot, _ string) string { return snapshot },
+			fetched:   true,
+		},
+		"older clean merge before the later head is fetched": {
+			update:    mergeMain,
+			candidate: func(snapshot, _ string) string { return snapshot },
+		},
+		"newer commit": {
+			update:    mergeMain,
+			candidate: func(_, live string) string { return live },
+			fetched:   true,
+			want:      ErrNotBranchUpdate,
+		},
+		"older merge with other contents": {
+			update: func(t *testing.T, dev string) {
+				gittest.Git(t, dev, false, "merge", "-q", "--no-ff", "--no-commit", "origin/main")
+				gittest.WriteFile(t, dev, "extra.txt", "extra\n")
+				gittest.CommitAll(t, dev, "merge with extra")
+			},
+			candidate: func(snapshot, _ string) string { return snapshot },
+			fetched:   true,
+			want:      ErrNotBranchUpdate,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, clone, dev, previous, _ := newBranchUpdate(t)
+			remote := gittest.Git(t, dev, false, "remote", "get-url", "origin")
+			gittest.Git(t, clone, false, "fetch", "-q", "origin")
+			gittest.Git(t, clone, false, "checkout", "-q", "-b", updateBranch, previous)
+			tc.update(t, dev)
+			snapshot := gittest.Git(t, dev, false, "rev-parse", "HEAD")
+			gittest.Git(t, dev, false, "push", "-q", "--force", "origin", "HEAD:"+updateBranch)
+			gittest.WriteFile(t, dev, "later.txt", "later\n")
+			live := gittest.CommitAll(t, dev, "later")
+			gittest.Git(t, dev, false, "push", "-q", "origin", "HEAD:"+updateBranch)
+			if tc.fetched {
+				gittest.Git(t, clone, false, "fetch", "-q", "origin")
+			}
+
+			err := m.VerifyBranchUpdate(context.Background(), updateBranch, previous, tc.candidate(snapshot, live))
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("verify = %v, want %v", err, tc.want)
+			}
+			for dir, ref := range map[string]string{
+				clone:  "refs/remotes/origin/" + updateBranch,
+				remote: "refs/heads/" + updateBranch,
+				dev:    "HEAD",
+			} {
+				if got := gittest.Git(t, dir, false, "rev-parse", ref); got != live {
+					t.Fatalf("%s in %s = %s, want the later head %s", ref, dir, got, live)
+				}
+			}
+			if head := gittest.Git(t, clone, false, "rev-parse", "HEAD"); head != previous {
+				t.Fatalf("checkout HEAD = %s, want %s", head, previous)
+			}
+			for _, dir := range []string{clone, dev} {
+				if status := gittest.Git(t, dir, false, "status", "--porcelain"); status != "" {
+					t.Fatalf("checkout %s is not clean: %s", dir, status)
+				}
+			}
+		})
+	}
+}
+
+func TestVerifyBranchUpdateAfterTheBranchIsDeleted(t *testing.T) {
+	m, clone, dev, previous, _ := newBranchUpdate(t)
+	mergeMain(t, dev)
+	updated := gittest.Git(t, dev, false, "rev-parse", "HEAD")
+	gittest.Git(t, dev, false, "push", "-q", "origin", "HEAD:main", "HEAD:"+updateBranch)
+	gittest.Git(t, clone, false, "fetch", "-q", "origin")
+	gittest.Git(t, dev, false, "push", "-q", "origin", "--delete", updateBranch)
+	if err := m.VerifyBranchUpdate(context.Background(), updateBranch, previous, updated); err != nil {
+		t.Fatalf("verify = %v", err)
+	}
+	if got := gittest.Git(t, clone, false, "rev-parse", "refs/remotes/origin/"+updateBranch); got != updated {
+		t.Fatalf("tracked branch = %s, want %s", got, updated)
+	}
+}
+
+func TestVerifyBranchUpdateLeavesSimilarlyNamedBranches(t *testing.T) {
+	m, clone, dev, previous, _ := newBranchUpdate(t)
+	moved, deleted := updateBranch+"-backup", updateBranch+"-old"
+	gittest.Git(t, dev, false, "push", "-q", "origin", previous+":refs/heads/"+moved, previous+":refs/heads/"+deleted)
+	gittest.Git(t, clone, false, "fetch", "-q", "origin")
+	gittest.Git(t, clone, false, "config", "fetch.prune", "true")
+	mergeMain(t, dev)
+	updated := gittest.Git(t, dev, false, "rev-parse", "HEAD")
+	gittest.Git(t, dev, false, "push", "-q", "origin", "HEAD:"+updateBranch, "HEAD:"+moved, ":refs/heads/"+deleted)
+
+	if err := m.VerifyBranchUpdate(context.Background(), updateBranch, previous, updated); err != nil {
+		t.Fatalf("verify = %v", err)
+	}
+	for ref, want := range map[string]string{updateBranch: updated, moved: previous, deleted: previous} {
+		if got := gittest.Git(t, clone, false, "rev-parse", "refs/remotes/origin/"+ref); got != want {
+			t.Fatalf("origin/%s = %s, want %s", ref, got, want)
+		}
+	}
+}
+
+func mergeMain(t *testing.T, dev string) {
+	t.Helper()
+	gittest.Git(t, dev, false, "merge", "-q", "--no-ff", "--no-edit", "origin/main")
+}
+
 func TestVerifyBranchUpdateReportsUnreadableCommit(t *testing.T) {
 	m, _, _, previous, main := newBranchUpdate(t)
 	m.wait = func(context.Context, time.Duration) error { return nil }
