@@ -111,7 +111,7 @@ func (g *submissionGate) reconcile(terminalItems json.RawMessage) error {
 	reported := false
 	for _, item := range items {
 		switch {
-		case item.ID == "" || item.Type == "":
+		case !item.hasIdentity():
 			return errMalformed
 		case item.ID == g.item.ID && reported:
 			return fmt.Errorf("%w: repeated submission in the completed turn", errSubmission)

@@ -126,7 +126,7 @@ func usageMetrics(raw json.RawMessage) Metrics {
 	return m
 }
 
-func codexUsageMetrics(raw json.RawMessage) Metrics {
+func CodexUsageMetrics(raw json.RawMessage) Metrics {
 	usage := decodeUsage(raw)
 	if usage == nil {
 		return Metrics{}
@@ -645,7 +645,7 @@ func (d *codexDecoder) line(b []byte) {
 			d.progress.emit(strings.ReplaceAll(ev.Item.Type, "_", " "), d.turn)
 		}
 	case "turn.completed":
-		d.usage.observe(codexUsageMetrics(ev.Usage))
+		d.usage.observe(CodexUsageMetrics(ev.Usage))
 	case "turn.failed":
 		d.failed = true
 	}

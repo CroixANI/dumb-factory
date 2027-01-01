@@ -14,6 +14,7 @@ import (
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/hostcmd"
+	"dumb-factory/internal/prompts"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/shutdown"
 )
@@ -52,6 +53,7 @@ type ResumeCheckpoint interface {
 type ResumeAuthorizer func(ctx context.Context) (ResumeDecision, error)
 
 type ResumeStepInput struct {
+	history    []prompts.ReviewRound
 	Decision   ResumeDecision
 	PRURL      string
 	Branch     string
@@ -563,7 +565,7 @@ func (s *ResumeStep) review(ctx context.Context, logger *slog.Logger, in ResumeS
 	rc := s.Config.Reviewer
 	turn := newReviewerTurn(rc, s.agents)
 	ctx = withReviewerTurn(ctx, turn)
-	assignment := reviewAssignment{repoRoot: s.RepoRoot, skill: rc.ReviewSkill(), logger: logger, workDir: wt.Path(),
+	assignment := reviewAssignment{history: in.history, repoRoot: s.RepoRoot, skill: rc.ReviewSkill(), logger: logger, workDir: wt.Path(),
 		issue: in.Issue, prURL: in.PRURL, branch: in.Branch, head: d.HeadSHA, round: d.Round, maxRounds: d.MaxRounds}
 	prepared, err := assignment.prepareFor(ctx, turn.agent)
 	if ctx.Err() != nil {

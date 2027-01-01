@@ -355,6 +355,14 @@ func TestReviewLoopRequestChangesThenApprove(t *testing.T) {
 	if gh.pushes[0] != "feat/issue-7-x" {
 		t.Fatalf("pushed branch = %q", gh.pushes[0])
 	}
+	if strings.Contains(rev.prompts[0], "Prior review findings") {
+		t.Error("the initial review received history")
+	}
+	for _, want := range []string{"Round 1 reviewed " + publishedSHA(0) + ", fix pushed at " + publishedSHA(1), "missing tests", "add a test for X"} {
+		if !strings.Contains(rev.prompts[1], want) {
+			t.Errorf("second review missing %q", want)
+		}
+	}
 	if !strings.Contains(rev.prompts[1], "Review round 2/3") {
 		t.Errorf("second review prompt missing round 2/3")
 	}

@@ -17,14 +17,14 @@ Dependencies use task IDs until the release graph assigns issue numbers. The rec
 ## 2. Claude Code
 
 - [ ] 2.1 Maintainer only. Check `CLAUDE_CODE_SESSION_ID`, whether `cost-state` includes subagents and which total a fork inherits. Record the version and findings for the reader tasks. Resolve any conflict with the [accounting rules](design.md#which-usage-counts) before implementation.
-- [ ] 2.2 Blocked by 1.1 and 2.1. Read Claude Code totals by model and UTC day. Test input with both cache categories, reported cost, several models, two days, missing timestamps, a total across midnight and totals of 100, 80 and 110. Estimate 310 lines.
+- [x] 2.2 Blocked by 1.1 and 2.1. Read Claude Code totals by model and UTC day. Test input with both cache categories, reported cost, several models, two days, missing timestamps, a total across midnight and totals of 100, 80 and 110. Estimate 310 lines.
 - [ ] 2.3 Blocked by 2.2. Handle logs without totals and incomplete writes. Test repeated message IDs, unknown cost, messages after the last total, a later complete total, a cut last line, a very long line and an unknown format. Check that errors reveal no log contents. Estimate 240 lines.
 - [ ] 2.4 Blocked by 1.5 and 2.3. Locate Claude Code logs on Linux, macOS and Windows and combine the root and subagent usage according to 2.1. Test inherited usage, omitted or repeated child usage, two paths with the same log folder name and exact selection by initial `cwd`. Estimate 300 lines.
 
 ## 3. Codex
 
 - [ ] 3.1 Maintainer only. Check that `CODEX_THREAD_ID` identifies the correct log in both a root and a subagent. Verify that copied calls keep their original thread ID. Record the version and findings for the reader tasks. If either check fails, revise the design before implementation.
-- [ ] 3.2 Blocked by 1.1 and 3.1. Count `token_usage_record` calls by UTC day and model. Test included cache and reasoning tokens, two models, compaction missing from `token_count`, duplicate responses, gaps in totals, a nonzero starting total with and without a parent or fork, unknown cost and missing call records. Estimate 320 lines.
+- [x] 3.2 Blocked by 1.1 and 3.1. Count `token_usage_record` calls by UTC day and model. Test included cache and reasoning tokens, two models, compaction missing from `token_count`, duplicate responses, gaps in totals, a nonzero starting total with and without a parent or fork, unknown cost and missing call records. Estimate 320 lines.
 - [ ] 3.3 Blocked by 1.5 and 3.2. Locate current and archived Codex logs on all supported systems and deduplicate responses across the root and its descendants. Test repeated calls and compaction, nested subagents, a fork with and without an original record and a child that repeats its parent's 100 tokens then uses 40. Estimate 320 lines.
 - [ ] 3.4 Blocked by 3.3. Handle compressed logs without an external decoder. Test a plain copy alongside a compressed copy, compression after a previous recording, compressed logs older and newer than the root, partial coverage and a warning for unidentifiable sessions in folder mode. Estimate 210 lines.
 

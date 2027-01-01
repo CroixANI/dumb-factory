@@ -312,6 +312,35 @@ func submissionIdentityCases(t *testing.T) map[string]rejectedTurn {
 	}
 }
 
+func liveItemCases() map[string]rejectedTurn {
+	cases := make(map[string]rejectedTurn)
+	for _, method := range []string{itemStartedMethod, itemCompletedMethod} {
+		for name, item := range map[string]map[string]any{
+			"missing": {"id": otherID},
+			"null":    {"id": otherID, "type": nil},
+			"empty":   {"id": otherID, "type": ""},
+			"blank":   {"id": otherID, "type": "  "},
+		} {
+			method, item := method, item
+			cases[method+" with "+name+" type"] = rejectedTurn{
+				edit: func(f *turnFrames) {
+					event := func(kind string) map[string]any {
+						fields := map[string]any{"id": otherID, "type": "agentMessage"}
+						if kind == method {
+							fields = item
+						}
+						return notice(kind, map[string]any{"threadId": fixtureThread, "turnId": fixtureTurn, "item": fields})
+					}
+					turnOf(f.completed)["items"] = []any{}
+					f.frames = []any{f.response, f.started, f.itemStarted, f.itemCompleted, event(itemStartedMethod), event(itemCompletedMethod), f.completed}
+				},
+				want: errTurn,
+			}
+		}
+	}
+	return cases
+}
+
 func terminalItemCases(t *testing.T) map[string]rejectedTurn {
 	reported := func(f *turnFrames) map[string]any {
 		return toolItem(copyFrame(t, f.itemCompleted))
@@ -361,6 +390,12 @@ func terminalItemCases(t *testing.T) map[string]rejectedTurn {
 			},
 			want: errMalformed,
 		},
+		"completed turn with a blank item type": {
+			edit: func(f *turnFrames) {
+				turnOf(f.completed)["items"] = []any{reported(f), map[string]any{"id": otherID, "type": "  "}}
+			},
+			want: errMalformed,
+		},
 		"completed turn with an item without a type": {
 			edit: func(f *turnFrames) {
 				turnOf(f.completed)["items"] = []any{reported(f), map[string]any{"id": "item-fixture-2", "text": agentMarker}}
@@ -372,7 +407,7 @@ func terminalItemCases(t *testing.T) map[string]rejectedTurn {
 
 func TestRunTurnRejectsAnUnverifiedSubmission(t *testing.T) {
 	cases := submissionCases(t)
-	for _, group := range []map[string]rejectedTurn{submissionFailureCases(), submissionIdentityCases(t), terminalItemCases(t)} {
+	for _, group := range []map[string]rejectedTurn{submissionFailureCases(), submissionIdentityCases(t), liveItemCases(), terminalItemCases(t)} {
 		for name, tc := range group {
 			cases[name] = tc
 		}

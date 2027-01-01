@@ -121,6 +121,11 @@ The command SHALL take tokens and cost only from the session files of the harnes
 - **WHEN** a Claude Code log has messages after its last total, and the session is recorded again after the next total
 - **THEN** the first record leaves these messages out, and the second one counts them once
 
+#### Scenario: Claude Code reports an invalid model map
+- **WHEN** a readable Claude Code 2.1.346 total is followed by `{"type":"cost-state","modelUsage":[]}`
+- **THEN** the reader keeps the earlier usage and marks coverage partial
+- **AND** if the next readable increase covers messages on two UTC days, the reader marks the days approximate
+
 #### Scenario: Unknown format
 - **WHEN** a new harness version writes files without readable usage
 - **THEN** the command fails, names the harness and stores nothing
@@ -135,6 +140,12 @@ The record SHALL be marked as partial if a total falls, if a Claude Code log has
 #### Scenario: One total for two days
 - **WHEN** a Claude Code total covers messages before and after midnight UTC
 - **THEN** its usage counts on the second day and the record says `approximate days`
+
+#### Scenario: Codex thread totals across a repeated call
+- **WHEN** a Codex 0.177.3 log reports 100 tokens, repeats a 40-token response with no intermediate total and then reports 10 more tokens
+- **THEN** the reader counts 150 tokens from distinct `token_usage_record.payload.response_id` values and their `usage`
+- **AND** a final `payload.thread_token_usage` of 190 marks coverage partial, while 150 leaves it complete
+- **AND** the reader never substitutes `turn_token_usage` or the older `token_count` for the thread total
 
 #### Scenario: Context compaction in Codex
 - **WHEN** Codex uses 20 tokens to compact the context

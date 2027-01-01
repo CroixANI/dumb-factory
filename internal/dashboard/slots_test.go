@@ -230,7 +230,10 @@ func wantOneRail(t *testing.T, html, want string) {
 	}
 }
 
-const noPRLine = `<p class="slot-no-pr">No PR yet · opens after coding</p>`
+const (
+	noPRLine       = `<p class="slot-no-pr">No PR yet · opens after coding</p>`
+	publishingLine = `<p class="slot-no-pr">No PR yet · checking and publishing</p>`
+)
 
 func TestSlotCardsShowFreeSlots(t *testing.T) {
 	run := slotCodingRun()

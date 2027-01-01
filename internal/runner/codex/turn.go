@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"dumb-factory/internal/runner"
 )
@@ -80,6 +81,10 @@ type itemInfo struct {
 	Error     json.RawMessage `json:"error"`
 }
 
+func (item itemInfo) hasIdentity() bool {
+	return strings.TrimSpace(item.ID) != "" && strings.TrimSpace(item.Type) != ""
+}
+
 type errorDetails struct {
 	Message *string `json:"message"`
 }
@@ -104,15 +109,20 @@ type turnState struct {
 	items   map[string]bool
 	idBytes int
 	gate    *submissionGate
+	usage   *usageMeter
 }
 
 func (s *session) runTurn(ctx context.Context, prompt string) (Turn, error) {
-	t := &turnState{conn: s.server.conn, thread: s.thread.ID, items: make(map[string]bool), gate: newSubmissionGate(s.attempt)}
+	t := &turnState{
+		conn: s.server.conn, thread: s.thread.ID, items: make(map[string]bool),
+		gate: newSubmissionGate(s.attempt), usage: s.usage,
+	}
 	err := t.run(ctx, prompt, s.thread.Effort)
 	if err == nil {
 		s.server.abort()
-		if err = t.conn.drain(ctx, t.handle); err != nil {
-			err = fmt.Errorf("finish Codex App Server turn: %w", err)
+		err = t.outcome
+		if drainErr := t.conn.drain(ctx, t.handle); drainErr != nil {
+			err = errors.Join(err, fmt.Errorf("finish Codex App Server turn: %w", drainErr))
 		}
 	}
 	if closeErr := s.server.close(); closeErr != nil {
@@ -163,9 +173,6 @@ func (t *turnState) run(ctx context.Context, prompt, effort string) error {
 			return t.conn.fail(err)
 		}
 	}
-	if t.outcome != nil {
-		return t.conn.fail(t.outcome)
-	}
 	return nil
 }
 
@@ -194,6 +201,9 @@ func (t *turnState) handle(m message) error {
 	if !lifecycle {
 		if (scope.ThreadID != nil && *scope.ThreadID != t.thread) || (scope.TurnID != nil && *scope.TurnID != t.id) {
 			return errTurnIdentity
+		}
+		if m.method == tokenUsageMethod {
+			t.usage.observe(m.params, t.thread, t.id)
 		}
 		return nil
 	}
@@ -244,8 +254,11 @@ func (t *turnState) advance(m message) error {
 	case errorNotice:
 		return turnError(e)
 	}
-	if !t.started || e.Item == nil || e.Item.ID == "" {
+	if !t.started || e.Item == nil {
 		return fmt.Errorf("%w: item outside the turn", errTurn)
+	}
+	if !e.Item.hasIdentity() {
+		return fmt.Errorf("%w: missing item ID or type", errTurn)
 	}
 	completed, known := t.items[e.Item.ID]
 	if m.method == itemStartedMethod {
