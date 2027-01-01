@@ -36,7 +36,7 @@ Today stays as plain metrics without tiles. Four numbers in a row do not need mo
 - The link sits in the first line of a busy slot, right after the issue link: `#142  PR #59 ↗`. It opens the pull request on GitHub.
 - It shows no pull request status. The slot's own status chip already says what the slot is doing.
 - The tap area grows to 44 px high with vertical padding and a negative margin, so the line height stays the same.
-- Without a pull request the line shows only the issue link. While the task is still being prepared or coded, the line `No PR yet · opens after coding` follows the title.
+- Without a pull request the line shows only the issue link. While the task is still being prepared or coded, the line `No PR yet · opens after coding` follows the title. On the PR stage the line reads `No PR yet · checking and publishing`.
 - This is the only pull request link of the card, on desktop and on phones.
 
 ## Task page
@@ -61,7 +61,7 @@ A limit row keeps the name, the percentages, the meter and one short line: the n
 
 - Waiting PRs, which the table above does not list, is a section on `--bg`. Merge-wait cards are `--tile` tiles, not `--warn-bg`: they occupy no slot. Cards of PRs that need the owner come first, on `--warn-bg` with a `--warn` left border. A slot card with such a PR has the same border. On phones a card with a name instead of an issue number keeps its chip on the first line and moves the pull request link below the name.
 - Desktop cards keep the stage rail, which the prototype does not have, and show the name of a review fix or conflict repair. Phones hide both.
-- The `No PR yet · opens after coding` line appears only for an issue task before its pull request step, not for an archive, a repair or a task that is publishing.
+- The `No PR yet` line appears only for an issue task that has no pull request, on the Prepare, Code and PR stages. It does not appear for an archive or a repair.
 - Work without a slot, such as a release archive, has a card on `--tile` labelled `Release archive · outside slots`, and the count adds `+ 1 outside slots`. The prototype does not cover it.
 - A paused or probing limit row keeps its status chip, reason, next attempt and the other facts of the pause on desktop.
 - When two windows of a row are ahead of pace, the short line shows the 5-hour one. Needs attention names both.
