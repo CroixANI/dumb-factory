@@ -12,7 +12,7 @@ Each harness stores its sessions on the local machine. We checked logs of Claude
 | Working folder | Yes | Yes |
 | Counters | Totals for the session, usually written after a turn, without a time of their own | One `token_usage_record` per model call, with its time, model, thread ID and response ID, and a total for the thread |
 | Work of subagents | Not checked | In separate logs with `parent_thread_id` |
-| Session ID for a running command | `CLAUDE_CODE_SESSION_ID` | Probably `CODEX_THREAD_ID`, not checked |
+| Session ID for a running command | `CLAUDE_CODE_SESSION_ID` | `CODEX_THREAD_ID` is present in a T3 Code session. Its mapping to the log and its behavior in subagents still need verification. |
 
 No total fell in the checked logs. Of 411 Codex logs, 410 hold calls. In 409 of them the calls add up exactly to the total of the thread. The other one belongs to a subagent whose total started with inherited usage, while its calls were its own. Codex also writes an older total, `token_count`. It leaves out calls that compact the context, and it can repeat values of another session, so the command does not use it. Logs of forked Codex sessions copy the conversation but not its calls. The sum of the messages in a Claude Code log is lower than the totals in `cost-state`, because the log does not contain every model call as a message. One answer can also appear in several entries. Adding up messages is therefore only a fallback.
 
@@ -65,13 +65,17 @@ Alternatives:
 
 ### One command
 
-`dumb-factory session record --provider <claude|codex> --category <name> [--cwd <folder>] [--task <text>]...`
+`dumb-factory session record --provider <claude|codex> [--category <name>] [--cwd <folder>] [--task <text>]...`
 
-Without `--cwd` the command records the session that runs it and no other. It takes the session ID only from the variable that the harness sets for its commands. There is no flag for the ID, so an old or wrong ID cannot select another session. The skill passes the provider, because an agent that starts another harness can pass its own variable on.
+Require a category for a first recording and every folder call. A repeat for the current session can keep its stored category. Reject invalid arguments before changing any record.
 
-A harness is supported only if such a variable exists. The first task of each harness checks it. If there is none, stop and revise this design before that harness is added. The command never guesses the newest session, because several can run at the same time.
+Without `--cwd`, use only the session variable of the named provider. An agent that starts another harness can pass its own variable on. If the variable is missing, explain that the command must run inside a session and write nothing. There is no flag for the ID.
 
-A session whose working folder is inside the runtime directory of the factory is refused. The factory already counts it.
+Reject IDs with path components and logs that identify a different session. Follow parent IDs to one root before choosing the record and lock. A fork alone does not establish a parent. Fail if a referenced parent is missing or the chain is cyclic.
+
+Before enabling each harness, the maintainer verifies the session variable and the [accounting rules](#which-usage-counts) against the installed version. Record the version and findings without copying private logs. If a check contradicts these rules, revise the design and fixtures before enabling that provider. Never guess the newest session.
+
+Check the selected session and its root against the [factory runtime directory](../../../docs/operations.md#runtime-directory-and-worktrees), including the temporary directory fallback. Refuse factory work before reading usage or writing a record. The factory already counts it.
 
 ### Sessions in a folder
 
@@ -82,7 +86,7 @@ With `--cwd` the command records every root session of the provider that started
 - **Claude Code folders.** The name of the log folder is only a hint, because two paths can give the same name. The `cwd` in the log decides.
 - **Subagents.** They count in their root session, also if they worked elsewhere. A subagent in the folder with a root elsewhere is not recorded.
 - **Factory folders.** A folder inside the runtime directory of the factory is refused before any log is read.
-- **One category.** All sessions of the call get the same category and the same task labels, also those that already have a record. `--category` is therefore always required with `--cwd`. An author and a reviewer in separate worktrees need one call each. Review fixes in the worktree of the author belong to the call of the author.
+- **One category.** Apply the required category to every matched root. Apply the same [label update](#task-labels) to each record. Omitting `--task` preserves each record's own labels. Record separate author and reviewer worktrees in separate calls. Include review fixes in the author's call.
 - **Several results.** Each session keeps its own record, lock and marks. If one cannot be recorded, the others are still stored. The command then says how many failed and exits with code `1`. If no session matches, it stores nothing and exits with code `1`.
 - **Compressed Codex logs.** The folder of a session with only a compressed log is unknown. If such logs exist, the command says that sessions can be missing.
 
@@ -141,7 +145,7 @@ The record uses the categories and the meaning of `internal/runner`: input inclu
 ### Which usage counts
 
 - **Codex calls.** Each `token_usage_record` counts with its own usage if its thread ID is that of the log. A response ID counts once in a root session and its subagents. This leaves out everything that a log repeats from another session, also a whole sequence. The total of the thread is only a check. If it rises by more than the next call, or if the first call of a log without a parent and without an original starts above zero, calls are missing and the record is partial. A log without such entries comes from an unsupported version and gives no usage.
-- **Claude Code totals.** The usage between two totals is their difference. A session starts at zero.
+- **Claude Code totals.** The usage between two totals is their difference. An independent session starts at zero. Verify whether `cost-state` already includes subagents and whether forks start with inherited totals. Read separate subagent usage only when the root excludes it. Exclude inherited usage from a fork and never assume an unverified baseline is zero.
 - **A total that falls.** The files do not say whether it is a restart or an old value. The highest total stays, lower ones add nothing, and the record is partial. The result is then a lower bound.
 - **Model.** Totals of Claude Code are split by model. Codex names the model of each call.
 - **Day.** Calls of Codex have their own time. A Claude Code total has no time. It gets the time of the latest entry before it that has one, because the entry directly before it often has none. If no entry before it has a time, the total is only the starting point for the next one, and the record is partial. If messages of an earlier day stand between two totals, the whole difference still goes to the later day, and the record says `approximate days`. This is rare and moves usage by one day.
@@ -149,7 +153,7 @@ The record uses the categories and the meaning of `internal/runner`: input inclu
 - **No total.** This concerns only Claude Code, because Codex is counted by call. If a log has no `cost-state`, tokens come from its messages, each message ID once. The cost is unknown and the record is partial. The next recording uses the totals if they exist by then.
 - **Subagents.** A session whose files name a parent belongs to the session at the root. The command includes these files in the root session. If it runs in a subagent, it records the root session. Subagents therefore never have a record of their own. To find them, the command reads only the first entry of other files.
 - **Compressed Codex logs.** Codex can compress the log of a finished session to `.jsonl.zst`, which the standard library cannot read. If a plain copy exists, the command uses it. Otherwise a compressed log that started after the root session can belong to a subagent, and nobody can tell without reading it. The record is then partial. This can also mark a complete record, but it never hides a gap.
-- **Less usage than before.** If a new reading holds fewer tokens than the stored record, files are missing. The stored usage stays, the record becomes partial, and the command says so. A new category still applies.
+- **Less usage than before.** If a readable update has fewer tokens than the stored record, keep all previous usage, mark the record partial and warn the operator. Apply the requested category and label changes under the same lock. If no usage is readable or replacement fails, leave the entire previous record unchanged.
 - **Forks and separate threads.** A session without a parent has its own record, also if it was forked. Its inherited usage does not count. In Codex the thread ID of a call excludes it. The command never opens the original.
 
 ### Page
@@ -168,7 +172,7 @@ Sessions without a repository appear only when all repositories are selected. A 
 
 ### Installation
 
-The skill lives in `.agents/skills/record-session/`. The maintainer adds the link in `.claude/skills/`, because the factory does not commit symbolic links. To use it in other projects, the operator links or copies it into the user's skill folder. The documentation shows how for each harness. When [embedded skills](../archive/2026-12-30-repo-init-and-embedded-skills/proposal.md) ship, that change decides whether the binary contains this skill.
+The binary provides the recording command. The operator invokes `.agents/skills/record-session/` from a personal session. It stays separate from the [built-in factory procedures](../../../docs/tool-setup.md#skill-resolution). The maintainer adds the local link in `.claude/skills/`. For other projects, the operator links or copies the skill into the user's skill folder for each harness.
 
 ## Risks / Trade-offs
 
