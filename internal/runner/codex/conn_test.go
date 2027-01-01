@@ -250,6 +250,7 @@ func TestConnRoutesNotificationsAndErrors(t *testing.T) {
 		"array result":  `{"id":1,"result":[]}`,
 		"null result":   `{"id":1,"result":null}`,
 		"string result": `{"id":1,"result":"t"}`,
+		"number result": `{"id":1,"result":1}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, _ := connOver(t, frames(line, `{"id":2,"result":{"thread":{"id":"t"}}}`))
@@ -260,6 +261,27 @@ func TestConnRoutesNotificationsAndErrors(t *testing.T) {
 			}
 			if err := c.call(context.Background(), "thread/start", nil, &result, nil); !errors.Is(err, errMalformed) || result.Thread.ID != "stale" {
 				t.Fatalf("later call = %v, %+v", err, result)
+			}
+		})
+		t.Run(name+" without destination", func(t *testing.T) {
+			c, _ := connOver(t, frames(line, `{"id":2,"result":{}}`))
+			if err := c.call(context.Background(), "initialize", nil, nil, nil); !errors.Is(err, errMalformed) {
+				t.Fatalf("discarded result = %v", err)
+			}
+			if err := c.call(context.Background(), "initialize", nil, nil, nil); !errors.Is(err, errMalformed) {
+				t.Fatalf("later call = %v", err)
+			}
+		})
+		t.Run(name+" on receive", func(t *testing.T) {
+			c, _ := connOver(t, frames(line, `{"id":2,"result":{}}`))
+			if _, err := c.request("initialize", nil); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := c.receive(context.Background()); !errors.Is(err, errMalformed) {
+				t.Fatalf("receive = %v", err)
+			}
+			if _, err := c.receive(context.Background()); !errors.Is(err, errMalformed) {
+				t.Fatalf("later receive = %v", err)
 			}
 		})
 	}

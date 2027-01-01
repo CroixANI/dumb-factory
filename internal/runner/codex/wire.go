@@ -127,7 +127,7 @@ func parseFrame(line []byte) (message, error) {
 		return m, nil
 	}
 	id, err := strconv.ParseInt(string(f.ID), 10, 64)
-	if err != nil || id <= 0 || f.Params != nil || (f.Result == nil) == (f.Error == nil) {
+	if err != nil || id <= 0 || f.Params != nil || (f.Result == nil) == (f.Error == nil) || (f.Result != nil && !isObject(f.Result)) {
 		return message{}, errMalformed
 	}
 	m.kind, m.id, m.result = response, id, f.Result

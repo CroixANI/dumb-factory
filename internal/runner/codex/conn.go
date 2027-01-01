@@ -134,7 +134,7 @@ func (c *conn) call(ctx context.Context, method string, params, result any, hand
 		if m.err != nil {
 			return m.err
 		}
-		if result != nil && (!isObject(m.result) || json.Unmarshal(m.result, result) != nil) {
+		if result != nil && json.Unmarshal(m.result, result) != nil {
 			return c.fail(errMalformed)
 		}
 		return nil
