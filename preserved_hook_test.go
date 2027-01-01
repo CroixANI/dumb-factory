@@ -10,6 +10,9 @@ import (
 
 func TestMain(m *testing.M) {
 	testcmd.Dispatch(func(c testcmd.Command) int {
+		if answerVersion(c) {
+			return 0
+		}
 		if c.Mode == "resume-peer" {
 			os.Args = append([]string{c.Path, "-test.run=^TestResumeE2EExecutable$", "--", c.Data[0]}, c.Args...)
 			return m.Run()

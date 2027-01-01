@@ -234,7 +234,7 @@ func openFeatureArchiveSession(ctx context.Context, logger *slog.Logger, cfgPath
 		return featureArchiveSession{}, fmt.Errorf("create runtime directory: %w", err)
 	}
 	const slot = 1
-	tele := startTelemetry(logger, store.StateRoot, owner, repo, repoRoot, slot, false, cfg.RoleProviders(), "", time.Now, nil)
+	tele := startTelemetry(logger, store.StateRoot, owner, repo, repoRoot, slot, false, cfg.RoleProviders(), nil, "", time.Now, nil)
 	stopDrain := tele.drainOnShutdown(ctx)
 	d := delivery.New(delivery.Options{
 		Config: cfg, Owner: owner, Repo: repo, RepoRoot: repoRoot,
