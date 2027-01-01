@@ -139,7 +139,7 @@ func (w *issueWorker) watchReady(ctx context.Context, handoff *readypr.Handoff, 
 	handoff.PR = id
 	handoff.Monitor = &PendingReadyPR{
 		repair:   w.repairReady,
-		observer: newReadyPRObserver(pr, state, w.poll, client).updateWith(w.updates, client.VerifyPRIssueClaim, issue),
+		observer: w.readyObserver(pr, state, client, issue),
 		issue:    issue, registry: w.registry, trace: tr,
 	}
 }

@@ -309,6 +309,9 @@ func TestHelperProcessRun(t *testing.T) {
 		}
 	}
 	os.Args = append([]string{"dumb-factory"}, args...)
+	if os.Getenv(slotsE2EFastPollEnv) == "1" {
+		os.Exit(runWithMonitorInterval(time.Second))
+	}
 	os.Exit(run())
 }
 

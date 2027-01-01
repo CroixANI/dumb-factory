@@ -52,6 +52,7 @@ type Options struct {
 	RepoRoot      string
 	LogDir        string
 	Poll          time.Duration
+	MinPRPoll     time.Duration
 	Slots         int
 	Once          bool
 	Worktrees     *git.WorktreeManager
@@ -99,6 +100,7 @@ func New(opts Options) *Delivery {
 		repoRoot:   opts.RepoRoot,
 		logDir:     opts.LogDir,
 		poll:       opts.Poll,
+		minRetry:   opts.MinPRPoll,
 		slots:      opts.Slots,
 		wm:         opts.Worktrees,
 		logger:     logger,

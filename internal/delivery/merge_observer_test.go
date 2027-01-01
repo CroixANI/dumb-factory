@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"dumb-factory/internal/config"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/readypr"
 	"dumb-factory/internal/testcmd"
@@ -26,6 +27,28 @@ func failedRunStatus(read func(context.Context, string, github.PRSnapshot) (*git
 			return github.CIStatus{}, err
 		}
 		return github.CIStatus{Conclusion: github.CIFailed, Failed: failed}, err
+	}
+}
+
+func TestIssueMonitorPollFloor(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		minimum, poll, want time.Duration
+	}{
+		{"default", 0, time.Second, 10 * time.Second},
+		{"shorter minimum", time.Second, time.Second, time.Second},
+		{"longer poll", time.Second, 30 * time.Second, 30 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := New(Options{Config: &config.Config{Repo: "o/r"}, Poll: tc.poll, MinPRPoll: tc.minimum})
+			monitor := d.worker.newMonitor(&github.Issue{Number: 7}, taskPrompts{}, "", "", testPRURL, &conflictRepairer{}, d.logger)
+			ready := d.worker.readyObserver(publishedPR{repo: "o/r", url: testPRURL}, &prRepairState{}, github.NewClient(nil), 7)
+			for name, observer := range map[string]*mergeObserver{"in slot": &monitor.mergeObserver, "ready": &ready.mergeObserver} {
+				if got := observer.delay(false); got != tc.want {
+					t.Errorf("%s poll = %v, want %v", name, got, tc.want)
+				}
+			}
+		})
 	}
 }
 

@@ -21,8 +21,9 @@ import (
 var readySlotsConfigJSON string
 
 const (
-	slotsE2EConflict = "conflict"
-	slotsE2EFailedCI = "failed CI after slot reuse"
+	slotsE2EFastPollEnv = "DUMB_FACTORY_TEST_FAST_SLOT_POLL"
+	slotsE2EConflict    = "conflict"
+	slotsE2EFailedCI    = "failed CI after slot reuse"
 )
 
 type slotsE2EOutcome struct {
@@ -167,6 +168,7 @@ func newSlotsE2E(t *testing.T, limit int) *resumeE2E {
 	if limit > 0 {
 		setOpenIssuePRLimit(t, f.dir, limit)
 	}
+	f.env = append(f.env, slotsE2EFastPollEnv+"=1")
 	f.processTimeout = 4 * time.Minute
 	return f
 }

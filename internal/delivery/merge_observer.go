@@ -177,6 +177,12 @@ type readyPRObservation struct {
 	provisional bool
 }
 
+func (w *issueWorker) readyObserver(pr publishedPR, state *prRepairState, client *github.Client, issue int) *readyPRObserver {
+	observer := newReadyPRObserver(pr, state, w.poll, client)
+	observer.minRetry = w.minRetry
+	return observer.updateWith(w.updates, client.VerifyPRIssueClaim, issue)
+}
+
 func newReadyPRObserver(pr publishedPR, state *prRepairState, poll time.Duration, client *github.Client) *readyPRObserver {
 	return &readyPRObserver{
 		mergeObserver: mergeObserver{

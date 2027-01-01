@@ -25,6 +25,10 @@ func TestRestartUpdatesAReadyPRBesideABusySlotCLIEndToEnd(t *testing.T) {
 		f.requireWaits([]int{1}, []int{2})
 		f.merge(1)
 		f.settleSlots(nil, []int{2})
+		waitForSlotsE2E(t, "the second PR to take the freed slot", func() bool {
+			state, err := f.store.ReadState()
+			return err == nil && state.BusySlots == 1 && len(state.Waiting) == 0
+		})
 		f.requireWaits([]int{2}, nil)
 		f.requireDispatches(2)
 
