@@ -68,6 +68,82 @@ func startCalls(ctx context.Context, c *PauseCoordinator, calls ...PauseCall) ch
 	return out
 }
 
+func receive(t *testing.T, results chan acquired) acquired {
+	t.Helper()
+	select {
+	case r := <-results:
+		return r
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for an admission")
+		return acquired{}
+	}
+}
+
+func (f *fakeClock) freshAt(deadline time.Time) (int, <-chan struct{}) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, timer := range f.timers {
+		if !timer.done && timer.armedAt.Equal(f.now) && timer.at.Equal(deadline) {
+			n++
+		}
+	}
+	return n, f.armed
+}
+
+func rearm(c *PauseCoordinator, clk *fakeClock) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	clk.Advance(time.Second)
+	c.broadcast()
+}
+
+func rearmed(t *testing.T, c *PauseCoordinator, clk *fakeClock, deadlines ...time.Time) {
+	t.Helper()
+	want := map[time.Time]int{}
+	for _, deadline := range deadlines {
+		want[deadline]++
+	}
+	rearm(c, clk)
+	timeout := time.After(5 * time.Second)
+	for deadline, count := range want {
+		for {
+			n, armed := clk.freshAt(deadline)
+			if n == count {
+				break
+			}
+			select {
+			case <-armed:
+			case <-timeout:
+				t.Fatalf("%d fresh timers at %v, want %d", n, deadline, count)
+			}
+		}
+	}
+}
+
+func advanceTo(clk *fakeClock, at time.Time) { clk.Advance(at.Sub(clk.Now())) }
+
+func TestFakeClockFreshTimers(t *testing.T) {
+	c, clk, _ := newTestCoordinator(t)
+	deadline := pauseStart.Add(time.Hour)
+	expect := func(step string, want int) {
+		t.Helper()
+		if n, _ := clk.freshAt(deadline); n != want {
+			t.Fatalf("%s: %d fresh timers, want %d", step, n, want)
+		}
+	}
+	clk.NewTimer(time.Hour)
+	expect("first registration", 1)
+	rearm(c, clk)
+	expect("registration before the broadcast", 0)
+	clk.NewTimer(time.Hour)
+	expect("duration computed before the broadcast", 0)
+	current := clk.NewTimer(deadline.Sub(clk.Now()))
+	expect("registration after the broadcast", 1)
+	current.Stop()
+	expect("stopped timer", 0)
+}
+
 func TestEarlyAttemptCompetingSlotsAndRoles(t *testing.T) {
 	c, clk, rec := modelPause(t)
 	results := startCalls(context.Background(), c,
@@ -82,7 +158,7 @@ func TestEarlyAttemptCompetingSlotsAndRoles(t *testing.T) {
 		}(agent)
 	}
 	wg.Wait()
-	early := <-results
+	early := receive(t, results)
 	if early.err != nil || !early.p.Probe() {
 		t.Fatalf("early admission = %+v", early)
 	}
@@ -92,7 +168,7 @@ func TestEarlyAttemptCompetingSlotsAndRoles(t *testing.T) {
 	before := c.Status(ProviderClaude).NextAttempt
 	early.p.Done(nil)
 	for i := 0; i < 3; i++ {
-		if r := <-results; r.err != nil || r.p.Probe() || r.p.call.Model != newModel {
+		if r := receive(t, results); r.err != nil || r.p.Probe() || r.p.call.Model != newModel {
 			t.Fatalf("admission after the early success = %+v", r)
 		}
 	}
@@ -105,8 +181,10 @@ func TestEarlyAttemptCompetingSlotsAndRoles(t *testing.T) {
 		t.Fatalf("events = %v", got)
 	}
 
-	clk.Advance(time.Hour)
-	if r := <-results; r.err != nil || !r.p.Probe() || r.p.call.Model != oldModel {
+	rearmed(t, c, clk, before)
+	noResult(t, results)
+	advanceTo(clk, before)
+	if r := receive(t, results); r.err != nil || !r.p.Probe() || r.p.call.Model != oldModel {
 		t.Fatalf("recovery = %+v", r)
 	} else {
 		r.p.Done(nil)
@@ -266,15 +344,121 @@ func TestEarlyAttemptQuotaKeepsModelReset(t *testing.T) {
 				if got := rec.last(); got.Kind != PauseEventRecovered {
 					t.Fatalf("event = %+v", got)
 				}
+				rearmed(t, c, clk, ready)
 				noResult(t, results)
 				refuse(t, c, fixCall(newModel))
-				clk.Advance(tc.ready - time.Hour)
+				advanceTo(clk, ready)
 			}
-			if r := <-results; r.err != nil || r.p.Probe() != (tc.ready == time.Hour) {
+			if r := receive(t, results); r.err != nil || r.p.Probe() != (tc.ready == time.Hour) {
 				t.Fatalf("admission at the reset = %+v", r)
 			}
 		})
 	}
+}
+
+func secondPause(t *testing.T, deadline time.Duration) (*PauseCoordinator, *fakeClock, time.Time) {
+	t.Helper()
+	c, clk, _ := modelPause(t)
+	reset := pauseStart.Add(2 * time.Hour)
+	c.SelectModel(config.AgentReviewer, ProviderClaude, newModel)
+	admit(t, c, reviewCall(newModel), true).Done(quotaErr(reset))
+	c.SelectModel(config.AgentReviewer, ProviderClaude, oldModel)
+	clk.Advance(time.Hour)
+	admit(t, c, fixCall(oldModel), true).Done(nil)
+	admit(t, c, fixCall(oldModel), false).Done(quotaErr(pauseStart.Add(deadline)))
+	return c, clk, reset
+}
+
+func TestEarlyAttemptWaitsForResetOfFormerPause(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		result error
+	}{
+		{"success", nil},
+		{"error", errors.New("exit status 1")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, clk, reset := secondPause(t, 4*time.Hour)
+			before := c.Status(ProviderClaude)
+			deadline := before.NextAttempt
+			results := startCalls(context.Background(), c, reviewCall(newModel), fixCall(newModel))
+			rearmed(t, c, clk, deadline, deadline)
+			c.SelectModel(config.AgentReviewer, ProviderClaude, newModel)
+			rearmed(t, c, clk, reset, deadline)
+			advanceTo(clk, reset.Add(-time.Nanosecond))
+			noResult(t, results)
+			refuse(t, c, reviewCall(newModel), fixCall(newModel), fixCall(oldModel))
+
+			clk.Advance(time.Nanosecond)
+			early := receive(t, results)
+			if early.err != nil || !early.p.Probe() || early.p.call != reviewCall(newModel) {
+				t.Fatalf("admission at the reset = %+v", early)
+			}
+			refuse(t, c, reviewCall(newModel), fixCall(newModel), fixCall(oldModel))
+			early.p.Done(tc.result)
+			if after := c.Status(ProviderClaude); after != before {
+				t.Fatalf("status = %+v, want %+v", after, before)
+			}
+			refuse(t, c, fixCall(oldModel))
+			if tc.result == nil {
+				if r := receive(t, results); r.err != nil || r.p.Probe() || r.p.call != fixCall(newModel) {
+					t.Fatalf("admission after the early success = %+v", r)
+				}
+				return
+			}
+			refuse(t, c, reviewCall(newModel), fixCall(newModel))
+			rearmed(t, c, clk, deadline)
+			noResult(t, results)
+			advanceTo(clk, deadline)
+			if r := receive(t, results); r.err != nil || !r.p.Probe() || r.p.grant != nil {
+				t.Fatalf("recovery = %+v", r)
+			}
+		})
+	}
+
+	t.Run("another early attempt runs at the reset", func(t *testing.T) {
+		c, clk, reset := secondPause(t, 4*time.Hour)
+		c.SelectModel(config.AgentReviewer, ProviderClaude, newModel)
+		c.SelectModel(config.AgentCoder, ProviderClaude, thirdModel)
+		other := admit(t, c, fixCall(thirdModel), true)
+		results := startCalls(context.Background(), c, reviewCall(newModel))
+		rearmed(t, c, clk, reset)
+		advanceTo(clk, reset)
+		noResult(t, results)
+		other.Release()
+		if r := receive(t, results); r.err != nil || !r.p.Probe() || r.p.grant == nil {
+			t.Fatalf("admission after the other attempt = %+v", r)
+		}
+	})
+
+	t.Run("reset at the deadline", func(t *testing.T) {
+		c, clk, reset := secondPause(t, 2*time.Hour)
+		c.SelectModel(config.AgentReviewer, ProviderClaude, newModel)
+		results := startCalls(context.Background(), c, reviewCall(newModel), fixCall(oldModel))
+		rearmed(t, c, clk, reset, reset)
+		noResult(t, results)
+		refuse(t, c, reviewCall(newModel), fixCall(oldModel))
+		advanceTo(clk, reset)
+		recovery := receive(t, results)
+		if recovery.err != nil || !recovery.p.Probe() || recovery.p.grant != nil {
+			t.Fatalf("recovery = %+v", recovery)
+		}
+		noResult(t, results)
+		recovery.p.Done(nil)
+		if r := receive(t, results); r.err != nil || r.p.Probe() {
+			t.Fatalf("admission after recovery = %+v", r)
+		}
+	})
+
+	t.Run("reset after the deadline", func(t *testing.T) {
+		c, clk, reset := secondPause(t, 90*time.Minute)
+		c.SelectModel(config.AgentReviewer, ProviderClaude, newModel)
+		advanceTo(clk, c.Status(ProviderClaude).NextAttempt)
+		refuse(t, c, reviewCall(newModel))
+		admit(t, c, fixCall(oldModel), true).Done(quotaErr(pauseStart.Add(3 * time.Hour)))
+		advanceTo(clk, reset)
+		refuse(t, c, reviewCall(newModel))
+	})
 }
 
 func TestEarlyAttemptDeadlineRaces(t *testing.T) {
@@ -388,7 +572,7 @@ func TestEarlyAttemptCanceledWaiterKeepsGrant(t *testing.T) {
 	results := startCalls(ctx, c, reviewCall(newModel))
 	eventually(t, "waiter armed", func() bool { return clk.pending() == 1 })
 	cancel()
-	if r := <-results; !errors.Is(r.err, context.Canceled) {
+	if r := receive(t, results); !errors.Is(r.err, context.Canceled) {
 		t.Fatalf("canceled waiter = %+v", r)
 	}
 	c.SelectModel(config.AgentReviewer, ProviderClaude, newModel)

@@ -219,7 +219,12 @@ func (c *PauseCoordinator) SelectModel(agent config.AgentRole, provider, model s
 
 func (st *providerPause) acceptsGrant(model string, now time.Time) bool {
 	return st.paused && now.Before(st.deadline) && model != "" &&
-		!st.limited[model] && !st.admitted[model] && !now.Before(st.modelResets[model])
+		!st.limited[model] && !st.admitted[model]
+}
+
+func (st *providerPause) granted(call PauseCall) bool {
+	grant := st.grants[call.Agent]
+	return grant != nil && grant.model == call.Model
 }
 
 type admissionKind int
@@ -234,7 +239,7 @@ const (
 
 func (st *providerPause) admission(call PauseCall, now time.Time) (admissionKind, time.Duration) {
 	if reset := st.modelResets[call.Model]; now.Before(reset) {
-		if st.paused && st.deadline.After(reset) {
+		if st.paused && st.deadline.After(reset) && !st.granted(call) {
 			reset = st.deadline
 		}
 		return admitNone, reset.Sub(now)
@@ -251,7 +256,7 @@ func (st *providerPause) admission(call PauseCall, now time.Time) (admissionKind
 	if st.probe != 0 {
 		return admitNone, 0
 	}
-	if grant := st.grants[call.Agent]; grant != nil && grant.model == call.Model {
+	if st.granted(call) {
 		return admitEarly, 0
 	}
 	return admitNone, st.deadline.Sub(now)
