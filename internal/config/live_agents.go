@@ -272,7 +272,8 @@ func (s AgentSettings) validate(role AgentRole) error {
 }
 
 func (s AgentSettings) validateProgramPath() error {
-	if strings.ContainsAny(s.Binary, `/\`) && !filepath.IsAbs(s.Binary) {
+	isPath := strings.ContainsAny(s.Binary, `/\`) || filepath.VolumeName(s.Binary) != ""
+	if isPath && !filepath.IsAbs(s.Binary) {
 		return fmt.Errorf("binary %q must be a program name or an absolute path; correct it in the configuration file and reload", s.Binary)
 	}
 	return nil
