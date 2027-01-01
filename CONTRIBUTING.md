@@ -99,6 +99,11 @@ commit, run link and up to 20 failing test names. Further failures are
 comments on the same open bot issue. Close it once the fix is verified.
 Manual runs, cancellations and setup failures do not open issues.
 
+The same workflow runs `go test -count=1 ./...` on `macos-latest` and
+`windows-latest`, one job per system. Each job lists its failing tests and
+packages in the job summary. These jobs are not required checks, and their
+failures do not open or update the incident issue.
+
 For this repository's private queue the scheduled reporter applies
 `agent:ready` to a new incident. On public or internal repositories the
 maintainer must review the issue and apply the label personally. The reporter

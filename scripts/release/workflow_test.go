@@ -18,13 +18,18 @@ var releaseTriggers string
 
 var githubContextPath = regexp.MustCompile(`^github\.[a-z_]+(?:\.[a-z_]+)*$`)
 
-func loadReleaseWorkflow(t *testing.T) string {
+func loadWorkflow(t *testing.T, name string) string {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "release.yml"))
+	data, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", name))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return strings.ReplaceAll(string(data), "\r\n", "\n")
+}
+
+func loadReleaseWorkflow(t *testing.T) string {
+	t.Helper()
+	return loadWorkflow(t, "release.yml")
 }
 
 func topLevelKey(line string) (string, bool) {
