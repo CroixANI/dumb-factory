@@ -51,6 +51,9 @@ func TestFailedCI(t *testing.T) {
 			if err != nil || (f != nil) != (tc.step || tc.blocked) {
 				t.Fatal(f, err)
 			}
+			if tc.step && f.FailedSteps != `job "linux", failed steps ["test"]` {
+				t.Fatalf("failed steps = %q", f.FailedSteps)
+			}
 			if f != nil && (f.Blocked != tc.blocked || f.Infrastructure == tc.step || tc.step && !strings.Contains(f.Evidence, "TestBad")) {
 				t.Fatal(f)
 			}

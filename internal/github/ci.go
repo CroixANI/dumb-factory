@@ -17,6 +17,7 @@ type CIFailure struct {
 	RunID          int64
 	Attempt        int
 	Evidence       string
+	FailedSteps    string
 	Infrastructure bool
 	Blocked        bool
 }
@@ -169,7 +170,8 @@ func (c *Client) DiagnoseCI(ctx context.Context, repo string, r FailedRunAttempt
 			if len(log) > 8192 {
 				log = log[len(log)-8192:]
 			}
-			f.Evidence = fmt.Sprintf("job %q, failed steps %q\n%s", j.Name, steps, log)
+			f.FailedSteps = fmt.Sprintf("job %q, failed steps %q", j.Name, steps)
+			f.Evidence = f.FailedSteps + "\n" + log
 			return f, nil
 		}
 		annotations, err := c.run(ctx, "api", fmt.Sprintf("repos/%s/check-runs/%d/annotations", repo, j.ID))

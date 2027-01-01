@@ -17,6 +17,7 @@ import (
 	"dumb-factory/internal/prompts"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/shutdown"
+	"dumb-factory/internal/store"
 )
 
 type ResumeStepOutcome string
@@ -82,6 +83,7 @@ type ResumeStepResult struct {
 }
 
 type ResumeStep struct {
+	records        *store.ReviewRecords
 	Config         *config.Config
 	RepoRoot       string
 	Worktrees      *git.WorktreeManager
@@ -150,12 +152,14 @@ func (s *ResumeStep) Run(ctx context.Context, in ResumeStepInput) ResumeStepResu
 	}
 	logger.Info("prepared verified branch worktree", "worktree", wt.Path())
 
+	history := historyFor(s.records, logger, in.PRURL, in.Branch, in.Issue)
 	switch {
 	case !s.setUp(ctx, logger, in, wt, res):
 		logger.Warn("resumed step stopped before its turn: worktree not set up", "reason", res.Reason, "err", res.Err)
 	case d.Action == ResumeActionFix:
 		s.fix(ctx, logger, in, wt, res)
 	default:
+		in.history = history.resume(d.HeadSHA, in.history)
 		s.review(ctx, logger, in, wt, res)
 	}
 	if res.writersMayRun {
@@ -175,6 +179,10 @@ func (s *ResumeStep) Run(ctx context.Context, in ResumeStepInput) ResumeStepResu
 			}
 			logger.Error("could not save the result of the resumed step; it is not usable", "err", err)
 			return res.stop(ResumeStepFailed, ResumeStepCheckpoint, fmt.Errorf("checkpoint: %w", err))
+		}
+		if v := res.Review; v != nil && v.Verdict == runner.VerdictApprove {
+			body := formatReviewComment(d.Round, d.MaxRounds, res.Provider, res.Model, d.HeadSHA, v.Verdict, v.Summary, v.Comments)
+			history.save(d.HeadSHA, append(in.history, prompts.ReviewRound{Round: d.Round, Head: d.HeadSHA, Findings: body, Approved: true}))
 		}
 	}
 	return *res
@@ -683,6 +691,7 @@ func (r *ResumeStepResult) attach(err error) {
 
 func (w *issueWorker) resumeStep(logger *slog.Logger) *ResumeStep {
 	s := &ResumeStep{
+		records:       w.records,
 		Config:        w.cfg,
 		RepoRoot:      w.repoRoot,
 		Worktrees:     w.wm,

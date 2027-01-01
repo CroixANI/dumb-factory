@@ -55,6 +55,15 @@ func (r Review) Render() string { return render("review", r) }
 type ReviewRound struct {
 	Round               int
 	Head, Fix, Findings string
+	Approved            bool
+	CIRun               int64
+}
+
+func (r ReviewRound) Excerpt() ReviewRound {
+	if len(r.Findings) > 2048 {
+		r.Findings = strings.ToValidUTF8(r.Findings[:2048], "") + "…"
+	}
+	return r
 }
 
 func WithReviewHistory(prompt string, history []ReviewRound, budget int) string {
@@ -64,11 +73,7 @@ func WithReviewHistory(prompt string, history []ReviewRound, budget int) string 
 	var rounds []ReviewRound
 	var prefix string
 	for i := len(history) - 1; i >= 0; i-- {
-		r := history[i]
-		if len(r.Findings) > 2048 {
-			r.Findings = strings.ToValidUTF8(r.Findings[:2048], "") + "…"
-		}
-		rounds = append(rounds, r)
+		rounds = append(rounds, history[i].Excerpt())
 		block := render("review-history", rounds)
 		if len(block) > budget {
 			break

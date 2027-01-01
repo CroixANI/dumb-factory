@@ -269,5 +269,11 @@ func (r *conflictRepairer) runCI(ctx context.Context, s github.PRSnapshot, f *gi
 		return handoff(ciUnsafe)
 	}
 	r.head = checked
-	return reviewRepair(ctx, logger, r, review, newLoop), nil
+	return reviewRepair(ctx, logger, r, review, func() *reviewLoop {
+		loop := newLoop()
+		if loop != nil && r.expectedHead == checked {
+			loop.afterCI(logger, s.HeadSHA, checked, f)
+		}
+		return loop
+	}), nil
 }
