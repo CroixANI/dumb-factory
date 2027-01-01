@@ -16,8 +16,16 @@ A terminal agent written in Go. It picks an unblocked GitHub issue, launches a c
 - Use the default Go and lint caches. If they are not writable, put a temporary cache inside the task directory.
 - Delete that directory before you finish, even after a failed check. First remove every worktree inside it with `git worktree remove`, without `--force`. If Git refuses, keep the directory and report its path to the maintainer. Delete only what you created.
 - After your pull request is merged, confirm on GitHub that it is merged and that its head commit equals your local branch tip. Squash merges do not show up in `git branch --merged`. Then run `git worktree remove <path>` without `--force` and `git branch -D <branch>`. If the commits differ, keep both and tell the maintainer.
-- Leave worktrees and branches created by the factory alone. The factory manages them.
+- Leave factory-created worktrees and local branches alone. Never delete a factory branch or force-push to it.
 - If you cannot remove the worktree, for example because you are running in it, give the maintainer the exact command.
+
+## Manual repair of a factory pull request
+
+Leave remote factory branches alone unless the maintainer explicitly asks you to get a specific pull request ready to merge and automation has stopped for that pull request. You can then complete these steps without asking again.
+
+1. Fix and test the change in your own worktree on a separate local branch.
+2. Verify the pull request's head branch and commit on GitHub. Push fixes only as a fast-forward to that remote branch. If the head changed, inspect the new commits and retest before pushing.
+3. Once the blocking issues are resolved, remove the applicable `automation-stopped` or `needs-human-review` label and mark the pull request ready for review.
 
 ## Architecture
 

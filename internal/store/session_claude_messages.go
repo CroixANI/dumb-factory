@@ -11,9 +11,9 @@ const claudeMessageEntryType = "assistant"
 var errNoClaudeSessionUsage = fmt.Errorf("read Claude Code log: %w", ErrNoSessionUsage)
 
 type claudeMessage struct {
-	ID    string              `json:"id"`
-	Model string              `json:"model"`
-	Usage *claudeMessageUsage `json:"usage"`
+	ID    string          `json:"id"`
+	Model string          `json:"model"`
+	Usage json.RawMessage `json:"usage"`
 }
 
 type claudeMessageUsage struct {
@@ -24,7 +24,7 @@ type claudeMessageUsage struct {
 }
 
 func (u *claudeMessageUsage) counts() (claudeCounts, bool) {
-	if u == nil || u.InputTokens == nil || u.OutputTokens == nil {
+	if u.InputTokens == nil || u.OutputTokens == nil {
 		return claudeCounts{}, false
 	}
 	counts := claudeCounts{
@@ -39,38 +39,73 @@ func (u *claudeMessageUsage) counts() (claudeCounts, bool) {
 	return counts, true
 }
 
-type claudeMessageCount struct {
-	day                 string
-	model               string
-	counts              claudeCounts
-	requestRef          string
-	beforeLocalRequests bool
+type claudeRequest struct {
+	log int
+	id  string
 }
 
-type claudeMessageSource struct {
-	requestRef          string
-	beforeLocalRequests bool
+type claudeForkEvidence struct {
+	references map[claudeRequest]bool
+	models     map[string]bool
+}
+
+func (e claudeForkEvidence) inherited(requests map[claudeRequest]bool) bool {
+	copied, local := false, false
+	for ref, beforeFirstRequest := range e.references {
+		if requests[ref] {
+			local = true
+		} else if beforeFirstRequest {
+			copied = true
+		}
+	}
+	return copied && local
+}
+
+type claudeMessageCount struct {
+	day, model string
+	requestRef claudeRequest
+	counts     claudeCounts
 }
 
 type claudeMessages map[string]*claudeMessageCount
 
-func (m claudeMessages) observe(at time.Time, raw json.RawMessage, source claudeMessageSource) {
+func (r *claudeTotalsReader) observeMessage(at time.Time, entry claudeLogEntry) {
+	ref := claudeRequest{log: r.logIndex, id: entry.RequestRef}
+	if r.logIndex == 0 && ref.id != "" {
+		r.evidence.references[ref] = r.evidence.references[ref] || len(r.requests) == 0
+	}
 	var message claudeMessage
-	if json.Unmarshal(raw, &message) != nil || message.ID == "" || !sessionModelPattern.MatchString(message.Model) {
+	if json.Unmarshal(entry.Message, &message) != nil || !sessionModelPattern.MatchString(message.Model) {
 		return
 	}
-	counts, ok := message.Usage.counts()
+	if r.logIndex == 0 {
+		r.evidence.models[message.Model] = true
+	}
+	if message.ID == "" {
+		return
+	}
+	seen := r.messages[message.ID]
+	if seen == nil {
+		seen = &claudeMessageCount{}
+		r.messages[message.ID] = seen
+	}
+	if seen.requestRef.id == "" {
+		seen.requestRef = ref
+	}
+	seen.observeUsage(at, message)
+}
+
+func (seen *claudeMessageCount) observeUsage(at time.Time, message claudeMessage) {
+	var usage claudeMessageUsage
+	if at.IsZero() || json.Unmarshal(message.Usage, &usage) != nil {
+		return
+	}
+	counts, ok := usage.counts()
 	if !ok {
 		return
 	}
-	seen := m[message.ID]
-	if seen == nil {
-		m[message.ID] = &claudeMessageCount{day: SessionDay(at), model: message.Model, counts: counts,
-			requestRef: source.requestRef, beforeLocalRequests: source.beforeLocalRequests}
-		return
-	}
-	if seen.requestRef == "" {
-		seen.requestRef = source.requestRef
+	if seen.day == "" {
+		seen.day, seen.model = SessionDay(at), message.Model
 	}
 	seen.counts = claudeCounts{
 		input:      max(seen.counts.input, counts.input),
@@ -80,20 +115,7 @@ func (m claudeMessages) observe(at time.Time, raw json.RawMessage, source claude
 	}
 }
 
-func (m claudeMessages) inherited(requests map[string]bool) bool {
-	copied, local := false, false
-	for _, message := range m {
-		switch {
-		case requests[message.requestRef]:
-			local = true
-		case message.requestRef != "" && message.beforeLocalRequests:
-			copied = true
-		}
-	}
-	return copied && local
-}
-
-func (m claudeMessages) matchingRequests(requests map[string]bool) claudeMessages {
+func (m claudeMessages) matchingRequests(requests map[claudeRequest]bool) claudeMessages {
 	local := claudeMessages{}
 	for id, message := range m {
 		if requests[message.requestRef] {

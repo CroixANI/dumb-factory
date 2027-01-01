@@ -121,17 +121,16 @@ type claudeBucket struct {
 }
 
 type claudeTotalsReader struct {
-	marks         map[string]*claudeModelMark
-	buckets       map[[2]string]*claudeBucket
-	lastTime      time.Time
-	earliestDay   string
-	totals        int
-	messages      claudeMessages
-	requests      map[string]bool
-	localRequests bool
-	child         bool
-	rootInherited bool
-	result        SessionLogUsage
+	marks       map[string]*claudeModelMark
+	buckets     map[[2]string]*claudeBucket
+	lastTime    time.Time
+	earliestDay string
+	totals      int
+	messages    claudeMessages
+	requests    map[claudeRequest]bool
+	evidence    claudeForkEvidence
+	logIndex    int
+	result      SessionLogUsage
 }
 
 func ReadClaudeSessionUsage(r io.Reader) (SessionLogUsage, error) {
@@ -147,7 +146,8 @@ func newClaudeTotalsReader() *claudeTotalsReader {
 		marks:    map[string]*claudeModelMark{},
 		buckets:  map[[2]string]*claudeBucket{},
 		messages: claudeMessages{},
-		requests: map[string]bool{},
+		requests: map[claudeRequest]bool{},
+		evidence: claudeForkEvidence{references: map[claudeRequest]bool{}, models: map[string]bool{}},
 	}
 }
 
@@ -169,7 +169,7 @@ func (r *claudeTotalsReader) read(in io.Reader) error {
 
 func (r *claudeTotalsReader) usage() (SessionLogUsage, error) {
 	if r.totals == 0 {
-		if r.forkedRoot() {
+		if r.evidence.inherited(r.requests) {
 			return r.messages.matchingRequests(r.requests).usage()
 		}
 		return r.messages.usage()
@@ -186,31 +186,16 @@ func (r *claudeTotalsReader) usage() (SessionLogUsage, error) {
 	return r.result, nil
 }
 
-func (r *claudeTotalsReader) startChildren() {
-	if !r.child {
-		r.rootInherited = r.messages.inherited(r.requests)
-		r.child = true
-	}
-}
-
-func (r *claudeTotalsReader) forkedRoot() bool {
-	if r.child {
-		return r.rootInherited
-	}
-	return r.messages.inherited(r.requests)
-}
-
 func (r *claudeTotalsReader) observe(line []byte) {
 	var entry claudeLogEntry
 	if json.Unmarshal(line, &entry) != nil {
 		return
 	}
-	if entry.Type == claudeRequestEntryType && entry.ID != "" {
-		r.requests[entry.ID] = true
-		r.localRequests = r.localRequests || !r.child
+	if r.totals == 0 && entry.Type == claudeRequestEntryType && entry.ID != "" {
+		r.requests[claudeRequest{log: r.logIndex, id: entry.ID}] = true
 	}
 	if entry.Type == claudeTotalsEntryType {
-		if r.child {
+		if r.logIndex != 0 {
 			return
 		}
 		var models map[string]json.RawMessage
@@ -222,16 +207,14 @@ func (r *claudeTotalsReader) observe(line []byte) {
 		return
 	}
 	var at time.Time
-	if json.Unmarshal(entry.Timestamp, &at) != nil || at.IsZero() {
-		return
+	if json.Unmarshal(entry.Timestamp, &at) == nil && !at.IsZero() {
+		r.lastTime = at
+		r.earliestDay = earlierDay(r.earliestDay, SessionDay(at))
+	} else {
+		at = time.Time{}
 	}
-	r.lastTime = at
-	r.earliestDay = earlierDay(r.earliestDay, SessionDay(at))
 	if r.totals == 0 && entry.Type == claudeMessageEntryType {
-		r.messages.observe(at, entry.Message, claudeMessageSource{
-			requestRef:          entry.RequestRef,
-			beforeLocalRequests: !r.child && !r.localRequests,
-		})
+		r.observeMessage(at, entry)
 	}
 }
 
@@ -258,15 +241,18 @@ func (r *claudeTotalsReader) total(models map[string]json.RawMessage) {
 		r.result.Partial = true
 		return
 	}
-	inherited := r.totals == 0 && r.messages.inherited(r.requests)
+	inherited := r.totals == 0 && r.evidence.inherited(r.requests)
 	before := r.messages
 	if inherited {
-		for _, message := range before {
-			r.mark(message.model)
+		for model := range r.evidence.models {
+			r.mark(model)
 		}
 	}
 	r.totals++
 	r.messages = nil
+	requests := r.requests
+	r.requests = nil
+	r.evidence = claudeForkEvidence{}
 	intervalDay := r.earliestDay
 	r.earliestDay = ""
 	var contributions []claudeContribution
@@ -298,7 +284,7 @@ func (r *claudeTotalsReader) total(models map[string]json.RawMessage) {
 	}
 	if inherited {
 		r.result.Partial = true
-		before.matchingRequests(r.requests).addTo(r.buckets)
+		before.matchingRequests(requests).addTo(r.buckets)
 		return
 	}
 	r.assign(contributions)

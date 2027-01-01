@@ -224,6 +224,65 @@ func TestClaudeForkCountsOnlyProvablyLocalUsageBeforeFirstTotal(t *testing.T) {
 	assertClaudeUsage(t, mustReadClaudeTotalsFixture(t, "inherited-fork.jsonl"), claudeInheritedForkUsage)
 }
 
+func TestClaudeForkWithoutTotalsKeepsIncompleteRootEvidence(t *testing.T) {
+	home := t.TempDir()
+	writeClaudeTestLog(t, home, "-work-a/fork.jsonl", claudeTestHead(t, "fork", "", "/work/a"),
+		`{"type":"assistant","requestRef":"req_original","message":{"id":"msg_old","model":"claude-opus-5-5"}}`,
+		`{"type":"api-request","id":"req_local"}`,
+		`{"type":"assistant","requestRef":"req_local","message":{"id":"msg_new","model":"claude-opus-5-5"}}`,
+		claudeTestMessage(t, "msg_new", 10))
+	writeClaudeTestLog(t, home, "-work-a/fork/subagents/agent-one.jsonl", claudeTestHead(t, "fork", "one", "/work/a"),
+		`{"type":"api-request","id":"req_original"}`,
+		`{"type":"assistant","timestamp":"2027-01-01T09:00:00Z","requestRef":"req_original","message":{"id":"msg_old","model":"claude-opus-5-5","usage":{"input_tokens":500,"output_tokens":0}}}`,
+		`{"type":"api-request","id":"req_child"}`,
+		`{"type":"assistant","timestamp":"2027-01-01T09:01:00Z","requestRef":"req_child","message":{"id":"msg_child","model":"claude-opus-5-5","usage":{"input_tokens":7,"output_tokens":0}}}`)
+	wantClaudeTestTree(t, readClaudeTestTree(t, home, "fork"), "fork", 17, true, false)
+}
+
+func TestClaudeForkEvidenceSurvivesIncompleteMessages(t *testing.T) {
+	for name, edit := range map[string]func(map[string]any){
+		"missing timestamp":  func(entry map[string]any) { delete(entry, "timestamp") },
+		"invalid timestamp":  func(entry map[string]any) { entry["timestamp"] = "invalid" },
+		"missing usage":      func(entry map[string]any) { delete(entry["message"].(map[string]any), "usage") },
+		"invalid usage":      func(entry map[string]any) { entry["message"].(map[string]any)["usage"] = "invalid" },
+		"missing message ID": func(entry map[string]any) { delete(entry["message"].(map[string]any), "id") },
+	} {
+		for _, ref := range []string{"req_original_1", "req_local_1"} {
+			t.Run(ref+"/"+name, func(t *testing.T) {
+				lines := strings.Split(strings.TrimSpace(claudeFixtureText(t, "inherited-fork.jsonl")), "\n")
+				for i, line := range lines {
+					var entry map[string]any
+					if err := json.Unmarshal([]byte(line), &entry); err != nil {
+						t.Fatal(err)
+					}
+					if entry["requestRef"] == ref {
+						edit(entry)
+						lines[i] = claudeTestLine(t, entry)
+					}
+				}
+				want := claudeInheritedForkUsage
+				if ref == "req_local_1" {
+					want.Usage = want.Usage[1:]
+				}
+				assertClaudeUsage(t, mustReadClaudeUsage(t, strings.Join(lines, "\n")), want)
+			})
+		}
+	}
+}
+
+func TestClaudeForkDefersModelKnownOnlyFromIncompleteHistory(t *testing.T) {
+	log := strings.Join([]string{
+		`{"type":"assistant","requestRef":"req_original","message":{"id":"msg_old","model":"claude-sonnet-5-5","usage":"invalid"}}`,
+		`{"type":"api-request","id":"req_local"}`,
+		`{"type":"assistant","timestamp":"2027-01-01T09:00:00Z","requestRef":"req_local","message":{"id":"msg_new","model":"claude-opus-5-5","usage":{"input_tokens":10,"output_tokens":0}}}`,
+		claudeTestTotal(t, 10),
+		`{"type":"cost-state","modelUsage":{"claude-sonnet-5-5":{"inputTokens":500,"outputTokens":0,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":7}}}`,
+	}, "\n")
+	assertClaudeUsage(t, mustReadClaudeUsage(t, log), SessionLogUsage{Partial: true, Usage: []SessionUsage{
+		{Day: "2027-01-01", Model: claudeTestModel, SessionTokens: claudeSessionTokens(10, 0, 0, 0)},
+	}})
+}
+
 func TestClaudeMatchedRequestsKeepTheZeroBaseline(t *testing.T) {
 	log := strings.Join([]string{
 		`{"type":"api-request","id":"req_1"}`,
@@ -256,6 +315,10 @@ func TestClaudeUnmatchedRequestAloneKeepsTheZeroBaseline(t *testing.T) {
 			`{"type":"api-request","id":"req_1"}`,
 			`{"type":"assistant","timestamp":"2027-01-01T09:00:00Z","requestRef":"req_1","message":{"id":"msg_1","model":"claude-opus-5-5","usage":{"input_tokens":30,"output_tokens":0}}}`,
 			`{"type":"assistant","timestamp":"2027-01-01T09:01:00Z","requestRef":"req_missing","message":{"id":"msg_2","model":"claude-opus-5-5","usage":{"input_tokens":10,"output_tokens":0}}}`,
+		},
+		"incomplete unmatched reference alone": {
+			`{"type":"assistant","requestRef":"req_missing","message":{"id":"msg_missing","model":"claude-opus-5-5"}}`,
+			claudeTestMessage(t, "msg_1", 40),
 		},
 		"no request entries": {
 			`{"type":"assistant","timestamp":"2027-01-01T09:00:00Z","requestRef":"req_1","message":{"id":"msg_1","model":"claude-opus-5-5","usage":{"input_tokens":30,"output_tokens":0}}}`,
