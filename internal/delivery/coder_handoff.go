@@ -33,10 +33,14 @@ func writersMayRun(err error) bool {
 }
 
 func refuseRunningWriters(guard handoffGuard, logger *slog.Logger, dir string) error {
+	return refuseGuarded(guard, logger, dir, errWritersMayRun)
+}
+
+func refuseGuarded(guard handoffGuard, logger *slog.Logger, dir string, cause error) error {
 	if guard == nil {
-		return fmt.Errorf("%w: worktree %s: %w", errCoderHandoff, dir, errWritersMayRun)
+		return fmt.Errorf("%w: worktree %s: %w", errCoderHandoff, dir, cause)
 	}
-	return guard.refuseHandoff(logger, dir, errWritersMayRun)
+	return guard.refuseHandoff(logger, dir, cause)
 }
 
 func (w *issueWorker) admitHandoff(ctx context.Context, logger *slog.Logger, dir, branch, head string) error {

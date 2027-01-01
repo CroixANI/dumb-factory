@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -118,6 +119,27 @@ type liveCoder struct {
 	live  *config.LiveAgents
 	clock *firingClock
 	gate  *providerGate
+
+	mu     sync.Mutex
+	probes []string
+}
+
+func (c *liveCoder) observe(ev runner.PauseEvent) {
+	if ev.Kind != runner.PauseEventProbe {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.probes = append(c.probes, ev.Provider)
+}
+
+func (c *liveCoder) wantProbes(want ...string) {
+	c.t.Helper()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !slices.Equal(c.probes, want) {
+		c.t.Fatalf("probes = %q, want %q", c.probes, want)
+	}
 }
 
 func newLiveCoder(t *testing.T, cfg *config.Config) *liveCoder {
@@ -128,7 +150,7 @@ func newLiveCoder(t *testing.T, cfg *config.Config) *liveCoder {
 	}
 	t.Setenv("PATH", c.bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	c.live = config.NewLiveAgents(cfg)
-	pauses := runner.NewPauseCoordinator(runner.PauseOptions{Clock: c.clock, Logger: discardLogger()})
+	pauses := runner.NewPauseCoordinator(runner.PauseOptions{Clock: c.clock, Logger: discardLogger(), Observer: c.observe})
 	c.gate = newProviderGate(pauses, c.clock, false, cfg.Coder.ResolvedCoder().Provider, discardLogger())
 	c.gate.agents = c.live
 	c.live.Notify(pauses.Wake)
