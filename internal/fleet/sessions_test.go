@@ -196,6 +196,16 @@ func TestSessionsSkipUnusableRecords(t *testing.T) {
 	if !reflect.DeepEqual(sessionIDs(got), []string{"claude-a", "claude-b"}) || got.Omitted != 5 {
 		t.Fatalf("after repair: records = %v, omitted %d", sessionIDs(got), got.Omitted)
 	}
+	if err := os.Remove(d.path(store.SessionsDirName, "gemini-g.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(d.path(store.SessionsDirName, "codex-d.json"), d.path(store.SessionsDirName, "codex-d.bak")); err != nil {
+		t.Fatal(err)
+	}
+	got = scanSessions(t, r)
+	if !reflect.DeepEqual(sessionIDs(got), []string{"claude-a", "claude-b"}) || got.Omitted != 3 {
+		t.Fatalf("after removal: records = %v, omitted %d", sessionIDs(got), got.Omitted)
+	}
 }
 
 func TestSessionsAtomicReplacement(t *testing.T) {

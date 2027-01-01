@@ -78,7 +78,8 @@ func (r *SessionReader) Scan() (SessionRecords, error) {
 func readSessionFile(path string, previous sessionFile) (sessionFile, bool) {
 	provider, id, named := strings.Cut(strings.TrimSuffix(filepath.Base(path), store.SessionRecordFileExt), "-")
 	if !named || !store.ValidSessionProvider(provider) || !store.ValidSessionID(id) {
-		return sessionFile{}, true
+		_, err := os.Lstat(path)
+		return sessionFile{}, !errors.Is(err, fs.ErrNotExist)
 	}
 	data, stamp, err := readChanged(path, previous.stamp, store.MaxSessionRecordFileSize)
 	switch {
