@@ -2,5 +2,6 @@ internal/openspec/testdata/** text eol=lf
 internal/openspec/templates/** text eol=lf
 internal/openspec/testdata/replay/** -text
 internal/gitobject/testdata/** text eol=lf
+internal/store/testdata/session-record-*.json text eol=lf
 internal/testcmd/codexpeer/testdata/** text eol=lf
 agents.txt.tmpl text eol=lf
