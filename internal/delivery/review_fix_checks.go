@@ -10,7 +10,8 @@ import (
 
 const checksFailed escalationReason = "the review fix did not pass the host checks"
 
-func (l *reviewLoop) checkFix(ctx context.Context, logger *slog.Logger, round, maxRounds int, publishedSHA string) (string, reviewOutcome, bool) {
+func (l *reviewLoop) checkFix(ctx context.Context, logger *slog.Logger, maxRounds int, evidence reviewFixEvidence) (string, reviewOutcome, bool) {
+	round, publishedSHA := evidence.round, evidence.head
 	if l.newChecks == nil {
 		return "", 0, true
 	}
@@ -20,8 +21,7 @@ func (l *reviewLoop) checkFix(ctx context.Context, logger *slog.Logger, round, m
 	}
 	checks.openSession = l.openSession
 	checks.recheckPublished = func(ctx context.Context) error {
-		step := publishedStep{pr: l.publication(), head: publishedSHA, snapshot: l.snapshot, verifyClaim: l.verifyClaim, approve: checks.approve, retryDelay: l.retryDelay}
-		_, err := step.await(ctx, logger)
+		_, err := l.publishedFix(evidence, checks.approve).await(ctx, logger)
 		return err
 	}
 	head, err := l.localFixHead(ctx)
@@ -72,8 +72,8 @@ func (l *reviewLoop) checksWithheld(ctx context.Context, logger *slog.Logger, ro
 	case errors.Is(err, errCoderHandoff):
 		return l.escalate(ctx, logger, round, maxRounds, coderHandoffRefused)
 	case errors.Is(err, errPublishedStale):
-		logger.Warn("withholding the review fix push: the published pull request changed during the check repair; the commits stay on the local branch", attrs...)
-		return l.rejectWrite(ctx, logger, round, maxRounds, headChanged, err)
+		logger.Warn("withholding the review fix push: the published pull request or its review evidence changed during the check repair; the commits stay on the local branch", attrs...)
+		return l.rejectWrite(ctx, logger, round, maxRounds, staleFixReason(err, headChanged), err)
 	case errors.Is(err, errCheckRepairPaused):
 		logger.Warn("check repair stopped by provider quota; withholding the review fix push; the commits stay on the local branch", attrs...)
 		return reviewPaused

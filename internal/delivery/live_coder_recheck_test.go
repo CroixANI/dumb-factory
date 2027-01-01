@@ -202,9 +202,9 @@ func ownPRClaim(context.Context, int) error {
 	return fmt.Errorf("%w: issue #%d is claimed by %s", errImplementationStale, matrixIssue, testPRURL)
 }
 
-func newLiveFixChecks(t *testing.T, claimed *atomic.Int64) *liveFix {
+func newLiveFixChecks(t *testing.T, coder config.AgentConfig, claimed *atomic.Int64) *liveFix {
 	t.Helper()
-	f := newLiveFix(t, config.AgentConfig{Provider: "claude"})
+	f := newLiveFix(t, coder)
 	c := &checkEnv{setupEnv: f.setupEnv}
 	c.checks(c.check("first", "fail-once"))
 	claimed.Store(matrixIssue)
@@ -242,7 +242,7 @@ func TestReviewCheckRepairRevalidatesItsPublishedPR(t *testing.T) {
 			var claimed atomic.Int64
 			var pr atomic.Value
 			pr.Store(func(*github.PRSnapshot) {})
-			f := newLiveFixChecks(t, &claimed)
+			f := newLiveFixChecks(t, config.AgentConfig{Provider: "claude"}, &claimed)
 			read := f.loop.snapshot
 			f.loop.snapshot = func(ctx context.Context, repo, url string) (github.PRSnapshot, error) {
 				s, err := read(ctx, repo, url)

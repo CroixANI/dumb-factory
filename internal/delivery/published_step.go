@@ -21,6 +21,7 @@ type publishedStep struct {
 	snapshot    snapshotReader
 	verifyClaim claimCheck
 	approve     func(ctx context.Context) error
+	confirm     func(ctx context.Context) error
 	retryDelay  time.Duration
 }
 
@@ -57,6 +58,11 @@ func (p publishedStep) read(ctx context.Context) (github.PRSnapshot, error) {
 	if p.approve != nil {
 		if err := p.approve(ctx); err != nil {
 			return snap, refusedStep(err)
+		}
+	}
+	if p.confirm != nil {
+		if err := p.confirm(ctx); err != nil {
+			return snap, err
 		}
 	}
 	return snap, nil

@@ -393,18 +393,25 @@ func (l *reviewLoop) verifyReviewHead(ctx context.Context, head, base string) (s
 		return "", err
 	}
 	if base != "" {
-		localBase, err := acpChecker().ResolveCommit(ctx, l.workDir, reviewBaseRef)
-		if err != nil {
+		if err := l.verifyLocalBase(ctx, base); err != nil {
 			return "", err
-		}
-		if localBase != base {
-			return "", fmt.Errorf("%w: local review base changed", errPRWriteBlocked)
 		}
 	}
 	if head == "" {
 		head = local
 	}
 	return local, l.verifyPublishedHead(ctx, head, base)
+}
+
+func (l *reviewLoop) verifyLocalBase(ctx context.Context, base string) error {
+	local, err := acpChecker().ResolveCommit(ctx, l.workDir, reviewBaseRef)
+	if err != nil {
+		return err
+	}
+	if local != base {
+		return fmt.Errorf("%w: local review base changed", errPRWriteBlocked)
+	}
+	return nil
 }
 
 func (l *reviewLoop) rejectWrite(ctx context.Context, logger *slog.Logger, round, maxRounds int, reason escalationReason, err error) reviewOutcome {
@@ -526,7 +533,8 @@ func (l *reviewLoop) fix(ctx context.Context, logger *slog.Logger, round, maxRou
 	fixPrompt := buildReviewFixPrompt(l.workflowPrompt, l.branch, l.prURL, round, maxRounds, res)
 	l.checkpoint.fixStarted(round, publishedSHA)
 	logger.Info("running coder to address review findings", "branch", l.branch)
-	resp, outcome, ok := l.runFix(ctx, logger, round, maxRounds, fixPrompt, res.BaseSHA, publishedSHA, comment)
+	evidence := &reviewFixEvidence{round: round, head: publishedSHA, base: res.BaseSHA, comment: comment, recorded: l.checkpoint.authorizesFix(round, publishedSHA)}
+	resp, outcome, ok := l.runFix(ctx, logger, maxRounds, fixPrompt, evidence)
 	if !ok {
 		return outcome, false
 	}
@@ -546,7 +554,7 @@ func (l *reviewLoop) fix(ctx context.Context, logger *slog.Logger, round, maxRou
 	if ctx.Err() != nil {
 		return reviewCanceled, false
 	}
-	checked, outcome, ok := l.checkFix(ctx, logger, round, maxRounds, publishedSHA)
+	checked, outcome, ok := l.checkFix(ctx, logger, maxRounds, *evidence)
 	if !ok {
 		return outcome, false
 	}
@@ -592,15 +600,15 @@ func (l *reviewLoop) fix(ctx context.Context, logger *slog.Logger, round, maxRou
 	return 0, true
 }
 
-func (l *reviewLoop) runFix(ctx context.Context, logger *slog.Logger, round, maxRounds int, fixPrompt, base, publishedSHA, comment string) (*runner.CoderResult, reviewOutcome, bool) {
+func (l *reviewLoop) runFix(ctx context.Context, logger *slog.Logger, maxRounds int, fixPrompt string, evidence *reviewFixEvidence) (*runner.CoderResult, reviewOutcome, bool) {
+	round, publishedSHA := evidence.round, evidence.head
 	var coder runner.Coder
 	prompt := fixPrompt
 	turn := newCoderTurn(ctx, l.agents)
 	var resp *runner.CoderResult
 	resumed, edited := false, false
-	evidenced := l.checkpoint.authorizesFix(round, publishedSHA)
 	revalidate := func(moved escalationReason) (reviewOutcome, bool) {
-		outcome, ok := l.revalidateFix(ctx, logger, round, maxRounds, publishedSHA, comment, evidenced, moved)
+		outcome, ok := l.revalidateFix(ctx, logger, maxRounds, *evidence, moved)
 		if !ok && turn != nil && ctx.Err() == nil {
 			_ = l.handoff.admitHeadless(ctx, logger, l.workDir, l.branch, publishedSHA)
 		}
@@ -611,7 +619,7 @@ func (l *reviewLoop) runFix(ctx context.Context, logger *slog.Logger, round, max
 		if err != nil {
 			return nil, l.rejectWrite(ctx, logger, round, maxRounds, fixFailed, err), false
 		}
-		evidenced, edited = evidenced || l.session != nil, edited && l.session == nil
+		evidence.recorded, edited = evidence.recorded || l.session != nil, edited && l.session == nil
 		if l.session == nil {
 			if coder == nil {
 				coder = l.newCoder(round)
@@ -622,7 +630,7 @@ func (l *reviewLoop) runFix(ctx context.Context, logger *slog.Logger, round, max
 			resp, err = coder.Run(turn.enter(ctx), prompt, l.workDir)
 		} else {
 			resp, err = l.session.run(turn.enter(ctx), stepFix, l.issue.Number, l.workDir, l.branch, publishedSHA, prompt, func(ctx context.Context) error {
-				return l.verifyCoderFix(ctx, round, publishedSHA, base, comment)
+				return l.verifyCoderFix(ctx, round, publishedSHA, evidence.base, evidence.comment)
 			})
 		}
 		if err == nil {
@@ -823,32 +831,12 @@ func (l *reviewLoop) awaitResume(ctx context.Context, logger *slog.Logger, provi
 	return 0, true
 }
 
-func (l *reviewLoop) revalidateFix(ctx context.Context, logger *slog.Logger, round, maxRounds int, publishedSHA, comment string, evidenced bool, moved escalationReason) (reviewOutcome, bool) {
-	step := publishedStep{pr: l.publication(), head: publishedSHA, snapshot: l.snapshot, verifyClaim: l.verifyClaim, retryDelay: l.retryDelay}
-	if _, err := step.await(ctx, logger); err != nil {
+func (l *reviewLoop) revalidateFix(ctx context.Context, logger *slog.Logger, maxRounds int, evidence reviewFixEvidence, moved escalationReason) (reviewOutcome, bool) {
+	if _, err := l.publishedFix(evidence, nil).await(ctx, logger); err != nil {
 		if shutdown.IsStopped(err) {
 			return reviewCanceled, false
 		}
-		return l.rejectWrite(ctx, logger, round, maxRounds, moved, err), false
-	}
-	delay := l.retryDelay
-	if delay <= 0 {
-		delay = time.Second
-	}
-	for evidenced {
-		err := l.checkpoint.verifyFixComment(ctx, round, publishedSHA, comment)
-		switch {
-		case ctx.Err() != nil:
-			return reviewCanceled, false
-		case err == nil:
-			return 0, true
-		case !errors.Is(err, errFixCommentUnread):
-			return l.rejectWrite(ctx, logger, round, maxRounds, fixFailed, errors.Join(errPRWriteBlocked, err)), false
-		}
-		logger.Warn("could not revalidate the review comment before the next fix attempt; retrying", "err", err, "wait", delay.String())
-		if shutdown.Sleep(ctx, delay) != nil {
-			return reviewCanceled, false
-		}
+		return l.rejectWrite(ctx, logger, evidence.round, maxRounds, staleFixReason(err, moved), err), false
 	}
 	return 0, true
 }

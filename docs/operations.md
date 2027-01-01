@@ -542,7 +542,7 @@ Before each continuation the factory compares the checkout with the branch and c
 
 A CI repair keeps its attempt and its edits during a quota pause. The factory rechecks the failed run, the PR and the edits before the current coder continues. If the repair is no longer needed, the factory ends it and gives the attempt back.
 
-After the PR exists, a check repair, a review fix or a conflict repair continues only if the PR keeps its head, issue and approval and no label holds it. If the factory recorded the review comment that requested a fix, that comment must also still exist unchanged.
+After the PR exists, a check repair, a review fix or a conflict repair continues only if the PR keeps its head, issue and approval and no label holds it. If the factory recorded the review comment that requested a fix, that comment must also still exist unchanged. If the review recorded its base commit, `main` must still be at that commit in the checkout and on GitHub. These two rules also apply to a check repair of that fix. If GitHub cannot be read, the factory repeats all these checks until they succeed or refuse.
 
 When no coder starts, the log line `the coder did not start` gives the worktree path and the reason. The worktree, its edits, branch and commits stay unchanged, also after the factory stops. The attempt uses no review round or repair. An issue without a PR is not started again until the factory restarts. A Draft gets a comment with the reason and the label `automation-stopped`. A later change of settings does not continue this work. Inspect the worktree and keep what you need before you remove it.
 
