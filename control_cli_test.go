@@ -149,6 +149,19 @@ func TestLiveAgentCommandsEndToEnd(t *testing.T) {
 	}
 }
 
+func TestReloadReadsTheStartedFile(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("requires Linux XDG paths")
+	}
+	state := t.TempDir()
+	const started = `{"repo":"o/r","workflow_skill":"skill.md","coder":"claude","poll_interval":1}`
+	const decoy = `{"repo":"o/decoy","workflow_skill":"skill.md","coder":"claude","poll_interval":1}`
+	launch, spelling := startupPathFixture(t, started, decoy)
+	owner := startControlOwner(t, state, "o/r", "canceled", "unused.json", decoy, "--config", launch+"/"+spelling)
+	owner.await(t, "the running coder", func() bool { return testcmd.Exists(filepath.Join(owner.dir, "ready")) })
+	requireCLIText(t, runControl(t, t.TempDir(), state, exitFailure, "reload", "--repo", "o/r"), "refused: the request is valid")
+}
+
 func TestBoundedOwnerAcceptsNoLiveChanges(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("requires Linux XDG paths")

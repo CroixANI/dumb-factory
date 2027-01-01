@@ -501,7 +501,11 @@ func TestOriginRepository(t *testing.T) {
 		{name: "no URL", wantErr: "origin has no fetch URL"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
 			g := &scriptedGit{respond: func(command string) (string, error) {
+				if command == "rev-parse --show-toplevel" {
+					return root, nil
+				}
 				if strings.Contains(command, "--push") && tc.push != "" {
 					return tc.push, nil
 				}
@@ -519,5 +523,23 @@ func TestOriginRepository(t *testing.T) {
 	gittest.Isolate(t)
 	if _, err := OriginRepository(context.Background(), t.TempDir()); err == nil {
 		t.Fatal("resolved a repository outside a checkout")
+	}
+	checkout, bare := t.TempDir(), t.TempDir()
+	gittest.Git(t, checkout, false, "init", "-q")
+	gittest.Git(t, bare, false, "init", "-q", "--bare")
+	for _, dir := range []string{checkout, bare} {
+		gittest.Git(t, dir, false, "remote", "add", "origin", "https://github.com/o/r.git")
+	}
+	nested := filepath.Join(checkout, "nested")
+	if err := os.Mkdir(nested, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := OriginRepository(context.Background(), nested); err != nil || got != "o/r" {
+		t.Fatalf("OriginRepository below a checkout = %q, %v", got, err)
+	}
+	for _, dir := range []string{bare, filepath.Join(checkout, ".git")} {
+		if got, err := OriginRepository(context.Background(), dir); err == nil {
+			t.Fatalf("OriginRepository without a working tree = %q", got)
+		}
 	}
 }

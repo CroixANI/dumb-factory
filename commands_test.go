@@ -129,7 +129,7 @@ func cliGit(c testcmd.Command) int {
 		calls := os.Getenv("STARTUP_CALLS")
 		testcmd.Append(calls, "git "+args+"\n")
 		switch args {
-		case "rev-parse --show-toplevel":
+		case "rev-parse --show-toplevel", "rev-parse --path-format=absolute --git-dir --git-common-dir":
 		case "remote get-url --all origin", "remote get-url --push --all origin", "worktree prune", "worktree list --porcelain":
 			root, err := os.Stat(os.Getenv("STARTUP_ROOT"))
 			testcmd.Must(err)

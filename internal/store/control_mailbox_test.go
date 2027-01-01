@@ -347,3 +347,36 @@ func TestControlProbeNeverBlocksAnOwner(t *testing.T) {
 	}
 	c.list(t, "owner/repo")
 }
+
+func TestControlMailboxKeepsARequestPublishedDuringAScan(t *testing.T) {
+	c := newControlTest(t)
+	_, m := c.start(t, "repo", "sonnet")
+	var ticket *ControlTicket
+	m.now = func() time.Time {
+		sampled := c.now
+		if ticket == nil {
+			c.now = c.now.Add(time.Millisecond)
+			ticket = c.submit(t, "repo", "coder")
+		}
+		return sampled
+	}
+	handled := c.poll(t, m, ControlResult{Outcome: ControlApplied})
+	handled = append(handled, c.poll(t, m, ControlResult{Outcome: ControlApplied})...)
+	if len(handled) != 1 || handled[0].ID != ticket.request.ID {
+		t.Fatalf("handled = %+v, want the request published during the scan once", handled)
+	}
+	if got, err := ticket.Wait(context.Background()); err != nil || got.Outcome != ControlApplied {
+		t.Fatalf("wait = %+v, %v", got, err)
+	}
+
+	early := c.now
+	c.now = c.now.Add(time.Millisecond)
+	future := c.submit(t, "repo", "coder")
+	c.now = early
+	if handled := c.poll(t, m, ControlResult{Outcome: ControlApplied}); len(handled) != 0 {
+		t.Fatalf("handled a deadline beyond the limit: %+v", handled)
+	}
+	if _, err := os.Stat(future.path("request")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a request beyond the limit stayed: %v", err)
+	}
+}

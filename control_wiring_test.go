@@ -6,11 +6,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"dumb-factory/internal/config"
+	"dumb-factory/internal/git/gittest"
 	"dumb-factory/internal/store"
 )
 
@@ -188,5 +190,110 @@ func TestStartupFileReload(t *testing.T) {
 	}
 	if _, err := (startupFile{path: f.root, repoRoot: f.checkout}).load(context.Background()); err == nil || !strings.Contains(err.Error(), "not a regular file") {
 		t.Errorf("load of a directory = %v", err)
+	}
+}
+
+func TestStartupFileReloadChecksOtherRepositories(t *testing.T) {
+	f := newCommandSourceFixture(t)
+	other := filepath.Join(f.root, "other")
+	gittest.WriteFile(t, other, "config.json", configWithoutCommands)
+	gittest.Git(t, other, false, "init", "-q", "-b", "main")
+	gittest.CommitAll(t, other, "initial")
+	task := filepath.Join(f.root, "other-task")
+	gittest.Git(t, other, false, "worktree", "add", "-q", "--detach", task)
+	link := filepath.Join(f.root, "linked.json")
+	if err := os.Symlink(filepath.Join(task, "config.json"), link); err != nil {
+		t.Fatal(err)
+	}
+	f.useInProcess(t)
+	if cfg, err := (startupFile{path: filepath.Join(other, "config.json"), repoRoot: f.checkout}).load(context.Background()); err != nil || cfg.Repo != "o/r" {
+		t.Fatalf("a file in the main checkout of another repository = %+v, %v", cfg, err)
+	}
+	for _, path := range []string{filepath.Join(task, "config.json"), link} {
+		if cfg, err := (startupFile{path: path, repoRoot: f.checkout}).load(context.Background()); err == nil || !strings.Contains(err.Error(), "inside a linked worktree") {
+			t.Errorf("load of %s = %+v, %v", path, cfg, err)
+		}
+	}
+}
+
+func changeDir(t *testing.T, dir string) {
+	t.Helper()
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(wd); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+func startupPathFixture(t *testing.T, started, decoy string) (launch, spelling string) {
+	t.Helper()
+	root := t.TempDir()
+	launch = filepath.Join(root, "launch")
+	team := filepath.Join(root, "configs", "team")
+	for _, dir := range []string{launch, team} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeConfigAt(t, filepath.Join(root, "configs", "web.json"), started)
+	writeConfigAt(t, filepath.Join(launch, "web.json"), decoy)
+	if err := os.Symlink(team, filepath.Join(launch, "link")); err != nil {
+		t.Fatal(err)
+	}
+	return launch, "link/../web.json"
+}
+
+func TestStartupPathKeepsTheStartedFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows resolves parent directories before links")
+	}
+	gittest.Isolate(t)
+	launch, spelling := startupPathFixture(t, `{"repo":"o/r","coder":"claude"}`, `{"repo":"o/decoy","coder":"claude"}`)
+	gittest.Git(t, launch, false, "init", "-q")
+	changeDir(t, launch)
+	for _, given := range []string{spelling, launch + "/" + spelling} {
+		path, err := absoluteStartupPath(given)
+		if err != nil || !filepath.IsAbs(path) {
+			t.Fatalf("absoluteStartupPath(%s) = %q, %v", given, path, err)
+		}
+		changeDir(t, t.TempDir())
+		cfg, err := (startupFile{path: path, repoRoot: launch}).load(context.Background())
+		if err != nil || cfg.Repo != "o/r" {
+			t.Errorf("load of %s = %+v, %v", given, cfg, err)
+		}
+		changeDir(t, launch)
+	}
+}
+
+func TestReloadNeedsACheckoutToSelectAFactory(t *testing.T) {
+	gittest.Isolate(t)
+	root, bare := t.TempDir(), t.TempDir()
+	gittest.Git(t, bare, false, "init", "-q", "--bare")
+	gittest.Git(t, bare, false, "remote", "add", "origin", "https://github.com/o/r.git")
+	lock := ownRepo(t, root)
+	t.Cleanup(func() { _ = lock.Release() })
+	control := newTestAgentControl(false)
+	control.load = func(context.Context) (*config.Config, error) { return nil, errors.New("reached the owner") }
+	t.Cleanup(startAgentControl(context.Background(), lock, control))
+	changeDir(t, bare)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	for _, command := range []store.ControlCommand{{Name: store.ControlReload}, {Name: store.ControlReset, Role: "coder"}} {
+		err := sendControl(ctx, &bytes.Buffer{}, root, controlCall{command: command})
+		if err == nil || !strings.Contains(err.Error(), "cannot tell the repository from the current checkout") || !strings.Contains(err.Error(), selectFactoryHint) {
+			t.Errorf("%s from a bare clone = %v", command.Name, err)
+		}
+	}
+	for _, name := range dirNames(t, filepath.Join(filepath.Dir(lock.Path()), "control-mailbox")) {
+		if strings.HasPrefix(name, "request-") {
+			t.Errorf("a bare clone sent %s", name)
+		}
 	}
 }

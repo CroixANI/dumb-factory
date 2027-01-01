@@ -167,12 +167,6 @@ func (m *ControlMailbox) process(ctx context.Context, handle ControlHandler) err
 }
 
 func (m *ControlMailbox) pending() ([]pendingControl, error) {
-	now := m.clock()
-	for id, deadline := range m.seen {
-		if !now.Before(deadline) {
-			delete(m.seen, id)
-		}
-	}
 	f, err := m.dir.open()
 	if err != nil {
 		return nil, err
@@ -181,6 +175,12 @@ func (m *ControlMailbox) pending() ([]pendingControl, error) {
 	entries, err := f.ReadDir(-1)
 	if err != nil {
 		return nil, err
+	}
+	now := m.clock()
+	for id, deadline := range m.seen {
+		if !now.Before(deadline) {
+			delete(m.seen, id)
+		}
 	}
 	var pending []pendingControl
 	for _, entry := range entries {

@@ -32,15 +32,23 @@ func (c Checker) VerifyRepository(ctx context.Context, dir, repo string) (string
 	if _, _, err := repoid.ParsePath(repo); err != nil {
 		return "", err
 	}
+	root, err := c.worktreeRoot(ctx, dir)
+	if err != nil {
+		return "", err
+	}
+	if err := c.verifyOrigin(ctx, root, repo); err != nil {
+		return "", err
+	}
+	return root, nil
+}
+
+func (c Checker) worktreeRoot(ctx context.Context, dir string) (string, error) {
 	root, err := c.run(ctx, dir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return "", repositoryReadError("resolve Git worktree root", err)
 	}
 	if !filepath.IsAbs(root) {
 		return "", errors.New("missing absolute worktree root from git")
-	}
-	if err := c.verifyOrigin(ctx, root, repo); err != nil {
-		return "", err
 	}
 	return root, nil
 }
@@ -133,8 +141,12 @@ func OriginRepository(ctx context.Context, dir string) (string, error) {
 }
 
 func (c Checker) OriginRepository(ctx context.Context, dir string) (string, error) {
+	root, err := c.worktreeRoot(ctx, dir)
+	if err != nil {
+		return "", err
+	}
 	var repo string
-	err := c.eachOriginURL(ctx, dir, func(_, got string) error {
+	err = c.eachOriginURL(ctx, root, func(_, got string) error {
 		if repo != "" && !strings.EqualFold(got, repo) {
 			return fmt.Errorf("origin names both %s and %s", repo, got)
 		}

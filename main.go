@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -142,7 +141,7 @@ func run() int {
 	ctx, sched := controller.Execution(), controller.Scheduling()
 
 	cfgPath := config.ExpandHome(*configFlag)
-	startupPath, err := filepath.Abs(cfgPath)
+	startupPath, err := absoluteStartupPath(cfgPath)
 	if err != nil {
 		logger.Error("failed to resolve config path", "path", cfgPath, "err", err)
 		return exitFailure

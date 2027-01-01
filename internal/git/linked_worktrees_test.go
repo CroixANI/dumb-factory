@@ -71,3 +71,34 @@ func sameDir(t *testing.T, want string) func(string) bool {
 		return err == nil && os.SameFile(info, wantInfo)
 	}
 }
+
+func TestInLinkedWorktree(t *testing.T) {
+	gittest.Isolate(t)
+	root := t.TempDir()
+	main := filepath.Join(root, "main")
+	gittest.WriteFile(t, main, "config.json", "{}\n")
+	gittest.Git(t, main, false, "init", "-q", "-b", "main")
+	gittest.CommitAll(t, main, "initial")
+	task := filepath.Join(main, "tasks", "issue-1")
+	gittest.Git(t, main, false, "worktree", "add", "-q", "--detach", task)
+	inner := filepath.Join(task, "inner")
+	gittest.WriteFile(t, inner, "config.json", "{}\n")
+	gittest.Git(t, inner, false, "init", "-q")
+	separate := filepath.Join(root, "separate")
+	gittest.WriteFile(t, separate, "config.json", "{}\n")
+	gittest.Git(t, separate, false, "init", "-q", "--separate-git-dir", filepath.Join(root, "separate.git"))
+	gittest.WriteFile(t, root, "plain/config.json", "{}\n")
+
+	ctx := context.Background()
+	for dir, want := range map[string]bool{main: false, separate: false, filepath.Join(root, "plain"): false, task: true, inner: true} {
+		if got, err := git.InLinkedWorktree(ctx, filepath.Join(dir, "config.json")); err != nil || got != want {
+			t.Errorf("InLinkedWorktree(%s) = %t, %v, want %t", dir, got, err, want)
+		}
+	}
+
+	gittest.WriteFile(t, root, "broken/config.json", "{}\n")
+	gittest.WriteFile(t, root, "broken/.git", "gitdir: "+filepath.Join(root, "absent")+"\n")
+	if _, err := git.InLinkedWorktree(ctx, filepath.Join(root, "broken", "config.json")); err == nil {
+		t.Error("accepted a worktree that Git cannot inspect")
+	}
+}

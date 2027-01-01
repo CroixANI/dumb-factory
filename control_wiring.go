@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"dumb-factory/internal/config"
@@ -129,6 +130,20 @@ type startupFile struct {
 	slotsSet  bool
 }
 
+func absoluteStartupPath(path string) (string, error) {
+	if runtime.GOOS == "windows" {
+		return filepath.Abs(path)
+	}
+	if filepath.IsAbs(path) {
+		return path, nil
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	return dir + string(filepath.Separator) + path, nil
+}
+
 func (f startupFile) load(ctx context.Context) (*config.Config, error) {
 	info, err := os.Stat(f.path)
 	if err != nil {
@@ -141,10 +156,15 @@ func (f startupFile) load(ctx context.Context) (*config.Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list linked worktrees of %s: %w", f.repoRoot, err)
 	}
-	if err := config.CheckCommandSource(f.path, linked); err != nil {
-		if errors.Is(err, config.ErrCommandSourceInLinkedWorktree) {
-			return nil, fmt.Errorf("the startup file %s is inside a linked worktree, where agents can write", f.path)
-		}
+	err = config.CheckCommandSource(f.path, linked)
+	inside := errors.Is(err, config.ErrCommandSourceInLinkedWorktree)
+	if err == nil {
+		inside, err = git.InLinkedWorktree(ctx, f.path)
+	}
+	if inside {
+		return nil, fmt.Errorf("the startup file %s is inside a linked worktree, where agents can write", f.path)
+	}
+	if err != nil {
 		return nil, err
 	}
 	cfg, err := config.Load(f.path)
