@@ -244,7 +244,7 @@ func TestRunTurnMeasuresUsageIndependentlyOfTheOutcome(t *testing.T) {
 			want: usageWant{output: tokens(20)},
 		},
 		"usage after completion": {
-			edit: func(t *testing.T, f *turnFrames) {
+			edit: func(_ *testing.T, f *turnFrames) {
 				f.frames = []any{f.response, f.started, f.itemStarted, f.itemCompleted, f.completed, f.usage, f.usage}
 			},
 			want: usageWant{input: tokens(100), cached: tokens(60), output: tokens(20), reasoning: tokens(5), total: tokens(120)},
