@@ -353,32 +353,12 @@ func (a *Attempt) Consume() (runner.Submission, error) {
 }
 
 func (a *Attempt) Revoke() error {
-	if err := a.checkDir(); err != nil {
-		return err
-	}
-	if err := os.Remove(filepath.Join(a.dir, attemptConfig)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return nil
+	return a.removeEntry(attemptConfig)
 }
 
 func (a *Attempt) Cleanup() error {
 	for _, name := range []string{attemptConfig, attemptStage, attemptResult} {
-		if err := a.checkDir(); err != nil {
-			return err
-		}
-		path := filepath.Join(a.dir, name)
-		info, err := privateResumeEntry(path)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		if !attemptOwned(info) {
-			return errUnsafeAttempt
-		}
-		if err := os.Remove(path); err != nil {
+		if err := a.removeEntry(name); err != nil {
 			return err
 		}
 	}
@@ -386,4 +366,22 @@ func (a *Attempt) Cleanup() error {
 		return err
 	}
 	return os.Remove(a.dir)
+}
+
+func (a *Attempt) removeEntry(name string) error {
+	if err := a.checkDir(); err != nil {
+		return err
+	}
+	path := filepath.Join(a.dir, name)
+	info, err := privateResumeEntry(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !attemptOwned(info) {
+		return errUnsafeAttempt
+	}
+	return os.Remove(path)
 }

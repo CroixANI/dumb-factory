@@ -245,6 +245,50 @@ func TestAttemptRevocationEndsSubmissionAuthority(t *testing.T) {
 	}
 }
 
+func TestAttemptRevocationPreservesAReplacedBinding(t *testing.T) {
+	for name, replace := range map[string]func(t *testing.T, path string){
+		"empty directory": func(t *testing.T, path string) {
+			if err := os.Mkdir(path, DirPerm); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"symlink": func(t *testing.T, path string) {
+			if err := os.Symlink(filepath.Join(filepath.Dir(path), "elsewhere"), path); err != nil {
+				t.Skipf("symlink unavailable: %v", err)
+			}
+		},
+		"public file": func(t *testing.T, path string) {
+			if runtime.GOOS == "windows" {
+				t.Skip("file modes are not private on Windows")
+			}
+			if err := os.WriteFile(path, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(path, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := newTestAttempt(t, attemptRoot(t), reviewScope())
+			binding := filepath.Join(a.Dir(), attemptConfig)
+			if err := os.Remove(binding); err != nil {
+				t.Fatal(err)
+			}
+			replace(t, binding)
+			if err := a.Revoke(); err == nil {
+				t.Error("Revoke removed a replaced binding")
+			}
+			if err := a.Cleanup(); err == nil {
+				t.Error("Cleanup removed a replaced binding")
+			}
+			if _, err := os.Lstat(binding); err != nil {
+				t.Errorf("replaced binding: %v, want it preserved", err)
+			}
+		})
+	}
+}
+
 func TestAttemptRefusesUnsafePaths(t *testing.T) {
 	root := attemptRoot(t)
 	scope := reviewScope()
