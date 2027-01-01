@@ -81,7 +81,11 @@ The existing rule that a worker waits for the merge in its slot is what the merg
 
 ### Delivery in one run means one head and one approval
 
-`low` requires exactly one published head and exactly one verdict, an approval of that head, seen by the same worker. This rule covers a fix round, a new review cycle after a repair, a branch update, a conflict repair and a push by a person, without a definition of a logical first round. In a repository that requires up-to-date branches, a pull request leaves `low` as soon as the factory updates its branch.
+`low` requires exactly one published head and exactly one verdict, an approval of that head, seen by the same worker, and the assessed head must be that head. This rule covers a fix round, a new review cycle, a branch update and a push by a person, without a definition of a logical first round.
+
+Some repairs leave one head and one approval: a conflict repair or a check repair before the first publication, and a CI repair that ends without a commit. The worker therefore keeps a repair flag for the delivery. Any repair sets it, and a set flag means a human merges. A retry after a quota pause and a retried reviewer answer are not repairs; the accepted verdict counts once, as in the review loop today.
+
+The publisher can report success after it found a matching pull request or a matching remote head that it did not create itself in this attempt. The worker carries this provenance, and an inferred creation or publication means a human merges. In a repository that requires up-to-date branches, a pull request leaves `low` as soon as the factory updates its branch.
 
 ### Existing specs stay unchanged
 
@@ -99,11 +103,11 @@ A label or a base change between the last read and the request cannot be exclude
 
 ### Attempts and attribution
 
-A 2xx response marks a factory merge in telemetry. A rejection with a reason counts toward the limit of three for the head. After an uncertain result, such as a timeout, the worker sends no further request for that head: the next read decides, and a pull request found merged has an unknown merging party. The outcome reconciliation after a restart (`internal/delivery/outcome_reconcile.go`) records another party unless telemetry already holds a factory merge for the merged head.
+A 2xx response marks a factory merge in telemetry. A rejection with a reason counts toward the limit of three for the head. After an uncertain result, such as a timeout, the worker sends no further request for that head: the next read decides, and a pull request found merged has an unknown merging party. The worker records the uncertain request in telemetry. The outcome reconciliation after a restart (`internal/delivery/outcome_reconcile.go`) keeps a recorded factory merge, records an unknown party if telemetry holds an uncertain request for the merged head, and records another party otherwise.
 
 ### Assessment comment
 
-The comment uses a template in `internal/delivery/comments`. Its wording is conditional, not a promise: the factory merges this head if the worker still waits in its slot, no hold label is present and GitHub reports the pull request as ready to merge. A restart or a handoff therefore needs no second comment, and the background monitor gains no write. The comment is the public record of the decision, so the worker merges only after it is posted.
+The comment uses a template in `internal/delivery/comments`. Its wording is conditional, not a promise: the factory merges this head if the worker still waits in its slot, no hold label is present and GitHub reports the pull request as ready to merge. A restart or a handoff therefore needs no second comment, and the background monitor gains no write. The comment is the public record of the decision. The worker merges a head only if the posted comment for that head says that the factory merges. A head that was announced as human-only stays with a human, also when the repository becomes ready later.
 
 ### Merge wait in telemetry and statistics
 

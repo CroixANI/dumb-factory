@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Factory merge wait
-The store SHALL record, within each merge wait after Ready, the intervals in which the factory was the party to merge. The factory SHALL be that party only while the merge policy lets the worker that made the pull request Ready merge the current head, and the head has fewer than three rejected requests. These intervals SHALL NOT count as human wait. Every other part of the merge wait, and its start at the CI result, SHALL stay as before.
+The store SHALL record, within each merge wait after Ready, the intervals in which the factory was the party to merge. The factory SHALL be that party only while the merge policy lets the worker that made the pull request Ready merge the current head, and the head has fewer than three rejected requests and no uncertain request. These intervals SHALL NOT count as human wait. Every other part of the merge wait, and its start at the CI result, SHALL stay as before.
 
 #### Scenario: Low tier merged by the factory
 - **WHEN** a `low` pull request becomes Ready at 12:00, CI passes at 12:05 and the worker merges at 12:06 in `merge` mode with a ready repository

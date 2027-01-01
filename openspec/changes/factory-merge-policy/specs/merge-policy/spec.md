@@ -37,7 +37,11 @@ In `report` and `merge` modes a worker SHALL assess an issue pull request when i
 - **THEN** the factory posts no assessment and a human merges it
 
 ### Requirement: Delivery in one run
-A worker SHALL count a delivery as made in one run only when, in the same process and without a restart, it created the pull request itself, published exactly one head for it, passed every declared repository check on that head, and received exactly one review verdict, an `approve` for that head. It SHALL use only what it observed itself. Every other case SHALL count as not made in one run, including a pull request that the coder opened, a repair, a later review cycle and a branch update.
+A worker SHALL count a delivery as made in one run only when, in the same process and without a restart, it created the pull request itself, published exactly one head for it, passed every declared repository check on that head, and received exactly one review verdict, an `approve` for that head, and when the assessed head is that head. It SHALL use only what it observed itself. Every other case SHALL count as not made in one run.
+
+#### Scenario: Push by a person after the review
+- **WHEN** the worker published and reviewed head A, a person pushes head B, and the worker assesses B
+- **THEN** the delivery of B is not made in one run
 
 #### Scenario: Approved in the second round
 - **WHEN** round 1 requested changes, the coder pushed a fix and round 2 approved
@@ -58,6 +62,21 @@ A worker SHALL count a delivery as made in one run only when, in the same proces
 #### Scenario: No reviewer
 - **WHEN** the configuration has no reviewer
 - **THEN** no delivery is made in one run
+
+### Requirement: Repairs and inferred publication
+A delivery SHALL NOT count as made in one run if the worker started any repair for the pull request, before or after publication and with or without a new head: a check repair, a conflict repair or a CI repair. It SHALL NOT count either if the worker did not confirm directly that its own request created the pull request and that its own push published the head. A repair that starts after an assessment SHALL end the right to merge that head.
+
+#### Scenario: Check repair before publication
+- **WHEN** a declared check fails before publication, the coder repairs it, and the worker then publishes one head that one review approves
+- **THEN** the delivery is not made in one run
+
+#### Scenario: CI repair without a new head
+- **WHEN** a `low` head waits, a CI repair starts and ends without a commit
+- **THEN** the factory does not merge that head
+
+#### Scenario: Pull request found after a failed creation
+- **WHEN** the request to create the pull request fails and the host then finds a matching open pull request
+- **THEN** the delivery is not made in one run
 
 ### Requirement: Changed files and lines
 The assessment SHALL read, between the merge base with the base branch and the assessed head, every changed file with its status, its old path if renamed, its old and new file mode, and whether it is binary or a submodule. It SHALL count the added and deleted lines of all changed files, with no category left out. `small_change_lines` SHALL default to 20 and `large_change_lines` to 400. Both SHALL be positive integers, and the small limit SHALL be lower than the large limit.
@@ -297,10 +316,14 @@ The comment SHALL say that the factory merges only for a `low` head in `merge` m
 - **THEN** the comment says that a human merges and names the unmet requirement
 
 ### Requirement: Comment before the merge
-The factory SHALL NOT merge a head whose assessment comment it could not post.
+The factory SHALL merge a head only if the posted assessment comment for that head says that the factory merges. A head whose comment says that a human merges, or whose comment could not be posted, SHALL stay with a human until the head changes.
 
 #### Scenario: Comment fails
 - **WHEN** the comment for a `low` head cannot be posted
+- **THEN** the factory does not merge that head
+
+#### Scenario: Repository becomes ready after the comment
+- **WHEN** the rules of the base branch are unreadable at the Ready transition, the comment for a `low` head says that a human merges, and a later read finds the repository ready
 - **THEN** the factory does not merge that head
 
 ### Requirement: Assessment record
