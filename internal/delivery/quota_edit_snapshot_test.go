@@ -22,6 +22,7 @@ import (
 
 func newRetryWorktree(t *testing.T) (*git.WorktreeManager, string, string, string) {
 	t.Helper()
+	requireProcessTier(t)
 	clone, remote := gittest.NewOriginClone(t)
 	parent := gittest.Git(t, clone, false, "rev-parse", "HEAD")
 	gittest.WriteFile(t, clone, "base.txt", "another commit on main")
@@ -41,6 +42,7 @@ func newRetryWorktree(t *testing.T) (*git.WorktreeManager, string, string, strin
 }
 
 func TestReviewFixQuotaSnapshotUsesPublishedHead(t *testing.T) {
+	requireProcessTier(t)
 	const branch = "feat/issue-7-x"
 	for _, name := range []string{"second pause", "published head moved", "checkout head moved", "published head moved before escalation", "drain during retry preparation"} {
 		t.Run(name, func(t *testing.T) {
@@ -116,6 +118,7 @@ func TestReviewFixQuotaSnapshotUsesPublishedHead(t *testing.T) {
 }
 
 func TestHeadlessResumeFixRefreshesQuotaSnapshot(t *testing.T) {
+	requireProcessTier(t)
 	for _, name := range []string{"staged edit false", "staged edit true", "drain during retry preparation"} {
 		t.Run(name, func(t *testing.T) {
 			drain := shutdown.New(context.Background())
@@ -174,6 +177,7 @@ func TestHeadlessResumeFixRefreshesQuotaSnapshot(t *testing.T) {
 }
 
 func TestArchiveRunnerCollectsQuotaSnapshot(t *testing.T) {
+	requireProcessTier(t)
 	const skill = "archive-skill.md"
 	clone, remote := gittest.NewOriginClone(t)
 	useLocalGitTransport(t, remote)

@@ -168,6 +168,7 @@ jobs:
       - name: Test
         env: &test-env
           TEST_FLAGS: ${{ (inputs.full || github.event_name == 'workflow_dispatch') && '-race -count=1' || '-short -race' }}
+          DUMB_FACTORY_TEST_PROCESSES: '1'
         run: go run ./scripts/testshard -record "$RUNNER_TEMP/test-time.json" delivery ${{ matrix.shard }}/${{ strategy.job-total }} $TEST_FLAGS
       # A lost record fails test-budget. It must not fail the required test check.
       - &upload-test-time

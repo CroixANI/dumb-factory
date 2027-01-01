@@ -98,6 +98,7 @@ func TestACPPreparesPinnedLargeChange(t *testing.T) {
 }
 
 func TestACPRejectsUnverifiableAssignment(t *testing.T) {
+	requireProcessTier(t)
 	for _, tc := range []string{"missing document", "symlink document", "unsafe change", "dirty checkout", "stale head", "oversized requirements", "wrong PR repo"} {
 		t.Run(tc, func(t *testing.T) {
 			dir := t.TempDir()
@@ -141,6 +142,7 @@ func TestACPRejectsUnverifiableAssignment(t *testing.T) {
 }
 
 func TestACPRejectsUnsafeDocument(t *testing.T) {
+	requireProcessTier(t)
 	dir := t.TempDir()
 	reviewFixture(t, dir)
 	const name = "openspec/test.key"

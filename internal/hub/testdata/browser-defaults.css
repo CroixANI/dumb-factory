@@ -1,0 +1,11 @@
+head,script,style,title,meta,link,template{display:none}
+html{font-size:16px}
+body{margin:8px}
+table{display:table}
+thead,tbody{display:table-row-group}
+tr{display:table-row}
+th,td{display:table-cell;padding:1px}
+span,a,strong,em,b,i,small,code,time,abbr,label,select,button,svg,rect,input{display:inline}
+ul,ol{padding-left:40px}
+h2{font-size:1.5em}
+h3{font-size:1.17em}

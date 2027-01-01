@@ -575,6 +575,7 @@ func TestUpdatedHeadIsNotForeignAfterMergeWait(t *testing.T) {
 
 func fakeArchiveSnapshots(t *testing.T, pr github.ArchivePR) func(head, state string) {
 	t.Helper()
+	requireProcessTier(t)
 	dir := t.TempDir()
 	testcmd.Install(t, filepath.Join(dir, "gh"), "archive-external-head-gh")
 	t.Setenv("PATH", dir)

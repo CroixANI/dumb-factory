@@ -52,6 +52,32 @@ type Review struct {
 
 func (r Review) Render() string { return render("review", r) }
 
+type ReviewRound struct {
+	Round               int
+	Head, Fix, Findings string
+}
+
+func WithReviewHistory(prompt string, history []ReviewRound, budget int) string {
+	if len(history) == 0 || budget <= 0 {
+		return prompt
+	}
+	var rounds []ReviewRound
+	var prefix string
+	for i := len(history) - 1; i >= 0; i-- {
+		r := history[i]
+		if len(r.Findings) > 2048 {
+			r.Findings = strings.ToValidUTF8(r.Findings[:2048], "") + "…"
+		}
+		rounds = append(rounds, r)
+		block := render("review-history", rounds)
+		if len(block) > budget {
+			break
+		}
+		prefix = block
+	}
+	return prefix + prompt
+}
+
 type Comment struct{ Location, Severity, Text string }
 
 type ReviewFix struct {

@@ -17,6 +17,7 @@ import (
 const checkboxHintTitle = "### OpenSpec checkbox resolution"
 
 func TestConflictCheckboxHintProducesExactDocument(t *testing.T) {
+	requireProcessTier(t)
 	const branch = gittest.Branch
 	const base = "# Tasks\r\n\r\n- [X] Already done\r\n- [ ] First  \r\n- [ ] Second\r\n- [ ] Still open  "
 	const want = "# Tasks\r\n\r\n- [X] Already done\r\n- [x] First  \r\n- [x] Second\r\n- [ ] Still open  "

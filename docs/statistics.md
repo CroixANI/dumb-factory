@@ -130,6 +130,28 @@ Every row uses all recorded slot time as its denominator, including the free-tim
 
 Weekly use assumes **one account per provider**. Readings identify the provider and group but carry no account identity the hub can compare. Different accounts can hide usage. Select one repository to isolate its readings. The result is a lower bound because the factory can miss increases between readings. A day needs at least two readings with a used share. Usage outside the factories also counts, so the hub cannot allocate it to tasks.
 
+## Sessions outside factories
+
+This section shows recorded Claude Code and Codex sessions that ran outside the factories, such as a session that plans a release. The hub reads the records from `.sessions` in the state directory, next to the repository owners, and refreshes them like the factory statistics. It never writes them. The command that records a session is planned in [session usage](../openspec/changes/session-usage/proposal.md).
+
+The section appears even if no factory is listed or none has usable data. It adds no repository to the selection and does not change the repository count. Its numbers enter no other figure, comparison or signal. A selected repository shows only its sessions. Sessions without a repository count only when all repositories are selected.
+
+Two tables give the sessions, input and output tokens and reported cost. One table is by category, with a row for all sessions. The other is by provider and model. A session counts once in each row where it has usage on a day of the period. Only the usage of these days counts.
+
+| Text | Meaning |
+| --- | --- |
+| `known for 1 of 2 sessions` | Only 1 session of the row reported the value for all its usage. The sum still includes every amount that was reported, also from the other sessions, so it can be too low. A row can show a sum with `known for 0 of 1 session`. |
+| `unknown` | No session of the row reported the value. The hub never shows zero for it. |
+| `≥` with `lower bound` | A record of the row misses usage, so the sum can be higher. The hub rounds the shown amount down. |
+| `about` with `approximate` | A record of the row can place usage on a later day than the one where it happened. The sum can include usage from before the period, so it can be too high or too low. The row adds `and can be missing` if a record also misses usage. |
+
+Coverage has these limits:
+
+- Only recorded sessions count. The turn that recorded a session can be missing.
+- The section says when the hub has not read the records yet and when no session is recorded in the period. It then shows no cost.
+- The hub leaves out a record that it cannot read, that is damaged or too large, or that comes from a newer version. The section counts such records in a note.
+- [Use of weekly limits](#work-limits-and-changes) can include the same sessions, because it counts all use of the account.
+
 ## Signals
 
 Signals describe the selection and leave **Needs attention** unchanged. Each condition that meets its threshold adds one signal. The page counts the checks that fired, stayed within their threshold or lack data. **All checks with thresholds** lists each one with its value, threshold and sample. The number of checks grows with the repositories and the limits of the selection. Thresholds use values before display rounding.

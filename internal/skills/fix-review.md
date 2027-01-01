@@ -16,8 +16,8 @@ You are a coding agent. Your earlier implementation is already on the assigned b
 3. Fix every blocking finding. Apply a non-blocking suggestion only when it is small and clearly improves the change. Do not fix findings that start with `pre-existing:` or `question:`, and do not stop because of them: they are for the maintainer.
 4. When a finding is wrong, leave the code unchanged and explain why in your response.
 5. Keep the fix within the scope of the original task. Do not rewrite unrelated code.
-6. Add or update tests for each behavior you change.
-7. Run every project check that the prompt or the repository rules name. Fix every failure that your change causes.
+6. Reproduce each blocker. Check related paths and combinations of inputs for the same cause. Fix all affected cases within scope and test both the reported example and relevant variants.
+7. Run focused tests and all required checks the host does not cover. Leave checks assigned to the host to the host. Fix every failure that your change causes.
 8. List every file you added, modified or deleted in this fix.
 9. Return the response in the format that the prompt requires.
 

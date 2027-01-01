@@ -51,6 +51,7 @@ func TestACPQuotaPeer(t *testing.T) {
 }
 
 func TestACPQuotaAttemptHistory(t *testing.T) {
+	requireProcessTier(t)
 	for _, once := range []bool{false, true} {
 		t.Run(fmt.Sprintf("once=%t", once), func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)

@@ -66,6 +66,7 @@ type matrixEnv struct {
 
 func newMatrixEnv(t *testing.T, cell matrixCell, coder string, reviewer bool) *matrixEnv {
 	t.Helper()
+	requireProcessTier(t)
 	realGit, err := exec.LookPath("git")
 	if err != nil {
 		t.Skip("git binary not available")

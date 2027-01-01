@@ -81,8 +81,7 @@ func Calculate(repositories []fleet.RepositoryStatistics, q Query) Report {
 	if q.Location == nil {
 		q.Location = time.UTC
 	}
-	end := q.Now.UTC().Truncate(24*time.Hour).AddDate(0, 0, 1)
-	start := end.AddDate(0, 0, -q.Days)
+	start, end := periodBounds(q)
 	previous := start.AddDate(0, 0, -q.Days)
 	var report Report
 	var counted []fleet.RepositoryStatistics

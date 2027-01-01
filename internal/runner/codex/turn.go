@@ -1,0 +1,289 @@
+package codex
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+)
+
+const (
+	turnStartMethod     = "turn/start"
+	turnStartedMethod   = "turn/started"
+	turnCompletedMethod = "turn/completed"
+	itemStartedMethod   = "item/started"
+	itemCompletedMethod = "item/completed"
+	textInput           = "text"
+	inProgressStatus    = "inProgress"
+	completedStatus     = "completed"
+	failedStatus        = "failed"
+	interruptedStatus   = "interrupted"
+	maxEarlyEvents      = 32
+	maxTurnItems        = 4096
+	maxItemIDBytes      = 1 << 18
+)
+
+var (
+	errTurn                = errors.New("unexpected Codex App Server turn event")
+	errTurnIdentity        = errors.New("event from another Codex App Server thread or turn")
+	errTurnFailed          = errors.New("failed Codex App Server turn")
+	errTurnInterrupted     = errors.New("interrupted Codex App Server turn")
+	errUnauthorizedRequest = errors.New("unauthorized Codex App Server request")
+)
+
+type Turn struct {
+	ID string
+}
+
+type turnInput struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
+type turnStartParams struct {
+	ThreadID string      `json:"threadId"`
+	Input    []turnInput `json:"input"`
+	Effort   string      `json:"effort,omitempty"`
+}
+
+type turnInfo struct {
+	Items  json.RawMessage `json:"items"`
+	ID     string          `json:"id"`
+	Status string          `json:"status"`
+	Error  json.RawMessage `json:"error"`
+}
+
+func (t turnInfo) hasItemsArray() bool {
+	return len(t.Items) > 0 && t.Items[0] == '['
+}
+
+type turnStartResult struct {
+	Turn turnInfo `json:"turn"`
+}
+
+type eventScope struct {
+	ThreadID *string `json:"threadId"`
+	TurnID   *string `json:"turnId"`
+}
+
+type itemInfo struct {
+	ID string `json:"id"`
+}
+
+type errorDetails struct {
+	Message *string `json:"message"`
+}
+
+type lifecycleEvent struct {
+	ThreadID  string          `json:"threadId"`
+	TurnID    string          `json:"turnId"`
+	Turn      *turnInfo       `json:"turn"`
+	Item      *itemInfo       `json:"item"`
+	WillRetry *bool           `json:"willRetry"`
+	Error     json.RawMessage `json:"error"`
+}
+
+type turnState struct {
+	conn    *conn
+	thread  string
+	id      string
+	early   []message
+	started bool
+	done    bool
+	outcome error
+	items   map[string]bool
+	idBytes int
+	usage   *usageMeter
+}
+
+func (s *session) runTurn(ctx context.Context, prompt string) (Turn, error) {
+	t := &turnState{conn: s.server.conn, thread: s.thread.ID, items: make(map[string]bool), usage: s.usage}
+	err := t.run(ctx, prompt, s.thread.Effort)
+	if err == nil {
+		s.server.abort()
+		err = t.outcome
+		if drainErr := t.conn.drain(ctx, t.handle); drainErr != nil {
+			err = errors.Join(err, fmt.Errorf("finish Codex App Server turn: %w", drainErr))
+		}
+	}
+	if closeErr := s.server.close(); closeErr != nil {
+		err = errors.Join(err, closeErr)
+	}
+	if err != nil {
+		return Turn{}, err
+	}
+	return Turn{ID: t.id}, nil
+}
+
+func (t *turnState) run(ctx context.Context, prompt, effort string) error {
+	params := turnStartParams{ThreadID: t.thread, Input: []turnInput{{Type: textInput, Text: prompt}}, Effort: effort}
+	var result turnStartResult
+	if err := t.conn.call(ctx, turnStartMethod, params, &result, t.handle); err != nil {
+		return fmt.Errorf("start Codex App Server turn: %w", err)
+	}
+	if !result.Turn.hasItemsArray() {
+		return t.conn.fail(errMalformed)
+	}
+	if result.Turn.ID == "" || result.Turn.Status != inProgressStatus {
+		return t.conn.fail(fmt.Errorf("%w: turn response", errTurn))
+	}
+	t.id = result.Turn.ID
+	early := t.early
+	t.early = nil
+	for _, m := range early {
+		if err := t.handle(m); err != nil {
+			return t.conn.fail(err)
+		}
+	}
+	for !t.done {
+		m, err := t.conn.receive(ctx)
+		if err != nil {
+			return fmt.Errorf("wait for Codex App Server turn: %w", err)
+		}
+		if err := t.handle(m); err != nil {
+			return t.conn.fail(err)
+		}
+	}
+	return nil
+}
+
+func (t *turnState) handle(m message) error {
+	switch {
+	case m.kind == serverRequest:
+		return t.reject(m)
+	case m.kind != notification || m.method == threadStartedMethod:
+		return errUnexpectedTraffic
+	}
+	var scope eventScope
+	if m.params != nil && json.Unmarshal(m.params, &scope) != nil {
+		return errMalformed
+	}
+	lifecycle := isLifecycle(m.method)
+	if !lifecycle && scope.ThreadID == nil && scope.TurnID == nil {
+		return nil
+	}
+	if t.id == "" {
+		if len(t.early) == maxEarlyEvents {
+			return fmt.Errorf("%w: too many early events", errTurn)
+		}
+		t.early = append(t.early, m)
+		return nil
+	}
+	if !lifecycle {
+		if (scope.ThreadID != nil && *scope.ThreadID != t.thread) || (scope.TurnID != nil && *scope.TurnID != t.id) {
+			return errTurnIdentity
+		}
+		if m.method == tokenUsageMethod {
+			t.usage.observe(m.params, t.thread, t.id)
+		}
+		return nil
+	}
+	return t.advance(m)
+}
+
+func (t *turnState) reject(m message) error {
+	if !t.done {
+		if err := t.conn.reject(m); err != nil {
+			return err
+		}
+	}
+	return errUnauthorizedRequest
+}
+
+func isLifecycle(method string) bool {
+	switch method {
+	case turnStartedMethod, turnCompletedMethod, itemStartedMethod, itemCompletedMethod, errorNotice:
+		return true
+	}
+	return false
+}
+
+func (t *turnState) advance(m message) error {
+	var e lifecycleEvent
+	if m.params == nil || json.Unmarshal(m.params, &e) != nil {
+		return errMalformed
+	}
+	turnEvent := m.method == turnStartedMethod || m.method == turnCompletedMethod
+	turnID := e.TurnID
+	if turnEvent && e.Turn != nil {
+		if !e.Turn.hasItemsArray() {
+			return errMalformed
+		}
+		turnID = e.Turn.ID
+	}
+	if e.ThreadID != t.thread || turnID != t.id || (turnEvent && e.Turn == nil) {
+		return errTurnIdentity
+	}
+	if t.done {
+		return fmt.Errorf("%w: event after completion", errTurn)
+	}
+	switch m.method {
+	case turnStartedMethod:
+		return t.start(e.Turn)
+	case turnCompletedMethod:
+		return t.complete(e.Turn)
+	case errorNotice:
+		return turnError(e)
+	}
+	if !t.started || e.Item == nil || e.Item.ID == "" {
+		return fmt.Errorf("%w: item outside the turn", errTurn)
+	}
+	completed, known := t.items[e.Item.ID]
+	if m.method == itemStartedMethod {
+		return t.track(e.Item.ID, known)
+	}
+	if !known || completed {
+		return fmt.Errorf("%w: unmatched item completion", errTurn)
+	}
+	t.items[e.Item.ID] = true
+	return nil
+}
+
+func (t *turnState) track(id string, known bool) error {
+	if known {
+		return fmt.Errorf("%w: repeated item start", errTurn)
+	}
+	if len(t.items) == maxTurnItems || t.idBytes+len(id) > maxItemIDBytes {
+		return fmt.Errorf("%w: too many items", errTurn)
+	}
+	t.items[id] = false
+	t.idBytes += len(id)
+	return nil
+}
+
+func turnError(e lifecycleEvent) error {
+	var details errorDetails
+	if e.WillRetry == nil || len(e.Error) == 0 || json.Unmarshal(e.Error, &details) != nil || details.Message == nil {
+		return errMalformed
+	}
+	if !*e.WillRetry {
+		return fmt.Errorf("%w: non-retryable error", errTurnFailed)
+	}
+	return nil
+}
+
+func (t *turnState) start(turn *turnInfo) error {
+	if t.started || turn.Status != inProgressStatus {
+		return fmt.Errorf("%w: turn start", errTurn)
+	}
+	t.started = true
+	return nil
+}
+
+func (t *turnState) complete(turn *turnInfo) error {
+	if !t.started {
+		return fmt.Errorf("%w: completion before the turn start", errTurn)
+	}
+	failed := turn.Error != nil && string(turn.Error) != "null"
+	switch {
+	case turn.Status == completedStatus && !failed:
+	case turn.Status == completedStatus || turn.Status == failedStatus:
+		t.outcome = errTurnFailed
+	case turn.Status == interruptedStatus:
+		t.outcome = errTurnInterrupted
+	default:
+		return fmt.Errorf("%w: turn status", errTurn)
+	}
+	t.done = true
+	return nil
+}

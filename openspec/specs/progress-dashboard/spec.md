@@ -198,8 +198,8 @@ Factory Panel SHALL show occupied and free slots, distinguish running and paused
 - **THEN** the count reads `0 / 2` with one work item outside the slots, the archive has its own labelled card and the page does not say that nothing runs
 
 #### Scenario: Task without a pull request
-- **WHEN** a slot codes an issue that has no pull request
-- **THEN** its card says that the pull request opens after coding, and the line disappears when publishing starts
+- **WHEN** a slot codes or publishes an issue that has no pull request
+- **THEN** its card says that the pull request opens after coding, then that it is being checked and published once publishing starts, and the line disappears when the pull request opens
 
 #### Scenario: Live and offline pauses
 - **WHEN** a slot waits for a provider

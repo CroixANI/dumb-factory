@@ -109,6 +109,7 @@ func oldReviewerConfig(transport string) *config.Config {
 
 func launchRaceLoop(t *testing.T, transport string) (*launchRace, *recordedLoop, *fakeGH) {
 	t.Helper()
+	requireProcessTier(t)
 	cfg := oldReviewerConfig(transport)
 	r := newLaunchRace(t, newLiveReviewer(t, cfg), transport)
 	gh := &fakeGH{}

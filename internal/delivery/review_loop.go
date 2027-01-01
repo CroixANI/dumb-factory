@@ -67,6 +67,7 @@ type reviewLoop struct {
 	branch         string
 	workDir        string
 	workflowPrompt string
+	history        []prompts.ReviewRound
 	logger         *slog.Logger
 
 	reviewACP    acpReviewer
@@ -147,7 +148,7 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 		previousSHA = headSHA
 		rlog = rlog.With("head_sha", headSHA)
 
-		assignment := reviewAssignment{repoRoot: l.repoRoot, skill: l.reviewerCfg.ReviewSkill(), logger: rlog, workDir: l.workDir,
+		assignment := reviewAssignment{history: l.history, repoRoot: l.repoRoot, skill: l.reviewerCfg.ReviewSkill(), logger: rlog, workDir: l.workDir,
 			issue: l.issue, prURL: l.prURL, branch: l.branch, head: headSHA, round: round, maxRounds: maxRounds}
 		turn := newReviewerTurn(l.reviewerCfg, l.agents)
 		prepared, err := l.prepareAssignment(ctx, assignment, turn.agent)
@@ -596,6 +597,7 @@ func (l *reviewLoop) fix(ctx context.Context, logger *slog.Logger, round, maxRou
 		l.conflicts.recordPush(publishedSHA, fixHead)
 	}
 	traceFrom(ctx).milestone(store.MilestoneHeadChanged, l.prURL, fixHead)
+	l.history = append(l.history, prompts.ReviewRound{Round: round, Head: publishedSHA, Fix: fixHead, Findings: comment})
 	logger.Info("pushed review fixes", "branch", l.branch)
 	return 0, true
 }

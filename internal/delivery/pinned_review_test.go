@@ -26,6 +26,7 @@ func prepareSimulatedReview(ctx context.Context, a reviewAssignment, provider, t
 
 func pinnedReviewFixture(t *testing.T) reviewAssignment {
 	t.Helper()
+	requireProcessTier(t)
 	dir := t.TempDir()
 	reviewFixture(t, dir)
 	a := acpFixture(t, dir)

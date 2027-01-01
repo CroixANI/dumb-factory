@@ -265,6 +265,7 @@ func TestPublishPRVerifiesCheckout(t *testing.T) {
 
 func publicationGitFixture(t *testing.T) string {
 	t.Helper()
+	requireProcessTier(t)
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
 	}

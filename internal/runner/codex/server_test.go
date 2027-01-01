@@ -29,10 +29,12 @@ const (
 	deafMode   = "codex-deaf"
 	exitMode   = "codex-exit"
 	hangUpMode = "codex-hang-up"
+	threadMode = "codex-thread"
 
 	initializationSteps = 3
 	unexpectedExitCode  = 5
 
+	codexHomeVar  = "CODEX_HOME"
 	launchFile    = "launch.json"
 	framesFile    = "frames.jsonl"
 	stderrMarker  = "CODEX-STDERR-SENTINEL\n"
@@ -44,8 +46,10 @@ const (
 )
 
 type launchRecord struct {
-	Args []string
-	Dir  string
+	Args      []string
+	Dir       string
+	CodexHome string
+	Loaded    []string
 }
 
 func TestMain(m *testing.M) {
@@ -59,6 +63,8 @@ func runPeer(c testcmd.Command) int {
 		return codexpeer.Run(c)
 	case recordMode:
 		return recordLaunch(c)
+	case threadMode:
+		return serveThread(c)
 	case floodMode:
 		flood := []byte(strings.Repeat(stderrMarker, floodPrefix/len(stderrMarker)))
 		testcmd.Must(writeAll(os.Stderr, flood))
@@ -107,13 +113,41 @@ func writeAll(w io.Writer, data []byte) error {
 func recordLaunch(c testcmd.Command) int {
 	dir, err := os.Getwd()
 	testcmd.Must(err)
-	record, err := json.Marshal(launchRecord{Args: c.Args, Dir: dir})
+	home := os.Getenv(codexHomeVar)
+	record, err := json.Marshal(launchRecord{Args: c.Args, Dir: dir, CodexHome: home, Loaded: loadedServers(home, dir)})
 	testcmd.Must(err)
 	testcmd.Write(c.File(launchFile), string(record))
 	frames, err := os.Create(c.File(framesFile))
 	testcmd.Must(err)
 	defer func() { testcmd.Must(frames.Close()) }()
 	return serveInitialization(c, io.TeeReader(os.Stdin, frames))
+}
+
+func loadedServers(home, dir string) []string {
+	var sources []string
+	if home != "" {
+		sources = append(sources, filepath.Join(home, configFile))
+	}
+	for ; ; dir = filepath.Dir(dir) {
+		sources = append(sources, filepath.Join(dir, configDir, configFile))
+		if filepath.Dir(dir) == dir {
+			break
+		}
+	}
+	var names []string
+	for _, source := range sources {
+		data, err := os.ReadFile(source)
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			if table, ok := strings.CutPrefix(strings.TrimSpace(line), "["+serversConfig+"."); ok {
+				name, _, _ := strings.Cut(strings.TrimSuffix(table, "]"), ".")
+				names = append(names, name)
+			}
+		}
+	}
+	return names
 }
 
 func serveInitialization(c testcmd.Command, in io.Reader) int {
@@ -125,7 +159,7 @@ func serveInitialization(c testcmd.Command, in io.Reader) int {
 }
 
 func replayInitialization(args []string, in io.Reader) error {
-	if !slices.Equal(args, []string{"app-server"}) {
+	if _, ok := codexpeer.Overrides(args); !ok {
 		return fmt.Errorf("unsupported arguments %q", args)
 	}
 	steps, err := codexpeer.Exchange(codexpeer.Version)
@@ -133,7 +167,17 @@ func replayInitialization(args []string, in io.Reader) error {
 		return err
 	}
 	frames := bufio.NewScanner(in)
-	for i, step := range steps[:initializationSteps] {
+	if err := replaySteps(frames, steps[:initializationSteps]); err != nil {
+		return err
+	}
+	if frames.Scan() {
+		return errors.New("unexpected client frame after initialization")
+	}
+	return frames.Err()
+}
+
+func replaySteps(frames *bufio.Scanner, steps []codexpeer.Step) error {
+	for i, step := range steps {
 		if step.From == codexpeer.FromServer {
 			if err := writeAll(os.Stdout, append(slices.Clip(step.Frame), '\n')); err != nil {
 				return err
@@ -144,10 +188,7 @@ func replayInitialization(args []string, in io.Reader) error {
 			return fmt.Errorf("step %d: missing or unexpected client frame: %w", i+1, frames.Err())
 		}
 	}
-	if frames.Scan() {
-		return errors.New("unexpected client frame after initialization")
-	}
-	return frames.Err()
+	return nil
 }
 
 func answerInitialize(userAgent string) {

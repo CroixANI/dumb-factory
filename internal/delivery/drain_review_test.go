@@ -434,6 +434,9 @@ func drainedSecondFix(t *testing.T) *resumeExecutionFixture {
 func TestResumeAfterSecondDrainedFixPublishesOnce(t *testing.T) {
 	f := drainedSecondFix(t)
 	f.interrupt(t, "comment", f.work.head)
+	if len(f.work.reviewer.prompts) != 1 || strings.Count(f.work.reviewer.prompts[0], "add a test for X") != 2 || !strings.Contains(f.work.reviewer.prompts[0], "fix pushed at "+f.work.head) {
+		t.Fatal("resumed review did not receive both verified rounds")
+	}
 	if rec := f.record(); rec.Round != 3 || len(rec.ResumeFixes) != 2 || len(rec.Effects) != 1 || rec.Effects[0].State != store.ReviewEffectPending {
 		t.Fatalf("interrupted publication = %+v", rec)
 	}

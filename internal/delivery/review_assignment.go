@@ -9,12 +9,14 @@ import (
 
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/prompts"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/runner/acp"
 	"dumb-factory/internal/store"
 )
 
 type reviewAssignment struct {
+	history             []prompts.ReviewRound
 	repoRoot, workDir   string
 	skill               config.SkillRef
 	logger              *slog.Logger
@@ -83,6 +85,13 @@ func (p preparedReview) verifyRevision(ctx context.Context, prURL string, snapsh
 }
 
 func (p preparedReview) run(ctx context.Context, a reviewAssignment, snapshot snapshotReader, reviewACP acpReviewer, headless headlessReviewer) (*runner.ReviewResult, error) {
+	budget := 8 << 10
+	if p.inventory != nil {
+		budget = min(budget, maxACPAssignment-len(p.prompt))
+	} else if p.agent.Provider == runner.ProviderAntigravity {
+		budget = min(budget, maxAgyReviewBytes-len(p.prompt))
+	}
+	p.prompt = prompts.WithReviewHistory(p.prompt, a.history, budget)
 	if p.inventory == nil {
 		if p.head != "" {
 			if err := verifyPinnedReviewCheckout(ctx, a.workDir, a.branch, p.head); err != nil {

@@ -88,7 +88,7 @@ func runHub(ctx context.Context, logger *slog.Logger, addr string, schedule hub.
 	overview := hub.NewServer(userHome(), schedule, warn)
 	readerCtx, stopReaders := context.WithCancel(ctx)
 	var readers sync.WaitGroup
-	readers.Add(2)
+	readers.Add(3)
 	go func() {
 		defer readers.Done()
 		publishFleet(readerCtx, fleet.NewReader(root, fleet.Options{Warn: warn, Interval: interval}), overview)
@@ -97,6 +97,11 @@ func runHub(ctx context.Context, logger *slog.Logger, addr string, schedule hub.
 		defer readers.Done()
 		warnStatistics := func(err error) { warn(fmt.Errorf("statistics: %w", err)) }
 		fleet.NewStatisticsReader(root, fleet.Options{Warn: warnStatistics, Interval: interval}).Run(readerCtx, overview.PublishStatistics)
+	}()
+	go func() {
+		defer readers.Done()
+		warnSessions := func(err error) { warn(fmt.Errorf("sessions: %w", err)) }
+		fleet.NewSessionReader(root, fleet.Options{Warn: warnSessions, Interval: interval}).Run(readerCtx, overview.PublishSessions)
 	}()
 	defer func() {
 		stopReaders()

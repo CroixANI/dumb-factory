@@ -11,16 +11,16 @@ Dependencies use task IDs until the release graph assigns issue numbers. Keep th
 - [x] 1.1 Add a versioned offline Codex peer and sanitized fixtures from the candidate CLI schema. Exercise the peer with a scripted initialization, thread, tool and terminal exchange. Document how to regenerate and check the fixture without a model call. Estimate 240 lines.
 - [x] 1.2 Blocked by 1.1. Implement bounded stdio framing and request correlation. Test fragmented frames, duplicate keys, overflow in both directions, conflicting IDs, notifications and early EOF. Estimate 340 lines.
 - [x] 1.3 Blocked by 1.2. Launch the configured executable under process containment and negotiate initialization. Test the exact arguments, working directory, peer version, blocked streams, stderr flooding, startup cancellation and child cleanup. Estimate 330 lines.
-- [ ] 1.4 Blocked by 1.3. Build the private launch configuration with a single attempt-bound MCP child. Test hostile project configuration, ambient servers, concurrent registrations, paths with spaces, rejected isolation and removal on startup failure. Estimate 340 lines.
-- [ ] 1.5 Blocked by 1.4. Start and verify the ephemeral read-only thread. Test default and requested model and effort, wrong directory, writable or networked sandbox, interactive policy and failure before any assignment. Estimate 300 lines.
-- [ ] 1.6 Blocked by 1.5. Verify the complete thread-scoped MCP inventory. Test pagination, missing pages, repeated cursors, unready or additional servers, a wrong schema and the other role's tool. Estimate 260 lines.
+- [x] 1.4 Blocked by 1.3. Build the private launch configuration with a single attempt-bound MCP child. Test hostile project configuration, ambient servers, concurrent registrations, paths with spaces, rejected isolation and removal on startup failure. Estimate 340 lines.
+- [x] 1.5 Blocked by 1.4. Start and verify the ephemeral read-only thread. Test default and requested model and effort, wrong directory, writable or networked sandbox, interactive policy and failure before any assignment. Estimate 300 lines.
+- [x] 1.6 Blocked by 1.5. Verify the complete thread-scoped MCP inventory. Test pagination, missing pages, repeated cursors, unready or additional servers, a wrong schema and the other role's tool. Estimate 260 lines.
 
 ## 2. Turn outcome and observations
 
-- [ ] 2.1 Blocked by 1.6. Start one turn and match start, item and terminal events. Reject approval and input requests. Test early events, wrong identities, duplicate completion, failed and interrupted turns and ignored informational notifications. Estimate 350 lines.
+- [x] 2.1 Blocked by 1.6. Start one turn and match start, item and terminal events. Reject approval and input requests. Test early events, wrong identities, duplicate completion, failed and interrupted turns and ignored informational notifications. Estimate 350 lines.
 - [ ] 2.2 Blocked by 2.1. Gate acceptance on the assigned MCP item, typed result and terminal state. Test a valid submission, text alone, missing or duplicate submissions, stale identity, tool failure, failure after submission and an oversized error followed by success. Estimate 320 lines.
 - [ ] 2.3 Blocked by 2.2. Revoke authority on cancellation and bound interrupt, shutdown and cleanup. Test the correct interrupt IDs, cancellation before the turn ID, late success, an unresponsive peer, a surviving child and cleanup failure. Estimate 340 lines.
-- [ ] 2.4 Blocked by 2.1. Normalize cumulative counters independently of turn control. Test the 40, 100, 100 example in the spec, cache and reasoning subsets, missing baselines, regressions, overflow, unknown cost and separate child usage. Estimate 240 lines.
+- [x] 2.4 Blocked by 2.1. Normalize cumulative counters independently of turn control. Test the 40, 100, 100 example in the spec, cache and reasoning subsets, missing baselines, regressions, overflow, unknown cost and separate child usage. Estimate 240 lines.
 - [ ] 2.5 Blocked by 2.3 and 2.4. Connect sanitized attempt and tool observations to the existing writer. Test concurrent slots, duplicate items, failed and canceled attempts, retry totals, unknown metrics and absence of sensitive sentinels in logs and history. Update the telemetry reference. Estimate 360 lines.
 
 ## 3. Read-only review

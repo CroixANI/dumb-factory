@@ -10,6 +10,7 @@ import (
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/prompts"
 	"dumb-factory/internal/repoid"
 	"dumb-factory/internal/store"
 )
@@ -52,6 +53,7 @@ type ResumeAuthorization struct {
 	Record   store.ReviewRecord
 
 	commentLinks map[string]string
+	history      []prompts.ReviewRound
 }
 
 type resumeBinding struct {
@@ -123,7 +125,7 @@ func (a *ResumeEvidenceAuthorizer) StepInput(az ResumeAuthorization, checkpoint 
 	issue := az.Issue
 	return ResumeStepInput{
 		Decision: az.Decision, PRURL: az.PRURL, Branch: az.Branch, Issue: &issue,
-		Authorize: a.Revalidate, Checkpoint: checkpoint,
+		Authorize: a.Revalidate, Checkpoint: checkpoint, history: az.history,
 	}, nil
 }
 
@@ -224,6 +226,9 @@ func (a *ResumeEvidenceAuthorizer) authorize(ctx context.Context, withIssue bool
 			return ResumeAuthorization{}, a.final(ctx, resumeRefuse(ResumeRefusedClaim, "the issue of the claim is not the open issue it names"))
 		}
 		az.Issue = issue
+		if d.Action == ResumeActionReview {
+			az.history = resumeReviewHistory(d.resumeFixes, snap.history)
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return ResumeAuthorization{}, err
@@ -327,6 +332,24 @@ func commentIDs(h github.PRHistory) []string {
 		ids[i] = c.ID
 	}
 	return ids
+}
+
+func resumeReviewHistory(fixes []store.ReviewResumeFix, h github.PRHistory) []prompts.ReviewRound {
+	if len(fixes) == 0 {
+		return nil
+	}
+	bodies := make(map[string]string, len(h.Comments))
+	for _, c := range h.Comments {
+		bodies[c.ID] = c.Body
+	}
+	var rounds []prompts.ReviewRound
+	for _, fix := range fixes {
+		body, ok := bodies[fix.Review.CommentID]
+		if ok && reviewBodyDigest(body) == fix.ReviewBodySHA256 {
+			rounds = append(rounds, prompts.ReviewRound{Round: fix.Review.Round, Head: fix.Review.HeadSHA, Fix: fix.Push.Target, Findings: body})
+		}
+	}
+	return rounds
 }
 
 func commentLinks(h github.PRHistory) map[string]string {
