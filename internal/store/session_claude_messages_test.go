@@ -55,6 +55,45 @@ func TestClaudeLaterTotalReplacesMessageFallback(t *testing.T) {
 	})
 }
 
+var claudeUnusableTotals = map[string]string{
+	"empty":           `{"type":"cost-state","modelUsage":{}}`,
+	"malformed model": `{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":-1,"outputTokens":2,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":1}}}`,
+	"missing counts":  `{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":5,"costUSD":1}}}`,
+	"invalid name":    `{"type":"cost-state","modelUsage":{"../model":{"inputTokens":5,"outputTokens":2,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":1}}}`,
+}
+
+func TestClaudeUnusableTotalKeepsMessageFallback(t *testing.T) {
+	later := `{"type":"assistant","timestamp":"2027-01-01T00:20:00.000Z","message":{"id":"msg_8","model":"claude-haiku-5-5","usage":{"input_tokens":6,"output_tokens":1}}}` + "\n"
+	for name, total := range claudeUnusableTotals {
+		t.Run(name, func(t *testing.T) {
+			log := claudeFixtureText(t, "messages-without-totals.jsonl") + total + "\n" + later
+			assertClaudeUsage(t, mustReadClaudeUsage(t, log), SessionLogUsage{
+				Partial: true,
+				Usage: []SessionUsage{
+					{Day: "2026-12-31", Model: "claude-opus-5-5", SessionTokens: claudeSessionTokens(130, 8, 100, 20)},
+					{Day: "2027-01-01", Model: "claude-haiku-5-5", SessionTokens: claudeSessionTokens(10, 3, 0, 0)},
+				},
+			})
+		})
+	}
+}
+
+func TestClaudeValidTotalAfterUnusableTotalReplacesFallback(t *testing.T) {
+	valid := `{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":12,"outputTokens":9,"cacheReadInputTokens":150,"cacheCreationInputTokens":20,"costUSD":1.25}}}` + "\n"
+	for name, total := range claudeUnusableTotals {
+		t.Run(name, func(t *testing.T) {
+			log := claudeFixtureText(t, "messages-without-totals.jsonl") + total + "\n" + valid
+			assertClaudeUsage(t, mustReadClaudeUsage(t, log), SessionLogUsage{
+				Partial:         true,
+				ApproximateDays: true,
+				Usage: []SessionUsage{
+					{Day: "2027-01-01", Model: "claude-opus-5-5", SessionTokens: claudeSessionTokens(182, 9, 150, 20), CostUSD: sessionCost(1.25)},
+				},
+			})
+		})
+	}
+}
+
 func TestClaudeRecordFromLaterTotalReplacesFallbackRecord(t *testing.T) {
 	l := mustAcquireSession(t, t.TempDir(), SessionProviderClaude, repeatSessionID)
 	fallback := mustReadClaudeTotalsFixture(t, "messages-without-totals.jsonl")

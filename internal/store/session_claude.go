@@ -184,23 +184,35 @@ func (r *claudeTotalsReader) observe(line []byte) {
 }
 
 func (r *claudeTotalsReader) total(models map[string]json.RawMessage) {
-	r.totals++
-	r.messages = nil
-	intervalDay := r.earliestDay
-	r.earliestDay = ""
-	var contributions []claudeContribution
-	read := map[string]bool{}
+	read := map[string]claudeModelTotal{}
+	var unreadable []string
 	for model, raw := range models {
 		if !sessionModelPattern.MatchString(model) {
 			r.result.Partial = true
 			continue
 		}
-		mark := r.mark(model)
 		total, ok := decodeClaudeModelTotal(raw)
 		if !ok {
+			r.result.Partial = true
+			unreadable = append(unreadable, model)
 			continue
 		}
-		read[model] = true
+		read[model] = total
+	}
+	if len(read) == 0 {
+		r.result.Partial = true
+		return
+	}
+	r.totals++
+	r.messages = nil
+	intervalDay := r.earliestDay
+	r.earliestDay = ""
+	for _, model := range unreadable {
+		r.mark(model)
+	}
+	var contributions []claudeContribution
+	for model, total := range read {
+		mark := r.mark(model)
 		contribution, fell := advanceClaudeMark(mark, model, total)
 		if fell {
 			r.result.Partial = true
@@ -211,7 +223,7 @@ func (r *claudeTotalsReader) total(models map[string]json.RawMessage) {
 		}
 	}
 	for model, mark := range r.marks {
-		if !read[model] {
+		if _, ok := read[model]; !ok {
 			r.result.Partial = true
 			mark.leaveUnresolved(intervalDay)
 		}
