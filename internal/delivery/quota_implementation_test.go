@@ -122,7 +122,7 @@ func TestImplementationRefreshesSnapshotAfterSecondPause(t *testing.T) {
 		t.Fatalf("authorizations=%d snapshots=%d revalidations=%d", authorized, collected, revalidated)
 	}
 	first := testcmd.Read(filepath.Join(binDir, "prompt-1"))
-	if first != prompts.HostCommit(implementationTestBranch, prompt) {
+	if first != prompts.HostCommit(implementationTestBranch, prompt, false) {
 		t.Fatalf("first launch changed: %q", first)
 	}
 	second := testcmd.Read(filepath.Join(binDir, "prompt-2"))

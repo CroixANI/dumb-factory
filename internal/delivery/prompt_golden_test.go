@@ -65,7 +65,7 @@ func TestPromptBytes(t *testing.T) {
 
 func TestProviderPromptBytes(t *testing.T) {
 	checkPrompt(t, "acp-instructions", acpInstructions)
-	checkPrompt(t, "host-commit", prompts.HostCommit("topic", "{{.Branch}}"))
+	checkPrompt(t, "host-commit", prompts.HostCommit("topic", "{{.Branch}}", false))
 	checkPrompt(t, "agy", prompts.AGYStart("skill {{.Title}}\n")+"patch"+prompts.AGYEnd())
 	ci := prompts.CIRepair{
 		Workflow: "workflow", PR: "pr", Branch: "topic", Head: "head",
@@ -91,7 +91,7 @@ func TestCoderPromptsIncludeFullSuiteInstructionsOnce(t *testing.T) {
 	}
 	for name, assignment := range assignments {
 		t.Run(name, func(t *testing.T) {
-			got := prompts.HostCommit("topic", assignment)
+			got := prompts.HostCommit("topic", assignment, false)
 			for _, instruction := range []string{
 				"Run targeted tests while working.",
 				"run the full required test suite once",

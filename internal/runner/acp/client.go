@@ -42,6 +42,7 @@ type EnvVar struct {
 
 type Attempt struct {
 	verifiedDir                        os.FileInfo
+	HostChecks                         bool
 	Dir, MergeBase, Head, Assignment   string
 	Paths                              map[string]bool
 	Server                             MCPServer

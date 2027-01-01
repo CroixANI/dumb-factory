@@ -79,7 +79,7 @@ func TestReviewFixQuotaSnapshotUsesPublishedHead(t *testing.T) {
 
 			const initial = "Fix the findings.\n"
 			resp, outcome, ok := l.runFix(ctx, discardLogger(), 1, 2, initial, "", head, "")
-			if first := testcmd.Read(filepath.Join(binDir, "prompt-1")); first != prompts.HostCommit(branch, initial) {
+			if first := testcmd.Read(filepath.Join(binDir, "prompt-1")); first != prompts.HostCommit(branch, initial, false) {
 				t.Fatalf("first fix prompt = %q", first)
 			}
 			if name != "second pause" {
@@ -256,7 +256,7 @@ func TestArchiveQuotaSnapshotFollowsRefreshedChanges(t *testing.T) {
 		!slices.Equal(a.assignment.changes, []string{"late"}) {
 		t.Errorf("attempt = %+v, want base %s, committed %s and the final resumed assignment", a, head, committed)
 	}
-	if first := testcmd.Read(filepath.Join(binDir, "prompt-1")); first != prompts.HostCommit(branch, "archive a") {
+	if first := testcmd.Read(filepath.Join(binDir, "prompt-1")); first != prompts.HostCommit(branch, "archive a", false) {
 		t.Fatalf("first archive prompt = %q", first)
 	}
 	assertRetrySnapshots(t, binDir, head, "Commits ahead of local origin/main = 1", "Local origin/main was unavailable during snapshot collection.")
@@ -287,7 +287,7 @@ func assertRetrySnapshots(t *testing.T, binDir, head, secondFact, thirdFact stri
 	second := testcmd.Read(filepath.Join(binDir, "prompt-2"))
 	third := testcmd.Read(filepath.Join(binDir, "prompt-3"))
 	for i, prompt := range []string{second, third} {
-		for _, required := range []string{fmt.Sprintf("Current HEAD %q", head), `" M" "README.md"`, "rerun every required check", "leave edits unstaged"} {
+		for _, required := range []string{fmt.Sprintf("Current HEAD %q", head), `" M" "README.md"`, "run the full required test suite once", "leave edits unstaged"} {
 			if !strings.Contains(prompt, required) {
 				t.Errorf("retry %d is missing %q in %q", i+1, required, prompt)
 			}

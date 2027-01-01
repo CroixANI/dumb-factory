@@ -1,10 +1,11 @@
 Host commit mode supersedes all branch creation, staging and commit steps below.
 The host owns Git metadata and has already checked out {{.Branch}}. Edit files only in this worktree.
 Do not switch branches, stage, commit, push or request elevated permissions.
-Run targeted tests while working. After the last edit, run the full required test suite once with detailed output showing failures and sandbox-only skips. If the tool does not save long output itself and a temporary file outside the worktree is permitted, send output there during this run. If output is truncated, read the saved file. Read both from that output; do not repeat the suite only to list skips. Never write test output into the worktree.
+{{if .HostChecks}}The host runs the declared repository checks on the final commit. Follow the verification instructions in the Repository checks section before the issue. This division of work takes precedence over any request to repeat those checks in the workflow or issue.
+{{else}}Run targeted tests while working. After the last edit, run the full required test suite once with detailed output showing failures and sandbox-only skips. If the tool does not save long output itself and a temporary file outside the worktree is permitted, send output there during this run. If output is truncated, read the saved file. Read both from that output; do not repeat the suite only to list skips. Never write test output into the worktree.
 Run all other required checks. After any edit, run all required checks again on the final state. Fix failures caused by your changes. Use writable temporary caches if the project tools need them.
 Report any sandbox-only test skips. CI must still exercise the full suite.
-On success return status success, branch {{.Branch}}, prUrl null and files listing every intended
+{{end}}On success return status success, branch {{.Branch}}, prUrl null and files listing every intended
 added, modified and deleted repository-relative file exactly once. Leave those edits unstaged.
 List at most 512 regular files or deletions using forward slashes. Include both paths of moves.
 Do not submit symlinks, Git metadata, .ssh, .env* (including .env.example), .pem or .key files.

@@ -1,6 +1,7 @@
 {{if .}}## Repository checks
 
-The factory configuration declares these checks. Each command is an argument array. Run every check in the working tree. Fix failures caused by your changes, and make sure every check passes on the final state. If a check cannot run or pass, return failed and name the check.
+The host runs these checks after committing your edits and before publishing or pushing. Each command is an argument array. Do not repeat these checks during implementation or repairs.
+Run focused tests for the affected behavior and format changed files when your tools permit. Run any required checks the host does not cover. Fix failures caused by your edits and repeat the affected tests after changes. Report only checks you ran and any sandbox-only skips. Never write test output into the worktree.
 
 {{range .}}- `{{.Name}}`: `{{.Command}}`
 {{end}}

@@ -52,6 +52,7 @@ type SubprocessCoder struct {
 	Binary         string
 	AllowedTools   string
 	CheckPrograms  []string
+	HostChecks     bool
 	Model          string
 	Effort         string
 	LogDir         string
@@ -154,7 +155,7 @@ func (s *SubprocessCoder) Run(ctx context.Context, prompt string, workDir string
 		if commit == nil || branch == "" {
 			return nil, errors.New("missing host commit target")
 		}
-		prompt = prompts.HostCommit(branch, prompt)
+		prompt = prompts.HostCommit(branch, prompt, s.HostChecks)
 	}
 	promptBytes := len(prompt)
 	if inv.provider == ProviderAntigravity {

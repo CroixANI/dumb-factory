@@ -22,4 +22,4 @@ Protected paths were omitted. Leave them alone.
 The changed-path list reached its limit. If you need more detail, inspect only paths relevant to this task. Use `git --no-optional-locks --literal-pathspecs status --short --untracked-files=all -- PATH` with a specific, safely quoted path.
 
 Stay on the verified branch and continue from the existing edits. Never reset, stash, clean or discard them.
-Finish the remaining work, rerun every required check and leave edits unstaged. Return the structured edit manifest.
+Finish the remaining work, repeat the verification assigned to you above and leave edits unstaged. Return the structured edit manifest.

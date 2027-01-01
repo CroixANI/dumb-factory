@@ -146,6 +146,8 @@ Setup commands run once per worktree of issue work, before the first agent or ch
 
 ### Host check step
 
+With `repository.checks`, the factory asks the coder to format changes, run focused tests where possible and leave the listed checks to the host. The coder still runs required checks outside that list. Without declared checks, the coder remains responsible for the full suite. Archives keep their own verification rules.
+
 The host runs the checks for issue work: before it publishes an issue PR, and before each push of a review fix, a CI fix or a conflict repair to it. It commits the coder's edits, then runs every check in order on that commit. Each check runs in its own process group with `check_timeout` and keeps the last 64 KiB of its output. The log names each `check passed` or `check failed`. The publication or push sends exactly the SHA on which every check passed. The existing checks of the PR, the head, mergeability and the failed CI run follow, right before the write. On recovery paths the host reads the issue approval again after the checks pass and before it pushes a conflict repair or a CI fix.
 
 A failed check, or one that reaches `check_timeout`, starts a check repair: a coder turn with the check name, its command and the end of its output. The host commits the repair and runs all checks again on the new commit. Each publication or push allows two check repairs. A repair before publication repeats the mergeability check, and a conflict merge that follows is checked within the same two repairs. A check repair after a conflict merge replaces the unpushed merge commit and keeps the [conflict limits](architecture.md#conflict-recovery-during-publication-and-merge-waiting). It does not use the conflict repair budget.

@@ -719,7 +719,7 @@ func newPublishedRepair(cfg *config.Config, owner, repo, repoRoot, logDir string
 				return gate.gateCoder(w.newCoder(fmt.Sprintf("conflict-%s-%d", strings.ReplaceAll(branch, "/", "-"), attempt), logger), roleConflict)
 			})
 			r.provider = cfg.Coder.ResolvedCoder().Provider
-			r.newCICoder = w.ciCoder(logger)
+			r.newCICoder = w.ciCoder(logger, task)
 			r.prURL = prURL
 			return r.resumeAfterPause(gate, nil)
 		},
