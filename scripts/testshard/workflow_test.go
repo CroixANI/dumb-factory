@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -189,24 +190,31 @@ func TestWorkflowMeasuresEveryTestJob(t *testing.T) {
 const stepKeyIndent = "        "
 
 type workflowStep struct {
-	job   string
-	lines []string
+	job       string
+	shortMode bool
+	lines     []string
+}
+
+func activeLines(text string) []string {
+	var lines []string
+	for _, line := range strings.Split(text, "\n") {
+		if active := strings.TrimSpace(line); active != "" && !strings.HasPrefix(active, "#") {
+			lines = append(lines, line)
+		}
+	}
+	return lines
 }
 
 func workflowSteps(jobs map[string]string) []workflowStep {
 	var steps []workflowStep
 	for job, body := range jobs {
+		header, _, _ := strings.Cut(body, "\n      - ")
+		shortMode := strings.Contains(strings.Join(activeLines(header), "\n"), "-short")
 		for i, text := range strings.Split(body, "\n      - ") {
 			if i > 0 {
 				text = stepKeyIndent + text
 			}
-			step := workflowStep{job: job}
-			for _, line := range strings.Split(text, "\n") {
-				if active := strings.TrimSpace(line); active != "" && !strings.HasPrefix(active, "#") {
-					step.lines = append(step.lines, line)
-				}
-			}
-			steps = append(steps, step)
+			steps = append(steps, workflowStep{job: job, shortMode: shortMode, lines: activeLines(text)})
 		}
 	}
 	return steps
@@ -233,6 +241,7 @@ func resolvedBlock(steps []workflowStep, step workflowStep, key string) []string
 	if !found {
 		return append([]string{value}, lines...)
 	}
+	alias, _, _ = strings.Cut(alias, " ")
 	for _, other := range steps {
 		if value, lines := other.block(key); value == "&"+alias || strings.HasPrefix(value, "&"+alias+" ") {
 			return append([]string{value}, lines...)
@@ -241,33 +250,60 @@ func resolvedBlock(steps []workflowStep, step workflowStep, key string) []string
 	return nil
 }
 
-func runsShortTests(lines []string) bool {
-	text := strings.Join(lines, "\n")
-	if strings.Contains(text, "go test ") && strings.Contains(text, "-short") {
+func runsShortTests(steps []workflowStep, step workflowStep) bool {
+	run := strings.Join(append(resolvedBlock(steps, step, "run"), step.lines...), "\n")
+	words := strings.Fields(strings.ReplaceAll(run, "\\\n", " "))
+	flags := append(resolvedBlock(steps, step, "env"), words...)
+	if strings.Contains(strings.Join(words, " ")+" ", "go test ") && (step.shortMode || strings.Contains(strings.Join(flags, " "), "-short")) {
 		return true
 	}
-	words := strings.Fields(text)
 	for i, word := range words {
-		if strings.HasSuffix(word, "scripts/testshard") && (i+1 == len(words) || words[i+1] != "budget") {
+		if strings.HasSuffix(path.Clean(strings.Trim(word, `"'`)), "scripts/testshard") && (i+1 == len(words) || words[i+1] != "budget") {
 			return true
 		}
 	}
 	return false
 }
 
-func jobsWithoutProcessTests(jobs map[string]string, setting string) (checked int, missing []string) {
+func yamlScalar(text string) string {
+	text = strings.TrimSpace(text)
+	if text != "" && strings.ContainsAny(text[:1], `"'`) {
+		value, rest, closed := strings.Cut(text[1:], text[:1])
+		if closed && (rest == "" || strings.HasPrefix(strings.TrimLeft(rest, " "), "#") && rest[0] == ' ') {
+			return value
+		}
+		return text
+	}
+	value, _, _ := strings.Cut(text, " #")
+	return strings.TrimSpace(value)
+}
+
+func setsProcessTests(env []string, name string) bool {
+	for _, line := range env {
+		entry, found := strings.CutPrefix(line, stepKeyIndent+"  ")
+		if !found || strings.HasPrefix(entry, " ") {
+			continue
+		}
+		if key, value, found := strings.Cut(entry, ": "); found && yamlScalar(key) == name && yamlScalar(value) == "1" {
+			return true
+		}
+	}
+	return false
+}
+
+func jobsWithoutProcessTests(jobs map[string]string, name string) (checked int, missing []string) {
 	steps := workflowSteps(jobs)
 	for _, step := range steps {
-		if !runsShortTests(append(resolvedBlock(steps, step, "run"), step.lines...)) {
+		if !runsShortTests(steps, step) {
 			continue
 		}
 		checked++
-		if !slices.Contains(resolvedBlock(steps, step, "env"), setting) {
+		if !setsProcessTests(resolvedBlock(steps, step, "env"), name) {
 			missing = append(missing, step.job)
 		}
 	}
 	slices.Sort(missing)
-	return checked, missing
+	return checked, slices.Compact(missing)
 }
 
 func TestWorkflowRunsProcessTestsInEveryTestJob(t *testing.T) {
@@ -280,10 +316,9 @@ func TestWorkflowRunsProcessTestsInEveryTestJob(t *testing.T) {
 	if !found || !closed || name == "" {
 		t.Fatal("internal/delivery does not name the switch of its process tests")
 	}
-	setting := stepKeyIndent + "  " + name + ": '1'"
-	checked, missing := jobsWithoutProcessTests(workflowJobs(t), setting)
+	checked, missing := jobsWithoutProcessTests(workflowJobs(t), name)
 	if len(missing) != 0 {
-		t.Errorf("CI jobs %q run short tests without %q", missing, strings.TrimSpace(setting))
+		t.Errorf("CI jobs %q run short tests without %s: '1'", missing, name)
 	}
 	if checked == 0 {
 		t.Error("CI workflow has no step with short tests")
@@ -305,35 +340,80 @@ func TestWorkflowCheckFindsJobsWithoutProcessTests(t *testing.T) {
 		"commented at line start":  "# " + setting,
 		"commented in the block":   "          # SWITCH: '1'",
 		"turned off":               "          SWITCH: '0'",
+		"turned off with a note":   "          SWITCH: '0' # '1' runs the process tests",
+		"empty":                    "          SWITCH: # '1'",
 		"outside the env block":    "        SWITCH: '1'",
 		"inside another env value": "          NOTE: |\n            SWITCH: '1'",
 	} {
 		t.Run("switch "+name, func(t *testing.T) {
 			jobs := splitJobs(t, strings.Replace(workflow, setting, line, 1))
-			if checked, missing := jobsWithoutProcessTests(jobs, setting); checked != 2 || !slices.Equal(missing, []string{"sharded", "shared"}) {
+			if checked, missing := jobsWithoutProcessTests(jobs, "SWITCH"); checked != 2 || !slices.Equal(missing, []string{"sharded", "shared"}) {
 				t.Errorf("checked %d steps, jobs without the switch = %q, want both test jobs", checked, missing)
 			}
 		})
 	}
+	for name, line := range map[string]string{
+		"unchanged":                     setting,
+		"with a comment":                setting + " # runs the process tests",
+		"in double quotes":              `          SWITCH: "1"`,
+		"in double quotes with comment": `          SWITCH: "1"  # '0' skips them`,
+		"without quotes":                "          SWITCH: 1",
+		"with a quoted key":             `          "SWITCH": '1'`,
+	} {
+		t.Run("switch "+name, func(t *testing.T) {
+			jobs := splitJobs(t, strings.Replace(workflow, setting, line, 1))
+			if checked, missing := jobsWithoutProcessTests(jobs, "SWITCH"); checked != 2 || len(missing) != 0 {
+				t.Errorf("checked %d steps, jobs without the switch = %q, want none", checked, missing)
+			}
+		})
+	}
 	for name, run := range map[string]string{
-		"without a record":  "go run ./scripts/testshard delivery 1/1 -short -race",
-		"with a record":     `go run ./scripts/testshard -record "$RUNNER_TEMP/test-time.json" delivery 1/1 -short -race`,
-		"on several lines":  "|\n          go run ./scripts/testshard \\\n            delivery 1/1 -short -race",
-		"with go test":      "go test -short -race ./internal/delivery",
-		"through an anchor": "*run-tests",
+		"without a record":                "go run ./scripts/testshard delivery 1/1 -short -race",
+		"with a record":                   `go run ./scripts/testshard -record "$RUNNER_TEMP/test-time.json" delivery 1/1 -short -race`,
+		"with a trailing slash":           "go run ./scripts/testshard/ delivery 1/1 -short -race",
+		"with a quoted path":              `go run "./scripts/testshard/" delivery 1/1 -short -race`,
+		"on several lines":                "|\n          go run ./scripts/testshard \\\n            delivery 1/1 -short -race",
+		"with go test":                    "go test -short -race ./internal/delivery",
+		"with go test for every package":  "go  test -race -short ./...",
+		"with go test in folded lines":    ">-\n          go test\n          -short -run 'ProcessGroup' ./internal/delivery",
+		"with go test split by backslash": "|\n          go \\\n            test \\\n            -short ./internal/delivery",
+		"through an anchor":               "*run-tests",
+		"through an anchor with a note":   "*run-tests # same command",
 	} {
 		t.Run("extra job "+name, func(t *testing.T) {
 			for env, want := range map[string][]string{
 				"": {"extra"},
 				"        env:\n          TEST_FLAGS: -short\n": {"extra"},
 				"        env: *test-env\n":                     nil,
+				"        env: *test-env # shared\n":            nil,
 				"        env:\n" + setting + "\n":              nil,
 			} {
 				jobs := splitJobs(t, workflow)
 				jobs["extra"] = "    steps:\n      - name: Test\n" + env + "        run: " + run + "\n"
-				if checked, missing := jobsWithoutProcessTests(jobs, setting); checked != 3 || !slices.Equal(missing, want) {
+				if checked, missing := jobsWithoutProcessTests(jobs, "SWITCH"); checked != 3 || !slices.Equal(missing, want) {
 					t.Errorf("env %q: checked %d steps, jobs without the switch = %q, want %q", env, checked, missing, want)
 				}
+			}
+		})
+	}
+	for name, tc := range map[string]struct {
+		jobEnv, stepEnv string
+		checked         int
+		missing         []string
+	}{
+		"without short mode":               {checked: 2},
+		"with short mode in a comment":     {jobEnv: "    # GOFLAGS: -short\n", checked: 2},
+		"with short mode from the job":     {jobEnv: "    env:\n      GOFLAGS: -short\n", checked: 3, missing: []string{"extra"}},
+		"next to a step with short mode":   {stepEnv: "      - run: echo -short\n", checked: 2},
+		"with short mode from the step":    {stepEnv: "        env:\n          GOFLAGS: -short\n", checked: 3, missing: []string{"extra"}},
+		"with short mode and the switch":   {jobEnv: "    env:\n      GOFLAGS: -short\n", stepEnv: "        env:\n" + setting + "\n", checked: 3},
+		"with short mode and a shared env": {jobEnv: "    env:\n      GOFLAGS: -short\n", stepEnv: "        env: *test-env\n", checked: 3},
+	} {
+		t.Run("go test "+name, func(t *testing.T) {
+			jobs := splitJobs(t, workflow)
+			jobs["extra"] = tc.jobEnv + "    steps:\n      - run: go test -run 'ProcessGroup' ./internal/delivery\n" + tc.stepEnv
+			if checked, missing := jobsWithoutProcessTests(jobs, "SWITCH"); checked != tc.checked || !slices.Equal(missing, tc.missing) {
+				t.Errorf("checked %d steps, jobs without the switch = %q, want %d and %q", checked, missing, tc.checked, tc.missing)
 			}
 		})
 	}

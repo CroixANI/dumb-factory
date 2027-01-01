@@ -46,7 +46,7 @@ as third-party material with compatible terms.
 
 ## CI and nightly tests
 
-Live dashboard tests probe loopback independently. Outside CI, an OS permission denial skips only the tests that need live sockets. With `CI=true`, which GitHub Actions sets, a denied probe is a failure. To confirm locally that these tests ran, use `CI=true go test -short -race ./...` on a host with loopback.
+Live dashboard tests probe loopback independently. Outside CI, an OS permission denial skips only the tests that need live sockets. With `CI=true`, which GitHub Actions sets, a denied probe is a failure. To confirm locally that these tests ran, use `CI=true DUMB_FACTORY_TEST_PROCESSES=0 go test -short -race ./...` on a host with loopback. With `CI=true`, the short suite needs the switch from [Test tiers](#test-tiers).
 
 Pull requests and pushes to `main` run the short and process tiers with
 `-short -race`. See [Test tiers](#test-tiers).
@@ -91,10 +91,16 @@ Each tier includes the tiers above it. Without `-short` every tier runs, and the
 switch has no effect. Only the value `1` turns the switch on. Other packages
 ignore the switch and run their process-based tests in the short tier.
 
+With `-short` and without the value `1`, process tests are skipped outside CI.
+In CI, where the variable `CI` is not empty, they fail instead. A CI job cannot
+lose them by accident. To skip them in CI on purpose, set the switch to `0`.
+
 The factory host runs the short tier. Every `test ...` job in CI sets the switch,
 so a pull request runs the process tier before merge. A test in
-`scripts/testshard` fails if a job does not set it. Nightly, manual and release
-runs use the full tier.
+`scripts/testshard` reads `.github/workflows/ci.yml` and fails if a step that runs
+short tests does not set the switch to `1`. It reports common mistakes early. It
+does not recognize every way to write a workflow. Nightly, manual and release runs
+use the full tier.
 
 After a change to code that process tests cover, run the affected tests with the
 switch:

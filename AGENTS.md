@@ -75,6 +75,6 @@ For other work, run the full list:
 - Run `go test -short -race ./...`.
 - Run `CGO_ENABLED=0 go build ./...`.
 
-By default, `go test -short -race ./...` skips the `internal/delivery` tests that start processes. Pull request CI runs them. When you change code that such tests cover, run the focused tests with `DUMB_FACTORY_TEST_PROCESSES=1` or without `-short`. See [Test tiers](CONTRIBUTING.md#test-tiers).
+Outside CI, `go test -short -race ./...` skips by default the `internal/delivery` tests that start processes. Pull request CI runs them. When you change code that such tests cover, run the focused tests with `DUMB_FACTORY_TEST_PROCESSES=1` or without `-short`. See [Test tiers](CONTRIBUTING.md#test-tiers).
 
 A pull request does not need the full suite without `-short`. It runs nightly, before a release and on manual request. See [CI and nightly tests](CONTRIBUTING.md#ci-and-nightly-tests).
