@@ -15,8 +15,8 @@ Only released features are available today. Later targets can move as we validat
 | 0.0.9 | Released | Start independent work while completed PRs wait for human review. |
 | 0.0.10 | Released | Inspect live slots, task history, review rounds, release outcomes, usage and provider limits in light and dark themes. |
 | 0.0.11 | Released | Stop taking new work immediately and let agents in every slot finish and save their results. See every local factory on one page. |
-| 0.0.12 | Next | Use built-in skills, assign models and effort to individual tasks, and name your repository's own setup and check commands. |
-| 0.0.13 | Planned | Run Codex sessions with structured progress and token accounting. See the tokens and reported cost of your own Claude Code and Codex sessions, also by pull request. |
+| 0.0.12 | Released | Use built-in skills, choose a coder model and effort per issue, and define repository setup commands and checks. Compare costs and delivery times across factories. |
+| 0.0.13 | Next | Follow Codex sessions with structured progress and token counts. See token usage and reported costs for your own Claude Code and Codex sessions by pull request or release. |
 | 0.0.14 | Planned | See the tokens of your own Antigravity sessions next to factory work. |
 | 0.0.15 | Planned | Track Claude Code sessions and tool activity through hooks. |
 | 0.0.16 | Planned | Reuse workspaces and dependency caches safely across tasks. |
@@ -81,6 +81,15 @@ Released [graceful shutdown](../openspec/changes/archive/2026-12-28-graceful-age
 
 Released the [local hub](../openspec/changes/archive/2026-12-27-fleet-hub/proposal.md). `dumb-factory hub --ui <host:port>` shows every factory of one user on one machine and opens each repository dashboard through the same address.
 
+### `0.0.12` — Embedded skills and workers
+
+[Released on 30 December 2026](https://github.com/CroixANI/dumb-factory/releases/tag/release/0.0.12).
+
+- [Built-in skills](../openspec/changes/archive/2026-12-30-repo-init-and-embedded-skills/proposal.md) let a repository use the factory without adding skill files. Maintainers can [override each skill](tool-setup.md#skill-resolution) and [choose a coder model and effort per issue](tool-setup.md#coder-settings-per-issue).
+- [Repository commands](tool-setup.md#repository-commands) prepare issue worktrees. The host [runs the declared checks](operations.md#host-check-step) before publishing an issue PR or pushing a fix or conflict repair. Archive PRs skip these commands.
+- [Hub statistics](statistics.md) compare delivery time, usage and reported costs across repositories.
+- Maintainers can [request an archive PR](operations.md#archive-a-completed-feature) for a completed Feature without a milestone. They can also [compare archive plans](operations.md#archive-plan-comparison) with the changes the coder committed.
+
 ## Planned Release Order
 
 All releases follow the [architecture principles](./architecture.md#architecture-principles-and-enforcement). Keep the Go binary and its embedded dashboard free of external dependencies. See [Open Factory Spec and dumb-factory](open-factory-spec.md) for the architecture and an example graph.
@@ -89,16 +98,9 @@ All releases follow the [architecture principles](./architecture.md#architecture
 
 Track a documentation task in each integration's OpenSpec `tasks.md` and carry it into the release milestone. Before release, check it against the tested CLI versions: update [architecture](architecture.md) and its diagrams, reconcile [runtime plans](agent-runtime.md) with shipped behavior, and check the [README](../README.md), [tool setup](tool-setup.md), [repository setup](repo-setup.md) and [operations](operations.md) for affected instructions. Verify examples against the implementation and check links.
 
-### 0.0.12 — Embedded skills and workers
-
-[Embedded skills](../openspec/changes/repo-init-and-embedded-skills/proposal.md) resolve explicit paths before repository, legacy and built-in procedures. Keep setup optional. Bind workers to harnesses and expose per-issue model and effort overrides. Declare the repository's setup and check commands in the configuration. The host runs the checks before it publishes an issue PR and before it pushes a fix or a conflict repair to it. Archive PRs are excluded.
-
-- [x] Document [worker bindings and skill selection](../openspec/changes/repo-init-and-embedded-skills/tasks.md) with role-specific configuration examples.
-- [x] Document repository commands and the host check step with an example for a repository that does not use Go.
-
 ### 0.0.13 — Codex App Server and usage of sessions outside factories
 
-Verify scoped MCP, turn cancellation, review isolation, tool events and cumulative usage. Extract common session behavior after testing both protocols.
+Add Codex App Server as an opt-in transport for review first, then coding. Verify scoped MCP, turn cancellation, review isolation, tool events and cumulative usage. Keep headless Codex available. Compare App Server with Antigravity ACP before sharing session code.
 
 - [ ] Document App Server startup, thread and turn lifetimes, scoped MCP, cancellation and usage counters. Include a tested configuration and rollback.
 
@@ -106,11 +108,19 @@ Verify scoped MCP, turn cancellation, review isolation, tool events and cumulati
 
 - [ ] Document the skill, its installation, the recorded data, the labels and its limits. Verify an example against the usage that the harness reports.
 
+#### Diagnostics, testing and fixes
+
+- [Record tool versions at startup](https://github.com/CroixANI/dumb-factory/issues/636) and [run the full test suite nightly on macOS and Windows](https://github.com/CroixANI/dumb-factory/issues/637).
+- Reject a failed Codex turn even when its error exceeds the stream line limit.
+- Preserve newer remote-tracking refs when GitHub returns an outdated PR head.
+
 ### 0.0.14 — Usage of Antigravity sessions
 
 [Antigravity session usage](../openspec/changes/session-usage-antigravity/proposal.md) extends the recorded sessions of 0.0.13 to Antigravity. The maintainer first checks real session files. The implementation then needs a small read-only SQLite reader in Go.
 
 - [ ] Document Antigravity sessions and their limits. Verify an example against the usage that the harness reports.
+
+For factory work, [compare coding time per changed line](https://github.com/CroixANI/dumb-factory/issues/625) when task sizes are known. [Show the median number of changed lines per task and flag oversized tasks](https://github.com/CroixANI/dumb-factory/issues/627).
 
 ### 0.0.15 — Claude Code sessions and hooks
 
@@ -202,9 +212,8 @@ R24, R25 and R27 are deferred. Review the evidence in each brief before proposin
 
 ### OpenSpec archives for completed Features without a milestone
 
-- Let the maintainer request an archive PR for the active changes explicitly referenced by a completed Feature. Verify that every child task is closed, recheck eligibility before publication and reuse any existing archive PR for the same work.
-- Add opt-in discovery of eligible completed Features after the explicit workflow is verified. Define maintainer authorization for public and internal repositories before enabling automatic dispatch.
-- Keep Feature archival independent of release publication. Reuse archive planning and verification, and leave the merge to the maintainer.
+- Add opt-in discovery of eligible completed Features to the [manual archive workflow](operations.md#archive-a-completed-feature). Define maintainer authorization for public and internal repositories before enabling automatic dispatch.
+- Keep Feature archival independent of release publication and leave the merge to the maintainer.
 
 ### Recovery after an interrupted run
 
