@@ -84,10 +84,9 @@ func (t *tableView) addSession(row rowCells, session stats.SessionRow) {
 	case session.Partial:
 		row.Sub = partialSessionsNote
 	}
-	tokens := func(value float64) string { return "≥ " + tokensText(value) }
 	t.add(row, []figureView{countFigure(session.Sessions)},
-		[]figureView{sessionFigure(tokensText, tokens, session.InputTokens, session)},
-		[]figureView{sessionFigure(tokensText, tokens, session.OutputTokens, session)},
+		[]figureView{sessionFigure(tokensText, tokensBoundText, session.InputTokens, session)},
+		[]figureView{sessionFigure(tokensText, tokensBoundText, session.OutputTokens, session)},
 		[]figureView{sessionFigure(costText, costBoundText, session.CostUSD, session)})
 }
 

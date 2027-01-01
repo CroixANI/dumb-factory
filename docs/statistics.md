@@ -140,9 +140,9 @@ Two tables give the sessions, input and output tokens and reported cost. One tab
 
 | Text | Meaning |
 | --- | --- |
-| `known for 1 of 2 sessions` | Only some sessions of the row reported a cost or tokens. The sum includes only those sessions. |
+| `known for 1 of 2 sessions` | Only 1 session of the row reported the value for all its usage. The sum still includes every amount that was reported, also from the other sessions, so it can be too low. A row can show a sum with `known for 0 of 1 session`. |
 | `unknown` | No session of the row reported the value. The hub never shows zero for it. |
-| `≥` with `lower bound` | A record of the row misses usage, so the sum can be higher. |
+| `≥` with `lower bound` | A record of the row misses usage, so the sum can be higher. The hub rounds the shown amount down. |
 | `about` with `approximate` | A record of the row can place usage on a later day than the one where it happened. The sum can include usage from before the period, so it can be too high or too low. The row adds `and can be missing` if a record also misses usage. |
 
 Coverage has these limits:

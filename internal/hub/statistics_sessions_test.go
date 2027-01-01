@@ -205,11 +205,48 @@ func TestSessionsFitANarrowScreen(t *testing.T) {
 			t.Errorf("a cell has no label on a narrow screen: %s", cell[0])
 		}
 	}
-	css, err := pageFiles.ReadFile("statistics.css")
-	if err != nil {
-		t.Fatal(err)
+	requireAll(t, "coverage notes", section, "known for 0 of 1 session", "known for 2 of 4 sessions")
+	if need, available := sessionsOverflow(t, page, 360, ""); need > available {
+		t.Errorf("the sessions section needs %.0f pixels at 360 pixels, but %.0f fit", need, available)
 	}
-	narrow := block(t, string(css), "@media (max-width:900px){", "\n}")
-	requireAll(t, "narrow", narrow, ":is(#repositories,#sessions) .facts td{text-align:left}", ":is(#repositories,#sessions) .figure{justify-content:flex-start}", "grid-template-columns:repeat(2,minmax(0,1fr))")
-	requireAll(t, "phone", block(t, string(css), "@media (max-width:700px){", "\n}"), ".band{padding:var(--s-4) 14px}")
+	for name, rule := range map[string]string{
+		"minimum width":  "#sessions .facts{min-width:500px}",
+		"unbroken names": ".facts th{overflow-wrap:normal}",
+		"nowrap notes":   "#sessions>.note{white-space:nowrap}",
+	} {
+		if need, available := sessionsOverflow(t, page, 360, rule); need <= available {
+			t.Errorf("%s: the layout check accepts %.0f of %.0f pixels", name, need, available)
+		}
+	}
+}
+
+func TestSessionTokenBoundRoundsDown(t *testing.T) {
+	for value, want := range map[float64]string{
+		0: "≥ 0", 999: "≥ 999", 999.9: "≥ 999", 1000: "≥ 1K", 1999: "≥ 1.99K", 12_349: "≥ 12.3K", 99_999: "≥ 99.9K",
+		999_950: "≥ 999K", 999_999: "≥ 999K", 1_000_000: "≥ 1M", 1_999_999: "≥ 1.99M", 999_999_999_999: "≥ 999B", 1e300: "≥ 9220000000B",
+	} {
+		if got := tokensBoundText(value); got != want {
+			t.Errorf("token bound %v = %q, want %q", value, got, want)
+		}
+	}
+	partial := sessionOf(store.SessionProviderClaude, "p", "review", "o/r", sessionSpend(now, "claude-opus", 1999, 999_950, ptr(1.0)))
+	partial.Partial = true
+	s := newStatisticsServer(t, Schedule{}, fullStatistics()...)
+	s.PublishSessions(fleet.SessionRecords{Records: []store.SessionRecord{partial}})
+	requireAll(t, "review", sessionRowOf(t, statisticsPageOf(t, s, ""), "session-categories", "review"), "Input ≥ 1.99K Output ≥ 999K Reported cost ≥ $1.00")
+}
+
+func TestSessionSumsIncludeIncompleteSessions(t *testing.T) {
+	mixed := sessionOf(store.SessionProviderClaude, "m", "operations", "o/r",
+		sessionSpend(now.AddDate(0, 0, -1), "claude-opus", 10, 1, ptr(3.0)), sessionSpend(now, "claude-opus", 10, 1, nil),
+		sessionSpend(now, "claude-haiku", 10, 1, ptr(0.5)))
+	s := newStatisticsServer(t, Schedule{}, fullStatistics()...)
+	s.PublishSessions(fleet.SessionRecords{Records: []store.SessionRecord{mixed}})
+	page := statisticsPageOf(t, s, "")
+	if got, want := sessionRowOf(t, page, "session-categories", "operations"), "> Operations Sessions 1 Input 30 Output 3 Reported cost $3.50 · known for 0 of 1 session"; got != want {
+		t.Errorf("operations = %q, want %q", got, want)
+	}
+	if got, want := sessionRowOf(t, page, "session-models", "claude/claude-opus"), "> Claude Code · claude-opus Sessions 1 Input 20 Output 2 Reported cost $3.00 · known for 0 of 1 session"; got != want {
+		t.Errorf("opus = %q, want %q", got, want)
+	}
 }
