@@ -19,6 +19,7 @@ const (
 	readOnlySandbox     = "read-only"
 	readOnlyPolicy      = "readOnly"
 	effortConfig        = "model_reasoning_effort"
+	idleStatus          = "idle"
 	errorNotice         = "error"
 )
 
@@ -59,6 +60,11 @@ type threadInfo struct {
 	Ephemeral  bool              `json:"ephemeral"`
 	CLIVersion string            `json:"cliVersion"`
 	Turns      []json.RawMessage `json:"turns"`
+	Status     threadStatus      `json:"status"`
+}
+
+type threadStatus struct {
+	Type string `json:"type"`
 }
 
 type sandboxPolicy struct {
@@ -128,7 +134,7 @@ func (s *server) startThread(ctx context.Context, dir string, want Settings) (Th
 }
 
 func (t threadInfo) fresh(version string) bool {
-	return t.ID != "" && t.Ephemeral && t.Turns != nil && len(t.Turns) == 0 && t.CLIVersion == version
+	return t.ID != "" && t.Ephemeral && t.Turns != nil && len(t.Turns) == 0 && t.Status.Type == idleStatus && t.CLIVersion == version
 }
 
 func acceptThreadNotice(m message, started **threadInfo) error {

@@ -220,6 +220,47 @@ func startupEventCases() map[string]rejectedThread {
 	return cases
 }
 
+func threadStatusCases() map[string]rejectedThread {
+	cases := map[string]rejectedThread{}
+	for _, message := range []string{"thread", "started thread"} {
+		pick := func(r *threadReply) map[string]any {
+			if message == "thread" {
+				return r.thread
+			}
+			return r.started
+		}
+		cases[message+" with active status"] = rejectedThread{
+			edit: func(r *threadReply) { pick(r)["status"] = map[string]any{"type": "active", "activeFlags": []any{}} },
+			want: errThread,
+		}
+		cases[message+" with not loaded status"] = rejectedThread{
+			edit: func(r *threadReply) { pick(r)["status"] = map[string]any{"type": "notLoaded"} },
+			want: errThread,
+		}
+		cases[message+" without status"] = rejectedThread{
+			edit: func(r *threadReply) { delete(pick(r), "status") },
+			want: errThread,
+		}
+		cases[message+" with null status"] = rejectedThread{
+			edit: func(r *threadReply) { pick(r)["status"] = nil },
+			want: errThread,
+		}
+		cases[message+" with status without type"] = rejectedThread{
+			edit: func(r *threadReply) { pick(r)["status"] = map[string]any{} },
+			want: errThread,
+		}
+		cases[message+" with malformed status"] = rejectedThread{
+			edit: func(r *threadReply) { pick(r)["status"] = "idle" },
+			want: errMalformed,
+		}
+		cases[message+" with malformed status type"] = rejectedThread{
+			edit: func(r *threadReply) { pick(r)["status"] = map[string]any{"type": 1} },
+			want: errMalformed,
+		}
+	}
+	return cases
+}
+
 func TestOpenSessionRejectsAnUnverifiedThreadBeforeAssignment(t *testing.T) {
 	cases := map[string]rejectedThread{
 		"other requested model":  {settings: Settings{Model: "gpt-requested"}, want: errThread},
@@ -291,6 +332,9 @@ func TestOpenSessionRejectsAnUnverifiedThreadBeforeAssignment(t *testing.T) {
 		},
 	}
 	for name, tc := range startupEventCases() {
+		cases[name] = tc
+	}
+	for name, tc := range threadStatusCases() {
 		cases[name] = tc
 	}
 	for name, tc := range cases {
