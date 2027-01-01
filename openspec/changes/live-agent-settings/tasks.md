@@ -2,7 +2,7 @@
 
 Each numbered task is one PR with tests and has its own issue under [#799](https://github.com/CroixANI/dumb-factory/issues/799). The tasks depend on each other in order. They have no release assignment. Use offline tests with `internal/testcmd` and a controlled clock.
 
-Run the [repository checks](../../../AGENTS.md#before-opening-a-pull-request) for every PR: `gofmt -l .`, `golangci-lint run ./...` with 2.16.0, `go vet ./...`, `go test -run '^TestSource(Comments|Assets)' .`, `go test -race ./...`, `go build ./...` and `CGO_ENABLED=0 go build ./...`.
+Run the [repository checks](../../../AGENTS.md#before-opening-a-pull-request) for every PR: `gofmt -l .`, `golangci-lint run ./...` with 2.16.0, `go vet ./...`, `go test -run '^TestSource(Comments|Assets)' .`, `go test -short -race ./...`, `go build ./...` and `CGO_ENABLED=0 go build ./...`.
 
 [#798](https://github.com/CroixANI/dumb-factory/issues/798) is independent and blocks none of these tasks.
 

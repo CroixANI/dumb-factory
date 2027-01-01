@@ -18,5 +18,5 @@
 - [ ] `gofmt -l .` (empty output)
 - [ ] `golangci-lint run ./...`
 - [ ] `go vet ./...`
-- [ ] `go test -race ./...`
+- [ ] `go test -short -race ./...`
 - [ ] `go build ./...`

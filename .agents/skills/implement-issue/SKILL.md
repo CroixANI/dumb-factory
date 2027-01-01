@@ -5,7 +5,7 @@ compatibility: Requires git, Go 1.21+, and golangci-lint v2.16.0. Intended for o
 allowed-tools: Read Edit Write Glob Grep Bash(git:*) Bash(go:*) Bash(gofmt:*) Bash(golangci-lint:*)
 metadata:
   author: dumb-factory
-  version: "1.5"
+  version: "1.6"
 ---
 
 # Implement GitHub Issue (`dumb-factory`)
@@ -38,7 +38,7 @@ You are an autonomous coding agent invoked by `dumb-factory` to implement a sing
    - Add or update unit tests covering happy paths and edge cases.
    - If the issue maps to items in an active `openspec/changes/<change>/tasks.md`, mark only the tasks completed in this PR as `- [x]`. Do **not** archive the change or modify unrelated OpenSpec artifacts unless the issue explicitly asks for it.
 4. **Verify the final edits before handoff.**
-   - Follow the verification rules in `AGENTS.md`. When the host assigns itself repository checks, run focused tests for affected packages and check formatting with `gofmt -l .`. Run required checks outside the host list. Leave the full race suite to the host when it lists `go test -race ./...`.
+   - Follow the verification rules in `AGENTS.md`. When the host assigns itself repository checks, run focused tests for the changed behavior and format the files you changed with `gofmt`. Leave every check on the host list to the host, including its test suite, even if the issue asks for a wider test run. Run required checks outside the host list.
    - Without host checks, run the full list in `AGENTS.md`. Use verbose test output to identify failures and sandbox-only skips.
    - Judge each command by its exit code. Fix failures caused by your edits. Report only the checks you ran.
 5. **Check the edit list.** Leave every intended change unstaged. Do not commit, push or open a PR. The host checks the paths, commits with the provider's Co-Authored-By trailer, pushes and opens the PR with its milestone.

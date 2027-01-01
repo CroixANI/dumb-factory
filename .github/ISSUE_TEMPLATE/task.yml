@@ -88,5 +88,5 @@ body:
         - label: "`gofmt -l .` produces empty output"
         - label: "`golangci-lint run ./...` passes"
         - label: "`go vet ./...` passes"
-        - label: "`go test -race ./...` passes"
+        - label: "`go test -short -race ./...` passes"
         - label: "`go build ./...` succeeds"

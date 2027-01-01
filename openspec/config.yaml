@@ -16,4 +16,4 @@ rules:
     - Keep each task atomic and deliverable in a single pull request suitable for `dumb-factory`.
     - Plan each task for one topic and at most about 400 changed lines of code and tests, not counting test data. Split a larger task into several tasks.
     - Explicitly note dependencies between tasks (`Blocked by #NNN`) when order matters.
-    - Require unit tests and `AGENTS.md` checks (`gofmt -l .`, `golangci-lint run ./...`, `go vet ./...`, `go test -race ./...`, `go build ./...`).
+    - Require unit tests and `AGENTS.md` checks (`gofmt -l .`, `golangci-lint run ./...`, `go vet ./...`, `go test -short -race ./...`, `go build ./...`).

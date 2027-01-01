@@ -62,11 +62,17 @@ A terminal agent written in Go. It picks an unblocked GitHub issue, launches a c
 
 ## Before opening a pull request
 
-For a factory issue or repair with checks explicitly assigned to the host, run focused tests for the changed behavior and check formatting. Leave the listed host checks to the factory. Run any required checks it does not cover. This applies to verification requests in issues and OpenSpec tasks too. Report only checks you ran. For other work, run the full list below.
+For a factory issue or repair with checks explicitly assigned to the host, run focused tests for the changed behavior and format the files you changed. Leave the listed host checks to the factory. Run any required checks it does not cover. Report only checks you ran.
+
+This also applies to checklists in issues and OpenSpec tasks. The host's test check satisfies an item that asks for `go test -race ./...`. Any other check on the host's list satisfies its item too. Do not repeat these checks.
+
+For other work, run the full list:
 
 - `gofmt -l .` must print nothing.
 - Run `golangci-lint run ./...` with version `2.16.0` and `.golangci.yml`.
 - Run `go vet ./...`.
 - Run `go test -run '^TestSource(Comments|Assets)' .`.
-- Run `go test -race ./...`.
+- Run `go test -short -race ./...`.
 - Run `CGO_ENABLED=0 go build ./...`.
+
+A pull request does not need the full suite without `-short`. It runs nightly, before a release and on manual request. See [CI and nightly tests](CONTRIBUTING.md#ci-and-nightly-tests).

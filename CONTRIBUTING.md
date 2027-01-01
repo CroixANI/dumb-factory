@@ -31,7 +31,7 @@ personal paths, private URLs and agent transcripts before sharing examples.
 gofmt -l .  # expect no output
 golangci-lint run ./...
 go vet ./...
-go test -race ./...
+go test -short -race ./...
 CGO_ENABLED=0 go build ./...
 ```
 
@@ -46,7 +46,7 @@ as third-party material with compatible terms.
 
 ## CI and nightly tests
 
-Live dashboard tests probe loopback independently. Outside CI, an OS permission denial skips only the tests that need live sockets. Run `CI=true go test -race ./...` on a host with loopback before you merge. CI treats a denied probe as a failure.
+Live dashboard tests probe loopback independently. Outside CI, an OS permission denial skips only the tests that need live sockets. With `CI=true`, which GitHub Actions sets, a denied probe is a failure. To confirm locally that these tests ran, use `CI=true go test -short -race ./...` on a host with loopback.
 
 Pull requests and pushes to `main` run all tests with `-short -race`. New tests
 run by default. Keep the publication matrix, preserved push checks, recovery

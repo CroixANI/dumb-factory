@@ -237,7 +237,8 @@ func transports() []string { return []string{"subprocess", "acp"} }
 func (c *checkEnv) requireFocusedChecks() {
 	c.t.Helper()
 	prompt := c.read(filepath.Join(c.bin, "last-coder.prompt"))
-	for _, want := range []string{"The host runs the declared repository checks", "Run focused tests", "Run any required checks the host does not cover"} {
+	for _, want := range []string{"The host runs the declared repository checks", "Run focused tests", "Run any required checks the host does not cover",
+		"to repeat those checks or run them more broadly", "do not run the full suite yourself"} {
 		if !strings.Contains(prompt, want) {
 			c.t.Errorf("coder prompt lacks %q", want)
 		}
