@@ -101,8 +101,9 @@ func (s *session) runTurn(ctx context.Context, prompt string) (Turn, error) {
 	err := t.run(ctx, prompt, s.thread.Effort)
 	if err == nil {
 		s.server.abort()
-		if err = t.conn.drain(ctx, t.handle); err != nil {
-			err = fmt.Errorf("finish Codex App Server turn: %w", err)
+		err = t.outcome
+		if drainErr := t.conn.drain(ctx, t.handle); drainErr != nil {
+			err = errors.Join(err, fmt.Errorf("finish Codex App Server turn: %w", drainErr))
 		}
 	}
 	if closeErr := s.server.close(); closeErr != nil {
@@ -142,9 +143,6 @@ func (t *turnState) run(ctx context.Context, prompt, effort string) error {
 		if err := t.handle(m); err != nil {
 			return t.conn.fail(err)
 		}
-	}
-	if t.outcome != nil {
-		return t.conn.fail(t.outcome)
 	}
 	return nil
 }

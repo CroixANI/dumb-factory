@@ -301,3 +301,33 @@ func TestRunTurnMeasuresUsageIndependentlyOfTheOutcome(t *testing.T) {
 		})
 	}
 }
+
+func TestRunTurnDrainsUsageAfterUnsuccessfulCompletion(t *testing.T) {
+	for status, want := range map[string]error{failedStatus: errTurnFailed, interruptedStatus: errTurnInterrupted, completedStatus: errTurnFailed} {
+		t.Run(status, func(t *testing.T) {
+			u, err := meteredFixtureTurn(t, func(t *testing.T, f *turnFrames) {
+				turnOf(f.completed)["status"] = status
+				if status == completedStatus {
+					turnOf(f.completed)["error"] = map[string]any{"message": agentMarker}
+				}
+				f.frames = []any{f.response, f.started, usageFrame(t, f, `{"inputTokens":40}`), f.completed, f.usage}
+			})
+			if !errors.Is(err, want) {
+				t.Fatalf("runTurn = %v, want %v", err, want)
+			}
+			assertUsage(t, u, usageWant{input: tokens(100), cached: tokens(60), output: tokens(20), reasoning: tokens(5), total: tokens(120)})
+		})
+	}
+}
+
+func TestRunTurnPreservesFailureOnInvalidTrailingEvent(t *testing.T) {
+	u, err := meteredFixtureTurn(t, func(_ *testing.T, f *turnFrames) {
+		turnOf(f.completed)["status"] = failedStatus
+		params(f.usage)["turnId"] = otherID
+		f.frames = []any{f.response, f.started, f.completed, f.usage}
+	})
+	if !errors.Is(err, errTurnFailed) || !errors.Is(err, errTurnIdentity) {
+		t.Fatalf("runTurn = %v, want failure and mismatched identity", err)
+	}
+	assertUsage(t, u, usageWant{})
+}
