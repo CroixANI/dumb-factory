@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/git"
@@ -440,7 +441,24 @@ func TestCIFixApprovalRevokedDuringCoderTurn(t *testing.T) {
 		e := newCICheckFixture(t, [2]string{"test", "pass"})
 		recordReadyReportWrites(t)
 		e.worker.authorize = recordApproval(e, e.afterCIFix)
+		var waits []time.Duration
+		build := e.worker.newRepairer
+		e.worker.newRepairer = func(dir, branch, url, subject string, task taskPrompts, logger *slog.Logger) *conflictRepairer {
+			r := build(dir, branch, url, subject, task, logger)
+			r.sleep = func(ctx context.Context, d time.Duration) error {
+				waits = append(waits, d)
+				return ctx.Err()
+			}
+			return r
+		}
 		e.requireReadyWithheld(e.repair(e.request()), 0)
+		var want []time.Duration
+		for i := 0; i < 3; i++ {
+			want = append(want, time.Second, 2*time.Second, 4*time.Second)
+		}
+		if !slices.Equal(waits, want) {
+			t.Fatalf("PR read retries = %v, want %v", waits, want)
+		}
 		if b := e.budget(e.path); b.Attempts != 1 {
 			t.Fatalf("CI state = %+v, want one attempt", b)
 		}

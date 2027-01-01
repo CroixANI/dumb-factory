@@ -281,6 +281,8 @@ func TestOnceShutdownPreservesCompletedFailure(t *testing.T) {
 
 const (
 	helperRunEnv            = "DUMB_FACTORY_HELPER_RUN"
+	helperHubPollEnv        = "DUMB_FACTORY_HELPER_HUB_POLL"
+	helperControlPollEnv    = "DUMB_FACTORY_HELPER_CONTROL_POLL"
 	helperTelemetryCloseEnv = "DUMB_FACTORY_HELPER_TELEMETRY_CLOSE"
 	helperTelemetryExitEnv  = "DUMB_FACTORY_HELPER_TELEMETRY_EXIT"
 )
@@ -289,7 +291,10 @@ func TestHelperProcessRun(t *testing.T) {
 	if os.Getenv(helperRunEnv) != "1" {
 		t.Skip("helper process only")
 	}
+	var intervals cliIntervals
 	for name, target := range map[string]*time.Duration{
+		helperHubPollEnv:        &intervals.hub,
+		helperControlPollEnv:    &intervals.control,
 		helperTelemetryCloseEnv: &telemetryCloseTimeout,
 		helperTelemetryExitEnv:  &telemetryExitTimeout,
 	} {
@@ -310,9 +315,9 @@ func TestHelperProcessRun(t *testing.T) {
 	}
 	os.Args = append([]string{"dumb-factory"}, args...)
 	if os.Getenv(slotsE2EFastPollEnv) == "1" {
-		os.Exit(runWithMonitorInterval(time.Second))
+		intervals.minPRPoll = time.Second
 	}
-	os.Exit(run())
+	os.Exit(runWithIntervals(intervals))
 }
 
 func TestInvalidArgumentsExitCode(t *testing.T) {

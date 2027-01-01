@@ -287,6 +287,7 @@ func (c *checkEnv) busyLint(mode string) config.Check {
 
 func TestTransientCheckRetriesOnlyBlockedCommand(t *testing.T) {
 	c := newCheckEnv(t, "subprocess")
+	c.w.checkSleep = noWait
 	c.checks(c.check("first", "pass"), c.busyLint("lint-busy-once"), c.check("last", "pass"))
 	if got := c.runUntilPublished(); got != ResultCanceled {
 		t.Fatalf("result = %v, want the published PR left for review\n%s", got, logText(c.logs))
@@ -302,6 +303,11 @@ func TestTransientCheckRetriesOnlyBlockedCommand(t *testing.T) {
 
 func TestTransientCheckExhaustionWithholdsPublication(t *testing.T) {
 	c := newCheckEnv(t, "subprocess")
+	var waits []time.Duration
+	c.w.checkSleep = func(ctx context.Context, d time.Duration) error {
+		waits = append(waits, d)
+		return ctx.Err()
+	}
 	c.checks(c.busyLint("lint-busy"), c.check("last", "pass"))
 	if got := c.runUntilPublished(); got != ResultFailed {
 		t.Fatalf("result = %v, want failed\n%s", got, logText(c.logs))
@@ -310,6 +316,9 @@ func TestTransientCheckExhaustionWithholdsPublication(t *testing.T) {
 	c.requireRuns([]string{head}, "lint", "lint", "lint")
 	c.requireWithheld(head)
 	c.requireLog("still blocked after 2 retries")
+	if want := []time.Duration{time.Second, 5 * time.Second}; !slices.Equal(waits, want) {
+		t.Fatalf("check retries = %v, want %v", waits, want)
+	}
 	if c.turns() != 1 || len(c.stepsWith(store.StageIDCheckRepair)) != 0 {
 		t.Fatalf("unexpected repair after retries: %s", c.order())
 	}
@@ -317,6 +326,7 @@ func TestTransientCheckExhaustionWithholdsPublication(t *testing.T) {
 
 func TestTransientCheckRetryRequiresApproval(t *testing.T) {
 	c := newCheckEnv(t, "subprocess")
+	c.w.checkSleep = noWait
 	c.checks(c.busyLint("lint-busy-once"))
 	gate := implementationTestGate(nil)
 	asked := 0

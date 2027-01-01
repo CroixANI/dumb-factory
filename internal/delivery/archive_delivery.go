@@ -28,7 +28,7 @@ type ArchiveResumeFunc func(ctx context.Context) (ArchiveResumePlan, error)
 
 var ErrArchiveNotNeeded = errors.New("no active OpenSpec changes remain to archive")
 
-func waitForArchiveMerge(ctx context.Context, repo string, pr github.ArchivePR, poll time.Duration, logger *slog.Logger,
+func waitForArchiveMerge(ctx context.Context, repo string, pr github.ArchivePR, poll, minRetry time.Duration, logger *slog.Logger,
 	registry *prRegistry, repair *publishedRepair,
 ) PROutcome {
 	prRepo, number, err := github.ParsePRURL(pr.URL)
@@ -55,7 +55,7 @@ func waitForArchiveMerge(ctx context.Context, repo string, pr github.ArchivePR, 
 	}
 	mon := &mergeMonitor{
 		mergeObserver: mergeObserver{
-			repo: repo, prURL: pr.URL, branch: pr.Branch, poll: poll,
+			repo: repo, prURL: pr.URL, branch: pr.Branch, poll: poll, minRetry: minRetry,
 			state: state, snapshot: github.FetchPRSnapshot,
 			validateSnapshot: func(snap github.PRSnapshot) error {
 				head := state.expectedHead

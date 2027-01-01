@@ -385,6 +385,7 @@ func TestFirstReviewRereadsPreviousHeadAfterConflictRepair(t *testing.T) {
 			rev := &fakeReviewer{results: []*runner.ReviewResult{approve()}}
 			l := newTestLoop(t, 3, rev, successCoder(), gh)
 			l.conflicts = r
+			l.sleep = noWait
 			e.draft, r.draft = true, true
 			reads := 0
 			l.snapshot = func(context.Context, string, string) (github.PRSnapshot, error) {

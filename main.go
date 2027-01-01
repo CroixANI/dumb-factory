@@ -72,10 +72,14 @@ func verificationCanceled(err, parentErr error) bool {
 }
 
 func run() int {
-	return runWithMonitorInterval(0)
+	return runWithIntervals(cliIntervals{})
 }
 
-func runWithMonitorInterval(minPRPoll time.Duration) int {
+type cliIntervals struct {
+	minPRPoll, hub, control time.Duration
+}
+
+func runWithIntervals(intervals cliIntervals) int {
 	if len(os.Args) > 1 && os.Args[1] == "mcp" {
 		return runMCP(os.Args[2:], os.Stdin, os.Stdout, os.Stderr)
 	}
@@ -101,7 +105,7 @@ func runWithMonitorInterval(minPRPoll time.Duration) int {
 		case "archive":
 			return runArchiveCLI(args[1:], *configFlag, *debugFlag)
 		case "hub":
-			return runHubCLI(args[1:])
+			return runHubCLI(args[1:], intervals.hub)
 		case agentsCommand, store.ControlSwitch, store.ControlReload:
 			return runControlCLI(args[0], args[1:])
 		}
@@ -290,7 +294,7 @@ func runWithMonitorInterval(minPRPoll time.Duration) int {
 		RepoRoot:      repoRoot,
 		LogDir:        logDir,
 		Poll:          poll,
-		MinPRPoll:     minPRPoll,
+		MinPRPoll:     intervals.minPRPoll,
 		Slots:         slots,
 		Once:          *onceFlag,
 		Worktrees:     wm,
@@ -365,6 +369,7 @@ func runWithMonitorInterval(minPRPoll time.Duration) int {
 	if !*onceFlag {
 		defer tele.collectLimits(sched, cfg, repoRoot, runner.SystemClock{})()
 		defer startAgentControl(sched, ownership, &agentControl{
+			interval:  intervals.control,
 			live:      config.NewLiveAgents(cfg),
 			load:      startupFile{path: startupPath, repoRoot: repoRoot, slotsFlag: *slotsFlag, slotsSet: slotsSet}.load,
 			effective: func(store.ControlCommand) bool { return false },

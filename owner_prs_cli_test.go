@@ -45,7 +45,9 @@ func TestCLIShowsPRsThatNeedTheOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, limit := range []int{0, 2} {
+		limit := limit
 		t.Run("max_open_issue_prs "+strconv.Itoa(limit), func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			writeOnceFixtures(t, dir, 1)
 			setOpenIssuePRLimit(t, dir, limit)
@@ -122,6 +124,7 @@ func TestCLIShowsPRsThatNeedTheOwner(t *testing.T) {
 }
 
 func TestCLIKeepsADraftWithoutAReviewer(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "linux" {
 		t.Skip("requires Linux XDG paths")
 	}

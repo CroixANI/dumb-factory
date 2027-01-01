@@ -162,7 +162,7 @@ func TestArchiveMonitorRechecksEscalationWrites(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), minMonitorRetry+5*time.Second)
 			defer cancel()
-			if got := waitForArchiveMerge(ctx, "o/r", pr, time.Millisecond, discardLogger(), newPRRegistry(), repair); got != wantOutcome {
+			if got := waitForArchiveMerge(ctx, "o/r", pr, time.Millisecond, time.Millisecond, discardLogger(), newPRRegistry(), repair); got != wantOutcome {
 				t.Errorf("archive wait = %v, want %v", got, wantOutcome)
 			}
 			if len(e.coderPrompts) != wantAttempts || len(e.pushes) != 0 {
@@ -262,7 +262,7 @@ func TestWaitForArchiveMergeObservesExternalHead(t *testing.T) {
 				ctx, cancel = context.WithTimeout(ctx, time.Second)
 				defer cancel()
 			}
-			if got := waitForArchiveMerge(ctx, "o/r", discovered, time.Minute, discardLogger(), registry, nil); got != tc.want {
+			if got := waitForArchiveMerge(ctx, "o/r", discovered, time.Minute, 0, discardLogger(), registry, nil); got != tc.want {
 				t.Fatalf("archive wait = %v, want %v", got, tc.want)
 			}
 			state = registry.acquire(pr.URL)
@@ -272,7 +272,7 @@ func TestWaitForArchiveMergeObservesExternalHead(t *testing.T) {
 			registry.release(pr.URL)
 			if tc.reenter != "" {
 				t.Setenv("ARCHIVE_AFTER_COMMENT", tc.reenter)
-				if got := waitForArchiveMerge(ctx, "o/r", discovered, time.Minute, discardLogger(), registry, nil); got != PRClosed {
+				if got := waitForArchiveMerge(ctx, "o/r", discovered, time.Minute, 0, discardLogger(), registry, nil); got != PRClosed {
 					t.Errorf("archive wait after report = %v, want escalation", got)
 				}
 			}

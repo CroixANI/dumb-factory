@@ -59,6 +59,7 @@ func hubTestContext(t *testing.T) context.Context {
 }
 
 func TestHubCLIInvalidArguments(t *testing.T) {
+	t.Parallel()
 	for name, args := range map[string][]string{
 		"no address":       {"hub"},
 		"empty address":    {"hub", "--ui", ""},
@@ -77,7 +78,9 @@ func TestHubCLIInvalidArguments(t *testing.T) {
 		"factory config":   {"--config=x.json", "hub", "--ui=127.0.0.1:0"},
 		"factory one shot": {"--once", "hub", "--ui=127.0.0.1:0"},
 	} {
+		args := args
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			cmd := hubCLICommand(t, dir, args...)
 			out, err := cmd.CombinedOutput()
@@ -95,6 +98,7 @@ func TestHubCLIInvalidArguments(t *testing.T) {
 }
 
 func TestHubCLIRejectsInvalidSchedule(t *testing.T) {
+	t.Parallel()
 	zones := t.TempDir()
 	hostZone := "TZif" + strings.Repeat("\x00", 35) + "\x01\x00\x00\x00\x04" + strings.Repeat("\x00", 6) + "XST\x00"
 	if _, err := time.LoadLocationFromTZData("host", []byte(hostZone)); err != nil {
@@ -141,6 +145,7 @@ func TestHubCLIRejectsInvalidSchedule(t *testing.T) {
 }
 
 func TestHubCLINamesTheRightPlaceOfItsFlags(t *testing.T) {
+	t.Parallel()
 	const usage = "hub --ui <host:port> [--time-zone <IANA name>] [--quiet-hours <HH:MM-HH:MM>]"
 	for name, tc := range map[string]struct {
 		args []string
@@ -239,6 +244,7 @@ func startHubCLI(t *testing.T, dir string) (*exec.Cmd, string) {
 func startHubCLIAt(t *testing.T, dir, addr string, args ...string) (*exec.Cmd, string) {
 	t.Helper()
 	cmd := hubCLICommand(t, dir, append([]string{"hub", "--ui", addr}, args...)...)
+	cmd.Env = append(cmd.Env, helperHubPollEnv+"=50ms")
 	output, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)

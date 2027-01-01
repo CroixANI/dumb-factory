@@ -17,6 +17,7 @@ import (
 )
 
 func TestCLIRejectsUnexpectedPositionals(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "linux" {
 		t.Skip("requires Linux XDG paths")
 	}
@@ -33,7 +34,9 @@ func TestCLIRejectsUnexpectedPositionals(t *testing.T) {
 		{name: "empty after separator", args: []string{"--", ""}, wantArg: `""`},
 		{name: "control character", args: []string{"typo\nsecond line"}, wantArg: `"typo\nsecond line"`},
 	} {
+		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			configPath := filepath.Join(dir, "config.json")
 			if !tc.missingConfig {
@@ -90,7 +93,9 @@ func TestOnceCLIFinalLine(t *testing.T) {
 		{"mixed", "dispatched=2 succeeded=1 failed=1", 1},
 		{"canceled", "", 1},
 	} {
+		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			slots := 1
 			if tc.name == "mixed" {
@@ -220,7 +225,9 @@ func TestOncePublicApproval(t *testing.T) {
 	}{
 		{"unlabelled", 0, 0, false}, {"forged", 0, 1, false}, {"revoked", 1, 2, false}, {"approved", 0, 2, true},
 	} {
+		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			writeOnceFixtures(t, dir, 1)
 			testcmd.Install(t, filepath.Join(dir, "gh"), "approval-gh")

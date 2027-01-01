@@ -30,6 +30,12 @@ func newTestAgentControl(effective bool) *agentControl {
 
 func controlValue(value string) *string { return &value }
 
+func TestAgentControlPollInterval(t *testing.T) {
+	if got := (&agentControl{}).pollInterval(); got != time.Second {
+		t.Fatalf("default control poll interval = %v, want 1s", got)
+	}
+}
+
 func TestAgentControlValidatesAtTheOwner(t *testing.T) {
 	change := &store.ControlChange{Model: controlValue("opus")}
 	reloaded := &config.Config{Repo: "o/r", Coder: config.AgentConfig{Provider: "codex"},
