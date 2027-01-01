@@ -70,13 +70,40 @@ func TestAgentControlValidatesAtTheOwner(t *testing.T) {
 				}
 				want := tc.want
 				if want == "" {
-					want = "cannot apply " + tc.command.Name + " yet; nothing changed"
+					want = "cannot apply " + strings.TrimSpace(tc.command.Name+" "+tc.command.Role) + " yet; nothing changed"
 				}
 				if result.Outcome != store.ControlRefused || !strings.Contains(result.Detail, want) || result.Agents != nil || c.live.Snapshot() != before {
 					t.Fatalf("effective = %t: refused request = %+v, want %q", effective, result, want)
 				}
 			}
 		})
+	}
+}
+
+func TestEffectiveControlCoversTheReviewerOnly(t *testing.T) {
+	c := newTestAgentControl(false)
+	c.effective = effectiveControl
+	c.load = func(context.Context) (*config.Config, error) {
+		return &config.Config{Repo: "o/r", Coder: config.AgentConfig{Provider: "codex"},
+			Reviewer: &config.ReviewerConfig{AgentConfig: config.AgentConfig{Provider: "claude"}}}, nil
+	}
+	change := &store.ControlChange{Model: controlValue("m")}
+	for _, tc := range []struct {
+		command store.ControlCommand
+		want    store.ControlOutcome
+	}{
+		{store.ControlCommand{Name: store.ControlSwitch, Role: "reviewer", Change: change}, store.ControlApplied},
+		{store.ControlCommand{Name: store.ControlReset, Role: "reviewer"}, store.ControlApplied},
+		{store.ControlCommand{Name: store.ControlSwitch, Role: "coder", Change: change}, store.ControlRefused},
+		{store.ControlCommand{Name: store.ControlReset, Role: "coder"}, store.ControlRefused},
+		{store.ControlCommand{Name: store.ControlReload}, store.ControlRefused},
+		{store.ControlCommand{Name: store.ControlReload, Role: "reviewer"}, store.ControlRefused},
+	} {
+		before := c.live.Snapshot()
+		got := c.resolve(context.Background(), tc.command)
+		if got.Outcome != tc.want || (tc.want == store.ControlRefused) != (c.live.Snapshot() == before) {
+			t.Errorf("%s %s = %+v, want %s", tc.command.Name, tc.command.Role, got, tc.want)
+		}
 	}
 }
 

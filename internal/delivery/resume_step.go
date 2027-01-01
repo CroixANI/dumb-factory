@@ -90,7 +90,8 @@ type ResumeStep struct {
 	snapshot       snapshotReader
 	approve        func(ctx context.Context, role string) error
 	newChecks      func(logger *slog.Logger, issue *github.Issue, workflow, dir, branch string, session *issueCoderSession, round int) *issueChecks
-	NewReviewer    func(round int) runner.Reviewer
+	NewReviewer    headlessReviewer
+	agents         *config.LiveAgents
 	CoderProvider  string
 	WaitProvider   func(ctx context.Context, provider string) error
 	RetryDelay     time.Duration
@@ -358,7 +359,7 @@ func (s *ResumeStep) verifyRef(ctx context.Context, ref, sha string) error {
 }
 
 func (s *ResumeStep) harness(ctx context.Context, logger *slog.Logger, in ResumeStepInput,
-	res *ResumeStepResult, provider, role string, call func(ctx context.Context, interrupted bool) error,
+	res *ResumeStepResult, currentProvider func() string, role string, call func(ctx context.Context, interrupted bool) error,
 	verify func(ctx context.Context, interrupted bool) error,
 ) bool {
 	if err := s.authorize(ctx, logger, in, 1); err != nil {
@@ -366,6 +367,20 @@ func (s *ResumeStep) harness(ctx context.Context, logger *slog.Logger, in Resume
 		return false
 	}
 	interrupted := false
+	recheck := func() bool {
+		if err := s.authorize(ctx, logger, in, 0); err != nil {
+			res.stopFor(ctx, err)
+			return false
+		}
+		if err := verify(ctx, interrupted); shutdown.IsStopped(err) {
+			res.stop(ResumeStepCanceled, ResumeStepStopRequested, err)
+			return false
+		} else if err != nil {
+			res.stop(ResumeStepRefused, ResumeStepCheckout, err)
+			return false
+		}
+		return true
+	}
 	for {
 		res.Calls++
 		err := call(ctx, interrupted)
@@ -385,6 +400,13 @@ func (s *ResumeStep) harness(ctx context.Context, logger *slog.Logger, in Resume
 				res.stop(ResumeStepFailed, ResumeStepHarness, err)
 			}
 			return false
+		case errors.Is(err, errReviewerChanged):
+			logger.Info("reviewer settings changed before launch; rechecking the resumed step")
+			res.Calls--
+			if !recheck() {
+				return false
+			}
+			continue
 		case !writersStopped(err):
 			res.writersMayRun = role != roleFix || s.openIssueCoder == nil || errors.Is(err, errACPCommit)
 			if ctx.Err() != nil || errors.Is(err, context.Canceled) {
@@ -402,26 +424,19 @@ func (s *ResumeStep) harness(ctx context.Context, logger *slog.Logger, in Resume
 			res.stop(ResumeStepFailed, ResumeStepBadResult, fmt.Errorf("the reviewer answer was rejected: %w", err))
 			return false
 		case s.WaitProvider == nil:
-			logger.Warn("resumed step stopped by provider quota; nothing is reported or escalated", "provider", provider, "role", role)
+			logger.Warn("resumed step stopped by provider quota; nothing is reported or escalated", "provider", currentProvider(), "role", role)
 			res.stop(ResumeStepPaused, ResumeStepQuota, err)
 			return false
 		}
 		interrupted = interrupted || !errors.Is(err, errProviderPaused)
+		provider := currentProvider()
 		logger.Warn("resumed step paused by provider quota; keeping round, findings and worktree", "provider", provider, "role", role)
 		res.Waits++
 		if err := s.WaitProvider(ctx, provider); err != nil || ctx.Err() != nil {
 			res.stop(ResumeStepCanceled, ResumeStepStopRequested, errors.Join(err, ctx.Err()))
 			return false
 		}
-		if err := s.authorize(ctx, logger, in, 0); err != nil {
-			res.stopFor(ctx, err)
-			return false
-		}
-		if err := verify(ctx, interrupted); shutdown.IsStopped(err) {
-			res.stop(ResumeStepCanceled, ResumeStepStopRequested, err)
-			return false
-		} else if err != nil {
-			res.stop(ResumeStepRefused, ResumeStepCheckout, err)
+		if !recheck() {
 			return false
 		}
 	}
@@ -467,7 +482,7 @@ func (s *ResumeStep) fix(ctx context.Context, logger *slog.Logger, in ResumeStep
 		retryNote, err = reviewFixRetryPrompt(ctx, coder, wt.Path(), in.Branch, d.HeadSHA)
 		return err
 	}
-	ok := s.harness(ctx, logger, in, res, s.CoderProvider, roleFix, func(ctx context.Context, interrupted bool) error {
+	ok := s.harness(ctx, logger, in, res, func() string { return s.CoderProvider }, roleFix, func(ctx context.Context, interrupted bool) error {
 		p := prompt
 		if interrupted && session != nil {
 			p += reviewFixResume(d.HeadSHA)
@@ -546,10 +561,11 @@ func (s *ResumeStep) review(ctx context.Context, logger *slog.Logger, in ResumeS
 		return
 	}
 	rc := s.Config.Reviewer
-	provider := rc.ResolvedReviewer().Provider
+	turn := newReviewerTurn(rc, s.agents)
+	ctx = withReviewerTurn(ctx, turn)
 	assignment := reviewAssignment{repoRoot: s.RepoRoot, skill: rc.ReviewSkill(), logger: logger, workDir: wt.Path(),
 		issue: in.Issue, prURL: in.PRURL, branch: in.Branch, head: d.HeadSHA, round: d.Round, maxRounds: d.MaxRounds}
-	prepared, err := assignment.prepare(ctx, provider, rc.EffectiveTransport())
+	prepared, err := assignment.prepareFor(ctx, turn.agent)
 	if ctx.Err() != nil {
 		res.stop(ResumeStepCanceled, ResumeStepStopRequested, ctx.Err())
 		return
@@ -560,8 +576,15 @@ func (s *ResumeStep) review(ctx context.Context, logger *slog.Logger, in ResumeS
 	}
 	var verdict *runner.ReviewResult
 	ask := func() bool {
-		return s.harness(ctx, logger, in, res, provider, roleReview, func(ctx context.Context, _ bool) error {
+		return s.harness(ctx, logger, in, res, func() string { return turn.agent.Provider }, roleReview, func(ctx context.Context, _ bool) error {
 			var err error
+			if turn.refresh() {
+				logger.Info("reviewer settings changed; preparing the resumed review again",
+					"reviewer_provider", turn.agent.Provider, "reviewer_model", turn.agent.Model)
+				if prepared, err = assignment.prepareFor(ctx, turn.agent); err != nil {
+					return &runner.NotStartedError{Err: errors.Join(err, ctx.Err())}
+				}
+			}
 			if verdict, err = prepared.run(ctx, assignment, s.snapshot, s.reviewACP, s.NewReviewer); err != nil {
 				return err
 			}
@@ -592,8 +615,8 @@ func (s *ResumeStep) review(ctx context.Context, logger *slog.Logger, in ResumeS
 		return
 	}
 	res.Review = verdict
-	res.Provider = provider
-	res.Model = strings.TrimSpace(rc.Model)
+	res.Provider = turn.agent.Provider
+	res.Model = strings.TrimSpace(turn.agent.Model)
 	res.Outcome = ResumeStepDone
 }
 
@@ -680,9 +703,9 @@ func (w *issueWorker) resumeStep(logger *slog.Logger) *ResumeStep {
 		s.newChecks = w.newReviewChecks
 	}
 	if reviewEnabled(w.cfg) {
-		rc := w.cfg.Reviewer
-		s.NewReviewer = func(round int) runner.Reviewer {
-			return w.gate.gateReviewer(runner.NewSubprocessReviewer(rc.AgentConfig, runner.SubprocessOptions{
+		s.agents = w.liveAgents()
+		s.NewReviewer = func(agent config.AgentConfig, round int) runner.Reviewer {
+			return w.gate.gateReviewer(runner.NewSubprocessReviewer(agent, runner.SubprocessOptions{
 				LogDir:         w.logDir,
 				RunLabel:       fmt.Sprintf("resume-review-round-%d", round),
 				Logger:         logger,

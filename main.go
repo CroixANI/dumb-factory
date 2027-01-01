@@ -88,6 +88,7 @@ func run() int {
 		_, _ = fmt.Fprintln(flag.CommandLine.Output(), "  "+archiveUsage)
 		_, _ = fmt.Fprintln(flag.CommandLine.Output(), "  "+hubUsage)
 		_, _ = fmt.Fprintln(flag.CommandLine.Output(), "  "+agentsUsage)
+		_, _ = fmt.Fprintln(flag.CommandLine.Output(), "  "+switchUsage)
 	}
 	flag.Parse()
 	if args := flag.Args(); len(args) > 0 {
@@ -279,6 +280,10 @@ func run() int {
 		reviewRecords = nil
 	}
 
+	var live *config.LiveAgents
+	if !*onceFlag {
+		live = config.NewLiveAgents(cfg)
+	}
 	d := delivery.New(delivery.Options{
 		Config:        cfg,
 		Owner:         owner,
@@ -292,6 +297,7 @@ func run() int {
 		Logger:        logger,
 		Telemetry:     tele.recorder(),
 		ReviewRecords: reviewRecords,
+		Agents:        live,
 	})
 
 	ownerPRs := tele.ownerPRs(cfg, records, d)
@@ -360,9 +366,9 @@ func run() int {
 	if !*onceFlag {
 		defer tele.collectLimits(sched, cfg, repoRoot, runner.SystemClock{})()
 		defer startAgentControl(sched, ownership, &agentControl{
-			live:      config.NewLiveAgents(cfg),
+			live:      live,
 			load:      startupFile{path: startupPath, repoRoot: repoRoot, slotsFlag: *slotsFlag, slotsSet: slotsSet}.load,
-			effective: func(store.ControlCommand) bool { return false },
+			effective: effectiveControl,
 			logger:    logger,
 		})()
 	}

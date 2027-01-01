@@ -120,6 +120,7 @@ func TestWorkerACPUsesConfiguredHarness(t *testing.T) {
 	}
 	binary := testcmd.Install(t, filepath.Join(t.TempDir(), "custom-agy"), "acp")
 	w := issueWorker{wm: wm, cfg: &config.Config{Reviewer: &config.ReviewerConfig{AgentConfig: config.AgentConfig{Provider: "agy", Binary: binary, Transport: "acp"}}}}
+	p.agent = w.cfg.Reviewer.ResolvedReviewer()
 	if result, err := w.reviewACP(ctx, p); result != nil || err == nil || !strings.Contains(err.Error(), "initialize") {
 		t.Fatalf("invalid peer: %+v, %v", result, err)
 	}

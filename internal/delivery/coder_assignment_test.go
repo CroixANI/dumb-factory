@@ -151,7 +151,7 @@ func TestAssignedCoderSettingsStayWithTheAssignment(t *testing.T) {
 		if opts := issuePROptions(issue, &runner.CoderResult{}, w.newCoder("issue", logger)); opts.CoderModel != want[i].Model || opts.CoderEffort != want[i].Effort {
 			t.Errorf("issue #%d PR labels = %q/%q, want %+v", issue.Number, opts.CoderModel, opts.CoderEffort, want[i])
 		}
-		r := loop.newReviewer(1).(gatedReviewer).inner.(*runner.SubprocessReviewer)
+		r := loop.newReviewer(loop.reviewerCfg.ResolvedReviewer(), 1).(gatedReviewer).inner.(*runner.SubprocessReviewer)
 		if r.EffectiveProvider() != "codex" || r.Model != "gpt-review" || r.Effort != "medium" {
 			t.Errorf("issue #%d reviewer = %+v, want the configured reviewer", issue.Number, r)
 		}

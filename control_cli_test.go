@@ -109,8 +109,33 @@ func TestLiveAgentCommandsEndToEnd(t *testing.T) {
 	requireCLIText(t, runControl(t, elsewhere, state, exitFailure, "agents", "--repo", "o/missing"), "o/missing: no running continuous factory")
 
 	const pending = "refused: the request is valid, but this version of the factory cannot apply "
-	requireCLIText(t, runControl(t, elsewhere, state, exitFailure, "switch", "reviewer", "--repo", "o/r", "--provider", "codex", "--model", "m"), "o/r: "+pending+"switch")
-	requireCLIText(t, runControl(t, first.dir, state, exitFailure, "switch", "coder", "--reset"), "o/r: "+pending+"reset")
+	reviewer := func(want string) {
+		t.Helper()
+		got := runControl(t, elsewhere, state, exitOK, "agents", "--repo", "o/r")
+		if !strings.HasSuffix(got, "\n  Reviewer  "+want+"\n") || !strings.Contains(got, strings.Split(controlE2EFirst, "\n")[1]) {
+			t.Fatalf("agents = %s\nwant reviewer %s", got, want)
+		}
+	}
+	const fileReviewer = "antigravity · gemini · high · binary agy · transport acp"
+	for _, step := range []struct {
+		args     []string
+		outcome  string
+		reviewer string
+	}{
+		{[]string{"--provider", "codex", "--model", "m"}, "applied", "codex · m · CLI default · binary codex · transport headless (temporary)"},
+		{[]string{"--provider", "codex", "--model", "m"}, "unchanged", "codex · m · CLI default · binary codex · transport headless (temporary)"},
+		{[]string{"--reset"}, "applied", fileReviewer},
+		{[]string{"--transport", "headless"}, "applied", "antigravity · gemini · high · binary agy · transport headless (temporary)"},
+		{[]string{"--transport", "acp"}, "applied", fileReviewer},
+		{[]string{"--reset"}, "unchanged", fileReviewer},
+	} {
+		args := append([]string{"switch", "reviewer", "--repo", "o/r"}, step.args...)
+		if out := runControl(t, elsewhere, state, exitOK, args...); out != "o/r: "+step.outcome+"\n" {
+			t.Fatalf("%q = %q, want %s", args, out, step.outcome)
+		}
+		reviewer(step.reviewer)
+	}
+	requireCLIText(t, runControl(t, first.dir, state, exitFailure, "switch", "coder", "--reset"), "o/r: "+pending+"reset coder")
 	requireCLIText(t, runControl(t, elsewhere, state, exitFailure, "switch", "coder", "--repo", "o/other", "--provider", "codex", "--transport", "acp"), `unsupported coder transport "acp"`)
 	requireCLIText(t, runControl(t, elsewhere, state, exitFailure, "switch", "reviewer", "--repo", "o/other", "--reset"), "the reviewer is disabled")
 	requireCLIText(t, runControl(t, elsewhere, state, exitFailure, "switch", "coder", "--model", "m"), "--repo <owner/repo>", "dumb-factory agents")
@@ -179,6 +204,17 @@ func TestBoundedOwnerAcceptsNoLiveChanges(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(state, "dumb-factory", "o", "r", "control-mailbox")); !os.IsNotExist(err) {
 		t.Errorf("--once created a control mailbox: %v", err)
+	}
+}
+
+func TestUsageNamesTheAvailableSwitch(t *testing.T) {
+	dir := t.TempDir()
+	for _, args := range [][]string{{"--help"}, {"switch", "--help"}} {
+		out := runControl(t, dir, dir, exitOK, args...)
+		requireCLIText(t, out, "switch reviewer [--repo <owner/repo>]")
+		if strings.Contains(out, "reload [") || strings.Contains(out, "<coder|reviewer>") {
+			t.Errorf("%q offers a command that the factory refuses:\n%s", args, out)
+		}
 	}
 }
 

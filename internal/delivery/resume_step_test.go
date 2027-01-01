@@ -127,7 +127,7 @@ func newResumeStepFixture(t *testing.T) *resumeStepFixture {
 	f.step = &ResumeStep{
 		Config: cfg, RepoRoot: clone, Worktrees: wm, Git: githubOrigin,
 		NewCoder:      func(int) runner.Coder { return f.coder },
-		NewReviewer:   func(int) runner.Reviewer { return f.reviewer },
+		NewReviewer:   func(config.AgentConfig, int) runner.Reviewer { return f.reviewer },
 		CoderProvider: "claude",
 		WaitProvider:  func(ctx context.Context, _ string) error { f.waits++; return ctx.Err() },
 		RetryDelay:    time.Millisecond,
@@ -492,7 +492,7 @@ func TestResumeStepStartsNoNewReviewAttempt(t *testing.T) {
 		c := shutdown.New(context.Background())
 		f.reviewer.errs = []error{rejected}
 		f.reviewer.onCall = func() { c.Stop() }
-		f.step.NewReviewer = func(int) runner.Reviewer {
+		f.step.NewReviewer = func(config.AgentConfig, int) runner.Reviewer {
 			return gatedReviewer{gate: nil, inner: f.reviewer, provider: "codex"}
 		}
 		wantOutcome(t, f.run(c.Execution()), ResumeStepCanceled, ResumeStepStopRequested)
@@ -975,8 +975,8 @@ func TestIssueWorkerResumeStepUsesTheRealGate(t *testing.T) {
 	if gated, ok := coder.Coder.(gatedCoder); !ok || gated.gate != continuous.gate || gated.role != roleFix {
 		t.Errorf("fix coder gate = %+v, want the continuous fix gate", gated)
 	}
-	if _, ok := s.NewReviewer(2).(gatedReviewer); !ok {
-		t.Errorf("reviewer %T is not gated", s.NewReviewer(2))
+	if _, ok := s.NewReviewer(config.AgentConfig{}, 2).(gatedReviewer); !ok {
+		t.Errorf("reviewer %T is not gated", s.NewReviewer(config.AgentConfig{}, 2))
 	}
 
 	once := &issueWorker{cfg: cfg, repoRoot: t.TempDir(), gate: newProviderGate(nil, nil, true, "claude", discardLogger())}

@@ -379,3 +379,37 @@ func TestLiveAgentsCloneIsIndependent(t *testing.T) {
 		t.Fatalf("the clone changed the original: %+v", snap)
 	}
 }
+
+func TestLiveAgentsSignalAcceptedChanges(t *testing.T) {
+	live := NewLiveAgents(loadFromString(t, liveAgentsJSON))
+	signaled := func(changes <-chan struct{}) bool {
+		select {
+		case <-changes:
+			return true
+		default:
+			return false
+		}
+	}
+	first := live.Changes()
+	mustSwitch(t, live, AgentReviewer, AgentChange{Provider: set("agy")})
+	if _, err := live.Switch(AgentReviewer, AgentChange{Provider: set("unknown")}); err == nil {
+		t.Fatal("an unknown provider was accepted")
+	}
+	mustSwitch(t, live.Clone(), AgentReviewer, AgentChange{Provider: set("codex")})
+	if signaled(first) {
+		t.Fatal("a request without effect signaled a change")
+	}
+	mustSwitch(t, live, AgentReviewer, AgentChange{Provider: set("codex")})
+	second := live.Changes()
+	if !signaled(first) || signaled(second) {
+		t.Fatal("a switch must signal earlier readers only")
+	}
+	if _, err := live.Reset(AgentReviewer); err != nil || !signaled(second) {
+		t.Fatalf("reset = %v without a signal", err)
+	}
+	third := live.Changes()
+	mustReload(t, live, strings.Replace(liveAgentsJSON, "gemini", "other", 1))
+	if !signaled(third) {
+		t.Fatal("a reload gave no signal")
+	}
+}

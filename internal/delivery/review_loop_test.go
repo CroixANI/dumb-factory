@@ -232,7 +232,7 @@ func newTestLoop(t *testing.T, maxRounds int, rev *fakeReviewer, coder *fakeCode
 		workflowPrompt: "WORKFLOW PROMPT",
 		logger:         discardLogger(),
 		prepareReview:  prepareSimulatedReview,
-		newReviewer:    func(int) runner.Reviewer { return rev },
+		newReviewer:    func(config.AgentConfig, int) runner.Reviewer { return rev },
 		newCoder:       func(int) runner.Coder { return fixCoder{inner: coder, gh: gh} },
 		comment:        gh.comment,
 		ready:          gh.ready,
@@ -431,7 +431,7 @@ func TestReviewLoopOversizedConflictingVerdictKeepsDraft(t *testing.T) {
 
 	binary := filepath.Join(t.TempDir(), "claude")
 	binary = testcmd.Install(t, binary, "conflicting-verdict")
-	l.newReviewer = func(int) runner.Reviewer {
+	l.newReviewer = func(config.AgentConfig, int) runner.Reviewer {
 		return &runner.SubprocessReviewer{Provider: runner.ProviderClaude, Binary: binary}
 	}
 	var local strings.Builder
@@ -557,9 +557,9 @@ func TestEnabledReviewerBuildsLoop(t *testing.T) {
 	if l == nil {
 		t.Fatal("expected a review loop")
 	}
-	sr, ok := l.newReviewer(2).(*runner.SubprocessReviewer)
+	sr, ok := l.newReviewer(l.reviewerCfg.ResolvedReviewer(), 2).(*runner.SubprocessReviewer)
 	if !ok {
-		t.Fatalf("reviewer type = %T", l.newReviewer(2))
+		t.Fatalf("reviewer type = %T", l.newReviewer(l.reviewerCfg.ResolvedReviewer(), 2))
 	}
 	if sr.Provider != "antigravity" || sr.Binary != "agy" || sr.Model != "gem" || sr.RunLabel != "review-issue-5-round-2" {
 		t.Fatalf("unexpected reviewer: %+v", sr)
@@ -1128,7 +1128,9 @@ func TestReviewLoopResumesThroughSharedPause(t *testing.T) {
 	gh := &fakeGH{}
 	l := newTestLoop(t, 2, nil, successCoder(), gh)
 	l.reviewerCfg = &config.ReviewerConfig{AgentConfig: config.AgentConfig{Provider: "claude"}, MaxRounds: 2}
-	l.newReviewer = func(int) runner.Reviewer { return gatedReviewer{gate: gate, inner: rev, provider: "claude"} }
+	l.newReviewer = func(config.AgentConfig, int) runner.Reviewer {
+		return gatedReviewer{gate: gate, inner: rev, provider: "claude"}
+	}
 	enablePause(l, openDraftAt(publishedSHA(0)))
 	l.waitProvider = gate.waitAvailable
 

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"dumb-factory/internal/config"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
 )
@@ -49,7 +50,9 @@ func TestTwoSlotReviewLoopsDuringFixPause(t *testing.T) {
 				}
 				return draftSnapshot(ghA.publishedHead()), nil
 			}})
-			a.newReviewer = func(int) runner.Reviewer { return gatedReviewer{gate: gate, inner: revA, provider: "codex"} }
+			a.newReviewer = func(config.AgentConfig, int) runner.Reviewer {
+				return gatedReviewer{gate: gate, inner: revA, provider: "codex"}
+			}
 			a.newCoder = func(int) runner.Coder {
 				return gatedCoder{gate: gate, inner: coderA, provider: "claude", role: roleFix}
 			}
@@ -59,7 +62,9 @@ func TestTwoSlotReviewLoopsDuringFixPause(t *testing.T) {
 			ghB := &fakeGH{}
 			coderB := successCoder()
 			b := newTestLoop(t, 3, revB, nil, ghB)
-			b.newReviewer = func(int) runner.Reviewer { return gatedReviewer{gate: gate, inner: revB, provider: "codex"} }
+			b.newReviewer = func(config.AgentConfig, int) runner.Reviewer {
+				return gatedReviewer{gate: gate, inner: revB, provider: "codex"}
+			}
 			b.newCoder = func(int) runner.Coder {
 				return gatedCoder{gate: gate, inner: coderB, provider: "codex", role: roleFix}
 			}

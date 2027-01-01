@@ -75,6 +75,7 @@ type LiveAgents struct {
 	accepted agentPair
 	current  agentPair
 	revision uint64
+	changed  chan struct{}
 }
 
 func NewLiveAgents(cfg *Config) *LiveAgents {
@@ -84,6 +85,7 @@ func NewLiveAgents(cfg *Config) *LiveAgents {
 		reviewerEnabled: cfg.Reviewer.Enabled(),
 		accepted:        pair,
 		current:         pair,
+		changed:         make(chan struct{}),
 	}
 }
 
@@ -96,7 +98,14 @@ func (l *LiveAgents) Clone() *LiveAgents {
 		accepted:        l.accepted,
 		current:         l.current,
 		revision:        l.revision,
+		changed:         make(chan struct{}),
 	}
+}
+
+func (l *LiveAgents) Changes() <-chan struct{} {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.changed
 }
 
 func (l *LiveAgents) Snapshot() AgentSnapshot {
@@ -179,6 +188,8 @@ func (l *LiveAgents) commit(accepted, current agentPair) AgentUpdate {
 	if accepted != l.accepted || current != l.current {
 		l.accepted, l.current = accepted, current
 		l.revision++
+		close(l.changed)
+		l.changed = make(chan struct{})
 	}
 	return AgentUpdate{Before: before, After: l.snapshot()}
 }
@@ -237,7 +248,7 @@ func agentSettingsFrom(agent AgentConfig) AgentSettings {
 	}
 }
 
-func (s AgentSettings) agentConfig() AgentConfig {
+func (s AgentSettings) AgentConfig() AgentConfig {
 	return AgentConfig{Provider: s.Provider, Binary: s.Binary, Transport: s.Transport, Model: s.Model, Effort: s.Effort}
 }
 
@@ -267,14 +278,14 @@ func (s AgentSettings) with(change AgentChange) (AgentSettings, error) {
 	if s.Binary == "" {
 		s.Binary = defaultBinary(s.Provider)
 	}
-	return agentSettingsFrom(s.agentConfig()), nil
+	return agentSettingsFrom(s.AgentConfig()), nil
 }
 
 func (s AgentSettings) validate(role AgentRole) error {
 	if !IsSupportedProvider(s.Provider) {
 		return fmt.Errorf("unsupported provider %q", s.Provider)
 	}
-	if err := s.agentConfig().validateTransport(string(role)); err != nil {
+	if err := s.AgentConfig().validateTransport(string(role)); err != nil {
 		return err
 	}
 	if err := validateAgentValue("model", s.Model); err != nil {

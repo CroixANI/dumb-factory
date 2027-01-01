@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"dumb-factory/internal/config"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
@@ -52,7 +53,9 @@ func (c tracedTestCoder) Run(ctx context.Context, prompt, dir string) (*runner.C
 func tracedReview(t *testing.T, rl *recordedLoop, want reviewOutcome) (store.RunSummary, *runTrace) {
 	t.Helper()
 	newReviewer, newCoder := rl.newReviewer, rl.newCoder
-	rl.newReviewer = func(round int) runner.Reviewer { return tracedTestReviewer{newReviewer(round)} }
+	rl.newReviewer = func(agent config.AgentConfig, round int) runner.Reviewer {
+		return tracedTestReviewer{newReviewer(agent, round)}
+	}
 	rl.newCoder = func(round int) runner.Coder { return tracedTestCoder{newCoder(round)} }
 	clock, _ := steppedClock()
 	env := startTeleEnv(t, 1, clock)

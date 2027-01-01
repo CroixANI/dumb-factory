@@ -94,7 +94,7 @@ func TestHeadlessReviewUsesPinnedInventory(t *testing.T) {
 				}
 			}
 			reviewer := &fakeReviewer{results: []*runner.ReviewResult{approve()}}
-			if _, err := p.run(ctx, a, nil, nil, func(int) runner.Reviewer { return reviewer }); err != nil {
+			if _, err := p.run(ctx, a, nil, nil, func(config.AgentConfig, int) runner.Reviewer { return reviewer }); err != nil {
 				t.Fatal(err)
 			}
 			if len(reviewer.prompts) != 1 || reviewer.prompts[0] != p.prompt {
@@ -145,7 +145,7 @@ func TestHeadlessReviewRejectsMismatchedCheckout(t *testing.T) {
 				t.Fatal(err)
 			}
 			reviewCommit(t, a.workDir, "moved")
-			if _, err := p.run(ctx, a, nil, nil, func(int) runner.Reviewer {
+			if _, err := p.run(ctx, a, nil, nil, func(config.AgentConfig, int) runner.Reviewer {
 				t.Fatal("reviewer started despite a mismatched checkout")
 				return nil
 			}); !runner.IsNotStarted(err) || !strings.Contains(err.Error(), "assigned head") {

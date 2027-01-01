@@ -64,7 +64,7 @@ func newLaggingRepair(t *testing.T, conflict bool) *laggingRepair {
 	l.worker.newReviewLoop = func(issue *github.Issue, prompt taskPrompts, dir, branch, url string, logger *slog.Logger) *reviewLoop {
 		loop := newLoop(issue, prompt, dir, branch, url, logger)
 		loop.sleep = l.sleep
-		loop.newReviewer = func(int) runner.Reviewer { return l.reviewer }
+		loop.newReviewer = func(config.AgentConfig, int) runner.Reviewer { return l.reviewer }
 		loop.comment = func(_ context.Context, _, _, body string) error {
 			l.comments = append(l.comments, body)
 			return nil
@@ -685,7 +685,9 @@ func TestReadyRepairStoppedDuringReviewOnFirstSignal(t *testing.T) {
 			l := newLaggingRepair(t, false)
 			d := newDrainReady(t, l.readyRepairFixture)
 			l.reviewer = &fakeReviewer{results: tc.results, errs: tc.errs, onCall: func() { d.c.Stop() }}
-			l.adjustLoop(func(loop *reviewLoop) { loop.newReviewer = func(int) runner.Reviewer { return l.reviewer } })
+			l.adjustLoop(func(loop *reviewLoop) {
+				loop.newReviewer = func(config.AgentConfig, int) runner.Reviewer { return l.reviewer }
+			})
 			l.pending.repair = l.worker.run
 			got := l.pending.Repair(d.c.Execution(), 2, l.request)
 			if got != tc.want || l.reported() != tc.writes || l.readies != tc.readies || l.reviewer.calls != 1 {
@@ -718,7 +720,9 @@ func TestReadyRepairPinsForeignHeadAfterComment(t *testing.T) {
 			t.Run(fmt.Sprintf("%s, moved again %v", tc.name, again), func(t *testing.T) {
 				l := newLaggingRepair(t, false)
 				d := newDrainReady(t, l.readyRepairFixture)
-				l.adjustLoop(func(loop *reviewLoop) { loop.newReviewer = func(int) runner.Reviewer { return l.reviewer } })
+				l.adjustLoop(func(loop *reviewLoop) {
+					loop.newReviewer = func(config.AgentConfig, int) runner.Reviewer { return l.reviewer }
+				})
 				tc.arrange(l, d, func() { l.foreignHead, l.foreignListing = publishedSHA(2), publishedSHA(2) })
 				commented := func() bool { return len(l.comments) > 0 || l.reported() != "" }
 				l.afterPush = func(*github.PRSnapshot) {
@@ -911,7 +915,7 @@ func TestReadyRepairShutdownLogPromisesNoResume(t *testing.T) {
 			l.reviewer.results = []*runner.ReviewResult{requestChanges()}
 			fixes := 0
 			l.adjustLoop(func(loop *reviewLoop) {
-				loop.newReviewer = func(int) runner.Reviewer { return l.reviewer }
+				loop.newReviewer = func(config.AgentConfig, int) runner.Reviewer { return l.reviewer }
 				loop.newCoder = func(int) runner.Coder {
 					return &fakeCoder{result: &runner.CoderResult{Status: "success"}, onCall: func() {
 						fixes++

@@ -24,17 +24,25 @@ type reviewAssignment struct {
 }
 
 type preparedReview struct {
+	agent     config.AgentConfig
 	prompt    string
 	inventory *acpInventory
 	head      string
 }
 
-func (l *reviewLoop) prepareAssignment(ctx context.Context, a reviewAssignment, provider string) (preparedReview, error) {
-	transport := l.reviewerCfg.EffectiveTransport()
-	if l.prepareReview != nil {
-		return l.prepareReview(ctx, a, provider, transport)
+func (l *reviewLoop) prepareAssignment(ctx context.Context, a reviewAssignment, agent config.AgentConfig) (preparedReview, error) {
+	if l.prepareReview == nil {
+		return a.prepareFor(ctx, agent)
 	}
-	return a.prepare(ctx, provider, transport)
+	prepared, err := l.prepareReview(ctx, a, agent.Provider, agent.EffectiveTransport())
+	prepared.agent = agent
+	return prepared, err
+}
+
+func (a reviewAssignment) prepareFor(ctx context.Context, agent config.AgentConfig) (preparedReview, error) {
+	prepared, err := a.prepare(ctx, agent.Provider, agent.EffectiveTransport())
+	prepared.agent = agent
+	return prepared, err
 }
 
 func (a reviewAssignment) prepare(ctx context.Context, provider, transport string) (preparedReview, error) {
@@ -57,6 +65,7 @@ func (a reviewAssignment) prepare(ctx context.Context, provider, transport strin
 	return preparedReview{prompt: prompt}, err
 }
 
+type headlessReviewer func(agent config.AgentConfig, round int) runner.Reviewer
 type acpReviewer func(context.Context, preparedReview) (*runner.ReviewResult, error)
 type snapshotReader func(context.Context, string, string) (github.PRSnapshot, error)
 
@@ -73,14 +82,14 @@ func (p preparedReview) verifyRevision(ctx context.Context, prURL string, snapsh
 	return nil
 }
 
-func (p preparedReview) run(ctx context.Context, a reviewAssignment, snapshot snapshotReader, reviewACP acpReviewer, headless func(int) runner.Reviewer) (*runner.ReviewResult, error) {
+func (p preparedReview) run(ctx context.Context, a reviewAssignment, snapshot snapshotReader, reviewACP acpReviewer, headless headlessReviewer) (*runner.ReviewResult, error) {
 	if p.inventory == nil {
 		if p.head != "" {
 			if err := verifyPinnedReviewCheckout(ctx, a.workDir, a.branch, p.head); err != nil {
 				return nil, &runner.NotStartedError{Err: errors.Join(err, ctx.Err())}
 			}
 		}
-		return headless(a.round).Review(ctx, p.prompt, a.workDir)
+		return headless(p.agent, a.round).Review(ctx, p.prompt, a.workDir)
 	}
 	if reviewACP == nil || snapshot == nil {
 		return nil, errors.New("ACP review unavailable")
@@ -113,6 +122,5 @@ func (w *issueWorker) reviewACP(ctx context.Context, p preparedReview) (*runner.
 	}
 	i := p.inventory
 	scope := store.AttemptScope{Repository: i.repo, Issue: i.issue, Role: "reviewer", Round: i.round, Run: run, Base: i.base, Head: i.head}
-	rc := w.cfg.Reviewer
-	return p.reviewACP(ctx, w.gate, root, scope, rc.ResolvedReviewer(), acp.NativeCommand)
+	return p.reviewACP(ctx, w.gate, root, scope, p.agent, acp.NativeCommand)
 }

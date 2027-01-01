@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	"dumb-factory/internal/config"
@@ -22,6 +23,10 @@ type agentControl struct {
 	load      func(context.Context) (*config.Config, error)
 	effective func(store.ControlCommand) bool
 	logger    *slog.Logger
+}
+
+func effectiveControl(command store.ControlCommand) bool {
+	return command.Role == string(config.AgentReviewer)
 }
 
 func startAgentControl(ctx context.Context, lock *store.RepoLock, control *agentControl) (stop func()) {
@@ -84,7 +89,7 @@ func (c *agentControl) resolve(ctx context.Context, command store.ControlCommand
 		return store.ControlResult{Outcome: store.ControlRefused, Detail: err.Error()}
 	case !effective:
 		return store.ControlResult{Outcome: store.ControlRefused,
-			Detail: "the request is valid, but this version of the factory cannot apply " + command.Name + " yet; nothing changed"}
+			Detail: "the request is valid, but this version of the factory cannot apply " + strings.TrimSpace(command.Name+" "+command.Role) + " yet; nothing changed"}
 	case !update.Changed():
 		return store.ControlResult{Outcome: store.ControlUnchanged}
 	}

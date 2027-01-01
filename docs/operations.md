@@ -495,7 +495,30 @@ acme/web
 - A factory that is stopping, runs with `--once` or runs a foreground `resume` is not listed. Files that a crashed factory left behind are ignored.
 - The factory publishes its settings in `control-mailbox/owner.json` and holds a lock on `control-mailbox/owner.lock` while it accepts requests. `agents` tests only this second lock, so it never competes for `factory.lock`. Paths, permissions and JSON follow the same rules as the [resume mailbox](#resume-admission-mailbox), with at most 64 KiB per file.
 
-Planned: `switch` and `reload` will change the agents of a running factory ([#799](https://github.com/CroixANI/dumb-factory/issues/799)). In this version the factory checks these requests and refuses every one of them. Its settings do not change.
+### Change the reviewer
+
+`dumb-factory switch reviewer` changes the reviewer of a running continuous factory without a restart. The change lives in memory. It writes no file, and a restart returns to the startup file.
+
+```text
+$ dumb-factory switch reviewer --repo acme/web --provider codex --model <model> --effort high
+acme/web: applied
+$ dumb-factory switch reviewer --repo acme/web --reset
+acme/web: applied
+```
+
+- `--provider`, `--binary`, `--transport`, `--model` and `--effort` name the new values. A field that the command does not name stays as it is. A new provider first sets the other four fields to its defaults.
+- `--reset` restores the settings of the startup file. It cannot be combined with new values.
+- `--repo <owner/repo>` selects the factory. Without it the command uses the GitHub origin of the current checkout. `--config` is refused with code `2`.
+- A binary must be the default program of the provider or named for it in the startup file. A path must be absolute.
+- The reply is `applied` or `unchanged` with exit code `0`. A refused request, a factory that does not run and an unconfirmed result exit with code `1`. After `unconfirmed`, compare `dumb-factory agents` before you repeat the command.
+- `agents` marks a reviewer that differs from the startup file with `(temporary)`. The dashboard still shows the settings of the startup file.
+- The command cannot enable a reviewer that the startup file leaves out.
+
+Each new review attempt uses the current settings, also after a fix or in a resume that the running factory accepted. A review that already runs keeps its settings, and its verdict, comment and history name the reviewer that did the work. The next review starts a fresh session.
+
+A review that waits for a [provider quota](tool-setup.md#provider-quota-pauses) continues in the same round when the reviewer moves to another provider. The factory first checks the PR, its head, the labels, the checkout and the approval again. The former provider stays paused for the other roles. A change that keeps the paused provider waits for its deadline.
+
+Planned: `switch coder` and `reload` ([#803](https://github.com/CroixANI/dumb-factory/issues/803)). In this version the factory checks these requests and refuses them. Its settings do not change.
 
 ## Archive a completed Feature
 
