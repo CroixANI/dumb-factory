@@ -75,12 +75,8 @@ func (a ciAttempt) run(ctx context.Context, prompt string) (*runner.CoderResult,
 }
 
 func (a ciAttempt) recheck(ctx context.Context, fix reviewFixCoder, prompt string) (string, error) {
-	edits, err := fix.snapshot(ctx, a.r.workDir, a.r.branch, a.snap.HeadSHA, "CI repair")
-	if shutdown.IsStopped(err) || ctx.Err() != nil {
-		return "", errors.Join(err, ctx.Err())
-	}
-	if err != nil {
-		return "", a.r.handoff.refuseHandoff(a.logger, a.r.workDir, err)
+	if _, err := a.verifiedEdits(ctx, fix); err != nil {
+		return "", err
 	}
 	if err := a.confirm(ctx); err != nil {
 		if shutdown.IsStopped(err) || ctx.Err() != nil {
@@ -91,7 +87,22 @@ func (a ciAttempt) recheck(ctx context.Context, fix reviewFixCoder, prompt strin
 		}
 		return "", fmt.Errorf("%w: %w", errCIObsolete, err)
 	}
+	edits, err := a.verifiedEdits(ctx, fix)
+	if err != nil {
+		return "", err
+	}
 	return prompt + prompts.ResumeCIRepair(edits), nil
+}
+
+func (a ciAttempt) verifiedEdits(ctx context.Context, fix reviewFixCoder) (prompts.ImplementationRetry, error) {
+	edits, err := fix.snapshot(ctx, a.r.workDir, a.r.branch, a.snap.HeadSHA, "CI repair")
+	if shutdown.IsStopped(err) || ctx.Err() != nil {
+		return prompts.ImplementationRetry{}, errors.Join(err, ctx.Err())
+	}
+	if err != nil {
+		return prompts.ImplementationRetry{}, a.r.handoff.refuseHandoff(a.logger, a.r.workDir, err)
+	}
+	return edits, nil
 }
 
 func (a ciAttempt) confirm(ctx context.Context) error {

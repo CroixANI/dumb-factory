@@ -297,3 +297,62 @@ func TestCheckRepairOfACIFixYieldsToAConflict(t *testing.T) {
 		})
 	}
 }
+
+func TestInterruptedCIRepairReportsEditsMadeDuringTheGitHubWait(t *testing.T) {
+	for action, paths := range map[string][]string{liveQuota: {"foreign.txt"}, liveEditQuota: {"claude.txt", "foreign.txt"}} {
+		t.Run(action, func(t *testing.T) {
+			c := newLiveCI(t)
+			m := c.watchMergeability()
+			spent := ciBudget{PR: rsPR, Head: c.head, Run: 7, Attempt: 2, Attempts: maxCIAttempts - 1}
+			if err := spent.save(c.path); err != nil {
+				t.Fatal(err)
+			}
+			c.plan("claude", action)
+			c.start()
+			c.asleep()
+			from := m.set("UNKNOWN")
+			c.use("codex", "", "")
+			c.wantUnknownWait(m, from, "claude")
+			checkoutChanges()["new file"](t, c.dir)
+			m.set("MERGEABLE")
+			c.want("", maxCIAttempts, "")
+			c.wantCalls("claude", "codex")
+			prompt := testcmd.Read(filepath.Join(c.bin, "codex.prompt"))
+			if strings.Contains(prompt, "The snapshot lists no changed paths.") || strings.Count(prompt, "### Verified Git state") != 1 {
+				t.Errorf("continuation prompt has an outdated snapshot:\n%s", prompt)
+			}
+			files := gitFixture(t, c.clone, "show", "--name-only", "--format=%P", c.remoteHead())
+			if !strings.HasPrefix(files, c.head) {
+				t.Errorf("pushed fix = %s, want one commit on %s", files, c.head)
+			}
+			for _, path := range paths {
+				if !strings.Contains(prompt, `"??" "`+path+`"`) || !strings.Contains(files, path) {
+					t.Errorf("%s is missing from the continuation prompt or the pushed fix\n%s\n%s", path, prompt, files)
+				}
+			}
+		})
+	}
+}
+
+func TestInterruptedCIRepairKeepsUnsafeChangesMadeDuringTheGitHubWait(t *testing.T) {
+	changes := checkoutChanges()
+	for _, name := range []string{"other branch", "moved HEAD", "pending merge"} {
+		t.Run(name, func(t *testing.T) {
+			recordReadyReportWrites(t)
+			c := newLiveCI(t)
+			m := c.watchMergeability()
+			c.plan("claude", liveQuota)
+			c.start()
+			c.asleep()
+			from := m.set("UNKNOWN")
+			c.use("codex", "", "")
+			c.wantUnknownWait(m, from, "claude")
+			changes[name](t, c.dir)
+			before := checkoutState(t, c.dir)
+			m.set("MERGEABLE")
+			c.want(readypr.Escalated, 0, ciUnsafe)
+			c.wantCalls("claude")
+			c.wantQuarantined(before)
+		})
+	}
+}
