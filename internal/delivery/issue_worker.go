@@ -27,6 +27,7 @@ type issueWorker struct {
 	repoRoot    string
 	logDir      string
 	poll        time.Duration
+	minRetry    time.Duration
 	slots       int
 	wm          *git.WorktreeManager
 	logger      *slog.Logger
@@ -450,7 +451,7 @@ func (w *issueWorker) newMonitor(issue *github.Issue, task taskPrompts, dir, bra
 	report := newConflictReporter(logger, repairer.reportWrites())
 	return &mergeMonitor{
 		mergeObserver: mergeObserver{
-			repo: repo, prURL: prURL, branch: branch, poll: w.poll,
+			repo: repo, prURL: prURL, branch: branch, poll: w.poll, minRetry: w.minRetry,
 			state: repairer.prRepairState, snapshot: github.FetchPRSnapshot, updates: w.updates,
 		},
 		logger: logger,

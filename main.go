@@ -72,6 +72,10 @@ func verificationCanceled(err, parentErr error) bool {
 }
 
 func run() int {
+	return runWithMonitorInterval(0)
+}
+
+func runWithMonitorInterval(minPRPoll time.Duration) int {
 	if len(os.Args) > 1 && os.Args[1] == "mcp" {
 		return runMCP(os.Args[2:], os.Stdin, os.Stdout, os.Stderr)
 	}
@@ -278,6 +282,7 @@ func run() int {
 		RepoRoot:      repoRoot,
 		LogDir:        logDir,
 		Poll:          poll,
+		MinPRPoll:     minPRPoll,
 		Slots:         slots,
 		Once:          *onceFlag,
 		Worktrees:     wm,
