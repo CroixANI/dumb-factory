@@ -110,7 +110,7 @@ func TestCodexUsageKeepsIncludedSubsets(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			checkTokens(t, tc.name, codexUsageMetrics(json.RawMessage(tc.usage)), tc.want)
+			checkTokens(t, tc.name, CodexUsageMetrics(json.RawMessage(tc.usage)), tc.want)
 		})
 	}
 }
