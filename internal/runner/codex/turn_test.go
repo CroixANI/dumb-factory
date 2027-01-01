@@ -150,6 +150,11 @@ func TestRunTurnMatchesTheAssignedTurn(t *testing.T) {
 		request func(t *testing.T) map[string]any
 	}{
 		"fixture exchange": {},
+		"turn with a populated items array": {
+			edit: func(_ *threadReply, f *turnFrames) {
+				turnOf(f.completed)["items"] = []any{params(f.itemCompleted)["item"]}
+			},
+		},
 		"early start and item events": {
 			edit: func(_ *threadReply, f *turnFrames) {
 				f.frames = []any{f.started, f.itemStarted, f.response, f.itemCompleted, f.usage, f.completed}
@@ -498,6 +503,22 @@ func TestRunTurnRejectsAnUnmatchedTurn(t *testing.T) {
 	}
 	for name, tc := range turnIdentityCases(t) {
 		cases[name] = tc
+	}
+	for name, frame := range map[string]func(*turnFrames) map[string]any{
+		"response":   func(f *turnFrames) map[string]any { return f.response },
+		"start":      func(f *turnFrames) map[string]any { return f.started },
+		"completion": func(f *turnFrames) map[string]any { return f.completed },
+	} {
+		for kind, edit := range map[string]func(map[string]any){
+			"missing":   func(turn map[string]any) { delete(turn, "items") },
+			"null":      func(turn map[string]any) { turn["items"] = nil },
+			"non-array": func(turn map[string]any) { turn["items"] = map[string]any{} },
+		} {
+			cases[name+" with "+kind+" items"] = rejectedTurn{
+				edit: func(f *turnFrames) { edit(turnOf(frame(f))) },
+				want: errMalformed,
+			}
+		}
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

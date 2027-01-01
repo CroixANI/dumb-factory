@@ -47,9 +47,14 @@ type turnStartParams struct {
 }
 
 type turnInfo struct {
+	Items  json.RawMessage `json:"items"`
 	ID     string          `json:"id"`
 	Status string          `json:"status"`
 	Error  json.RawMessage `json:"error"`
+}
+
+func (t turnInfo) hasItemsArray() bool {
+	return len(t.Items) > 0 && t.Items[0] == '['
 }
 
 type turnStartResult struct {
@@ -113,6 +118,9 @@ func (t *turnState) run(ctx context.Context, prompt, effort string) error {
 	var result turnStartResult
 	if err := t.conn.call(ctx, turnStartMethod, params, &result, t.handle); err != nil {
 		return fmt.Errorf("start Codex App Server turn: %w", err)
+	}
+	if !result.Turn.hasItemsArray() {
+		return t.conn.fail(errMalformed)
 	}
 	if result.Turn.ID == "" || result.Turn.Status != inProgressStatus {
 		return t.conn.fail(fmt.Errorf("%w: turn response", errTurn))
@@ -196,6 +204,9 @@ func (t *turnState) advance(m message) error {
 	turnEvent := m.method == turnStartedMethod || m.method == turnCompletedMethod
 	turnID := e.TurnID
 	if turnEvent && e.Turn != nil {
+		if !e.Turn.hasItemsArray() {
+			return errMalformed
+		}
 		turnID = e.Turn.ID
 	}
 	if e.ThreadID != t.thread || turnID != t.id || (turnEvent && e.Turn == nil) {
