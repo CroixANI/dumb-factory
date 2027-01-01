@@ -11,7 +11,10 @@ import (
 	"time"
 )
 
-const claudeTotalsEntryType = "cost-state"
+const (
+	claudeTotalsEntryType  = "cost-state"
+	claudeRequestEntryType = "api-request"
+)
 
 type SessionLogUsage struct {
 	Usage           []SessionUsage
@@ -21,6 +24,8 @@ type SessionLogUsage struct {
 
 type claudeLogEntry struct {
 	Type       string          `json:"type"`
+	ID         string          `json:"id"`
+	RequestRef string          `json:"requestRef"`
 	Timestamp  json.RawMessage `json:"timestamp"`
 	ModelUsage json.RawMessage `json:"modelUsage"`
 	Message    json.RawMessage `json:"message"`
@@ -56,6 +61,7 @@ type claudeModelMark struct {
 	costMissingDays   []string
 	costUnrecoverable bool
 	unresolvedFrom    string
+	inheritedBaseline bool
 }
 
 func (m *claudeModelMark) noteCostMissingDay(day string) {
@@ -121,41 +127,63 @@ type claudeTotalsReader struct {
 	earliestDay string
 	totals      int
 	messages    claudeMessages
+	requests    map[claudeRequest]bool
+	evidence    claudeForkEvidence
+	logIndex    int
 	result      SessionLogUsage
 }
 
 func ReadClaudeSessionUsage(r io.Reader) (SessionLogUsage, error) {
-	reader := &claudeTotalsReader{
+	reader := newClaudeTotalsReader()
+	if err := reader.read(r); err != nil {
+		return SessionLogUsage{}, err
+	}
+	return reader.usage()
+}
+
+func newClaudeTotalsReader() *claudeTotalsReader {
+	return &claudeTotalsReader{
 		marks:    map[string]*claudeModelMark{},
 		buckets:  map[[2]string]*claudeBucket{},
 		messages: claudeMessages{},
+		requests: map[claudeRequest]bool{},
+		evidence: claudeForkEvidence{references: map[claudeRequest]bool{}, models: map[string]bool{}},
 	}
-	lines := bufio.NewReader(r)
+}
+
+func (r *claudeTotalsReader) read(in io.Reader) error {
+	lines := bufio.NewReader(in)
 	for {
 		line, err := lines.ReadBytes('\n')
 		if len(line) > 0 {
-			reader.observe(line)
+			r.observe(line)
 		}
 		if errors.Is(err, io.EOF) {
-			break
+			return nil
 		}
 		if err != nil {
-			return SessionLogUsage{}, fmt.Errorf("read Claude Code log: %w", err)
+			return fmt.Errorf("read Claude Code log: %w", err)
 		}
 	}
-	if reader.totals == 0 {
-		return reader.messages.usage()
+}
+
+func (r *claudeTotalsReader) usage() (SessionLogUsage, error) {
+	if r.totals == 0 {
+		if r.evidence.inherited(r.requests) {
+			return r.messages.matchingRequests(r.requests).usage()
+		}
+		return r.messages.usage()
 	}
-	for model, mark := range reader.marks {
+	for model, mark := range r.marks {
 		if mark.costMissing {
-			reader.forgetCosts(model, mark.costMissingDays)
+			r.forgetCosts(model, mark.costMissingDays)
 		}
 	}
-	reader.result.Usage = claudeBucketUsage(reader.buckets)
-	if len(reader.result.Usage) == 0 {
+	r.result.Usage = claudeBucketUsage(r.buckets)
+	if len(r.result.Usage) == 0 {
 		return SessionLogUsage{}, errNoClaudeSessionUsage
 	}
-	return reader.result, nil
+	return r.result, nil
 }
 
 func (r *claudeTotalsReader) observe(line []byte) {
@@ -163,7 +191,13 @@ func (r *claudeTotalsReader) observe(line []byte) {
 	if json.Unmarshal(line, &entry) != nil {
 		return
 	}
+	if r.totals == 0 && entry.Type == claudeRequestEntryType && entry.ID != "" {
+		r.requests[claudeRequest{log: r.logIndex, id: entry.ID}] = true
+	}
 	if entry.Type == claudeTotalsEntryType {
+		if r.logIndex != 0 {
+			return
+		}
 		var models map[string]json.RawMessage
 		if json.Unmarshal(entry.ModelUsage, &models) != nil || models == nil {
 			r.result.Partial = true
@@ -173,13 +207,14 @@ func (r *claudeTotalsReader) observe(line []byte) {
 		return
 	}
 	var at time.Time
-	if json.Unmarshal(entry.Timestamp, &at) != nil || at.IsZero() {
-		return
+	if json.Unmarshal(entry.Timestamp, &at) == nil && !at.IsZero() {
+		r.lastTime = at
+		r.earliestDay = earlierDay(r.earliestDay, SessionDay(at))
+	} else {
+		at = time.Time{}
 	}
-	r.lastTime = at
-	r.earliestDay = earlierDay(r.earliestDay, SessionDay(at))
 	if r.totals == 0 && entry.Type == claudeMessageEntryType {
-		r.messages.observe(at, entry.Message)
+		r.observeMessage(at, entry)
 	}
 }
 
@@ -206,19 +241,37 @@ func (r *claudeTotalsReader) total(models map[string]json.RawMessage) {
 		r.result.Partial = true
 		return
 	}
+	inherited := r.totals == 0 && r.evidence.inherited(r.requests)
+	before := r.messages
+	if inherited {
+		for model := range r.evidence.models {
+			r.mark(model)
+		}
+	}
 	r.totals++
 	r.messages = nil
+	requests := r.requests
+	r.requests = nil
+	r.evidence = claudeForkEvidence{}
 	intervalDay := r.earliestDay
 	r.earliestDay = ""
 	var contributions []claudeContribution
 	for model, total := range read {
 		mark := r.mark(model)
+		baseline := inherited || mark.inheritedBaseline
+		mark.inheritedBaseline = false
 		contribution, fell := advanceClaudeMark(mark, model, total)
 		if fell {
 			r.result.Partial = true
 		}
 		contribution.since = mark.resolve(intervalDay)
-		if !contribution.zero() || contribution.closesGap {
+		if baseline {
+			r.result.Partial = true
+			if mark.costMissing {
+				mark.noteCostMissingDay("")
+			}
+		}
+		if !baseline && (!contribution.zero() || contribution.closesGap) {
 			contributions = append(contributions, contribution)
 		}
 	}
@@ -226,7 +279,13 @@ func (r *claudeTotalsReader) total(models map[string]json.RawMessage) {
 		if _, ok := read[model]; !ok {
 			r.result.Partial = true
 			mark.leaveUnresolved(intervalDay)
+			mark.inheritedBaseline = mark.inheritedBaseline || inherited
 		}
+	}
+	if inherited {
+		r.result.Partial = true
+		before.matchingRequests(requests).addTo(r.buckets)
+		return
 	}
 	r.assign(contributions)
 }

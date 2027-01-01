@@ -19,7 +19,7 @@ Dependencies use task IDs until the release graph assigns issue numbers. The rec
 - [ ] 2.1 Maintainer only. Check `CLAUDE_CODE_SESSION_ID`, whether `cost-state` includes subagents and which total a fork inherits. Record the version and findings for the reader tasks. Resolve any conflict with the [accounting rules](design.md#which-usage-counts) before implementation.
 - [x] 2.2 Blocked by 1.1 and 2.1. Read Claude Code totals by model and UTC day. Test input with both cache categories, reported cost, several models, two days, missing timestamps, a total across midnight and totals of 100, 80 and 110. Estimate 310 lines.
 - [x] 2.3 Blocked by 2.2. Handle logs without totals and incomplete writes. Test repeated message IDs, unknown cost, messages after the last total, a later complete total, a cut last line, a very long line and an unknown format. Check that errors reveal no log contents. Estimate 240 lines.
-- [ ] 2.4 Blocked by 1.5 and 2.3. Locate Claude Code logs on Linux, macOS and Windows and combine the root and subagent usage according to 2.1. Test inherited usage, omitted or repeated child usage, two paths with the same log folder name and exact selection by initial `cwd`. Estimate 300 lines.
+- [x] 2.4 Blocked by 1.5 and 2.3. Locate Claude Code logs on Linux, macOS and Windows and combine the root and subagent usage according to 2.1. Test inherited usage, omitted or repeated child usage, two paths with the same log folder name and exact selection by initial `cwd`. Estimate 300 lines.
 
 ## 3. Codex
 

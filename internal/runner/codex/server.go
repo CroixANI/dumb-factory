@@ -213,6 +213,7 @@ func (s *server) kill() {
 	s.mu.Lock()
 	s.killErr = err
 	s.mu.Unlock()
+	_ = s.input.Close()
 	_ = s.output.Close()
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -18,6 +19,7 @@ import (
 
 const (
 	directiveKey       = "fixture/directive"
+	readByteDirective  = "read-byte"
 	markerDirective    = "marker"
 	probeDirective     = "probe"
 	heartbeatDirective = "heartbeat"
@@ -36,6 +38,10 @@ func runDirective(c testcmd.Command, frame json.RawMessage) bool {
 		return false
 	}
 	switch d.Name {
+	case readByteDirective:
+		var b [1]byte
+		_, err := io.ReadFull(os.Stdin, b[:])
+		testcmd.Must(err)
 	case markerDirective:
 		testcmd.Write(c.File(markerFile), "")
 	case probeDirective:
@@ -78,7 +84,7 @@ type canceledTurn struct {
 	elapsed time.Duration
 }
 
-func cancelAtMarker(t *testing.T, a Attempt, prepare func(*session)) canceledTurn {
+func cancelAtMarker(t *testing.T, a Attempt, prompt string, prepare func(*session)) canceledTurn {
 	t.Helper()
 	s, err := openSession(context.Background(), a)
 	if err != nil {
@@ -87,7 +93,6 @@ func cancelAtMarker(t *testing.T, a Attempt, prepare func(*session)) canceledTur
 	if prepare != nil {
 		prepare(s)
 	}
-	prompt := fixturePrompt(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	result := make(chan canceledTurn, 1)
@@ -104,6 +109,7 @@ func cancelAtMarker(t *testing.T, a Attempt, prepare func(*session)) canceledTur
 		got.elapsed = time.Since(begin)
 		return got
 	case <-time.After(cleanupBudget):
+		_ = s.server.tree.Kill()
 		t.Fatal("the turn outlived its cancellation")
 	}
 	return canceledTurn{}
@@ -152,7 +158,7 @@ func TestCancellationRevokesTheResultAndInterruptsTheTurn(t *testing.T) {
 				f.frames = submittedTurn(f)
 				r.after = [][]any{tc.after(t, f)}
 			})
-			got := cancelAtMarker(t, a, nil)
+			got := cancelAtMarker(t, a, fixturePrompt(t), nil)
 			assertStopped(t, got, tc.forced)
 			if request := lastRequest(t, a); !codexpeer.SameJSON([]byte(request), []byte(interruptFrame)) {
 				t.Errorf("last request = %s, want %s", request, interruptFrame)
@@ -167,11 +173,29 @@ func TestCancellationRevokesTheResultAndInterruptsTheTurn(t *testing.T) {
 	}
 }
 
+func TestCancellationUnblocksTurnStartWhenForcedStopFails(t *testing.T) {
+	a, root := turnAttempt(t, func(r *threadReply, _ *turnFrames) {
+		r.inventory[0] = append(r.inventory[0], directive(readByteDirective), directive(heartbeatDirective), directive(markerDirective), directive(stallDirective))
+	})
+	refused := errors.New("fixture refused the forced stop")
+	got := cancelAtMarker(t, a, strings.Repeat("a", blockedFrame), func(s *session) {
+		s.server.killTree = func() error { return refused }
+	})
+	assertStopped(t, got, true)
+	for _, want := range []error{errProcessCleanup, errServerAlive, refused} {
+		if !errors.Is(got.err, want) {
+			t.Errorf("runTurn = %v, want %v", got.err, want)
+		}
+	}
+	testcmd.AssertHeartbeatStopped(t, peerFile(a, heartbeatFile))
+	assertEmpty(t, root)
+}
+
 func TestCancellationBeforeTheTurnIDSendsNoInterrupt(t *testing.T) {
 	a, root := turnAttempt(t, func(_ *threadReply, f *turnFrames) {
 		f.frames = []any{directive(heartbeatDirective), directive(markerDirective)}
 	})
-	got := cancelAtMarker(t, a, nil)
+	got := cancelAtMarker(t, a, fixturePrompt(t), nil)
 	assertStopped(t, got, false)
 	want, err := json.Marshal(fixtureFrame(t, turnStartStep))
 	if err != nil {
@@ -208,7 +232,7 @@ func TestCancellationAfterASuccessfulTurnPreventsAcceptance(t *testing.T) {
 	a, root := turnAttempt(t, func(_ *threadReply, f *turnFrames) {
 		f.frames = []any{f.response, f.started, f.itemStarted, f.itemCompleted, f.usage, f.completed, directive(heartbeatDirective), padding(), directive(markerDirective), directive(stallDirective)}
 	})
-	got := cancelAtMarker(t, a, nil)
+	got := cancelAtMarker(t, a, fixturePrompt(t), nil)
 	assertStopped(t, got, true)
 	assertNoAssignment(t, a)
 	testcmd.AssertHeartbeatStopped(t, peerFile(a, heartbeatFile))
@@ -249,7 +273,7 @@ func TestCancellationReportsASurvivingProcess(t *testing.T) {
 		f.frames = submittedTurn(f)
 		r.after = [][]any{{acknowledgement(), interrupted(t, f)}}
 	})
-	got := cancelAtMarker(t, a, func(s *session) {
+	got := cancelAtMarker(t, a, fixturePrompt(t), func(s *session) {
 		stop := s.server.stopTree
 		s.server.stopTree = func(limit time.Duration) error {
 			return errors.Join(stop(limit), hostcmd.ErrSurvivors)
@@ -269,7 +293,7 @@ func TestCancellationReportsACleanupFailure(t *testing.T) {
 		r.after = [][]any{{acknowledgement(), interrupted(t, f)}}
 	})
 	var leftover string
-	got := cancelAtMarker(t, a, func(s *session) {
+	got := cancelAtMarker(t, a, fixturePrompt(t), func(s *session) {
 		leftover = filepath.Join(s.attempt.Dir(), "unexpected")
 		if err := os.Mkdir(leftover, 0o700); err != nil {
 			t.Fatal(err)
