@@ -191,6 +191,7 @@ func TestResolveSessionTreeForks(t *testing.T) {
 		start       string
 		root        string
 		descendants []string
+		unread      []string
 	}{
 		{
 			name: "fork without parent and with original",
@@ -199,8 +200,9 @@ func TestResolveSessionTreeForks(t *testing.T) {
 				{id: "original-child", parent: "original", cwd: "/work/a"},
 				{id: "fork", fork: "original", cwd: "/work/a"},
 			},
-			start: "fork",
-			root:  "fork",
+			start:  "fork",
+			root:   "fork",
+			unread: []string{"original"},
 		},
 		{
 			name:  "fork without parent or original",
@@ -231,8 +233,14 @@ func TestResolveSessionTreeForks(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			tree, err := newTestSessionLogs(t, tt.logs...).resolve(tt.start)
+			logs := newTestSessionLogs(t, tt.logs...)
+			tree, err := logs.resolve(tt.start)
 			wantSessionTree(t, tree, err, tt.root, tt.descendants...)
+			for _, name := range tt.unread {
+				if reads := logs.reads[logs.path("", name)]; reads != 0 {
+					t.Fatalf("first entry of %s read %d times, want 0", name, reads)
+				}
+			}
 		})
 	}
 }
@@ -335,6 +343,15 @@ func TestResolveSessionTreeRejectsUnverifiedAncestry(t *testing.T) {
 			logs: []testSessionLog{
 				{id: "root"},
 				{name: "child", id: "renamed", parent: "root"},
+			},
+			start: "root",
+			want:  ErrSessionIdentityMismatch,
+		},
+		{
+			name: "descendant with an invalid ID",
+			logs: []testSessionLog{
+				{id: "root"},
+				{name: "bad.id", id: "bad.id", parent: "root"},
 			},
 			start: "root",
 			want:  ErrSessionIdentityMismatch,

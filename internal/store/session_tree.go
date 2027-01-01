@@ -196,7 +196,7 @@ func (r *sessionTreeResolver) tree(root SessionLog) (SessionTree, error) {
 	tree := SessionTree{Root: root}
 	children := map[string][]SessionLog{}
 	for _, path := range r.index.Paths {
-		if path == root.Path {
+		if path == root.Path || r.isForkOriginal(root, path) {
 			continue
 		}
 		meta, err := r.read(path)
@@ -211,6 +211,9 @@ func (r *sessionTreeResolver) tree(root SessionLog) (SessionTree, error) {
 	members := map[string]string{root.ID: root.Path}
 	for queue := []string{root.ID}; len(queue) > 0; queue = queue[1:] {
 		for _, child := range children[queue[0]] {
+			if !ValidSessionID(child.ID) {
+				return SessionTree{}, fmt.Errorf("%w: invalid descendant of %s", ErrSessionIdentityMismatch, queue[0])
+			}
 			if r.index.NamedID(child.Path) != child.ID {
 				return SessionTree{}, fmt.Errorf("%w: %s", ErrSessionIdentityMismatch, child.ID)
 			}
@@ -227,6 +230,10 @@ func (r *sessionTreeResolver) tree(root SessionLog) (SessionTree, error) {
 	}
 	slices.SortFunc(tree.Descendants, func(a, b SessionLog) int { return cmp.Compare(a.ID, b.ID) })
 	return tree, nil
+}
+
+func (r *sessionTreeResolver) isForkOriginal(root SessionLog, path string) bool {
+	return root.ForkedFrom != "" && root.ForkedFrom != root.ID && r.index.NamedID(path) == root.ForkedFrom
 }
 
 func (r *sessionTreeResolver) rejectDuplicates(members map[string]string) error {
