@@ -19,11 +19,50 @@ import (
 const (
 	sessionCommand        = "session"
 	sessionRecordCommand  = "record"
-	sessionUsage          = sessionCommand + " " + sessionRecordCommand + " --provider claude [--category <name>]"
+	sessionUsage          = sessionCommand + " " + sessionRecordCommand + " --provider <claude|codex> [--category <name>]"
 	claudeSessionVariable = "CLAUDE_CODE_SESSION_ID"
+	codexSessionVariable  = "CODEX_THREAD_ID"
 )
 
 var errSessionFolder = errors.New("cannot inspect the working folder of the session")
+
+type resolvedSession struct {
+	root store.SessionLog
+	read func() (store.SessionLogUsage, error)
+}
+
+type sessionProvider struct {
+	variable, harness string
+	home              func(func(string) string, func() (string, error)) (string, error)
+	resolve           func(home, id string, checkFolder func(string) error) (resolvedSession, error)
+}
+
+var sessionProviders = map[string]sessionProvider{
+	store.SessionProviderClaude: {claudeSessionVariable, "Claude Code", store.ClaudeHome, resolveClaudeSession},
+	store.SessionProviderCodex:  {codexSessionVariable, "Codex", store.CodexHome, resolveCodexSession},
+}
+
+func resolveClaudeSession(home, id string, checkFolder func(string) error) (resolvedSession, error) {
+	tree, err := store.ResolveClaudeSessionTree(home, id, checkFolder)
+	if err != nil {
+		return resolvedSession{}, err
+	}
+	return resolvedSession{root: tree.Root, read: func() (store.SessionLogUsage, error) {
+		usage, err := store.ReadClaudeTreeUsage(tree)
+		return usage.SessionLogUsage, err
+	}}, nil
+}
+
+func resolveCodexSession(home, id string, checkFolder func(string) error) (resolvedSession, error) {
+	tree, err := store.ResolveCodexSessionTree(home, id, checkFolder)
+	if err != nil {
+		return resolvedSession{}, err
+	}
+	return resolvedSession{root: tree.Root, read: func() (store.SessionLogUsage, error) {
+		usage, err := store.ReadCodexTreeUsage(tree)
+		return usage.SessionLogUsage, err
+	}}, nil
+}
 
 type sessionEnv struct {
 	getenv        func(string) string
@@ -71,7 +110,7 @@ func runSession(ctx context.Context, args []string, env sessionEnv) int {
 	if !ok {
 		return code
 	}
-	code, err := recordClaudeSession(ctx, call, env)
+	code, err := recordCurrentSession(ctx, call, env)
 	if err != nil {
 		_, _ = fmt.Fprintf(env.stderr, "dumb-factory session record: %v\n", err)
 	}
@@ -93,12 +132,9 @@ func parseSessionRecord(args []string, stderr io.Writer) (sessionRecordCall, int
 	flags := flag.NewFlagSet(sessionCommand+" "+sessionRecordCommand, flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.Usage = usage
-	flags.Func("provider", "harness of the current session: claude", func(value string) error {
-		switch {
-		case value == store.SessionProviderCodex:
-			return errors.New("recording Codex sessions is planned; use claude")
-		case value != store.SessionProviderClaude:
-			return errors.New("unknown provider; use claude")
+	flags.Func("provider", "harness of the current session: claude or codex", func(value string) error {
+		if _, ok := sessionProviders[value]; !ok {
+			return errors.New("unknown provider; use claude or codex")
 		}
 		call.provider = value
 		return nil
@@ -128,15 +164,17 @@ func parseSessionRecord(args []string, stderr io.Writer) (sessionRecordCall, int
 	return call, exitUsage, false
 }
 
-func recordClaudeSession(ctx context.Context, call sessionRecordCall, env sessionEnv) (int, error) {
-	id := env.getenv(claudeSessionVariable)
+func recordCurrentSession(ctx context.Context, call sessionRecordCall, env sessionEnv) (int, error) {
+	provider := sessionProviders[call.provider]
+	id := env.getenv(provider.variable)
 	if id == "" {
-		return exitFailure, errors.New(claudeSessionVariable + " is not set; run the command inside a Claude Code session")
+		return exitFailure, fmt.Errorf("%s is not set; run the command inside a %s session", provider.variable, provider.harness)
 	}
 	if !store.ValidSessionID(id) {
-		return exitFailure, errors.New(claudeSessionVariable + " does not hold a valid session ID")
+		return exitFailure, errors.New(provider.variable + " does not hold a valid session ID")
 	}
-	home, err := store.ClaudeHome(env.getenv, env.userHome)
+	noUsage := fmt.Errorf("the %s logs of this session hold no readable usage; nothing was recorded", provider.harness)
+	home, err := provider.home(env.getenv, env.userHome)
 	if err != nil {
 		return exitFailure, err
 	}
@@ -149,7 +187,7 @@ func recordClaudeSession(ctx context.Context, call sessionRecordCall, env sessio
 		return exitFailure, err
 	}
 	folders := sessionFolders{ctx: ctx, resolve: env.resolveFolder, seen: map[string]git.WorkFolder{}}
-	tree, err := store.ResolveClaudeSessionTree(home, id, folders.check)
+	session, err := provider.resolve(home, id, folders.check)
 	if errors.Is(err, git.ErrFactoryFolder) {
 		return exitFailure, errors.New("the session runs in a factory runtime directory, and the factory already counts its usage")
 	}
@@ -159,7 +197,7 @@ func recordClaudeSession(ctx context.Context, call sessionRecordCall, env sessio
 	if err := ctx.Err(); err != nil {
 		return exitFailure, err
 	}
-	lock, err := store.AcquireSessionLock(stateRoot, store.SessionProviderClaude, tree.Root.ID)
+	lock, err := store.AcquireSessionLock(stateRoot, call.provider, session.root.ID)
 	if errors.Is(err, store.ErrSessionLocked) {
 		return exitFailure, err
 	}
@@ -167,9 +205,9 @@ func recordClaudeSession(ctx context.Context, call sessionRecordCall, env sessio
 		return exitFailure, fmt.Errorf("cannot write session records in %s: %w", dir, err)
 	}
 	defer func() { _ = lock.Release() }()
-	usage, err := store.ReadClaudeTreeUsage(tree)
-	if errors.Is(err, store.ErrNoSessionUsage) {
-		return exitFailure, errors.New("the Claude Code logs of this session hold no readable usage; nothing was recorded")
+	usage, err := session.read()
+	if errors.Is(err, store.ErrNoSessionUsage) || errors.Is(err, store.ErrNoCodexCallRecords) {
+		return exitFailure, noUsage
 	}
 	if err != nil {
 		return exitFailure, err
@@ -179,7 +217,7 @@ func recordClaudeSession(ctx context.Context, call sessionRecordCall, env sessio
 	}
 	result, err := lock.Record(store.SessionReading{
 		Category:        call.category,
-		Repository:      folders.seen[tree.Root.Folder].Repo,
+		Repository:      folders.seen[session.root.Folder].Repo,
 		RecordedAt:      env.now(),
 		Partial:         usage.Partial,
 		ApproximateDays: usage.ApproximateDays,
@@ -187,6 +225,9 @@ func recordClaudeSession(ctx context.Context, call sessionRecordCall, env sessio
 	})
 	if errors.Is(err, store.ErrSessionCategoryRequired) {
 		return exitUsage, fmt.Errorf("%w; pass --category with one of %s", err, strings.Join(store.SessionCategories(), ", "))
+	}
+	if errors.Is(err, store.ErrNoSessionUsage) {
+		return exitFailure, noUsage
 	}
 	if err != nil {
 		return exitFailure, fmt.Errorf("cannot write session records in %s: %w", dir, err)

@@ -132,7 +132,7 @@ Weekly use assumes **one account per provider**. Readings identify the provider 
 
 ## Sessions outside factories
 
-This section shows recorded Claude Code and Codex sessions that ran outside the factories, such as a session that plans a release. The hub reads the records from `.sessions` in the state directory, next to the repository owners, and refreshes them like the factory statistics. It never writes them. [`dumb-factory session record`](operations.md#record-a-session-outside-factories) records a Claude Code session. Codex sessions and the recording skill are planned in [session usage](../openspec/changes/session-usage/proposal.md).
+This section shows recorded Claude Code and Codex sessions that ran outside the factories, such as a session that plans a release. The hub reads the records from `.sessions` in the state directory, next to the repository owners, and refreshes them like the factory statistics. It never writes them. [`dumb-factory session record`](operations.md#record-a-session-outside-factories) records a Claude Code or Codex session. Folder selection, task labels and the recording skill are planned in [session usage](../openspec/changes/session-usage/proposal.md).
 
 The section appears even if no factory is listed or none has usable data. It adds no repository to the selection and does not change the repository count. Its numbers enter no other figure, comparison or signal. A selected repository shows only its sessions. Sessions without a repository count only when all repositories are selected.
 

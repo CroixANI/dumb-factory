@@ -206,10 +206,23 @@ func codexSpawnParent(raw json.RawMessage) (string, error) {
 	return spawn.ParentThreadID, nil
 }
 
+type CodexSessionTree struct {
+	SessionTree
+	logsMissing bool
+}
+
 func ReadCodexSessionUsage(home, sessionID string, checkFolder func(string) error) (CodexSessionUsage, error) {
-	logs, err := ListCodexLogs(home)
+	tree, err := ResolveCodexSessionTree(home, sessionID, checkFolder)
 	if err != nil {
 		return CodexSessionUsage{}, err
+	}
+	return ReadCodexTreeUsage(tree)
+}
+
+func ResolveCodexSessionTree(home, sessionID string, checkFolder func(string) error) (CodexSessionTree, error) {
+	logs, err := ListCodexLogs(home)
+	if err != nil {
+		return CodexSessionTree{}, err
 	}
 	unreadable := map[string]bool{}
 	index := SessionLogIndex{
@@ -226,14 +239,21 @@ func ReadCodexSessionUsage(home, sessionID string, checkFolder func(string) erro
 	}
 	tree, err := ResolveSessionTree(index, sessionID)
 	if err != nil {
-		return CodexSessionUsage{}, err
+		return CodexSessionTree{}, err
 	}
+	return CodexSessionTree{
+		SessionTree: tree,
+		logsMissing: logs.UnreadableDirs > 0 || unreadableAfter(unreadable, tree.Root.Path),
+	}, nil
+}
+
+func ReadCodexTreeUsage(tree CodexSessionTree) (CodexSessionUsage, error) {
 	counter := NewCodexUsageCounter()
 	if err := addCodexLogFile(counter, tree.Root); err != nil {
 		return CodexSessionUsage{}, err
 	}
-	partial := logs.UnreadableDirs > 0 || unreadableAfter(unreadable, tree.Root.Path)
-	for _, log := range codexDescendantOrder(tree) {
+	partial := tree.logsMissing
+	for _, log := range codexDescendantOrder(tree.SessionTree) {
 		if addCodexLogFile(counter, log) != nil {
 			partial = true
 		}

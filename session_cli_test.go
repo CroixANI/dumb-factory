@@ -28,15 +28,17 @@ var sessionTestTime = time.Date(2027, 1, 2, 10, 0, 0, 0, time.UTC)
 type sessionTest struct {
 	t              *testing.T
 	home, state    string
+	codexHome      string
 	vars           map[string]string
 	stdout, stderr bytes.Buffer
 }
 
 func newSessionTest(t *testing.T) *sessionTest {
 	t.Helper()
-	home := t.TempDir()
-	return &sessionTest{t: t, home: home, state: t.TempDir(), vars: map[string]string{
+	home, codexHome := t.TempDir(), t.TempDir()
+	return &sessionTest{t: t, home: home, codexHome: codexHome, state: t.TempDir(), vars: map[string]string{
 		"CLAUDE_CONFIG_DIR":   home,
+		"CODEX_HOME":          codexHome,
 		claudeSessionVariable: sessionTestID,
 	}}
 }
@@ -72,7 +74,12 @@ func (s *sessionTest) writeLog(id string, lines ...string) {
 
 func (s *sessionTest) record(id string) (store.SessionRecord, []byte) {
 	s.t.Helper()
-	path, err := store.SessionRecordPath(s.state, store.SessionProviderClaude, id)
+	return s.providerRecord(store.SessionProviderClaude, id)
+}
+
+func (s *sessionTest) providerRecord(provider, id string) (store.SessionRecord, []byte) {
+	s.t.Helper()
+	path, err := store.SessionRecordPath(s.state, provider, id)
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -156,18 +163,18 @@ func TestSessionRecordOutsideASession(t *testing.T) {
 
 func TestSessionRecordRejectsInvalidArguments(t *testing.T) {
 	for name, args := range map[string][]string{
-		"no command":        {},
-		"unknown command":   {"list"},
-		"no provider":       {"record", "--category", "coding"},
-		"empty provider":    {"record", "--provider=", "--category", "coding"},
-		"unknown provider":  {"record", "--provider", "gemini", "--category", "coding"},
-		"codex not enabled": {"record", "--provider", "codex", "--category", "coding"},
-		"unknown category":  {"record", "--provider", "claude", "--category", "design"},
-		"empty category":    {"record", "--provider", "claude", "--category", ""},
-		"positional":        {"record", "--provider", "claude", "--category", "coding", "extra"},
-		"folder flag":       {"record", "--provider", "claude", "--category", "coding", "--cwd", "."},
-		"task flag":         {"record", "--provider", "claude", "--category", "coding", "--task", "x"},
-		"session ID flag":   {"record", "--provider", "claude", "--category", "coding", "--session", sessionTestID},
+		"no command":       {},
+		"unknown command":  {"list"},
+		"no provider":      {"record", "--category", "coding"},
+		"empty provider":   {"record", "--provider=", "--category", "coding"},
+		"unknown provider": {"record", "--provider", "gemini", "--category", "coding"},
+		"codex category":   {"record", "--provider", "codex", "--category", "design"},
+		"unknown category": {"record", "--provider", "claude", "--category", "design"},
+		"empty category":   {"record", "--provider", "claude", "--category", ""},
+		"positional":       {"record", "--provider", "claude", "--category", "coding", "extra"},
+		"folder flag":      {"record", "--provider", "claude", "--category", "coding", "--cwd", "."},
+		"task flag":        {"record", "--provider", "claude", "--category", "coding", "--task", "x"},
+		"session ID flag":  {"record", "--provider", "claude", "--category", "coding", "--session", sessionTestID},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newSessionTest(t)
@@ -430,5 +437,5 @@ func TestUsageNamesSessionRecordAndReload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	requireCLIText(t, string(out), "session record --provider claude [--category <name>]", "reload [--repo <owner/repo>]")
+	requireCLIText(t, string(out), "session record --provider <claude|codex> [--category <name>]", "reload [--repo <owner/repo>]")
 }

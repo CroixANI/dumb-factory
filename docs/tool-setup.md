@@ -29,6 +29,17 @@ The factory depends on the output formats, flags and exit codes of these tools. 
 
 At startup the factory runs `<tool> --version` for `git`, `gh` and each distinct configured coder and reviewer binary. It keeps the first line of the output, without control characters and at most 120 characters long. A read that fails or takes more than 5 seconds records `unknown` and does not stop startup. The versions appear in the [startup log](#terminal-logs) and in `tool_versions` in [`state.json`](operations.md#state-snapshot). After a tool update breaks a run, compare them with this table.
 
+### Session variables
+
+[`dumb-factory session record`](operations.md#record-a-session-outside-factories) finds the current session only through a variable that the harness sets for the commands it runs. The maintainer checked these variables on Linux with the versions below. Other versions are not verified.
+
+| Provider | Harness version | Variable | Verified behavior |
+|---|---|---|---|
+| `claude` | Claude Code 2.1.346 | `CLAUDE_CODE_SESSION_ID` | Names the active log, also after a fork. The root total includes subagent usage. |
+| `codex` | codex-cli 0.177.3 | `CODEX_THREAD_ID` | Equals `session_meta.id` of the log, in a root session and in a subagent. A subagent log names its parent thread. |
+
+T3 Code 0.1.18 also sets `T3CODE_THREAD_ID` for its threads. The command does not use it.
+
 ### Runtime dependencies
 
 The installed factory runs directly on Linux, macOS and Windows. It needs a GitHub clone, Git, authenticated `gh` and the configured headless agent executables. An absolute path also works for an agent installed outside `PATH`. On Windows, point it at an executable that can be launched directly.

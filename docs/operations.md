@@ -617,28 +617,29 @@ The command never replaces a closed archive PR.
 
 ## Record a session outside factories
 
-`dumb-factory session record` stores the token usage and reported cost of the current Claude Code session. The hub shows the records in [Sessions outside factories](statistics.md#sessions-outside-factories). Run the command from inside the session, for example as a shell command of the agent.
+`dumb-factory session record` stores the token usage and reported cost of the current Claude Code or Codex session. The hub shows the records in [Sessions outside factories](statistics.md#sessions-outside-factories). Run the command from inside the session, for example as a shell command of the agent.
 
 ```sh
 dumb-factory session record --provider claude --category planning
+dumb-factory session record --provider codex --category coding
 ```
 
 | Flag | Meaning |
 |---|---|
-| `--provider claude` | Required. The harness of the current session. `codex` is planned and exits with code `2` in this version. |
+| `--provider <claude\|codex>` | Required. The harness of the current session. |
 | `--category <name>` | One of `planning`, `orchestration`, `coding`, `review`, `operations` and `other`. Required for the first recording of a session. A repeat without it keeps the stored category. |
 
-- **Selection.** The command reads the session ID only from `CLAUDE_CODE_SESSION_ID`. Other variables, such as `CODEX_THREAD_ID`, do not matter. There is no flag for the ID. Other sessions of the repository are neither counted nor offered.
-- **Logs.** It reads the logs under `CLAUDE_CONFIG_DIR`, or `~/.claude` when the variable is unset, only for reading. Subagent usage counts in the root session.
+- **Selection.** The command reads the session ID only from the variable of the named provider: `CLAUDE_CODE_SESSION_ID` for `claude` and `CODEX_THREAD_ID` for `codex`. The variable of the other provider does not matter. A Codex session that Claude Code started therefore records only itself with `--provider codex`. There is no flag for the ID. Other sessions of the repository are neither counted nor offered. The [setup guide](tool-setup.md#session-variables) lists the verified harness versions.
+- **Logs.** It opens the logs only for reading. Claude Code logs are under `CLAUDE_CONFIG_DIR`, or `~/.claude` when the variable is unset. Codex logs are in `sessions` and `archived_sessions` under `CODEX_HOME`, or `~/.codex` when the variable is unset. Subagent usage counts in the root session. A run in a subagent updates the record of its root. Codex reports no cost, so the cost of a Codex record is unknown. A compressed Codex log that may belong to the session cannot be read and marks the record partial.
 - **Factory work.** It refuses a session whose working folder is inside the [runtime directory](#runtime-directory-and-worktrees) of a factory, because the factory already counts it.
-- **Record.** It writes `dumb-factory/.sessions/claude-<session ID>.json` in the [state directory](#repository-ownership) and replaces it on each repeat. The record holds the category, the `owner/repo` of the GitHub origin if the working folder still exists, and usage by UTC day and model. A repeat after the folder was removed keeps the stored repository. It holds no prompt, answer, file name or path. A repeat that reads less usage than the record keeps the earlier usage, marks the record partial and prints a warning.
+- **Record.** It writes `dumb-factory/.sessions/<provider>-<root session ID>.json` in the [state directory](#repository-ownership) and replaces it on each repeat. The record holds the category, the `owner/repo` of the GitHub origin if the working folder still exists, and usage by UTC day and model. A repeat after the folder was removed keeps the stored repository. It holds no prompt, answer, file name or path. A repeat that reads less usage than the record keeps the earlier usage, marks the record partial and prints a warning.
 - **No remote calls.** The command runs only `git remote get-url` in the working folder. It contacts no service and starts no model.
 
 | Exit code | Meaning |
 |---|---|
-| `0` | The record was stored. The output names the session and its category, and says if the usage is incomplete. |
-| `1` | Nothing was stored. `CLAUDE_CODE_SESSION_ID` is unset or not a valid ID, no log or a log of another session matches, the parent chain is incomplete, the session belongs to a factory, the logs hold no readable usage, another command records the same session, or the state directory cannot be written. The error names the directory. An earlier record stays unchanged. |
-| `2` | Invalid arguments: a missing or unknown provider, `codex`, an unknown category, a positional argument, an unknown flag or a factory flag such as `--config` before `session`. A first recording without `--category` also exits with code `2`. |
+| `0` | The record was stored. The output names the root session and its category, and says if the usage is incomplete. |
+| `1` | Nothing was stored. The session variable of the provider is unset or not a valid ID, no log or a log of another session matches, the parent chain is incomplete, the session belongs to a factory, the logs hold no readable usage, another command records the same session, or the state directory cannot be written. The error names the directory. An earlier record stays unchanged. |
+| `2` | Invalid arguments: a missing or unknown provider, an unknown category, a positional argument, an unknown flag or a factory flag such as `--config` before `session`. A first recording without `--category` also exits with code `2`. |
 
 ## Dashboard and hub
 
