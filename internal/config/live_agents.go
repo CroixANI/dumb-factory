@@ -120,7 +120,7 @@ func (l *LiveAgents) Hold(use func(AgentSnapshot) error) error {
 	return use(l.snapshot())
 }
 
-func (l *LiveAgents) Switch(role AgentRole, change AgentChange) (AgentUpdate, error) {
+func (l *LiveAgents) Switch(role AgentRole, change AgentChange, preconditions ...func() error) (AgentUpdate, error) {
 	if change == (AgentChange{}) {
 		return AgentUpdate{}, errors.New("a switch must name at least one setting")
 	}
@@ -145,15 +145,21 @@ func (l *LiveAgents) Switch(role AgentRole, change AgentChange) (AgentUpdate, er
 	if err := settings.validateProgramPath(); err != nil {
 		return AgentUpdate{}, fmt.Errorf("switch %s: %w", role, err)
 	}
+	if err := checkPreconditions(preconditions); err != nil {
+		return AgentUpdate{}, fmt.Errorf("switch %s: %w", role, err)
+	}
 	*target = settings
 	return l.commit(l.accepted, next), nil
 }
 
-func (l *LiveAgents) Reset(role AgentRole) (AgentUpdate, error) {
+func (l *LiveAgents) Reset(role AgentRole, preconditions ...func() error) (AgentUpdate, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if err := l.checkRole(role); err != nil {
 		return AgentUpdate{}, err
+	}
+	if err := checkPreconditions(preconditions); err != nil {
+		return AgentUpdate{}, fmt.Errorf("reset %s: %w", role, err)
 	}
 	next := l.current
 	*next.role(role) = *l.accepted.role(role)
@@ -187,6 +193,15 @@ func (l *LiveAgents) Reload(cfg *Config) (AgentUpdate, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.commit(next, next), nil
+}
+
+func checkPreconditions(preconditions []func() error) error {
+	for _, check := range preconditions {
+		if err := check(); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (l *LiveAgents) commit(accepted, current agentPair) AgentUpdate {

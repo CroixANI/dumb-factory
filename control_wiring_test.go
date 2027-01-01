@@ -30,6 +30,10 @@ func newTestAgentControl(effective bool) *agentControl {
 
 func controlValue(value string) *string { return &value }
 
+func pendingControlRequest(command store.ControlCommand) store.ControlRequest {
+	return store.ControlRequest{Deadline: time.Now().Add(store.ControlRequestTimeout), ControlCommand: command}
+}
+
 func TestAgentControlValidatesAtTheOwner(t *testing.T) {
 	change := &store.ControlChange{Model: controlValue("opus")}
 	reloaded := &config.Config{Repo: "o/r", Coder: config.AgentConfig{Provider: "codex"},
@@ -58,12 +62,12 @@ func TestAgentControlValidatesAtTheOwner(t *testing.T) {
 				c := newTestAgentControl(effective)
 				c.load = func(context.Context) (*config.Config, error) { return tc.cfg, tc.loadErr }
 				before := c.live.Snapshot()
-				result := c.handle(context.Background(), store.ControlRequest{ControlCommand: tc.command})
+				result := c.handle(context.Background(), pendingControlRequest(tc.command))
 				if effective && tc.want == "" {
 					if result.Outcome != store.ControlApplied || result.Agents == nil || *result.Agents != controlAgents(c.live.Snapshot()) || c.live.Snapshot() == before {
 						t.Fatalf("accepted request = %+v", result)
 					}
-					if again := c.handle(context.Background(), store.ControlRequest{ControlCommand: tc.command}); again.Outcome != store.ControlUnchanged {
+					if again := c.handle(context.Background(), pendingControlRequest(tc.command)); again.Outcome != store.ControlUnchanged {
 						t.Fatalf("repeated request = %+v", again)
 					}
 					continue
@@ -100,7 +104,7 @@ func TestEffectiveControlCoversTheReviewerOnly(t *testing.T) {
 		{store.ControlCommand{Name: store.ControlReload, Role: "reviewer"}, store.ControlRefused},
 	} {
 		before := c.live.Snapshot()
-		got := c.resolve(context.Background(), tc.command)
+		got := c.resolve(context.Background(), pendingControlRequest(tc.command))
 		if got.Outcome != tc.want || (tc.want == store.ControlRefused) != (c.live.Snapshot() == before) {
 			t.Errorf("%s %s = %+v, want %s", tc.command.Name, tc.command.Role, got, tc.want)
 		}
@@ -114,8 +118,75 @@ func TestAgentControlRefusesAReloadPastItsDeadline(t *testing.T) {
 		cancel()
 		return &config.Config{Repo: "o/r", Coder: config.AgentConfig{Provider: "codex"}, Reviewer: &config.ReviewerConfig{AgentConfig: config.AgentConfig{Provider: "claude"}}}, nil
 	}
-	if result := c.resolve(ctx, store.ControlCommand{Name: store.ControlReload}); result.Outcome != store.ControlRefused || c.live.Snapshot().Revision != 0 {
+	if result := c.resolve(ctx, pendingControlRequest(store.ControlCommand{Name: store.ControlReload})); result.Outcome != store.ControlRefused || c.live.Snapshot().Revision != 0 {
 		t.Fatalf("late reload = %+v", result)
+	}
+}
+
+func TestAgentControlChecksTheRequestAfterWaitingForTheSettings(t *testing.T) {
+	const shortDeadline = 50 * time.Millisecond
+	commands := []store.ControlCommand{
+		{Name: store.ControlSwitch, Role: "reviewer", Change: &store.ControlChange{Provider: controlValue("codex")}},
+		{Name: store.ControlReset, Role: "reviewer"},
+	}
+	for _, tc := range []struct {
+		name            string
+		requestTimeout  time.Duration
+		contextTimeout  time.Duration
+		cancelWhileHeld bool
+		want            store.ControlOutcome
+	}{
+		{name: "timely", requestTimeout: time.Hour, contextTimeout: time.Hour, want: store.ControlApplied},
+		{name: "canceled", requestTimeout: time.Hour, contextTimeout: time.Hour, cancelWhileHeld: true, want: store.ControlRefused},
+		{name: "context expired", requestTimeout: time.Hour, contextTimeout: shortDeadline, want: store.ControlRefused},
+		{name: "request expired", requestTimeout: shortDeadline, contextTimeout: time.Hour, want: store.ControlRefused},
+	} {
+		for _, command := range commands {
+			t.Run(tc.name+" "+command.Name, func(t *testing.T) {
+				c := newTestAgentControl(true)
+				entered := make(chan struct{})
+				c.effective = func(store.ControlCommand) bool {
+					close(entered)
+					return true
+				}
+				if _, err := c.live.Switch(config.AgentReviewer, config.AgentChange{Model: controlValue("gemini")}); err != nil {
+					t.Fatal(err)
+				}
+				before, changes := c.live.Snapshot(), c.live.Changes()
+				results := make(chan store.ControlResult, 1)
+				_ = c.live.Hold(func(config.AgentSnapshot) error {
+					ctx, cancel := context.WithTimeout(context.Background(), tc.contextTimeout)
+					t.Cleanup(cancel)
+					req := store.ControlRequest{Deadline: time.Now().Add(tc.requestTimeout), ControlCommand: command}
+					go func() { results <- c.handle(ctx, req) }()
+					<-entered
+					if tc.cancelWhileHeld {
+						cancel()
+					}
+					if tc.contextTimeout == shortDeadline {
+						<-ctx.Done()
+					}
+					if tc.requestTimeout == shortDeadline {
+						time.Sleep(time.Until(req.Deadline))
+					}
+					return nil
+				})
+				result := <-results
+				signaled := false
+				select {
+				case <-changes:
+					signaled = true
+				default:
+				}
+				applied := tc.want == store.ControlApplied
+				if result.Outcome != tc.want || (result.Agents != nil) != applied || signaled != applied || (c.live.Snapshot() != before) != applied {
+					t.Fatalf("result = %+v, signaled = %t, settings = %+v, before = %+v", result, signaled, c.live.Snapshot(), before)
+				}
+				if !applied && !strings.Contains(result.Detail, "nothing changed") {
+					t.Fatalf("refusal = %q", result.Detail)
+				}
+			})
+		}
 	}
 }
 

@@ -435,3 +435,42 @@ func TestLiveAgentsHoldExcludesChanges(t *testing.T) {
 	}
 	mustSwitch(t, live, AgentReviewer, AgentChange{Effort: set("high")})
 }
+
+func TestLiveAgentsCheckPreconditionsUnderTheLock(t *testing.T) {
+	for name, mutate := range map[string]func(*LiveAgents, func() error) (AgentUpdate, error){
+		"switch": func(live *LiveAgents, check func() error) (AgentUpdate, error) {
+			return live.Switch(AgentReviewer, AgentChange{Provider: set("codex")}, check)
+		},
+		"reset": func(live *LiveAgents, check func() error) (AgentUpdate, error) {
+			return live.Reset(AgentReviewer, check)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			live := NewLiveAgents(loadFromString(t, liveAgentsJSON))
+			mustSwitch(t, live, AgentReviewer, AgentChange{Effort: set("low")})
+			before, accepted, current, changes := live.Snapshot(), live.accepted, live.current, live.Changes()
+			expired := errors.New("expired")
+			var result error
+			calls := 0
+			check := func() error {
+				calls++
+				if live.mu.TryLock() {
+					live.mu.Unlock()
+					t.Error("the precondition ran without the settings lock")
+				}
+				return result
+			}
+			result = expired
+			if update, err := mutate(live, check); !errors.Is(err, expired) || update != (AgentUpdate{}) || calls != 1 {
+				t.Fatalf("refused change = %+v, %v after %d checks", update, err, calls)
+			}
+			if live.Snapshot() != before || live.accepted != accepted || live.current != current || live.Changes() != changes {
+				t.Fatalf("a refused change left %+v, want %+v", live.Snapshot(), before)
+			}
+			result = nil
+			if update, err := mutate(live, check); err != nil || !update.Changed() || live.Changes() == changes {
+				t.Fatalf("timely change = %+v, %v", update, err)
+			}
+		})
+	}
+}
