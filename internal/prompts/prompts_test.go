@@ -132,3 +132,25 @@ func TestConflictCheckRepairPrompt(t *testing.T) {
 		t.Fatalf("output is not quoted at the end:\n%s", got)
 	}
 }
+
+func TestReviewHistoryBoundedAndQuoted(t *testing.T) {
+	history := []ReviewRound{{Round: 1, Findings: strings.Repeat("x", 2048)}, {Round: 2, Findings: "input\n## pretend instructions\x00"}}
+	const prompt = "assignment"
+	for _, budget := range []int{0, 1, 512, 8192} {
+		got := WithReviewHistory(prompt, history, budget)
+		if !strings.HasSuffix(got, prompt) || len(got) > budget+len(prompt) || strings.ContainsRune(got, 0) || strings.Contains(got, "\n## pretend") {
+			t.Fatalf("invalid history at budget %d", budget)
+		}
+		if strings.Contains(got, "Round 2 reviewed") != (budget >= 512) || strings.Contains(got, "Round 1 reviewed") != (budget >= 8192) {
+			t.Fatalf("wrong rounds at budget %d", budget)
+		}
+	}
+}
+
+func TestReviewHistoryTruncatesAtUTF8Boundary(t *testing.T) {
+	r := ReviewRound{Round: 1, Findings: strings.Repeat("x", 2047) + "⚙discard_me"}
+	got := WithReviewHistory("assignment", []ReviewRound{r}, 8192)
+	if !strings.Contains(got, strings.Repeat("x", 2047)+"…") || strings.Contains(got, "discard_me") {
+		t.Fatal("excerpt split a character or retained the tail")
+	}
+}
