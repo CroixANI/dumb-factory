@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -34,11 +35,6 @@ func Tools(agentBinaries ...string) []string {
 	return tools
 }
 
-type reading struct {
-	index   int
-	version string
-}
-
 func Read(ctx context.Context, timeout time.Duration, tools []string) []Version {
 	if timeout <= 0 {
 		timeout = DefaultTimeout
@@ -52,20 +48,15 @@ func Read(ctx context.Context, timeout time.Duration, tools []string) []Version 
 	}
 	deadline, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	readings := make(chan reading, len(tools))
+	var readers sync.WaitGroup
 	for i, tool := range tools {
+		readers.Add(1)
 		go func(index int, tool string) {
-			readings <- reading{index: index, version: readOne(deadline, timeout, tool)}
+			defer readers.Done()
+			versions[index].Version = readOne(deadline, timeout, tool)
 		}(i, tool)
 	}
-	for range tools {
-		select {
-		case r := <-readings:
-			versions[r.index].Version = r.version
-		case <-deadline.Done():
-			return versions
-		}
-	}
+	readers.Wait()
 	return versions
 }
 
