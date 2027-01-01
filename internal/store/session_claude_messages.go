@@ -40,14 +40,15 @@ func (u *claudeMessageUsage) counts() (claudeCounts, bool) {
 }
 
 type claudeMessageCount struct {
-	day    string
-	model  string
-	counts claudeCounts
+	day        string
+	model      string
+	counts     claudeCounts
+	requestRef string
 }
 
 type claudeMessages map[string]*claudeMessageCount
 
-func (m claudeMessages) observe(at time.Time, raw json.RawMessage) {
+func (m claudeMessages) observe(at time.Time, raw json.RawMessage, requestRef string) {
 	var message claudeMessage
 	if json.Unmarshal(raw, &message) != nil || message.ID == "" || !sessionModelPattern.MatchString(message.Model) {
 		return
@@ -58,8 +59,11 @@ func (m claudeMessages) observe(at time.Time, raw json.RawMessage) {
 	}
 	seen := m[message.ID]
 	if seen == nil {
-		m[message.ID] = &claudeMessageCount{day: SessionDay(at), model: message.Model, counts: counts}
+		m[message.ID] = &claudeMessageCount{day: SessionDay(at), model: message.Model, counts: counts, requestRef: requestRef}
 		return
+	}
+	if seen.requestRef == "" {
+		seen.requestRef = requestRef
 	}
 	seen.counts = claudeCounts{
 		input:      max(seen.counts.input, counts.input),
@@ -69,8 +73,29 @@ func (m claudeMessages) observe(at time.Time, raw json.RawMessage) {
 	}
 }
 
-func (m claudeMessages) usage() (SessionLogUsage, error) {
-	buckets := map[[2]string]*claudeBucket{}
+func (m claudeMessages) inherited(requests map[string]bool) bool {
+	for _, message := range m {
+		if message.requestRef != "" && !requests[message.requestRef] {
+			return true
+		}
+	}
+	return false
+}
+
+func (m claudeMessages) provablyLocal(requests map[string]bool) claudeMessages {
+	if !m.inherited(requests) {
+		return m
+	}
+	local := claudeMessages{}
+	for id, message := range m {
+		if requests[message.requestRef] {
+			local[id] = message
+		}
+	}
+	return local
+}
+
+func (m claudeMessages) addTo(buckets map[[2]string]*claudeBucket) {
 	for _, message := range m {
 		if message.counts.zero() {
 			continue
@@ -79,6 +104,11 @@ func (m claudeMessages) usage() (SessionLogUsage, error) {
 		bucket.counts.add(message.counts)
 		bucket.costUnknown = true
 	}
+}
+
+func (m claudeMessages) usage() (SessionLogUsage, error) {
+	buckets := map[[2]string]*claudeBucket{}
+	m.addTo(buckets)
 	if len(buckets) == 0 {
 		return SessionLogUsage{}, errNoClaudeSessionUsage
 	}

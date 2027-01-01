@@ -11,7 +11,10 @@ import (
 	"time"
 )
 
-const claudeTotalsEntryType = "cost-state"
+const (
+	claudeTotalsEntryType  = "cost-state"
+	claudeRequestEntryType = "api-request"
+)
 
 type SessionLogUsage struct {
 	Usage           []SessionUsage
@@ -21,6 +24,8 @@ type SessionLogUsage struct {
 
 type claudeLogEntry struct {
 	Type       string          `json:"type"`
+	ID         string          `json:"id"`
+	RequestRef string          `json:"requestRef"`
 	Timestamp  json.RawMessage `json:"timestamp"`
 	ModelUsage json.RawMessage `json:"modelUsage"`
 	Message    json.RawMessage `json:"message"`
@@ -121,41 +126,58 @@ type claudeTotalsReader struct {
 	earliestDay string
 	totals      int
 	messages    claudeMessages
+	requests    map[string]bool
+	child       bool
 	result      SessionLogUsage
 }
 
 func ReadClaudeSessionUsage(r io.Reader) (SessionLogUsage, error) {
-	reader := &claudeTotalsReader{
+	reader := newClaudeTotalsReader()
+	if err := reader.read(r); err != nil {
+		return SessionLogUsage{}, err
+	}
+	return reader.usage()
+}
+
+func newClaudeTotalsReader() *claudeTotalsReader {
+	return &claudeTotalsReader{
 		marks:    map[string]*claudeModelMark{},
 		buckets:  map[[2]string]*claudeBucket{},
 		messages: claudeMessages{},
+		requests: map[string]bool{},
 	}
-	lines := bufio.NewReader(r)
+}
+
+func (r *claudeTotalsReader) read(in io.Reader) error {
+	lines := bufio.NewReader(in)
 	for {
 		line, err := lines.ReadBytes('\n')
 		if len(line) > 0 {
-			reader.observe(line)
+			r.observe(line)
 		}
 		if errors.Is(err, io.EOF) {
-			break
+			return nil
 		}
 		if err != nil {
-			return SessionLogUsage{}, fmt.Errorf("read Claude Code log: %w", err)
+			return fmt.Errorf("read Claude Code log: %w", err)
 		}
 	}
-	if reader.totals == 0 {
-		return reader.messages.usage()
+}
+
+func (r *claudeTotalsReader) usage() (SessionLogUsage, error) {
+	if r.totals == 0 {
+		return r.messages.provablyLocal(r.requests).usage()
 	}
-	for model, mark := range reader.marks {
+	for model, mark := range r.marks {
 		if mark.costMissing {
-			reader.forgetCosts(model, mark.costMissingDays)
+			r.forgetCosts(model, mark.costMissingDays)
 		}
 	}
-	reader.result.Usage = claudeBucketUsage(reader.buckets)
-	if len(reader.result.Usage) == 0 {
+	r.result.Usage = claudeBucketUsage(r.buckets)
+	if len(r.result.Usage) == 0 {
 		return SessionLogUsage{}, errNoClaudeSessionUsage
 	}
-	return reader.result, nil
+	return r.result, nil
 }
 
 func (r *claudeTotalsReader) observe(line []byte) {
@@ -163,7 +185,13 @@ func (r *claudeTotalsReader) observe(line []byte) {
 	if json.Unmarshal(line, &entry) != nil {
 		return
 	}
+	if entry.Type == claudeRequestEntryType && entry.ID != "" {
+		r.requests[entry.ID] = true
+	}
 	if entry.Type == claudeTotalsEntryType {
+		if r.child {
+			return
+		}
 		var models map[string]json.RawMessage
 		if json.Unmarshal(entry.ModelUsage, &models) != nil || models == nil {
 			r.result.Partial = true
@@ -179,7 +207,7 @@ func (r *claudeTotalsReader) observe(line []byte) {
 	r.lastTime = at
 	r.earliestDay = earlierDay(r.earliestDay, SessionDay(at))
 	if r.totals == 0 && entry.Type == claudeMessageEntryType {
-		r.messages.observe(at, entry.Message)
+		r.messages.observe(at, entry.Message, entry.RequestRef)
 	}
 }
 
@@ -206,6 +234,8 @@ func (r *claudeTotalsReader) total(models map[string]json.RawMessage) {
 		r.result.Partial = true
 		return
 	}
+	inherited := r.totals == 0 && r.messages.inherited(r.requests)
+	before := r.messages
 	r.totals++
 	r.messages = nil
 	intervalDay := r.earliestDay
@@ -218,7 +248,10 @@ func (r *claudeTotalsReader) total(models map[string]json.RawMessage) {
 			r.result.Partial = true
 		}
 		contribution.since = mark.resolve(intervalDay)
-		if !contribution.zero() || contribution.closesGap {
+		if inherited && mark.costMissing {
+			mark.noteCostMissingDay("")
+		}
+		if !inherited && (!contribution.zero() || contribution.closesGap) {
 			contributions = append(contributions, contribution)
 		}
 	}
@@ -227,6 +260,11 @@ func (r *claudeTotalsReader) total(models map[string]json.RawMessage) {
 			r.result.Partial = true
 			mark.leaveUnresolved(intervalDay)
 		}
+	}
+	if inherited {
+		r.result.Partial = true
+		before.provablyLocal(r.requests).addTo(r.buckets)
+		return
 	}
 	r.assign(contributions)
 }
