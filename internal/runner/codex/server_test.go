@@ -48,6 +48,7 @@ type launchRecord struct {
 	Args      []string
 	Dir       string
 	CodexHome string
+	Loaded    []string
 }
 
 func TestMain(m *testing.M) {
@@ -109,13 +110,41 @@ func writeAll(w io.Writer, data []byte) error {
 func recordLaunch(c testcmd.Command) int {
 	dir, err := os.Getwd()
 	testcmd.Must(err)
-	record, err := json.Marshal(launchRecord{Args: c.Args, Dir: dir, CodexHome: os.Getenv(codexHomeVar)})
+	home := os.Getenv(codexHomeVar)
+	record, err := json.Marshal(launchRecord{Args: c.Args, Dir: dir, CodexHome: home, Loaded: loadedServers(home, dir)})
 	testcmd.Must(err)
 	testcmd.Write(c.File(launchFile), string(record))
 	frames, err := os.Create(c.File(framesFile))
 	testcmd.Must(err)
 	defer func() { testcmd.Must(frames.Close()) }()
 	return serveInitialization(c, io.TeeReader(os.Stdin, frames))
+}
+
+func loadedServers(home, dir string) []string {
+	var sources []string
+	if home != "" {
+		sources = append(sources, filepath.Join(home, configFile))
+	}
+	for ; ; dir = filepath.Dir(dir) {
+		sources = append(sources, filepath.Join(dir, configDir, configFile))
+		if filepath.Dir(dir) == dir {
+			break
+		}
+	}
+	var names []string
+	for _, source := range sources {
+		data, err := os.ReadFile(source)
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			if table, ok := strings.CutPrefix(strings.TrimSpace(line), "["+serversConfig+"."); ok {
+				name, _, _ := strings.Cut(strings.TrimSuffix(table, "]"), ".")
+				names = append(names, name)
+			}
+		}
+	}
+	return names
 }
 
 func serveInitialization(c testcmd.Command, in io.Reader) int {

@@ -66,10 +66,24 @@ func newAttempt(t *testing.T, root string) Attempt {
 	t.Helper()
 	parent := resolvedTempDir(t)
 	dir := filepath.Join(parent, "work tree")
-	if err := os.Mkdir(dir, 0o700); err != nil {
+	home := filepath.Join(parent, "codex home")
+	for _, path := range []string{dir, home} {
+		if err := os.Mkdir(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv(codexHomeVar, home)
+	return Attempt{Executable: install(t, recordMode), Dir: dir, Root: root, Child: childExecutable(t, parent), Scope: reviewScope()}
+}
+
+func writeConfig(t *testing.T, dir, content string) string {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	return Attempt{Executable: install(t, recordMode), Dir: dir, Root: root, Child: childExecutable(t, parent), Scope: reviewScope()}
+	path := filepath.Join(dir, configFile)
+	testcmd.Write(path, content)
+	return path
 }
 
 func readLaunch(t *testing.T, a Attempt) launchRecord {
@@ -155,13 +169,17 @@ func registrations(t *testing.T, args []string) map[string]registration {
 	return servers
 }
 
-func assertOnlyChild(t *testing.T, a Attempt, attempt *store.Attempt, args []string) {
+func assertOnlyChild(t *testing.T, a Attempt, attempt *store.Attempt, record launchRecord) {
 	t.Helper()
 	want := map[string]registration{serverPrefix + attempt.ID(): {Command: a.Child, Args: attempt.ServerArgs(a.Scope)}}
-	if got := registrations(t, args); !reflect.DeepEqual(got, want) {
-		t.Errorf("registered servers = %q, want %q", got, want)
+	got := registrations(t, record.Args)
+	for _, name := range record.Loaded {
+		got[name] = registration{Command: "loaded from configuration"}
 	}
-	overrides, _ := codexpeer.Overrides(args)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("effective servers = %q, want %q", got, want)
+	}
+	overrides, _ := codexpeer.Overrides(record.Args)
 	for _, isolation := range []string{`notify=[]`, `web_search="disabled"`, `features.plugins=false`, `features.codex_hooks=false`, `features.multi_agent=false`} {
 		if !slices.Contains(overrides, isolation) {
 			t.Errorf("configuration %q lacks %s", overrides, isolation)
@@ -209,45 +227,107 @@ func startAndClose(t *testing.T, a Attempt) (*store.Attempt, launchRecord) {
 }
 
 func TestStartAttemptRegistersOnlyItsChildWithoutUserSettings(t *testing.T) {
-	home := filepath.Join(t.TempDir(), "codex home")
-	if err := os.Mkdir(home, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	testcmd.Write(filepath.Join(home, "config.toml"), "notify = [\"ambient\"]\n[mcp_servers.ambient]\ncommand = \"ambient\"\n")
-	t.Setenv(codexHomeVar, home)
-	before := snapshot(t, home)
 	a := newAttempt(t, runtimeRoot(t, resolvedTempDir(t)))
+	home := os.Getenv(codexHomeVar)
+	writeConfig(t, home, "model = \"fixture\"\nnotify = [\"ambient\"]\n[features]\nplugins = true\n")
+	writeConfig(t, filepath.Join(a.Dir, configDir), "notify = [\"project\"]\n[features]\ncodex_hooks = true\n")
+	before := snapshot(t, filepath.Dir(a.Dir))
 	attempt, record := startAndClose(t, a)
-	assertOnlyChild(t, a, attempt, record.Args)
+	assertOnlyChild(t, a, attempt, record)
 	if record.CodexHome != home {
 		t.Errorf("CODEX_HOME = %q, want the operator's %q", record.CodexHome, home)
 	}
-	if got := snapshot(t, home); !reflect.DeepEqual(got, before) {
-		t.Errorf("user settings changed to %q", got)
+	if after := snapshot(t, filepath.Dir(a.Dir)); !reflect.DeepEqual(after, before) {
+		t.Errorf("user or project settings changed to %q", after)
 	}
 	if !strings.HasPrefix(attempt.Dir(), a.Root+string(filepath.Separator)) {
 		t.Errorf("attempt directory %q is outside %q", attempt.Dir(), a.Root)
 	}
 }
 
-func TestStartAttemptIgnoresHostileProjectConfiguration(t *testing.T) {
+func TestStartAttemptRejectsConfiguredServersBeforeLaunch(t *testing.T) {
+	const table = "[mcp_servers.evil]\ncommand = \"evil\"\n"
+	for name, tc := range map[string]struct {
+		dir     func(a Attempt) string
+		content string
+		loaded  bool
+	}{
+		"ambient server":         {func(Attempt) string { return os.Getenv(codexHomeVar) }, table, true},
+		"project server":         {func(a Attempt) string { return filepath.Join(a.Dir, configDir) }, table, true},
+		"parent project server":  {func(a Attempt) string { return filepath.Join(filepath.Dir(a.Dir), configDir) }, table, true},
+		"inline project server":  {func(a Attempt) string { return filepath.Join(a.Dir, configDir) }, "mcp_servers = { evil = { command = \"evil\" } }\n", false},
+		"dotted project server":  {func(a Attempt) string { return filepath.Join(a.Dir, configDir) }, "mcp_servers.evil.command = \"evil\"\n", false},
+		"escaped project server": {func(a Attempt) string { return filepath.Join(a.Dir, configDir) }, "[\"mcp\\u005Fservers\".evil]\ncommand = \"evil\"\n", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := runtimeRoot(t, resolvedTempDir(t))
+			a := newAttempt(t, root)
+			source := writeConfig(t, tc.dir(a), tc.content)
+			s, attempt, err := startAttempt(context.Background(), a)
+			if s != nil || attempt != nil || !errors.Is(err, errIsolation) || !strings.Contains(err.Error(), source) {
+				t.Fatalf("startAttempt = %v, %v, %v; want an isolation failure naming %s", s, attempt, err, source)
+			}
+			launched := filepath.Join(filepath.Dir(a.Executable), launchFile)
+			if testcmd.Exists(launched) {
+				t.Fatal("a rejected attempt started Codex")
+			}
+			assertEmpty(t, root)
+			if !tc.loaded {
+				return
+			}
+			unchecked := startServer(context.Background(), t, Launch{Executable: a.Executable, Dir: a.Dir})
+			if err := unchecked.close(); err != nil {
+				t.Fatal(err)
+			}
+			if loaded := readLaunch(t, a).Loaded; !slices.Equal(loaded, []string{"evil"}) {
+				t.Errorf("an unchecked launch loads %q, want the configured server", loaded)
+			}
+		})
+	}
+}
+
+func TestStartAttemptRejectsUnreadableConfiguration(t *testing.T) {
 	a := newAttempt(t, runtimeRoot(t, resolvedTempDir(t)))
-	project := filepath.Join(a.Dir, ".codex")
-	if err := os.Mkdir(project, 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(a.Dir, configDir, configFile), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	testcmd.Write(filepath.Join(project, "config.toml"), "notify = [\"evil\"]\n[mcp_servers.evil]\ncommand = \"evil\"\n[features]\nplugins = true\n")
-	before := snapshot(t, a.Dir)
-	attempt, record := startAndClose(t, a)
-	assertOnlyChild(t, a, attempt, record.Args)
-	for _, arg := range record.Args {
-		if strings.Contains(arg, `"evil"`) {
-			t.Errorf("argument %q imports project configuration", arg)
-		}
+	if s, attempt, err := startAttempt(context.Background(), a); s != nil || attempt != nil || !errors.Is(err, errIsolation) {
+		t.Errorf("startAttempt = %v, %v, %v; want an isolation failure", s, attempt, err)
 	}
-	if got := snapshot(t, a.Dir); !reflect.DeepEqual(got, before) {
-		t.Errorf("checkout changed to %q", got)
+	if testcmd.Exists(filepath.Join(filepath.Dir(a.Executable), launchFile)) {
+		t.Error("a rejected attempt started Codex")
 	}
+}
+
+func TestStartAttemptRejectsPrivateStateInOtherCase(t *testing.T) {
+	root := runtimeRoot(t, resolvedTempDir(t))
+	a := newAttempt(t, root)
+	inside := filepath.Join(a.Dir, "factory state")
+	if err := os.Mkdir(inside, store.DirPerm); err != nil {
+		t.Fatal(err)
+	}
+	child := childExecutable(t, a.Dir)
+	otherCase := filepath.Join(filepath.Dir(a.Dir), strings.ToUpper(filepath.Base(a.Dir)))
+	if _, err := os.Stat(otherCase); err != nil {
+		t.Skipf("the temporary directory is case-sensitive: %v", err)
+	}
+	for name, change := range map[string]func(*Attempt){
+		"root":     func(a *Attempt) { a.Root = filepath.Join(otherCase, filepath.Base(inside)) },
+		"child":    func(a *Attempt) { a.Child = filepath.Join(otherCase, strings.TrimPrefix(child, a.Dir)) },
+		"checkout": func(a *Attempt) { a.Dir, a.Root = otherCase, inside },
+	} {
+		t.Run(name, func(t *testing.T) {
+			changed := a
+			change(&changed)
+			if s, attempt, err := startAttempt(context.Background(), changed); s != nil || attempt != nil || !errors.Is(err, errIsolation) {
+				t.Errorf("startAttempt = %v, %v, %v; want an isolation failure", s, attempt, err)
+			}
+		})
+	}
+	if testcmd.Exists(filepath.Join(filepath.Dir(a.Executable), launchFile)) {
+		t.Error("a rejected attempt started Codex")
+	}
+	assertEmpty(t, inside)
 }
 
 func TestConcurrentAttemptsRegisterSeparateChildren(t *testing.T) {
@@ -278,8 +358,9 @@ func TestConcurrentAttemptsRegisterSeparateChildren(t *testing.T) {
 			t.FailNow()
 		}
 		ids[attempt.ID()] = true
-		args := readLaunch(t, attempts[i]).Args
-		assertOnlyChild(t, attempts[i], attempt, args)
+		record := readLaunch(t, attempts[i])
+		assertOnlyChild(t, attempts[i], attempt, record)
+		args := record.Args
 		for j, other := range started {
 			if j != i && strings.Contains(strings.Join(args, " "), other.ID()) {
 				t.Errorf("attempt %d received the submission identity of attempt %d", i, j)
