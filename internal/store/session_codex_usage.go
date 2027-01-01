@@ -85,10 +85,10 @@ type codexLogScan struct {
 	usage     map[codexUsageKey]SessionTokens
 	records   int
 	partial   bool
-	checked   bool
 
-	highTotal          *int64
-	previousTotalKnown bool
+	highTotal        *int64
+	tokensSinceTotal int64
+	baselineLost     bool
 }
 
 type codexLogEntry struct {
@@ -130,7 +130,7 @@ func (s *codexLogScan) line(line []byte, terminated bool) {
 	}
 	call, callTokens, ok := codexCallTokens(record.Usage)
 	if s.responses[record.ResponseID] || s.counter.responses[record.ResponseID] {
-		s.raiseThreadTotal(record.ThreadTotal)
+		s.raiseThreadTotal(record.ThreadTotal, callTokens, ok)
 		return
 	}
 	s.checkThreadTotal(record.ThreadTotal, callTokens, ok)
@@ -146,31 +146,50 @@ func (s *codexLogScan) line(line []byte, terminated bool) {
 
 func (s *codexLogScan) checkThreadTotal(raw json.RawMessage, call int64, callKnown bool) {
 	_, total, totalKnown := codexCallTokens(raw)
+	if !totalKnown {
+		s.tokensSinceTotal += call
+		return
+	}
+	base, baseKnown := s.baselineTotal()
 	switch {
-	case !totalKnown:
 	case s.highTotal != nil && total < *s.highTotal:
 		s.partial = true
-	case !callKnown:
-	case !s.checked:
-		if total > call && s.log.ParentID == "" && s.log.ForkedFrom == "" {
-			s.partial = true
-		}
-	case s.previousTotalKnown && total-*s.highTotal > call:
+	case callKnown && baseKnown && total-base > s.tokensSinceTotal+call:
 		s.partial = true
 	}
-	s.checked = true
-	s.previousTotalKnown = totalKnown
-	if totalKnown && (s.highTotal == nil || total > *s.highTotal) {
+	s.recordThreadTotal(total)
+}
+
+func (s *codexLogScan) raiseThreadTotal(raw json.RawMessage, call int64, callKnown bool) {
+	_, total, known := codexCallTokens(raw)
+	switch {
+	case !known && callKnown:
+		s.tokensSinceTotal += call
+	case !known:
+		s.baselineLost = true
+	case s.highTotal == nil || total > *s.highTotal:
+		s.recordThreadTotal(total)
+	}
+}
+
+func (s *codexLogScan) recordThreadTotal(total int64) {
+	s.tokensSinceTotal = 0
+	s.baselineLost = false
+	if s.highTotal == nil || total > *s.highTotal {
 		s.highTotal = &total
 	}
 }
 
-func (s *codexLogScan) raiseThreadTotal(raw json.RawMessage) {
-	s.checked = true
-	if _, total, known := codexCallTokens(raw); known && (s.highTotal == nil || total >= *s.highTotal) {
-		s.highTotal = &total
-		s.previousTotalKnown = true
+func (s *codexLogScan) baselineTotal() (int64, bool) {
+	switch {
+	case s.baselineLost:
+		return 0, false
+	case s.highTotal != nil:
+		return *s.highTotal, true
+	case s.log.ParentID != "" || s.log.ForkedFrom != "":
+		return 0, false
 	}
+	return 0, true
 }
 
 func codexCallTokens(raw json.RawMessage) (SessionTokens, int64, bool) {

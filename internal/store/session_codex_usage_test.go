@@ -120,7 +120,11 @@ func TestCodexUsageChecksThreadTotals(t *testing.T) {
 	}{
 		{"contiguous", []codexTestCall{codexTestCallAt("t", "r1", 1, 100, 100), codexTestCallAt("t", "r2", 2, 40, 140)}, 140, false},
 		{"gap", []codexTestCall{codexTestCallAt("t", "r1", 1, 100, 100), codexTestCallAt("t", "r2", 2, 40, 180)}, 140, true},
-		{"missing total", []codexTestCall{codexTestCallAt("t", "r1", 1, 100, 100), codexTestCallAt("t", "r2", 2, 40, 0), codexTestCallAt("t", "r3", 3, 10, 190)}, 150, false},
+		{"gap across missing total", []codexTestCall{codexTestCallAt("t", "r1", 1, 100, 100), codexTestCallAt("t", "r2", 2, 40, 0), codexTestCallAt("t", "r3", 3, 10, 190)}, 150, true},
+		{"contiguous across missing total", []codexTestCall{codexTestCallAt("t", "r1", 1, 100, 100), codexTestCallAt("t", "r2", 2, 40, 0), codexTestCallAt("t", "r3", 3, 10, 150)}, 150, false},
+		{"missing first total", []codexTestCall{codexTestCallAt("t", "r1", 1, 100, 0), codexTestCallAt("t", "r2", 2, 40, 140)}, 140, false},
+		{"gap after missing first total", []codexTestCall{codexTestCallAt("t", "r1", 1, 100, 0), codexTestCallAt("t", "r2", 2, 40, 180)}, 140, true},
+		{"repeated response without total", []codexTestCall{codexTestCallAt("t", "r1", 1, 100, 100), codexTestCallAt("t", "r2", 2, 40, 0), codexTestCallAt("t", "r2", 2, 40, 0), codexTestCallAt("t", "r3", 3, 10, 150)}, 150, false},
 		{"repeated earlier response", []codexTestCall{codexTestCallAt("t", "r1", 1, 100, 100), codexTestCallAt("t", "r2", 2, 40, 140), codexTestCallAt("t", "r1", 1, 100, 100), codexTestCallAt("t", "r3", 3, 10, 150)}, 150, false},
 		{"first total above zero", []codexTestCall{codexTestCallAt("t", "r1", 1, 40, 140)}, 40, true},
 		{"falling total", []codexTestCall{codexTestCallAt("t", "r1", 1, 100, 100), codexTestCallAt("t", "r2", 2, 10, 80), codexTestCallAt("t", "r3", 3, 30, 130)}, 140, true},
@@ -268,6 +272,20 @@ func TestCodexUsageCountsResponsesOnceAcrossLogs(t *testing.T) {
 	}
 	if counter.Partial() {
 		t.Fatal("repeated responses mark the usage partial")
+	}
+}
+
+func TestCodexUsageSkipsCheckAfterUnmeasuredRepeat(t *testing.T) {
+	counter := NewCodexUsageCounter()
+	addCodexTestLog(t, counter, SessionLogMeta{ID: "t"}, codexTestLog(t, codexTestCallAt("t", "r1", 1, 100, 100)))
+	repeat := codexTestCallAt("t", "r1", 1, 0, 0)
+	repeat.fields = map[string]any{"usage": nil}
+	addCodexTestLog(t, counter, SessionLogMeta{ID: "t"}, codexTestLog(t, repeat, codexTestCallAt("t", "r2", 2, 40, 140)))
+	if got := codexInputTotal(counter.Usage()); got != 140 {
+		t.Fatalf("input = %d, want 140", got)
+	}
+	if counter.Partial() {
+		t.Fatal("a repeat without usage marks the usage partial")
 	}
 }
 
