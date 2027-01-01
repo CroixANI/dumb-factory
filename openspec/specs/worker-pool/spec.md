@@ -40,7 +40,20 @@ The system SHALL limit the effective worker count to 1 through 64 inclusive. An 
 
 ### Requirement: Bounded concurrent execution and slot occupancy
 The system SHALL run at most `slots` concurrent issue workers, including repairs. It SHALL retain the slot through merge or closure unless work fails, is escalated, or continuous mode with positive `max_open_issue_prs` completes a verified Ready handoff. A handoff SHALL release the slot only after monitoring accepts ownership and worktree cleanup succeeds.
-In continuous mode the factory SHALL recover its open Ready PRs before it starts new issues. Without a positive `max_open_issue_prs`, a recovered PR SHALL hold a slot through merge or closure, and new issues SHALL start only when no recovered PR waits for a slot. A free slot SHALL NOT go to a recovered PR or a new issue while other recovered PRs that could take it still have to be read, within the limit of read attempts. A Draft or held PR SHALL NOT hold a slot while it waits for merge, except when it was continued with `resume`, and SHALL NOT delay idle work.
+
+#### Scenario: Admission during recovery
+- **WHEN** the factory starts in continuous mode
+- **THEN** it SHALL recover its open Ready PRs before starting new issues
+- **AND** without a positive `max_open_issue_prs`, each recovered PR SHALL hold its slot through merge or closure and no new issue SHALL start while a recovered PR waits for a slot
+
+#### Scenario: Pending reads for a free slot
+- **WHEN** other recovered PRs that could take a free slot still need to be read within the read attempt limit
+- **THEN** the factory SHALL NOT assign the slot to a recovered PR or a new issue
+
+#### Scenario: Draft or held PR awaiting merge
+- **WHEN** a Draft or held PR waits for merge
+- **THEN** it SHALL NOT hold a slot unless continued with `resume`
+- **AND** it SHALL NOT delay idle work
 
 #### Scenario: Parallel dispatch of independent issues
 - **WHEN** `slots` is `2` and two unblocked, unclaimed issues (`#10` and `#11`) are open with sufficient capacity
