@@ -20,7 +20,7 @@ Dependencies use task IDs until the release graph assigns issue numbers. Keep th
 - [x] 2.1 Blocked by 1.6. Start one turn and match start, item and terminal events. Reject approval and input requests. Test early events, wrong identities, duplicate completion, failed and interrupted turns and ignored informational notifications. Estimate 350 lines.
 - [ ] 2.2 Blocked by 2.1. Gate acceptance on the assigned MCP item, typed result and terminal state. Test a valid submission, text alone, missing or duplicate submissions, stale identity, tool failure, failure after submission and an oversized error followed by success. Estimate 320 lines.
 - [ ] 2.3 Blocked by 2.2. Revoke authority on cancellation and bound interrupt, shutdown and cleanup. Test the correct interrupt IDs, cancellation before the turn ID, late success, an unresponsive peer, a surviving child and cleanup failure. Estimate 340 lines.
-- [ ] 2.4 Blocked by 2.1. Normalize cumulative counters independently of turn control. Test the 40, 100, 100 example in the spec, cache and reasoning subsets, missing baselines, regressions, overflow, unknown cost and separate child usage. Estimate 240 lines.
+- [x] 2.4 Blocked by 2.1. Normalize cumulative counters independently of turn control. Test the 40, 100, 100 example in the spec, cache and reasoning subsets, missing baselines, regressions, overflow, unknown cost and separate child usage. Estimate 240 lines.
 - [ ] 2.5 Blocked by 2.3 and 2.4. Connect sanitized attempt and tool observations to the existing writer. Test concurrent slots, duplicate items, failed and canceled attempts, retry totals, unknown metrics and absence of sensitive sentinels in logs and history. Update the telemetry reference. Estimate 360 lines.
 
 ## 3. Read-only review

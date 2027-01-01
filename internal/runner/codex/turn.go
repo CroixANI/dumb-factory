@@ -93,10 +93,11 @@ type turnState struct {
 	outcome error
 	items   map[string]bool
 	idBytes int
+	usage   *usageMeter
 }
 
 func (s *session) runTurn(ctx context.Context, prompt string) (Turn, error) {
-	t := &turnState{conn: s.server.conn, thread: s.thread.ID, items: make(map[string]bool)}
+	t := &turnState{conn: s.server.conn, thread: s.thread.ID, items: make(map[string]bool), usage: s.usage}
 	err := t.run(ctx, prompt, s.thread.Effort)
 	if err == nil {
 		s.server.abort()
@@ -173,6 +174,9 @@ func (t *turnState) handle(m message) error {
 	if !lifecycle {
 		if (scope.ThreadID != nil && *scope.ThreadID != t.thread) || (scope.TurnID != nil && *scope.TurnID != t.id) {
 			return errTurnIdentity
+		}
+		if m.method == tokenUsageMethod {
+			t.usage.observe(m.params, t.thread, t.id)
 		}
 		return nil
 	}

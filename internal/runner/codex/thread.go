@@ -43,6 +43,7 @@ type session struct {
 	server  *server
 	attempt *store.Attempt
 	thread  Thread
+	usage   *usageMeter
 }
 
 type threadStartParams struct {
@@ -95,7 +96,7 @@ func openSession(ctx context.Context, a Attempt) (*session, error) {
 		err = s.verifyInventory(ctx, thread.ID, serverName(attempt), attempt.Tool())
 	}
 	if err == nil {
-		return &session{server: s, attempt: attempt, thread: thread}, nil
+		return &session{server: s, attempt: attempt, thread: thread, usage: newUsageMeter(true)}, nil
 	}
 	if closeErr := s.close(); closeErr != nil {
 		err = errors.Join(err, closeErr)

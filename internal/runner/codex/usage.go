@@ -1,0 +1,106 @@
+package codex
+
+import (
+	"encoding/json"
+
+	"dumb-factory/internal/runner"
+)
+
+const tokenUsageMethod = "thread/tokenUsage/updated"
+
+const (
+	inputCounter = iota
+	cachedInputCounter
+	outputCounter
+	reasoningCounter
+	totalCounter
+	usageCounters
+)
+
+var counterFields = [usageCounters]string{
+	inputCounter:       "inputTokens",
+	cachedInputCounter: "cachedInputTokens",
+	outputCounter:      "outputTokens",
+	reasoningCounter:   "reasoningOutputTokens",
+	totalCounter:       "totalTokens",
+}
+
+type tokenUsageEvent struct {
+	ThreadID   string `json:"threadId"`
+	TurnID     string `json:"turnId"`
+	TokenUsage *struct {
+		Total map[string]json.RawMessage `json:"total"`
+	} `json:"tokenUsage"`
+}
+
+type counter struct {
+	latest   int64
+	reported bool
+	invalid  bool
+}
+
+func (c *counter) observe(raw json.RawMessage) {
+	if c.invalid || len(raw) == 0 || string(raw) == "null" {
+		return
+	}
+	var n int64
+	if json.Unmarshal(raw, &n) != nil || n < c.latest {
+		c.invalid = true
+		return
+	}
+	c.latest, c.reported = n, true
+}
+
+func (c counter) value() *int64 {
+	if c.invalid || !c.reported {
+		return nil
+	}
+	n := c.latest
+	return &n
+}
+
+type usageMeter struct {
+	counters [usageCounters]counter
+}
+
+func newUsageMeter(zeroBaseline bool) *usageMeter {
+	u := &usageMeter{}
+	if !zeroBaseline {
+		for i := range u.counters {
+			u.counters[i].invalid = true
+		}
+	}
+	return u
+}
+
+func (u *usageMeter) observe(params json.RawMessage, thread, turn string) {
+	var e tokenUsageEvent
+	if json.Unmarshal(params, &e) != nil || e.ThreadID != thread || e.TurnID != turn || e.TokenUsage == nil {
+		return
+	}
+	for i, field := range counterFields {
+		u.counters[i].observe(e.TokenUsage.Total[field])
+	}
+	u.checkSubset(cachedInputCounter, inputCounter)
+	u.checkSubset(reasoningCounter, outputCounter)
+}
+
+func (u *usageMeter) checkSubset(part, whole int) {
+	p, w := u.counters[part].value(), u.counters[whole].value()
+	if p != nil && w != nil && *p > *w {
+		u.counters[part].invalid = true
+	}
+}
+
+func (u *usageMeter) metrics() runner.Metrics {
+	return runner.Metrics{
+		InputTokens:     u.counters[inputCounter].value(),
+		CacheReadTokens: u.counters[cachedInputCounter].value(),
+		OutputTokens:    u.counters[outputCounter].value(),
+		ReasoningTokens: u.counters[reasoningCounter].value(),
+	}
+}
+
+func (u *usageMeter) totalTokens() *int64 {
+	return u.counters[totalCounter].value()
+}
