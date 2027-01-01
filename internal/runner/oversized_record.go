@@ -97,6 +97,10 @@ func (r *oversizedRecord) finishField(key string) {
 	r.long = false
 }
 
+func (r *oversizedRecord) verified() bool {
+	return r.closed && !r.invalid && r.kind != ""
+}
+
 func (r *oversizedRecord) progress() bool {
-	return r.closed && !r.invalid && r.kind != "" && r.kind != "result" && r.kind != "error"
+	return r.verified() && r.kind != "result" && r.kind != "error"
 }
