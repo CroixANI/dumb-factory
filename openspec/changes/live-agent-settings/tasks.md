@@ -12,7 +12,7 @@ Run the [repository checks](../../../AGENTS.md#before-opening-a-pull-request) fo
 
 ## 2. Local commands
 
-- [ ] 2.1 [#801](https://github.com/CroixANI/dumb-factory/issues/801). Blocked by #800. Add the owner request path, factory selection and `agents`. Validate `switch` and `reload` at the owner and refuse them until their workers honor them. Test two owners with different startup files, missing and ambiguous identity, `--config` refusal, stale generations, duplicates, timeouts, shutdown, full slots, a reload source inside a linked worktree, and `agents` output with all five settings after an unconfirmed binary-only or transport-only switch. Keep `resume` and `--once` unchanged.
+- [x] 2.1 [#801](https://github.com/CroixANI/dumb-factory/issues/801). Blocked by #800. Add the owner request path, factory selection and `agents`. Validate `switch` and `reload` at the owner and refuse them until their workers honor them. Test two owners with different startup files, missing and ambiguous identity, `--config` refusal, stale generations, duplicates, timeouts, shutdown, full slots, a reload source inside a linked worktree, and `agents` output with all five settings after an unconfirmed binary-only or transport-only switch. Keep `resume` and `--once` unchanged.
 
 ## 3. Reviewer
 

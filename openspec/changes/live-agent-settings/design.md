@@ -67,7 +67,7 @@ A factory that runs `--once`, foreground `resume` or is stopping accepts no chan
 
 `--repo OWNER/REPO` selects the factory. Without it, `switch` and `reload` use the GitHub `origin` of the current checkout. If there is none, they fail and name `--repo` and `agents`. They do not read the default configuration to find a repository, and they do not choose the only running factory. `--config` together with these commands is a usage error, since the owner already knows its file.
 
-`agents` without `--repo` lists all running continuous factories. An owner counts as running when it holds its repository lock and its record belongs to its current generation.
+`agents` without `--repo` lists all running continuous factories. An owner counts as running when it holds its repository lock and its record belongs to its current generation. To show this, the owner holds a second lock in the control directory, only while it holds the repository lock and accepts requests. Readers test the second lock in shared mode, so a check cannot make a starting factory lose its repository lock. `--once` and foreground `resume` never take it, so an old record does not make them appear in the list.
 
 Each role line of `agents` shows the provider, model, effort, binary and transport. Without the last two, an unconfirmed change of only the binary or transport of a temporary role would be invisible. The dashboard row keeps its format and gains only the suffix.
 

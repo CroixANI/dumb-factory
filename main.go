@@ -87,6 +87,7 @@ func run() int {
 		_, _ = fmt.Fprintln(flag.CommandLine.Output(), "  resume --pr <number> [--config <path>] [--debug]")
 		_, _ = fmt.Fprintln(flag.CommandLine.Output(), "  "+archiveUsage)
 		_, _ = fmt.Fprintln(flag.CommandLine.Output(), "  "+hubUsage)
+		_, _ = fmt.Fprintln(flag.CommandLine.Output(), "  "+agentsUsage)
 	}
 	flag.Parse()
 	if args := flag.Args(); len(args) > 0 {
@@ -97,6 +98,8 @@ func run() int {
 			return runArchiveCLI(args[1:], *configFlag, *debugFlag)
 		case "hub":
 			return runHubCLI(args[1:])
+		case agentsCommand, store.ControlSwitch, store.ControlReload:
+			return runControlCLI(args[0], args[1:])
 		}
 		_, _ = fmt.Fprintf(flag.CommandLine.Output(), "unknown command or unexpected argument %+q\n", args[0])
 		flag.Usage()
@@ -138,6 +141,11 @@ func run() int {
 	ctx, sched := controller.Execution(), controller.Scheduling()
 
 	cfgPath := config.ExpandHome(*configFlag)
+	startupPath, err := absoluteStartupPath(cfgPath)
+	if err != nil {
+		logger.Error("failed to resolve config path", "path", cfgPath, "err", err)
+		return exitFailure
+	}
 
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
@@ -351,6 +359,12 @@ func run() int {
 	p.OnIdle = factory.CombineIdle(idle...)
 	if !*onceFlag {
 		defer tele.collectLimits(sched, cfg, repoRoot, runner.SystemClock{})()
+		defer startAgentControl(sched, ownership, &agentControl{
+			live:      config.NewLiveAgents(cfg),
+			load:      startupFile{path: startupPath, repoRoot: repoRoot, slotsFlag: *slotsFlag, slotsSet: slotsSet}.load,
+			effective: func(store.ControlCommand) bool { return false },
+			logger:    logger,
+		})()
 	}
 	stopOwnerPRs := ownerPRs.Start(ctx)
 	res = runPool(ctx, p, tele)

@@ -281,7 +281,7 @@ After it takes the lock and before the first dispatch, the factory starts one te
 | `tasks.json` | One record per finished issue task. See [Task records](#task-records). |
 | `daily.json` | Versioned factory running time, slot time, agent usage and observed provider limit use for the latest 90 UTC days with data. See [Daily records](#daily-records). |
 | `dashboard.html` | Offline dashboard. See [Dashboard](dashboard.md). |
-| `review-records/`, `ci/`, `resume-mailbox/` | Review checkpoints, CI recovery handoffs and the resume mailbox. See [Review records](#review-records), [Failed GitHub Actions checks](#failed-github-actions-checks) and [Resume admission mailbox](#resume-admission-mailbox). |
+| `review-records/`, `ci/`, `resume-mailbox/`, `control-mailbox/` | Review checkpoints, CI recovery handoffs, the resume mailbox and the published agent settings of a running factory. See [Review records](#review-records), [Failed GitHub Actions checks](#failed-github-actions-checks), [Resume admission mailbox](#resume-admission-mailbox) and [Agents of running factories](#agents-of-running-factories). |
 
 - **One run per attempt.** Each attempt on an issue has its own run ID, including a retry and a reused slot. A run moves through the stages `preparing_worktree`, `coding`, `publishing_pr`, `reviewing`, `fixing`, `waiting_merge` and `archiving`, and ends in stage `completed`, `escalated` or `failed`. The `status` is separate: `running`, `succeeded`, `failed`, `escalated` or `interrupted`. A run in stage `completed` has status `succeeded`. A run that a shutdown stopped, or that the next start found unfinished, has status `interrupted` and keeps its last stage. The failure cause tells them apart: `shutdown` or `interruption`.
 - **Slot assignments.** A run summary keeps its original `slot`. The optional `slot_transitions` array records a timestamp and a `slot`. Zero releases the slot for background waiting. A positive number assigns a slot for repair or for waiting.
@@ -476,6 +476,26 @@ A running continuous factory accepts local resume requests through `resume-mailb
 - An accepted worker runs even if the acknowledgement write fails. The telemetry writer records `resume_accepted` and `resume_outcome` in the run's `events.jsonl`, with request ID, PR, head, step, round and a reason code.
 - A lost, invalid or late reply, or a canceled wait, leaves admission `unconfirmed`. The published request stays eligible until its deadline. The owner consumes each request at most once and never replays requests after a restart. After a crash of the owner, a client can wait up to 30 seconds and report `unconfirmed`.
 - Files are versioned JSON of at most 1 KiB, published by atomic rename. Symbolic links, changed paths and unexpected fields are rejected. The mailbox assumes a private local state directory used only by the same user. Expired files are removed one minute after their deadline, or by their age when the name holds no deadline.
+
+## Agents of running factories
+
+`dumb-factory agents` lists the running continuous factories of this state directory with the provider, model, effort, binary and transport of the coder and the reviewer. It works from any directory, reads no configuration and contacts no factory.
+
+```text
+$ dumb-factory agents
+acme/api
+  Coder     codex · CLI default · CLI default · binary codex · transport headless
+  Reviewer  Disabled
+acme/web
+  Coder     claude · opus · high · binary claude · transport headless
+  Reviewer  antigravity · CLI default · CLI default · binary agy · transport acp
+```
+
+- `--repo <owner/repo>` limits the list to one factory. If it does not run, the command exits with code `1`. `--config` and the other factory flags are refused with code `2`.
+- A factory that is stopping, runs with `--once` or runs a foreground `resume` is not listed. Files that a crashed factory left behind are ignored.
+- The factory publishes its settings in `control-mailbox/owner.json` and holds a lock on `control-mailbox/owner.lock` while it accepts requests. `agents` tests only this second lock, so it never competes for `factory.lock`. Paths, permissions and JSON follow the same rules as the [resume mailbox](#resume-admission-mailbox), with at most 64 KiB per file.
+
+Planned: `switch` and `reload` will change the agents of a running factory ([#799](https://github.com/CroixANI/dumb-factory/issues/799)). In this version the factory checks these requests and refuses every one of them. Its settings do not change.
 
 ## Archive a completed Feature
 

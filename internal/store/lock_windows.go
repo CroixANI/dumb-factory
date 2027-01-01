@@ -24,10 +24,14 @@ const (
 	lockOffsetHigh = 0x40000000
 )
 
-func lockFile(f *os.File) error {
+func lockFile(f *os.File) error { return lockFileEx(f, lockfileExclusiveLock) }
+
+func lockFileShared(f *os.File) error { return lockFileEx(f, 0) }
+
+func lockFileEx(f *os.File, flags uintptr) error {
 	ol := syscall.Overlapped{OffsetHigh: lockOffsetHigh}
 	r, _, err := procLockFileEx.Call(f.Fd(),
-		lockfileExclusiveLock|lockfileFailImmediately, 0, 1, 0,
+		flags|lockfileFailImmediately, 0, 1, 0,
 		uintptr(unsafe.Pointer(&ol)))
 	if r != 0 {
 		return nil

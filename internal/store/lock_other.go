@@ -11,4 +11,6 @@ var errLockUnsupported = errors.New("repository ownership lock is not supported 
 
 func lockFile(*os.File) error { return errLockUnsupported }
 
+func lockFileShared(*os.File) error { return errLockUnsupported }
+
 func unlockFile(*os.File) error { return errLockUnsupported }

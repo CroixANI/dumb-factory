@@ -123,18 +123,7 @@ func (f commandSourceFixture) callLog(t *testing.T) string {
 func (f commandSourceFixture) useInProcess(t *testing.T) {
 	t.Helper()
 	testcmd.Install(t, filepath.Join(f.bin, "gh"), "startup-unexpected")
-	wd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chdir(f.checkout); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := os.Chdir(wd); err != nil {
-			t.Error(err)
-		}
-	})
+	changeDir(t, f.checkout)
 	t.Setenv("PATH", f.bin)
 	t.Setenv("STARTUP_CALLS", f.calls)
 	t.Setenv("STARTUP_GIT", f.gitPath)
