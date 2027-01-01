@@ -142,6 +142,53 @@ func TestClaudeModelMissingFromLaterTotalIsPartial(t *testing.T) {
 	})
 }
 
+func TestClaudeCostAfterUnreportedCostStaysUnknownForThatDay(t *testing.T) {
+	log := `{"type":"user","timestamp":"2026-12-31T10:00:00Z"}` + "\n" +
+		`{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":10,"outputTokens":1,"cacheReadInputTokens":0,"cacheCreationInputTokens":0}}}` + "\n" +
+		`{"type":"user","timestamp":"2027-01-01T10:00:00Z"}` + "\n" +
+		`{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":20,"outputTokens":2,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":5}}}` + "\n" +
+		`{"type":"user","timestamp":"2027-01-02T10:00:00Z"}` + "\n" +
+		`{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":30,"outputTokens":3,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":7}}}` + "\n"
+	got, err := ReadClaudeSessionTotals(strings.NewReader(log))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertClaudeUsage(t, got, SessionLogUsage{Usage: []SessionUsage{
+		{Day: "2026-12-31", Model: "claude-opus-5-5", SessionTokens: claudeSessionTokens(10, 1, 0, 0)},
+		{Day: "2027-01-01", Model: "claude-opus-5-5", SessionTokens: claudeSessionTokens(10, 1, 0, 0)},
+		{Day: "2027-01-02", Model: "claude-opus-5-5", SessionTokens: claudeSessionTokens(10, 1, 0, 0), CostUSD: sessionCost(2)},
+	}})
+}
+
+func TestClaudeModelRecoveredOnLaterDayHasApproximateDays(t *testing.T) {
+	for name, gapEntry := range map[string]string{
+		"missing": ``,
+		"invalid": `,"claude-haiku-5-5":{"inputTokens":-1,"outputTokens":2,"cacheReadInputTokens":0,"cacheCreationInputTokens":0}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			log := `{"type":"user","timestamp":"2026-12-31T09:00:00Z"}` + "\n" +
+				`{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":10,"outputTokens":1,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":1},"claude-haiku-5-5":{"inputTokens":4,"outputTokens":2,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":0.25}}}` + "\n" +
+				`{"type":"assistant","timestamp":"2026-12-31T12:00:00Z"}` + "\n" +
+				`{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":15,"outputTokens":3,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":1.5}` + gapEntry + `}}` + "\n" +
+				`{"type":"assistant","timestamp":"2027-01-01T09:00:00Z"}` + "\n" +
+				`{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":15,"outputTokens":3,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":1.5},"claude-haiku-5-5":{"inputTokens":9,"outputTokens":4,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":0.5}}}` + "\n"
+			got, err := ReadClaudeSessionTotals(strings.NewReader(log))
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertClaudeUsage(t, got, SessionLogUsage{
+				Partial:         true,
+				ApproximateDays: true,
+				Usage: []SessionUsage{
+					{Day: "2026-12-31", Model: "claude-haiku-5-5", SessionTokens: claudeSessionTokens(4, 2, 0, 0), CostUSD: sessionCost(0.25)},
+					{Day: "2026-12-31", Model: "claude-opus-5-5", SessionTokens: claudeSessionTokens(15, 3, 0, 0), CostUSD: sessionCost(1.5)},
+					{Day: "2027-01-01", Model: "claude-haiku-5-5", SessionTokens: claudeSessionTokens(5, 2, 0, 0), CostUSD: sessionCost(0.25)},
+				},
+			})
+		})
+	}
+}
+
 func TestClaudeInvalidModelTotalIsLeftOutAndPartial(t *testing.T) {
 	log := `{"type":"user","timestamp":"2027-01-01T09:00:00Z"}` + "\n" +
 		`{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":10,"outputTokens":1,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":1},"../model":{"inputTokens":4,"outputTokens":2,"cacheReadInputTokens":0,"cacheCreationInputTokens":0},"claude-haiku-5-5":{"inputTokens":-1,"outputTokens":2,"cacheReadInputTokens":0,"cacheCreationInputTokens":0}}}` + "\n"

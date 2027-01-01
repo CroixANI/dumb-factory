@@ -44,8 +44,27 @@ func (c claudeCounts) zero() bool {
 }
 
 type claudeModelMark struct {
-	counts claudeCounts
-	cost   float64
+	counts         claudeCounts
+	cost           float64
+	costKnown      bool
+	unresolvedFrom string
+}
+
+func (m *claudeModelMark) leaveUnresolved(day string) {
+	m.unresolvedFrom = earlierDay(m.unresolvedFrom, day)
+}
+
+func (m *claudeModelMark) resolve(day string) string {
+	from := earlierDay(m.unresolvedFrom, day)
+	m.unresolvedFrom = ""
+	return from
+}
+
+func earlierDay(a, b string) string {
+	if a == "" || (b != "" && b < a) {
+		return b
+	}
+	return a
 }
 
 type claudeContribution struct {
@@ -53,6 +72,7 @@ type claudeContribution struct {
 	counts    claudeCounts
 	cost      float64
 	costKnown bool
+	since     string
 }
 
 func (c claudeContribution) zero() bool {
@@ -116,9 +136,7 @@ func (r *claudeTotalsReader) observe(line []byte) {
 		return
 	}
 	r.lastTime = at
-	if day := SessionDay(at); r.earliestDay == "" || day < r.earliestDay {
-		r.earliestDay = day
-	}
+	r.earliestDay = earlierDay(r.earliestDay, SessionDay(at))
 }
 
 func (r *claudeTotalsReader) total(models map[string]json.RawMessage) {
@@ -127,35 +145,49 @@ func (r *claudeTotalsReader) total(models map[string]json.RawMessage) {
 		return
 	}
 	r.totals++
+	intervalDay := r.earliestDay
+	r.earliestDay = ""
 	var contributions []claudeContribution
+	read := map[string]bool{}
 	for model, raw := range models {
-		total, ok := decodeClaudeModelTotal(model, raw)
-		if !ok {
+		if !sessionModelPattern.MatchString(model) {
 			r.result.Partial = true
 			continue
 		}
-		contribution, fell := r.advance(model, total)
+		mark := r.mark(model)
+		total, ok := decodeClaudeModelTotal(raw)
+		if !ok {
+			continue
+		}
+		read[model] = true
+		contribution, fell := advanceClaudeMark(mark, model, total)
 		if fell {
 			r.result.Partial = true
 		}
+		contribution.since = mark.resolve(intervalDay)
 		if !contribution.zero() {
 			contributions = append(contributions, contribution)
 		}
 	}
-	for model := range r.marks {
-		if _, ok := models[model]; !ok {
+	for model, mark := range r.marks {
+		if !read[model] {
 			r.result.Partial = true
+			mark.leaveUnresolved(intervalDay)
 		}
 	}
 	r.assign(contributions)
 }
 
-func (r *claudeTotalsReader) advance(model string, total claudeModelTotal) (claudeContribution, bool) {
+func (r *claudeTotalsReader) mark(model string) *claudeModelMark {
 	mark := r.marks[model]
 	if mark == nil {
-		mark = &claudeModelMark{}
+		mark = &claudeModelMark{costKnown: true}
 		r.marks[model] = mark
 	}
+	return mark
+}
+
+func advanceClaudeMark(mark *claudeModelMark, model string, total claudeModelTotal) (claudeContribution, bool) {
 	fell := false
 	advanceCount := func(high *int64, value *int64) int64 {
 		if *value < *high {
@@ -173,21 +205,22 @@ func (r *claudeTotalsReader) advance(model string, total claudeModelTotal) (clau
 		cacheRead:  advanceCount(&mark.counts.cacheRead, total.CacheReadInputTokens),
 		cacheWrite: advanceCount(&mark.counts.cacheWrite, total.CacheCreationInputTokens),
 	}
-	if total.CostUSD != nil {
-		contribution.costKnown = true
-		if cost := *total.CostUSD; cost < mark.cost {
-			fell = true
-		} else {
-			contribution.cost = cost - mark.cost
-			mark.cost = cost
-		}
+	if total.CostUSD == nil {
+		mark.costKnown = false
+		return contribution, fell
 	}
+	contribution.costKnown = mark.costKnown
+	if cost := *total.CostUSD; cost < mark.cost {
+		fell = true
+	} else {
+		contribution.cost = cost - mark.cost
+		mark.cost = cost
+	}
+	mark.costKnown = true
 	return contribution, fell
 }
 
 func (r *claudeTotalsReader) assign(contributions []claudeContribution) {
-	earliestDay := r.earliestDay
-	r.earliestDay = ""
 	if len(contributions) == 0 {
 		return
 	}
@@ -196,10 +229,10 @@ func (r *claudeTotalsReader) assign(contributions []claudeContribution) {
 		return
 	}
 	day := SessionDay(r.lastTime)
-	if earliestDay != "" && earliestDay < day {
-		r.result.ApproximateDays = true
-	}
 	for _, c := range contributions {
+		if c.since != "" && c.since < day {
+			r.result.ApproximateDays = true
+		}
 		key := [2]string{day, c.model}
 		bucket := r.buckets[key]
 		if bucket == nil {
@@ -243,10 +276,7 @@ func (r *claudeTotalsReader) usage() []SessionUsage {
 	return usage
 }
 
-func decodeClaudeModelTotal(model string, raw json.RawMessage) (claudeModelTotal, bool) {
-	if !sessionModelPattern.MatchString(model) {
-		return claudeModelTotal{}, false
-	}
+func decodeClaudeModelTotal(raw json.RawMessage) (claudeModelTotal, bool) {
 	var total claudeModelTotal
 	if json.Unmarshal(raw, &total) != nil {
 		return claudeModelTotal{}, false
