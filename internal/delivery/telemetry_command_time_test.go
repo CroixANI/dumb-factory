@@ -14,6 +14,7 @@ import (
 )
 
 func TestCommandTimeTelemetryKeepsCommandTextInPrivateTranscript(t *testing.T) {
+	requireProcessTier(t)
 	const command = "go test ./private-command-marker"
 	const diagnostic = "provider authentication failed"
 	prefix := `{"type":"error","message":"` + diagnostic + `","padding":"` + strings.Repeat("x", 400) + `"}` + "\n"

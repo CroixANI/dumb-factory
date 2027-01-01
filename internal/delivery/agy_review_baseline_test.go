@@ -15,6 +15,7 @@ const baselineTail = "func InWindow(n, end int) bool { return n <= end }"
 
 func generateHeadlessFixture(t *testing.T, size int) string {
 	t.Helper()
+	requireProcessTier(t)
 	dir := t.TempDir()
 	reviewFixture(t, dir)
 	reviewGit(t, dir, "config", "core.abbrev", "12")

@@ -65,7 +65,7 @@
 <div class="slot-head" data-key="slot-head:{{.Slot}}:{{.CycleID}}">{{with .Outside}}<span class="slot-outside-line"><span class="label slot-outside">{{.Label}} · outside slots</span>{{template "slot-chip" $}}</span>{{else}}<span class="label">Slot {{.Slot}}</span>{{end}}{{if ne .State "free"}}{{template "row-task" .}}{{end}}{{if .PRURL}}<span class="row-pr" data-key="slot-pr-row:{{.Slot}}:{{.CycleID}}">{{template "row-pr-link" .}}</span>{{end}}{{if not .Outside}}{{template "slot-chip" .}}{{end}}</div>
 {{if eq .State "free"}}<p class="muted slot-free">Free. Picks up the next labeled issue.</p>
 {{else}}<div class="slot-title" data-key="slot-title:{{.Slot}}:{{.CycleID}}">{{with .Title}}<span class="text-2">{{.}}</span>{{end}}{{template "row-elapsed" .Clock}}</div>
-{{if .AwaitsPR}}<p class="slot-no-pr">No PR yet · opens after coding</p>
+{{if .AwaitsPR}}<p class="slot-no-pr">No PR yet · {{if .Publishing}}checking and publishing{{else}}opens after coding{{end}}</p>
 {{end}}{{with .Repair}}<p class="slot-repair"><span class="label" data-repair>{{.}}</span></p>
 {{end}}{{template "slot-wait" .}}{{with .Hold}}{{template "slot-hold" .}}
 {{end}}{{with .Rail}}{{template "rail" .}}{{end}}{{end}}</article>{{end}}

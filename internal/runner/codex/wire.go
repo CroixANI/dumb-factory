@@ -32,6 +32,7 @@ type message struct {
 	kind      kind
 	id        int64
 	serverKey string
+	requestID json.RawMessage
 	method    string
 	params    json.RawMessage
 	result    json.RawMessage
@@ -58,6 +59,16 @@ type outgoing struct {
 	ID     int64  `json:"id,omitempty"`
 	Method string `json:"method"`
 	Params any    `json:"params,omitempty"`
+}
+
+type rejection struct {
+	ID    json.RawMessage `json:"id"`
+	Error rejectionError  `json:"error"`
+}
+
+type rejectionError struct {
+	Code    int64  `json:"code"`
+	Message string `json:"message"`
 }
 
 type frameResult struct {
@@ -91,7 +102,7 @@ func readFrames(r io.Reader, frames chan<- frameResult, stop <-chan struct{}) {
 	}
 }
 
-func encodeFrame(frame outgoing) ([]byte, error) {
+func encodeFrame(frame any) ([]byte, error) {
 	data, err := json.Marshal(frame)
 	if err != nil {
 		return nil, fmt.Errorf("encode App Server frame: %w", err)
@@ -123,7 +134,7 @@ func parseFrame(line []byte) (message, error) {
 		if !ok {
 			return message{}, errMalformed
 		}
-		m.kind, m.serverKey = serverRequest, key
+		m.kind, m.serverKey, m.requestID = serverRequest, key, f.ID
 		return m, nil
 	}
 	id, err := strconv.ParseInt(string(f.ID), 10, 64)

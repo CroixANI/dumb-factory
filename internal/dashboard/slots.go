@@ -41,6 +41,7 @@ type slotView struct {
 	PRURL      string
 	PRLabel    string
 	AwaitsPR   bool
+	Publishing bool
 	Turn       int
 	Started    panel.Time
 	Elapsed    string
@@ -189,7 +190,8 @@ func newSlot(snap *store.Snapshot, c store.SlotCard) slotView {
 		rail := newRail("slot:"+strconv.Itoa(c.Slot)+":"+c.CycleID, *c.Rail)
 		v.Rail = &rail
 		v.Repair = repairLabels[c.Rail.Repair]
-		v.AwaitsPR = c.PRURL == "" && cycle.PRURL == "" && beforePR(*c.Rail)
+		v.AwaitsPR = c.PRURL == "" && cycle.PRURL == "" && awaitsPR(*c.Rail)
+		v.Publishing = v.AwaitsPR && c.Rail.Active == store.RailPR
 	}
 	return v
 }
@@ -229,12 +231,16 @@ func countBusy(cards []slotView) (int, int) {
 	return busy, outside
 }
 
-func beforePR(r store.StageRail) bool {
-	if r.Workflow != store.KindIssue || r.Repair != "" || (r.Active != store.RailPrepare && r.Active != store.RailCode) {
+func awaitsPR(r store.StageRail) bool {
+	if r.Workflow != store.KindIssue || r.Repair != "" {
 		return false
 	}
-	pr, ok := r.Stage(store.RailPR)
-	return ok && pr.State == store.RailPending
+	switch r.Active {
+	case store.RailPrepare, store.RailCode, store.RailPR:
+		pr, ok := r.Stage(store.RailPR)
+		return ok && pr.State != store.RailDone
+	}
+	return false
 }
 
 func activeRun(snap *store.Snapshot, runID string) *store.RunSummary {

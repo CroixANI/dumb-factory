@@ -425,6 +425,7 @@ func TestReviewLoopReviewerError(t *testing.T) {
 }
 
 func TestReviewLoopOversizedConflictingVerdictKeepsDraft(t *testing.T) {
+	requireProcessTier(t)
 	gh := &fakeGH{}
 	l := newTestLoop(t, 3, nil, successCoder(), gh)
 	l.reviewerCfg.Provider = runner.ProviderClaude

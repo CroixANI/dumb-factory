@@ -126,6 +126,7 @@ type fakeHarness struct {
 
 func newFakeHarness(t *testing.T) *fakeHarness {
 	t.Helper()
+	requireProcessTier(t)
 	if !strings.Contains(limitEnvelope, rawLimitText) {
 		t.Fatal("quota fixture must contain the reset text checked for leaks")
 	}

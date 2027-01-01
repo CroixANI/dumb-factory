@@ -8,6 +8,11 @@ import (
 	"io"
 )
 
+const (
+	rejectedRequestCode    = -32000
+	rejectedRequestMessage = "request rejected by dumb-factory"
+)
+
 var (
 	errUnknownResponse   = errors.New("unknown or repeated App Server response ID")
 	errRepeatedRequest   = errors.New("repeated App Server request ID")
@@ -15,13 +20,14 @@ var (
 )
 
 type conn struct {
-	input   io.Writer
-	frames  chan frameResult
-	stop    chan struct{}
-	next    int64
-	pending map[int64]bool
-	seen    map[string]bool
-	err     error
+	input    io.Writer
+	frames   chan frameResult
+	stop     chan struct{}
+	next     int64
+	pending  map[int64]bool
+	seen     map[string]bool
+	draining bool
+	err      error
 }
 
 func newConn(output io.Reader, input io.Writer) *conn {
@@ -47,7 +53,7 @@ func (c *conn) fail(err error) error {
 	return c.err
 }
 
-func (c *conn) write(frame outgoing) error {
+func (c *conn) write(frame any) error {
 	if c.err != nil {
 		return c.err
 	}
@@ -63,6 +69,26 @@ func (c *conn) write(frame outgoing) error {
 
 func (c *conn) notify(method string, params any) error {
 	return c.write(outgoing{Method: method, Params: params})
+}
+
+func (c *conn) reject(m message) error {
+	return c.write(rejection{ID: m.requestID, Error: rejectionError{Code: rejectedRequestCode, Message: rejectedRequestMessage}})
+}
+
+func (c *conn) drain(ctx context.Context, handle func(message) error) error {
+	c.draining = true
+	for {
+		m, err := c.receive(ctx)
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := handle(m); err != nil {
+			return c.fail(err)
+		}
+	}
 }
 
 func (c *conn) request(method string, params any) (int64, error) {
@@ -88,6 +114,9 @@ func (c *conn) receive(ctx context.Context) (message, error) {
 	case f := <-c.frames:
 		if f.err != nil {
 			if errors.Is(f.err, io.EOF) {
+				if c.draining {
+					return message{}, c.fail(io.EOF)
+				}
 				f.err = io.ErrUnexpectedEOF
 			}
 			return message{}, c.fail(fmt.Errorf("read App Server frame: %w", f.err))

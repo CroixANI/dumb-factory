@@ -126,6 +126,9 @@ func TestIssueMonitorRevalidatesConflictReports(t *testing.T) {
 		{name: "hold added after comment", holdOnLabel: true, wantWrites: "comment\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.wantWrites != "" {
+				requireProcessTier(t)
+			}
 			dir := t.TempDir()
 			testcmd.Install(t, filepath.Join(dir, "gh"), "conflict-report-gh")
 			writes := filepath.Join(dir, "writes")

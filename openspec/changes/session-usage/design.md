@@ -11,8 +11,8 @@ Each harness stores its sessions on the local machine. We checked logs of Claude
 | Reported cost | Yes, a running total in `cost-state` entries | No |
 | Working folder | Yes | Yes |
 | Counters | Totals for the session, usually written after a turn, without a time of their own | One `token_usage_record` per model call, with its time, model, thread ID and response ID, and a total for the thread |
-| Work of subagents | Not checked | In separate logs with `parent_thread_id` |
-| Session ID for a running command | `CLAUDE_CODE_SESSION_ID` | `CODEX_THREAD_ID` is present in a T3 Code session. Its mapping to the log and its behavior in subagents still need verification. |
+| Work of subagents | Included in the root total in 2.1.346 | In separate logs with `parent_thread_id` |
+| Session ID for a running command | `CLAUDE_CODE_SESSION_ID` | `CODEX_THREAD_ID` matches `session_meta.id` in the root and child logs in 0.177.3. |
 
 No total fell in the checked logs. Of 411 Codex logs, 410 hold calls. In 409 of them the calls add up exactly to the total of the thread. The other one belongs to a subagent whose total started with inherited usage, while its calls were its own. Codex also writes an older total, `token_count`. It leaves out calls that compact the context, and it can repeat values of another session, so the command does not use it. Logs of forked Codex sessions copy the conversation but not its calls. The sum of the messages in a Claude Code log is lower than the totals in `cost-state`, because the log does not contain every model call as a message. One answer can also appear in several entries. Adding up messages is therefore only a fallback.
 
@@ -23,7 +23,7 @@ We found no documentation of these formats, so they can change with any version.
 An orchestrator in T3 Code starts its authors and reviewers as separate threads. The maintainer checked these facts on 2026-12-31 on one Linux machine with T3 Code 0.1.18, Claude Code 2.1.346 and codex-cli 0.177.3.
 
 - **Claude Code.** The log of a T3 thread is in `~/.claude/projects/<folder derived from the working folder>/`, and its entries have `cwd`. 35 of the 40 latest logs have `cost-state`. It is missing while a turn runs. `CLAUDE_CODE_SESSION_ID` is set.
-- **Codex.** `session_meta` has `cwd` and `originator: "T3 Code"`. The logs have `token_usage_record` entries.
+- **Codex.** `session_meta` has `cwd` and `originator: "T3 Code"`. In [#766](https://github.com/CroixANI/dumb-factory/issues/766) the child had a distinct ID and its own usage records. The tested forks copied context without duplicating usage records. In each `token_usage_record`, read `thread_id`, `response_id`, `model` and `usage` from the payload. Compare the increase in `payload.thread_token_usage` with the sum of distinct calls since the last total. A replay can supply a missing total but cannot add its call twice. Ignore `turn_token_usage` for this check. See the [synthetic example](../../../internal/store/testdata/codex-usage/calls.jsonl).
 - **T3 Code.** It sets `T3CODE_THREAD_ID`. It has no tool that reports the usage of a thread. This design does not expect one and does not use the variable.
 
 ## Goals / Non-Goals

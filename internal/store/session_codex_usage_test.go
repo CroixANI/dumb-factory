@@ -28,7 +28,7 @@ func codexTestLine(t *testing.T, call codexTestCall) string {
 		"usage":       map[string]int64{"input_tokens": call.input, "cached_input_tokens": call.cached, "output_tokens": call.output},
 	}
 	if call.total > 0 {
-		payload["thread_total_usage"] = map[string]int64{"input_tokens": call.total, "output_tokens": 0}
+		payload["thread_token_usage"] = map[string]int64{"input_tokens": call.total, "output_tokens": 0}
 	}
 	for key, value := range call.fields {
 		if value == nil {
@@ -124,6 +124,8 @@ func TestCodexUsageChecksThreadTotals(t *testing.T) {
 		{"contiguous across missing total", []codexTestCall{codexTestCallAt("t", "r1", 1, 100, 100), codexTestCallAt("t", "r2", 2, 40, 0), codexTestCallAt("t", "r3", 3, 10, 150)}, 150, false},
 		{"missing first total", []codexTestCall{codexTestCallAt("t", "r1", 1, 100, 0), codexTestCallAt("t", "r2", 2, 40, 140)}, 140, false},
 		{"gap after missing first total", []codexTestCall{codexTestCallAt("t", "r1", 1, 100, 0), codexTestCallAt("t", "r2", 2, 40, 180)}, 140, true},
+		{"replay supplies missing total", []codexTestCall{codexTestCallAt("t", "r1", 1, 100, 0), codexTestCallAt("t", "r1", 1, 100, 100)}, 100, false},
+		{"replay reveals gap", []codexTestCall{codexTestCallAt("t", "r1", 1, 100, 100), codexTestCallAt("t", "r1", 1, 100, 150)}, 100, true},
 		{"repeated response without total", []codexTestCall{codexTestCallAt("t", "r1", 1, 100, 100), codexTestCallAt("t", "r2", 2, 40, 0), codexTestCallAt("t", "r2", 2, 40, 0), codexTestCallAt("t", "r3", 3, 10, 150)}, 150, false},
 		{"repeated earlier response", []codexTestCall{codexTestCallAt("t", "r1", 1, 100, 100), codexTestCallAt("t", "r2", 2, 40, 140), codexTestCallAt("t", "r1", 1, 100, 100), codexTestCallAt("t", "r3", 3, 10, 150)}, 150, false},
 		{"first total above zero", []codexTestCall{codexTestCallAt("t", "r1", 1, 40, 140)}, 40, true},
@@ -324,5 +326,34 @@ func TestEachSessionLogLineSkipsOversizedLines(t *testing.T) {
 	}
 	if want := []string{"short/", "next/", "cut."}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("lines = %q, want %q", got, want)
+	}
+}
+
+func TestCodexUsageChecksEachResponseOncePerLog(t *testing.T) {
+	for _, previousLog := range []bool{false, true} {
+		for _, total := range []int64{150, 190} {
+			first := codexTestCallAt("t", "r1", 1, 100, 100)
+			middle := codexTestCallAt("t", "r2", 2, 40, 0)
+			last := codexTestCallAt("t", "r3", 3, 10, total)
+			counter := NewCodexUsageCounter()
+			meta := SessionLogMeta{ID: "t"}
+			if previousLog {
+				addCodexTestLog(t, counter, meta, codexTestLog(t, first, middle))
+			}
+			addCodexTestLog(t, counter, meta, codexTestLog(t, first, middle, middle, last))
+			if got := codexInputTotal(counter.Usage()); got != 150 || counter.Partial() != (total == 190) {
+				t.Errorf("previous log %t, total %d: counted %d, partial %t", previousLog, total, got, counter.Partial())
+			}
+		}
+	}
+}
+
+func TestCodexUsageChecksThreadInsteadOfTurn(t *testing.T) {
+	call := codexTestCallAt("t", "r1", 1, 40, 140)
+	call.fields = map[string]any{"turn_token_usage": map[string]int64{"input_tokens": 40, "output_tokens": 0}}
+	counter := NewCodexUsageCounter()
+	addCodexTestLog(t, counter, SessionLogMeta{ID: "t"}, codexTestLog(t, call))
+	if got := codexInputTotal(counter.Usage()); got != 40 || !counter.Partial() {
+		t.Errorf("input %d, partial %t, want 40 and partial", got, counter.Partial())
 	}
 }

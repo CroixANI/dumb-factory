@@ -103,7 +103,7 @@ type codexUsageRecord struct {
 	ResponseID  string          `json:"response_id"`
 	Model       string          `json:"model"`
 	Usage       json.RawMessage `json:"usage"`
-	ThreadTotal json.RawMessage `json:"thread_total_usage"`
+	ThreadTotal json.RawMessage `json:"thread_token_usage"`
 }
 
 func (s *codexLogScan) line(line []byte, terminated bool) {
@@ -128,12 +128,26 @@ func (s *codexLogScan) line(line []byte, terminated bool) {
 		s.partial = true
 		return
 	}
-	call, callTokens, ok := codexCallTokens(record.Usage)
-	if s.responses[record.ResponseID] || s.counter.responses[record.ResponseID] {
-		s.raiseThreadTotal(record.ThreadTotal, callTokens, ok)
+	_, total, totalKnown := codexCallTokens(record.ThreadTotal)
+	if s.responses[record.ResponseID] {
+		if totalKnown && (s.highTotal == nil || total > *s.highTotal) {
+			s.checkThreadTotal(total, 0)
+		}
 		return
 	}
-	s.checkThreadTotal(record.ThreadTotal, callTokens, ok)
+	call, callTokens, ok := codexCallTokens(record.Usage)
+	if !ok {
+		s.baselineLost = true
+	}
+	if totalKnown {
+		s.checkThreadTotal(total, callTokens)
+	} else {
+		s.tokensSinceTotal += callTokens
+	}
+	if s.counter.responses[record.ResponseID] {
+		s.responses[record.ResponseID] = true
+		return
+	}
 	at, err := time.Parse(time.RFC3339Nano, entry.Timestamp)
 	if !ok || err != nil || !sessionModelPattern.MatchString(record.Model) {
 		s.partial = true
@@ -144,32 +158,15 @@ func (s *codexLogScan) line(line []byte, terminated bool) {
 	s.usage[key] = addSessionTokens(s.usage[key], call)
 }
 
-func (s *codexLogScan) checkThreadTotal(raw json.RawMessage, call int64, callKnown bool) {
-	_, total, totalKnown := codexCallTokens(raw)
-	if !totalKnown {
-		s.tokensSinceTotal += call
-		return
-	}
+func (s *codexLogScan) checkThreadTotal(total, call int64) {
 	base, baseKnown := s.baselineTotal()
 	switch {
 	case s.highTotal != nil && total < *s.highTotal:
 		s.partial = true
-	case callKnown && baseKnown && total-base > s.tokensSinceTotal+call:
+	case baseKnown && total-base > s.tokensSinceTotal+call:
 		s.partial = true
 	}
 	s.recordThreadTotal(total)
-}
-
-func (s *codexLogScan) raiseThreadTotal(raw json.RawMessage, call int64, callKnown bool) {
-	_, total, known := codexCallTokens(raw)
-	switch {
-	case !known && callKnown:
-		s.tokensSinceTotal += call
-	case !known:
-		s.baselineLost = true
-	case s.highTotal == nil || total > *s.highTotal:
-		s.recordThreadTotal(total)
-	}
 }
 
 func (s *codexLogScan) recordThreadTotal(total int64) {
