@@ -87,6 +87,7 @@ type threadReply struct {
 	started   map[string]any
 	frames    []any
 	inventory [][]any
+	turn      []any
 	hangUp    bool
 }
 
@@ -126,8 +127,12 @@ func threadAttempt(t *testing.T, settings Settings, edit func(*threadReply)) (At
 	if edit != nil {
 		edit(reply)
 	}
+	batches := append([][]any{reply.frames}, reply.inventory...)
+	if reply.turn != nil {
+		batches = append(batches, reply.turn)
+	}
 	var script bytes.Buffer
-	for _, batch := range append([][]any{reply.frames}, reply.inventory...) {
+	for _, batch := range batches {
 		data, err := json.Marshal(batch)
 		if err != nil {
 			t.Fatal(err)
