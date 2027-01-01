@@ -13,6 +13,20 @@ var (
 	benchmarkName = regexp.MustCompile(`^Benchmark[\pL\p{Nd}_]*$`)
 )
 
+const restPackages = "rest"
+
+type part struct {
+	suite        string
+	index, total int
+}
+
+func (p part) String() string {
+	if p.suite == restPackages {
+		return "test other packages"
+	}
+	return fmt.Sprintf("test %s (%d/%d)", p.suite, p.index, p.total)
+}
+
 func parseShard(value string) (index, total int, err error) {
 	first, second, _ := strings.Cut(value, "/")
 	index, indexErr := strconv.Atoi(first)

@@ -3,6 +3,8 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -33,27 +35,118 @@ func TestWorkflowRunsEveryShardAndRequiresAllJobs(t *testing.T) {
 	jobs := workflowJobs(t)
 	for name, checks := range map[string][]string{
 		"test-delivery": {
-			"        shard: [1, 2, 3, 4]\n",
+			"          GORACE: atexit_sleep_ms=0\n",
 			"&& '-race -count=1' || '-short -race' }}\n",
-			"        run: go run ./scripts/testshard ${{ matrix.shard }}/${{ strategy.job-total }} $TEST_FLAGS\n",
-		},
-		"test-rest": {
-			"        run: go vet ./...\n",
-			"        run: go run ./scripts/testshard rest $TEST_FLAGS\n",
 		},
 		"test": {
 			"    name: test\n",
-			"    needs: [test-delivery, test-rest]\n",
+			"    needs: [test-delivery, test-root, test-git, test-rest]\n",
 			"    if: always()\n",
 			"          DELIVERY: ${{ needs.test-delivery.result }}\n",
+			"          ROOT: ${{ needs.test-root.result }}\n",
+			"          GIT: ${{ needs.test-git.result }}\n",
 			"          REST: ${{ needs.test-rest.result }}\n",
-			`          [[ "$DELIVERY" == success && "$REST" == success ]]` + "\n",
+			`          [[ "$DELIVERY" == success && "$ROOT" == success && "$GIT" == success && "$REST" == success ]]` + "\n",
 		},
 	} {
 		for _, check := range checks {
 			if !strings.Contains(jobs[name], check) {
 				t.Errorf("CI job %s lost %q", name, check)
 			}
+		}
+	}
+}
+
+func TestWorkflowMeasuresEveryTestJob(t *testing.T) {
+	jobs := workflowJobs(t)
+	_, command, found := strings.Cut(jobs["test-budget"], "        run: go run ./scripts/testshard budget ")
+	if !found {
+		t.Fatal("CI job test-budget does not check the budget")
+	}
+	command, _, _ = strings.Cut(command, "\n")
+	const options = `-enforce="$ENFORCE" -records "$RUNNER_TEMP/test-times" -results "$RESULTS" -summary "$GITHUB_STEP_SUMMARY" `
+	suites, found := strings.CutPrefix(command, options)
+	if !found {
+		t.Errorf("budget command = %q, want the options %q", command, options)
+	}
+	expected, err := expectedJobs(strings.Fields(suites))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var measured []string
+	const run = `        run: go run ./scripts/testshard -record "$RUNNER_TEMP/test-time.json" `
+	for name := range jobs {
+		suite, found := strings.CutPrefix(name, "test-")
+		if !found || name == "test-budget" {
+			continue
+		}
+		label, arguments := part{suite: restPackages}.String(), "rest"
+		if suite == restPackages {
+			measured = append(measured, label)
+		} else {
+			label = "test " + suite + " (${{ matrix.shard }}/${{ strategy.job-total }})"
+			arguments = suite + " ${{ matrix.shard }}/${{ strategy.job-total }}"
+			_, list, _ := strings.Cut(jobs[name], "        shard: [")
+			list, _, _ = strings.Cut(list, "]")
+			shards := strings.Split(list, ", ")
+			for i, shard := range shards {
+				if shard != strconv.Itoa(i+1) {
+					t.Errorf("CI job %s has shards %q", name, list)
+				}
+				measured = append(measured, part{suite: suite, index: i + 1, total: len(shards)}.String())
+			}
+		}
+		for _, check := range []string{"    name: " + label + "\n", "test-env\n", run + arguments + " $TEST_FLAGS\n", "upload-test-time\n"} {
+			if !strings.Contains(jobs[name], check) {
+				t.Errorf("CI job %s lost %q", name, check)
+			}
+		}
+		if strings.Contains(jobs[name], "go vet") {
+			t.Errorf("CI job %s runs go vet before its tests", name)
+		}
+	}
+	slices.Sort(expected)
+	slices.Sort(measured)
+	if !slices.Equal(expected, measured) {
+		t.Errorf("test-budget expects %q, the test jobs are %q", expected, measured)
+	}
+	for _, step := range []string{
+		"        if: always()\n" +
+			"        continue-on-error: true\n" +
+			"        uses: actions/upload-artifact@",
+		"          name: test-time-${{ env.GO_CACHE_JOB }}\n" +
+			"          path: ${{ runner.temp }}/test-time.json\n" +
+			"          overwrite: true\n",
+	} {
+		if !strings.Contains(jobs["test-delivery"], step) {
+			t.Errorf("CI job test-delivery lost %q", step)
+		}
+	}
+}
+
+func TestWorkflowEnforcesTheBudgetOnlyInPullRequests(t *testing.T) {
+	jobs := workflowJobs(t)
+	for _, check := range []string{
+		"    name: test-budget\n",
+		"    needs: [test-delivery, test-root, test-git, test-rest]\n",
+		"    if: always()\n",
+		"        continue-on-error: true\n" +
+			"        uses: actions/download-artifact@",
+		"          pattern: test-time-*\n" +
+			"          path: ${{ runner.temp }}/test-times\n",
+		"          ENFORCE: ${{ github.event_name == 'pull_request' && !inputs.full }}\n",
+		"          RESULTS: ${{ join(needs.*.result, ' ') }}\n",
+	} {
+		if !strings.Contains(jobs["test-budget"], check) {
+			t.Errorf("CI job test-budget lost %q", check)
+		}
+	}
+	for name, job := range jobs {
+		if name != "test-budget" && strings.Contains(job, "needs.test-budget") {
+			t.Errorf("CI job %s depends on test-budget", name)
+		}
+		if strings.Contains(job, "timeout") {
+			t.Errorf("CI job %s limits the test time with a timeout", name)
 		}
 	}
 }
@@ -83,6 +176,7 @@ func TestWorkflowRunsLintJobsInParallelAndRequiresAll(t *testing.T) {
 		},
 		"vet": {
 			"          go-version: '1.27'\n",
+			"        run: go vet ./...\n",
 			"          CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go vet ./...\n",
 			"          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go vet ./...\n",
 		},
@@ -126,6 +220,8 @@ func TestWorkflowReusesResultsFromMainInPullRequests(t *testing.T) {
 	jobs := workflowJobs(t)
 	for name, prefix := range map[string]string{
 		"test-delivery": "go-test-delivery-${{ matrix.shard }}",
+		"test-root":     "go-test-root-${{ matrix.shard }}",
+		"test-git":      "go-test-git-${{ matrix.shard }}",
 		"test-rest":     "go-test-rest",
 	} {
 		job := jobs[name]
@@ -171,7 +267,7 @@ func TestWorkflowReusesResultsFromMainInPullRequests(t *testing.T) {
 			t.Errorf("CI job test-delivery lost %q", step)
 		}
 	}
-	for _, name := range []string{"test-delivery", "test-rest"} {
+	for _, name := range []string{"test-delivery", "test-root", "test-git", "test-rest"} {
 		for _, line := range strings.Split(jobs[name], "\n") {
 			field := strings.TrimSpace(line)
 			if strings.HasPrefix(field, "key: ") || strings.HasPrefix(field, "restore-keys: ") {

@@ -60,14 +60,50 @@ four parallel jobs succeed. `lint source` checks formatting and runs
 golangci-lint. `build release targets (Go 1.21.0)` and
 `build release targets (Go 1.27)` build all five release targets with
 `CGO_ENABLED=0`. The minimum build sets `GOTOOLCHAIN=local` to prevent automatic
-upgrades. `vet release targets` vets `darwin/arm64` and `windows/amd64` with
-`CGO_ENABLED=0`.
+upgrades. `vet release targets` runs `go vet ./...` for Linux. It also vets
+`darwin/arm64` and `windows/amd64` with `CGO_ENABLED=0`.
 Formatting, lint, vet and tests run on Go 1.27.
-The `test` job passes only when all jobs named `test ...` succeed. Four of them
-split the tests of `internal/delivery`. `test other packages` runs `go vet ./...`
-and the tests of every other package. The split is computed from `go test -list`.
-Run `go run ./scripts/testshard 1/4 -short -race` to run one part locally or
-`go run ./scripts/testshard rest -short -race` to run the other packages.
+
+The `test` job passes only when all these parallel jobs succeed:
+
+| Jobs | Tests |
+| --- | --- |
+| `test delivery (1/6)` to `(6/6)` | `internal/delivery` |
+| `test root (1/4)` to `(4/4)` | the root package |
+| `test git (1/2)` to `(2/2)` | `internal/git` |
+| `test other packages` | every other package |
+
+The parts of a package are computed from `go test -list`. Each test belongs to
+exactly one part, and a new test joins a part automatically. Use the same command
+to run one job locally:
+
+```sh
+go run ./scripts/testshard root 1/4 -short -race
+go run ./scripts/testshard rest -short -race
+```
+
+### Test time budget
+
+In a pull request, each of these jobs has a budget of 120 seconds. The
+`test-budget` job compares the time of every job with the budget and lists the
+times in its job summary. The jobs run in parallel, so the budget applies to the
+slowest job. The times are not added up.
+
+The time covers the whole run of `scripts/testshard`: test listing, compilation,
+linking and execution. The wait for a runner, the environment setup and the
+compilation of `scripts/testshard` itself are not included.
+
+In a pull request, `test-budget` fails when a job takes more than 120 seconds,
+has no time record or does not succeed. It is not a required check. It never
+stops the tests. Pushes to `main`, manual runs and releases have no time limit.
+There `test-budget` only reports the times. The nightly workflow does not
+measure the budget.
+
+If a job exceeds the budget, make its tests faster or split it into more parts.
+Change the `matrix.shard` list of the job and the part counts in the `test-budget`
+job together. A test in `scripts/testshard` compares them.
+
+### Go cache in CI
 
 In a pull request, the `test ...` jobs restore the newest Go cache saved on
 `main`. The cache holds build outputs and test results. A package whose inputs
@@ -85,9 +121,13 @@ content. It skips symlinks. The root package lists the whole repository,
 including `.git`, so its tests always run. Go does not record a file that only a
 child process reads. Avoid tests that depend on such a file.
 
+### Full suite and other platforms
+
 Windows and macOS also run the restricted PATH test on native runners.
-Trigger **CI** manually for all checks with the full suite. Tag and milestone
-releases require that same full workflow before publishing.
+Trigger **CI** manually for all checks with the full suite: open the **Actions**
+tab, select **CI**, then **Run workflow** and the branch. The same jobs then run
+with `-race -count=1`. Tag and milestone releases require that same full workflow
+before publishing.
 
 Run `go run ./scripts/release targets` to list the CI platforms or
 `go run ./scripts/release targets 1.2.3` to see the release build order and

@@ -1,0 +1,30 @@
+## Test budget
+
+{{if .Enforced -}}
+Each test job of a pull request has a budget of {{.Budget}} seconds.
+{{- else -}}
+Report only. The budget of {{.Budget}} seconds for each test job applies only to pull requests.
+{{- end}}
+
+| Job | Mode | Time, s | Budget, s | Over budget, s | Exit code |
+| --- | --- | ---: | ---: | ---: | ---: |
+{{range .Jobs -}}
+{{if .Recorded -}}
+| {{.Job}} | {{.Mode}} | {{printf "%.2f" .Seconds}} | {{$.Budget}} | {{if .Over}}**{{printf "%.2f" .Over}}**{{else}}0{{end}} | {{.ExitCode}} |
+{{else -}}
+| {{.Job}} | no record | - | {{$.Budget}} | - | - |
+{{end -}}
+{{end}}
+{{- if .Slowest.Recorded}}
+Maximum over the parallel jobs: **{{printf "%.2f" .Slowest.Seconds}} s** in {{.Slowest.Job}}.
+{{end}}
+{{- if and .Enforced .Problems}}
+The budget is exceeded or not confirmed:
+{{range .Problems}}
+- {{.}}
+{{- end}}
+{{end}}
+The time is measured for the whole test command of each job: test listing, compilation, linking and execution.
+The jobs run in parallel. The budget applies to the slowest job, and the times are not added up.
+The wait for a runner, the environment setup and the compilation of `scripts/testshard` are not included.
+The steps of each job show their own times.

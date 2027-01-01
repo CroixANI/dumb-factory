@@ -91,6 +91,8 @@ jobs:
         with:
           go-version: '1.27'
           cache: false
+      - name: Vet Linux
+        run: go vet ./...
       - name: Vet release targets (CGO disabled)
         run: |
           CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go vet ./...
@@ -118,7 +120,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     runs-on: ubuntu-latest
     env:
       GO_CACHE_JOB: go-test-delivery-${{ matrix.shard }}
@@ -152,10 +154,22 @@ jobs:
       - &set-content-times
         name: Derive modification times from content
         run: go run ./scripts/contenttimes
+      # Without this GORACE option, a program built with -race waits one second before it exits with code 0.
       - name: Test
-        env: &test-flags
+        env: &test-env
+          GORACE: atexit_sleep_ms=0
           TEST_FLAGS: ${{ (inputs.full || github.event_name == 'workflow_dispatch') && '-race -count=1' || '-short -race' }}
-        run: go run ./scripts/testshard ${{ matrix.shard }}/${{ strategy.job-total }} $TEST_FLAGS
+        run: go run ./scripts/testshard -record "$RUNNER_TEMP/test-time.json" delivery ${{ matrix.shard }}/${{ strategy.job-total }} $TEST_FLAGS
+      # A lost record fails test-budget. It must not fail the required test check.
+      - &upload-test-time
+        name: Upload the test time
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-time-${{ env.GO_CACHE_JOB }}
+          path: ${{ runner.temp }}/test-time.json
+          overwrite: true
       - &save-go-cache
         name: Save the Go cache for pull requests
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -163,6 +177,58 @@ jobs:
         with:
           path: ~/.cache/go-build
           key: ${{ steps.go-cache.outputs.prefix }}${{ github.run_id }}
+
+  test-root:
+    name: test root (${{ matrix.shard }}/${{ strategy.job-total }})
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    runs-on: ubuntu-latest
+    env:
+      GO_CACHE_JOB: go-test-root-${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: '1.27'
+          cache: false
+      - *go-cache-prefix
+      - *restore-go-cache
+      - *set-content-times
+      - name: Test
+        env: *test-env
+        run: go run ./scripts/testshard -record "$RUNNER_TEMP/test-time.json" root ${{ matrix.shard }}/${{ strategy.job-total }} $TEST_FLAGS
+      - *upload-test-time
+      - *save-go-cache
+
+  test-git:
+    name: test git (${{ matrix.shard }}/${{ strategy.job-total }})
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    runs-on: ubuntu-latest
+    env:
+      GO_CACHE_JOB: go-test-git-${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: '1.27'
+          cache: false
+      - *go-cache-prefix
+      - *restore-go-cache
+      - *set-content-times
+      - name: Test
+        env: *test-env
+        run: go run ./scripts/testshard -record "$RUNNER_TEMP/test-time.json" git ${{ matrix.shard }}/${{ strategy.job-total }} $TEST_FLAGS
+      - *upload-test-time
+      - *save-go-cache
 
   test-rest:
     name: test other packages
@@ -180,27 +246,54 @@ jobs:
       - *go-cache-prefix
       - *restore-go-cache
       - *set-content-times
-      - name: Vet
-        run: go vet ./...
       - name: Test
-        env: *test-flags
-        run: go run ./scripts/testshard rest $TEST_FLAGS
+        env: *test-env
+        run: go run ./scripts/testshard -record "$RUNNER_TEMP/test-time.json" rest $TEST_FLAGS
+      - *upload-test-time
       - *save-go-cache
 
   # Branch protection requires this check by name. A skipped required check counts as passed, so always run it.
   test:
     name: test
-    needs: [test-delivery, test-rest]
+    needs: [test-delivery, test-root, test-git, test-rest]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Require every test job to succeed
         env:
           DELIVERY: ${{ needs.test-delivery.result }}
+          ROOT: ${{ needs.test-root.result }}
+          GIT: ${{ needs.test-git.result }}
           REST: ${{ needs.test-rest.result }}
         run: |
-          echo "test-delivery: $DELIVERY, test-rest: $REST"
-          [[ "$DELIVERY" == success && "$REST" == success ]]
+          echo "test-delivery: $DELIVERY, test-root: $ROOT, test-git: $GIT, test-rest: $REST"
+          [[ "$DELIVERY" == success && "$ROOT" == success && "$GIT" == success && "$REST" == success ]]
+
+  # Not a required check. It fails only in pull requests. Other runs have no time limit and only report their times.
+  test-budget:
+    name: test-budget
+    needs: [test-delivery, test-root, test-git, test-rest]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: '1.27'
+          cache: false
+      - name: Download the test times
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: test-time-*
+          path: ${{ runner.temp }}/test-times
+      - name: Compare the test times with the budget
+        env:
+          ENFORCE: ${{ github.event_name == 'pull_request' && !inputs.full }}
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: go run ./scripts/testshard budget -enforce="$ENFORCE" -records "$RUNNER_TEMP/test-times" -results "$RESULTS" -summary "$GITHUB_STEP_SUMMARY" delivery/6 root/4 git/2 rest
 
   runtime-path:
     name: restricted runtime PATH (${{ matrix.os }})
