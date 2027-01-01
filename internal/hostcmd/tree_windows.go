@@ -1,19 +1,38 @@
 package hostcmd
 
 import (
+	"errors"
 	"fmt"
 	"os/exec"
 	"syscall"
+	"unsafe"
 )
 
-const processSetQuota = 0x0100
+const (
+	processSetQuota                     = 0x0100
+	jobObjectBasicAccountingInformation = 1
+)
 
 var (
-	kernel32                 = syscall.NewLazyDLL("kernel32.dll")
-	createJobObject          = kernel32.NewProc("CreateJobObjectW")
-	assignProcessToJobObject = kernel32.NewProc("AssignProcessToJobObject")
-	terminateJobObject       = kernel32.NewProc("TerminateJobObject")
+	kernel32                  = syscall.NewLazyDLL("kernel32.dll")
+	createJobObject           = kernel32.NewProc("CreateJobObjectW")
+	assignProcessToJobObject  = kernel32.NewProc("AssignProcessToJobObject")
+	terminateJobObject        = kernel32.NewProc("TerminateJobObject")
+	queryInformationJobObject = kernel32.NewProc("QueryInformationJobObject")
+
+	errClosedJob = errors.New("closed job object")
 )
+
+type jobAccounting struct {
+	TotalUserTime             int64
+	TotalKernelTime           int64
+	ThisPeriodTotalUserTime   int64
+	ThisPeriodTotalKernelTime int64
+	TotalPageFaultCount       uint32
+	TotalProcesses            uint32
+	ActiveProcesses           uint32
+	TotalTerminatedProcesses  uint32
+}
 
 func isolateProcessGroup(cmd *exec.Cmd) {
 	if cmd.SysProcAttr == nil {
@@ -56,4 +75,26 @@ func (t *ProcessTree) terminate() error {
 		_, _, _ = terminateJobObject.Call(t.job.handle, 1)
 	}
 	return err
+}
+
+func (t *ProcessTree) terminateDescendants() error {
+	if t.job.handle == 0 {
+		return errClosedJob
+	}
+	if ok, _, callErr := terminateJobObject.Call(t.job.handle, 1); ok == 0 {
+		return fmt.Errorf("terminate job object: %w", callErr)
+	}
+	return nil
+}
+
+func (t *ProcessTree) survivors() (bool, error) {
+	if t.job.handle == 0 {
+		return false, errClosedJob
+	}
+	var info jobAccounting
+	ok, _, callErr := queryInformationJobObject.Call(t.job.handle, jobObjectBasicAccountingInformation, uintptr(unsafe.Pointer(&info)), unsafe.Sizeof(info), 0)
+	if ok == 0 {
+		return false, fmt.Errorf("query job object: %w", callErr)
+	}
+	return info.ActiveProcesses != 0, nil
 }

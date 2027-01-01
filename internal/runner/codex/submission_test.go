@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"dumb-factory/internal/mcp"
+	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
 	"dumb-factory/internal/testcmd"
 	"dumb-factory/internal/testcmd/codexpeer"
@@ -52,6 +53,17 @@ func registeredArgs(args []string) []string {
 }
 
 func publish(args []string, arguments json.RawMessage) {
+	endpoint, err := submissionEndpoint(args)
+	testcmd.Must(err)
+	frame, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{
+		"name": endpoint.Name(), "arguments": arguments,
+		"_meta": map[string]any{"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": map[string]any{}},
+	}})
+	testcmd.Must(err)
+	testcmd.Must(mcp.Serve(bytes.NewReader(append(frame, '\n')), io.Discard, endpoint))
+}
+
+func submissionEndpoint(args []string) (runner.SubmissionEndpoint, error) {
 	child := registeredArgs(args)
 	var scope store.AttemptScope
 	flags := flag.NewFlagSet("mcp", flag.PanicOnError)
@@ -66,14 +78,7 @@ func publish(args []string, arguments json.RawMessage) {
 	id := flags.String("attempt", "", "")
 	dir := flags.String("attempt-dir", "", "")
 	testcmd.Must(flags.Parse(child[1:]))
-	endpoint, err := store.OpenSubmissionEndpoint(*dir, *id, scope)
-	testcmd.Must(err)
-	frame, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{
-		"name": endpoint.Name(), "arguments": arguments,
-		"_meta": map[string]any{"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": map[string]any{}},
-	}})
-	testcmd.Must(err)
-	testcmd.Must(mcp.Serve(bytes.NewReader(append(frame, '\n')), io.Discard, endpoint))
+	return store.OpenSubmissionEndpoint(*dir, *id, scope)
 }
 
 func toolItem(frame map[string]any) map[string]any {

@@ -215,6 +215,80 @@ func TestAttemptConsumptionRevalidates(t *testing.T) {
 	}
 }
 
+func TestAttemptRevocationEndsSubmissionAuthority(t *testing.T) {
+	root := attemptRoot(t)
+	scope := reviewScope()
+	a := newTestAttempt(t, root, scope)
+	endpoint, err := OpenSubmissionEndpoint(a.Dir(), a.ID(), scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := endpoint.Submit(attemptApproval("before")); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := a.Revoke(); err != nil {
+			t.Fatalf("Revoke: %v", err)
+		}
+	}
+	if _, err := OpenSubmissionEndpoint(a.Dir(), a.ID(), scope); err == nil {
+		t.Error("a revoked attempt accepted a new endpoint")
+	}
+	if _, err := a.CheckPublished(); err == nil {
+		t.Error("a revoked attempt reported its result")
+	}
+	if got, err := a.Consume(); err == nil || got.Review != nil {
+		t.Fatalf("Consume = %+v, %v; want a revoked attempt", got, err)
+	}
+	if entries, err := os.ReadDir(root); err != nil || len(entries) != 0 {
+		t.Errorf("runtime root entries = %v, %v; want none", entries, err)
+	}
+}
+
+func TestAttemptRevocationPreservesAReplacedBinding(t *testing.T) {
+	for name, replace := range map[string]func(t *testing.T, path string){
+		"empty directory": func(t *testing.T, path string) {
+			if err := os.Mkdir(path, DirPerm); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"symlink": func(t *testing.T, path string) {
+			if err := os.Symlink(filepath.Join(filepath.Dir(path), "elsewhere"), path); err != nil {
+				t.Skipf("symlink unavailable: %v", err)
+			}
+		},
+		"public file": func(t *testing.T, path string) {
+			if runtime.GOOS == "windows" {
+				t.Skip("file modes are not private on Windows")
+			}
+			if err := os.WriteFile(path, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(path, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := newTestAttempt(t, attemptRoot(t), reviewScope())
+			binding := filepath.Join(a.Dir(), attemptConfig)
+			if err := os.Remove(binding); err != nil {
+				t.Fatal(err)
+			}
+			replace(t, binding)
+			if err := a.Revoke(); err == nil {
+				t.Error("Revoke removed a replaced binding")
+			}
+			if err := a.Cleanup(); err == nil {
+				t.Error("Cleanup removed a replaced binding")
+			}
+			if _, err := os.Lstat(binding); err != nil {
+				t.Errorf("replaced binding: %v, want it preserved", err)
+			}
+		})
+	}
+}
+
 func TestAttemptRefusesUnsafePaths(t *testing.T) {
 	root := attemptRoot(t)
 	scope := reviewScope()

@@ -27,6 +27,7 @@ type conn struct {
 	pending  map[int64]bool
 	seen     map[string]bool
 	draining bool
+	ended    bool
 	err      error
 }
 
@@ -91,6 +92,22 @@ func (c *conn) drain(ctx context.Context, handle func(message) error) error {
 	}
 }
 
+func (c *conn) sendUnanswered(method string, params any) error {
+	c.next++
+	data, err := encodeFrame(outgoing{ID: c.next, Method: method, Params: params})
+	if err != nil {
+		return err
+	}
+	_, err = c.input.Write(data)
+	return err
+}
+
+func (c *conn) discard() {
+	for !c.ended {
+		c.ended = (<-c.frames).err != nil
+	}
+}
+
 func (c *conn) request(method string, params any) (int64, error) {
 	if c.err != nil {
 		return 0, c.err
@@ -113,6 +130,7 @@ func (c *conn) receive(ctx context.Context) (message, error) {
 		return message{}, c.fail(ctx.Err())
 	case f := <-c.frames:
 		if f.err != nil {
+			c.ended = true
 			if errors.Is(f.err, io.EOF) {
 				if c.draining {
 					return message{}, c.fail(io.EOF)

@@ -80,6 +80,9 @@ func runFixture(c testcmd.Command) int {
 		c.StartHeartbeat(c.Data[0])
 		time.Sleep(holderLifetime)
 		return 0
+	case "orphan-heartbeat":
+		c.StartHeartbeat(c.Data[0])
+		return 0
 	case "await-release":
 		testcmd.Write(c.Data[0], "")
 		for deadline := time.Now().Add(holderLifetime); !testcmd.Exists(c.Data[1]); time.Sleep(time.Millisecond) {
