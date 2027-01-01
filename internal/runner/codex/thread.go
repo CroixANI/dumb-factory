@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"dumb-factory/internal/store"
 )
@@ -18,9 +19,13 @@ const (
 	readOnlySandbox     = "read-only"
 	readOnlyPolicy      = "readOnly"
 	effortConfig        = "model_reasoning_effort"
+	errorNotice         = "error"
 )
 
-var errThread = errors.New("unverified Codex App Server thread")
+var (
+	errThread            = errors.New("unverified Codex App Server thread")
+	startupEventPrefixes = []string{"thread/", "turn/", "item/", "rawResponseItem/"}
+)
 
 type Settings struct {
 	Model  string
@@ -116,10 +121,14 @@ func (s *server) startThread(ctx context.Context, dir string, want Settings) (Th
 			return Thread{}, s.conn.fail(err)
 		}
 	}
-	if started.ID != thread.ID || !started.Ephemeral || !sameDir(dir, started.Cwd) {
+	if started.ID != thread.ID || !started.fresh(s.version) || !sameDir(dir, started.Cwd) {
 		return Thread{}, s.conn.fail(fmt.Errorf("%w: started thread", errThread))
 	}
 	return thread, nil
+}
+
+func (t threadInfo) fresh(version string) bool {
+	return t.ID != "" && t.Ephemeral && t.Turns != nil && len(t.Turns) == 0 && t.CLIVersion == version
 }
 
 func acceptThreadNotice(m message, started **threadInfo) error {
@@ -127,7 +136,7 @@ func acceptThreadNotice(m message, started **threadInfo) error {
 		return errUnexpectedTraffic
 	}
 	if m.method != threadStartedMethod {
-		return nil
+		return rejectStartupEvent(m.method)
 	}
 	if *started != nil {
 		return errUnexpectedTraffic
@@ -137,6 +146,18 @@ func acceptThreadNotice(m message, started **threadInfo) error {
 		return errMalformed
 	}
 	*started = &notice.Thread
+	return nil
+}
+
+func rejectStartupEvent(method string) error {
+	if method == errorNotice {
+		return errUnexpectedTraffic
+	}
+	for _, prefix := range startupEventPrefixes {
+		if strings.HasPrefix(method, prefix) {
+			return errUnexpectedTraffic
+		}
+	}
 	return nil
 }
 
@@ -150,7 +171,7 @@ func verifyThread(dir, version string, want Settings, r threadStartResult) (Thre
 		step string
 		ok   bool
 	}{
-		{"thread", r.Thread.ID != "" && r.Thread.Ephemeral && len(r.Thread.Turns) == 0 && r.Thread.CLIVersion == version},
+		{"thread", r.Thread.fresh(version)},
 		{"working directory", sameDir(dir, r.Cwd) && sameDir(dir, r.Thread.Cwd)},
 		{"approval policy", json.Unmarshal(r.ApprovalPolicy, &policy) == nil && policy == approvalNever},
 		{"sandbox", r.Sandbox.Type == readOnlyPolicy && r.Sandbox.NetworkAccess != nil && !*r.Sandbox.NetworkAccess},

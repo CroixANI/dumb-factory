@@ -198,12 +198,30 @@ func TestOpenSessionStartsAVerifiedReadOnlyThread(t *testing.T) {
 	}
 }
 
+type rejectedThread struct {
+	settings Settings
+	edit     func(*threadReply)
+	want     error
+}
+
+func startupEventCases() map[string]rejectedThread {
+	cases := map[string]rejectedThread{}
+	for _, method := range []string{"turn/started", "turn/completed", "thread/tokenUsage/updated", "item/completed", "error"} {
+		event := map[string]any{"method": method, "params": map[string]any{"threadId": "thread-fixture-1"}}
+		cases[method+" before the response"] = rejectedThread{
+			edit: func(r *threadReply) { r.frames = []any{event, r.response, r.notice} },
+			want: errUnexpectedTraffic,
+		}
+		cases[method+" before the started thread"] = rejectedThread{
+			edit: func(r *threadReply) { r.frames = []any{r.response, event, r.notice} },
+			want: errUnexpectedTraffic,
+		}
+	}
+	return cases
+}
+
 func TestOpenSessionRejectsAnUnverifiedThreadBeforeAssignment(t *testing.T) {
-	for name, tc := range map[string]struct {
-		settings Settings
-		edit     func(*threadReply)
-		want     error
-	}{
+	cases := map[string]rejectedThread{
 		"other requested model":  {settings: Settings{Model: "gpt-requested"}, want: errThread},
 		"other requested effort": {settings: Settings{Effort: "low"}, want: errThread},
 		"unreported requested effort": {
@@ -238,10 +256,20 @@ func TestOpenSessionRejectsAnUnverifiedThreadBeforeAssignment(t *testing.T) {
 		},
 		"persistent thread":         {edit: func(r *threadReply) { r.thread["ephemeral"] = false }, want: errThread},
 		"thread with history":       {edit: func(r *threadReply) { r.thread["turns"] = []any{map[string]any{"id": "turn-old"}} }, want: errThread},
+		"thread without history":    {edit: func(r *threadReply) { delete(r.thread, "turns") }, want: errThread},
+		"thread with null history":  {edit: func(r *threadReply) { r.thread["turns"] = nil }, want: errThread},
 		"other CLI version":         {edit: func(r *threadReply) { r.thread["cliVersion"] = "0.150.0" }, want: errThread},
 		"missing thread ID":         {edit: func(r *threadReply) { r.thread["id"] = "" }, want: errThread},
 		"other started thread":      {edit: func(r *threadReply) { r.started["id"] = "thread-other" }, want: errThread},
 		"persistent started thread": {edit: func(r *threadReply) { r.started["ephemeral"] = false }, want: errThread},
+		"started thread with history": {
+			edit: func(r *threadReply) { r.started["turns"] = []any{map[string]any{"id": "turn-old"}} },
+			want: errThread,
+		},
+		"started thread without history":     {edit: func(r *threadReply) { delete(r.started, "turns") }, want: errThread},
+		"started thread with null history":   {edit: func(r *threadReply) { r.started["turns"] = nil }, want: errThread},
+		"started thread other CLI version":   {edit: func(r *threadReply) { r.started["cliVersion"] = "0.150.0" }, want: errThread},
+		"started thread without CLI version": {edit: func(r *threadReply) { delete(r.started, "cliVersion") }, want: errThread},
 		"repeated started thread": {
 			edit: func(r *threadReply) { r.frames = []any{r.notice, r.notice, r.response} },
 			want: errUnexpectedTraffic,
@@ -261,7 +289,11 @@ func TestOpenSessionRejectsAnUnverifiedThreadBeforeAssignment(t *testing.T) {
 			edit: func(r *threadReply) { r.frames, r.hangUp = []any{r.response}, true },
 			want: io.ErrUnexpectedEOF,
 		},
-	} {
+	}
+	for name, tc := range startupEventCases() {
+		cases[name] = tc
+	}
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			a, root := threadAttempt(t, tc.settings, tc.edit)
 			s, err := openSession(context.Background(), a)
