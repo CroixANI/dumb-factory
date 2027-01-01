@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -25,10 +26,13 @@ const (
 	configFile    = "config.toml"
 	systemDir     = "/etc/codex"
 	managedFile   = "managed_config.toml"
+	maxConfigSize = 1 << 20
 )
 
 var (
-	errIsolation = errors.New("cannot isolate the Codex App Server attempt")
+	errIsolation    = errors.New("cannot isolate the Codex App Server attempt")
+	errRelativeHome = errors.New("relative " + codexHomeEnv)
+	errUnsafeConfig = errors.New("configuration is not a regular file of at most 1 MiB")
 
 	isolationConfig = []string{
 		`notify=[]`,
@@ -119,7 +123,7 @@ func checkConfigSources(checkout string) error {
 		return fmt.Errorf("%w: %w", errIsolation, err)
 	}
 	for _, source := range sources {
-		data, err := os.ReadFile(source)
+		data, err := readConfig(source)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
@@ -133,8 +137,41 @@ func checkConfigSources(checkout string) error {
 	return nil
 }
 
+func readConfig(path string) ([]byte, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxConfigSize {
+		return nil, fmt.Errorf("%s: %w", path, errUnsafeConfig)
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	opened, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !os.SameFile(info, opened) {
+		return nil, fmt.Errorf("%s: %w", path, errUnsafeConfig)
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxConfigSize+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxConfigSize {
+		return nil, fmt.Errorf("%s: %w", path, errUnsafeConfig)
+	}
+	return data, nil
+}
+
 func configSources(checkout string) ([]string, error) {
 	home := os.Getenv(codexHomeEnv)
+	if home != "" && !filepath.IsAbs(home) {
+		return nil, errRelativeHome
+	}
 	if home == "" {
 		user, err := os.UserHomeDir()
 		if err != nil {

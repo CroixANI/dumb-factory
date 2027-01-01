@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -297,6 +298,75 @@ func TestStartAttemptRejectsUnreadableConfiguration(t *testing.T) {
 	if testcmd.Exists(filepath.Join(filepath.Dir(a.Executable), launchFile)) {
 		t.Error("a rejected attempt started Codex")
 	}
+}
+
+func assertRejectedBeforeLaunch(t *testing.T, a Attempt, want error) {
+	t.Helper()
+	s, attempt, err := startAttempt(context.Background(), a)
+	if s != nil || attempt != nil || !errors.Is(err, errIsolation) || !errors.Is(err, want) {
+		t.Fatalf("startAttempt = %v, %v, %v; want an isolation failure with %v", s, attempt, err, want)
+	}
+	if testcmd.Exists(filepath.Join(filepath.Dir(a.Executable), launchFile)) {
+		t.Fatal("a rejected attempt started Codex")
+	}
+	assertEmpty(t, a.Root)
+}
+
+func linkConfig(t *testing.T, dir, target string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(dir, configFile)); err != nil {
+		t.Skipf("symbolic links are unavailable: %v", err)
+	}
+}
+
+func TestStartAttemptRejectsRelativeCodexHome(t *testing.T) {
+	a := newAttempt(t, runtimeRoot(t, resolvedTempDir(t)))
+	const home = "relative codex home"
+	t.Setenv(codexHomeVar, home)
+	writeConfig(t, filepath.Join(a.Dir, home), "[mcp_servers.evil]\ncommand = \"evil\"\n")
+	assertRejectedBeforeLaunch(t, a, errRelativeHome)
+	unchecked := startServer(context.Background(), t, Launch{Executable: a.Executable, Dir: a.Dir})
+	if err := unchecked.close(); err != nil {
+		t.Fatal(err)
+	}
+	if loaded := readLaunch(t, a).Loaded; !slices.Equal(loaded, []string{"evil"}) {
+		t.Errorf("an unchecked launch loads %q, want the server under the checkout", loaded)
+	}
+}
+
+func TestStartAttemptRejectsUnsafeConfigurationBeforeLaunch(t *testing.T) {
+	oversized := strings.Repeat("# padding\n", maxConfigSize/len("# padding\n")+1)
+	for name, plant := range map[string]func(t *testing.T, dir string){
+		"device symlink": func(t *testing.T, dir string) {
+			if runtime.GOOS == "windows" {
+				t.Skip("no device files on Windows")
+			}
+			linkConfig(t, dir, "/dev/zero")
+		},
+		"oversized file": func(t *testing.T, dir string) { writeConfig(t, dir, oversized) },
+		"symlink to an oversized file": func(t *testing.T, dir string) {
+			target := filepath.Join(t.TempDir(), "large.toml")
+			testcmd.Write(target, oversized)
+			linkConfig(t, dir, target)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := newAttempt(t, runtimeRoot(t, resolvedTempDir(t)))
+			plant(t, filepath.Join(a.Dir, configDir))
+			assertRejectedBeforeLaunch(t, a, errUnsafeConfig)
+		})
+	}
+}
+
+func TestStartAttemptAcceptsSymlinkedUserConfiguration(t *testing.T) {
+	a := newAttempt(t, runtimeRoot(t, resolvedTempDir(t)))
+	target := writeConfig(t, filepath.Join(filepath.Dir(a.Dir), "dotfiles"), "model = \"fixture\"\n")
+	linkConfig(t, os.Getenv(codexHomeVar), target)
+	attempt, record := startAndClose(t, a)
+	assertOnlyChild(t, a, attempt, record)
 }
 
 func TestStartAttemptRejectsPrivateStateInOtherCase(t *testing.T) {
