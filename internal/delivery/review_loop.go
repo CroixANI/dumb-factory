@@ -486,7 +486,7 @@ func (l *reviewLoop) review(ctx context.Context, logger *slog.Logger, round, max
 		if outcome, ok := l.revalidatePR(ctx, logger, round, maxRounds, a.head, pauseHeadMoved); !ok {
 			return nil, outcome, false
 		}
-		logger.Info("resuming interrupted review after provider quota pause", "reviewer_provider", turn.current().Provider, "attempt", attempt+1)
+		logger.Info("resuming interrupted review after provider quota pause", "reviewer_provider", turn.current().agent.Provider, "attempt", attempt+1)
 	}
 }
 
@@ -616,6 +616,28 @@ func (l *reviewLoop) runFix(ctx context.Context, logger *slog.Logger, maxRounds 
 		}
 		return outcome, ok
 	}
+	proceed := func(interrupted bool) (reviewOutcome, bool) {
+		outcome, ok := l.refreshFixCoder(ctx, logger, round, maxRounds, turn, coder, publishedSHA, interrupted, edited)
+		if !ok {
+			return outcome, false
+		}
+		prompt = fixPrompt
+		if !resumed {
+			return 0, true
+		}
+		note, err := reviewFixRetryPrompt(ctx, coder, l.workDir, l.branch, publishedSHA)
+		switch {
+		case err == nil:
+			prompt += note
+			return 0, true
+		case shutdown.IsStopped(err) || ctx.Err() != nil:
+			return reviewCanceled, false
+		case turn != nil:
+			return l.refuseFixHandoff(ctx, logger, round, maxRounds, publishedSHA, l.handoff.refuseHandoff(logger, l.workDir, err)), false
+		}
+		logger.Error("review fix retry preparation failed", "err", err)
+		return l.escalateAtHead(ctx, logger, round, maxRounds, fixFailed, publishedSHA), false
+	}
 	for attempt := 1; ; attempt++ {
 		err := l.selectFixTransport(ctx, turn, publishedSHA)
 		if err != nil {
@@ -654,7 +676,7 @@ func (l *reviewLoop) runFix(ctx context.Context, logger *slog.Logger, maxRounds 
 					return nil, outcome, false
 				}
 			}
-			if outcome, ok := l.refreshFixCoder(ctx, logger, round, maxRounds, turn, coder, publishedSHA, true, false); !ok {
+			if outcome, ok := proceed(true); !ok {
 				return nil, outcome, false
 			}
 			continue
@@ -664,7 +686,7 @@ func (l *reviewLoop) runFix(ctx context.Context, logger *slog.Logger, maxRounds 
 			if outcome, ok := revalidate(headChanged); !ok {
 				return nil, outcome, false
 			}
-			if outcome, ok := l.refreshFixCoder(ctx, logger, round, maxRounds, turn, coder, publishedSHA, resumed, edited); !ok {
+			if outcome, ok := proceed(resumed); !ok {
 				return nil, outcome, false
 			}
 			continue
@@ -690,23 +712,8 @@ func (l *reviewLoop) runFix(ctx context.Context, logger *slog.Logger, maxRounds 
 			return nil, outcome, false
 		}
 		resumed, edited = resumed || !skipped, l.session == nil && (edited || !skipped)
-		if outcome, ok := l.refreshFixCoder(ctx, logger, round, maxRounds, turn, coder, publishedSHA, resumed, edited); !ok {
+		if outcome, ok := proceed(resumed); !ok {
 			return nil, outcome, false
-		}
-		prompt = fixPrompt
-		if resumed {
-			note, err := reviewFixRetryPrompt(ctx, coder, l.workDir, l.branch, publishedSHA)
-			if shutdown.IsStopped(err) || ctx.Err() != nil {
-				return nil, reviewCanceled, false
-			}
-			if err != nil {
-				if turn != nil {
-					return nil, l.refuseFixHandoff(ctx, logger, round, maxRounds, publishedSHA, l.handoff.refuseHandoff(logger, l.workDir, err)), false
-				}
-				logger.Error("review fix retry preparation failed", "err", err)
-				return nil, l.escalateAtHead(ctx, logger, round, maxRounds, fixFailed, publishedSHA), false
-			}
-			prompt += note
 		}
 		logger.Info("resuming interrupted review fix after provider quota pause", "provider", turn.provider(l.coderProvider), "attempt", attempt+1)
 	}
@@ -733,22 +740,13 @@ func (l *reviewLoop) refreshFixCoder(ctx context.Context, logger *slog.Logger, r
 	if retained || (interrupted && l.session != nil) {
 		return l.admitFixHandoff(ctx, logger, round, maxRounds, head)
 	}
-	return l.admitHeadlessFix(ctx, logger, round, maxRounds, coder, head, edited)
-}
-
-func (l *reviewLoop) admitHeadlessFix(ctx context.Context, logger *slog.Logger, round, maxRounds int, coder runner.Coder, head string, edited bool) (reviewOutcome, bool) {
-	var err error
 	if fix, ok := coder.(reviewFixCoder); ok && edited && fix.begun() {
-		if _, err = reviewFixRetryPrompt(ctx, coder, l.workDir, l.branch, head); err != nil && ctx.Err() == nil && !shutdown.IsStopped(err) {
-			err = l.handoff.refuseHandoff(logger, l.workDir, err)
-		}
-	} else {
-		err = l.handoff.admitHeadless(ctx, logger, l.workDir, l.branch, head)
-	}
-	if err == nil {
 		return 0, true
 	}
-	return l.refuseFixHandoff(ctx, logger, round, maxRounds, head, err), false
+	if err := l.handoff.admitHeadless(ctx, logger, l.workDir, l.branch, head); err != nil {
+		return l.refuseFixHandoff(ctx, logger, round, maxRounds, head, err), false
+	}
+	return 0, true
 }
 
 func (l *reviewLoop) admitFixHandoff(ctx context.Context, logger *slog.Logger, round, maxRounds int, head string) (reviewOutcome, bool) {

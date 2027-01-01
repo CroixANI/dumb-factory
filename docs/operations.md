@@ -523,7 +523,7 @@ acme/web: applied; changed settings that need a restart: slots
 
 ### When a change takes effect
 
-Each new attempt uses the current settings of its role, also in a resume that the running factory accepted. An attempt that already runs keeps its settings. Commits, PR labels, comments and history name the agent that did the work. An idle ACP coder session closes when the coder settings change, and the next step starts a fresh session.
+Each new attempt uses the current settings of its role, also in a resume that the running factory accepted. An attempt that already runs keeps its settings. Commits, PR labels, comments and history name the agent that did the work. An idle ACP coder session closes when the coder settings change, also if they change back before the next step. The next step then starts a fresh session. A change of only the reviewer does not close it.
 
 - **Coder.** The settings apply to new issues, review fixes, check, CI and conflict repairs, and Milestone archives. CI and conflict repairs and archives always run headless.
 - **Labelled issues.** An issue whose [coder labels](tool-setup.md#coder-settings-per-issue) selected a pair keeps the coder of its start until its work ends.
@@ -540,7 +540,7 @@ A quota can stop a coder after it changed files. What happens next depends on th
 | headless, in a fix or repair | ACP | The current coder continues only in a clean checkout at the expected commit. |
 | ACP | any | Uncommitted edits stay for inspection, and no coder starts. A clean checkout at the expected commit continues with a fresh session. |
 
-Before each continuation the factory compares the checkout with the branch and commit of the step. A step that waited before its first call, including an archive, needs a clean checkout at that commit. No coder starts if the branch or commit changed or if a Git operation such as a merge is unfinished. An unfinished operation also stops the host commit after a coder run. A headless check repair also needs a clean checkout before it continues.
+Before each continuation the factory compares the checkout with the branch and commit of the step. A step that waited before its first call, including an archive, needs a clean checkout at that commit. No coder starts if the branch or commit changed or if a Git operation such as a merge is unfinished. An unfinished operation also stops the host commit after a coder run. A headless check repair also needs a clean checkout before it continues. If the settings change again before the coder of a review fix starts, the next coder receives the edits as they are at that moment.
 
 An implementation with a headless coder makes this comparison before it waits for the provider of the current coder, and again after the wait.
 

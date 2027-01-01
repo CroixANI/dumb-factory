@@ -58,8 +58,8 @@ func (w *issueWorker) runImplementation(ctx context.Context, logger *slog.Logger
 		if err := run.admitACP(ctx); err != nil {
 			return nil, nil, err
 		}
-		if session == nil || session.agent != turn.agent {
-			session = open(ctx, turn.agent, "", "")
+		if session == nil || session.agentSelection != turn.agentSelection {
+			session = turn.bind(open(ctx, turn.agent, "", ""))
 		}
 		session.edits = edits
 		resp, err := session.run(turn.enter(ctx), stepImplement, issue.Number, dir, "", "", prompt, nil)

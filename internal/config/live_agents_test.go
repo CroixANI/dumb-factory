@@ -508,3 +508,34 @@ func TestLiveAgentsCheckPreconditionsUnderTheLock(t *testing.T) {
 		})
 	}
 }
+
+func TestLiveAgentsCountEffectiveChangesPerRole(t *testing.T) {
+	live := NewLiveAgents(loadFromString(t, liveAgentsJSON))
+	want := func(step string, revision, coder, reviewer uint64) {
+		t.Helper()
+		got := live.Snapshot()
+		if got.Revision != revision || got.Generation(AgentCoder) != coder || got.Generation(AgentReviewer) != reviewer {
+			t.Fatalf("%s: revision %d, coder %d, reviewer %d; want %d, %d, %d", step,
+				got.Revision, got.Generation(AgentCoder), got.Generation(AgentReviewer), revision, coder, reviewer)
+		}
+	}
+	want("start", 0, 0, 0)
+	mustSwitch(t, live, AgentCoder, AgentChange{Effort: set("high")})
+	want("same coder settings", 0, 0, 0)
+	mustSwitch(t, live, AgentReviewer, AgentChange{Effort: set("low")})
+	want("reviewer switch", 1, 0, 1)
+	mustSwitch(t, live, AgentCoder, AgentChange{Effort: set("low")})
+	want("coder switch", 2, 1, 1)
+	mustSwitch(t, live, AgentCoder, AgentChange{Effort: set("high")})
+	want("coder switch back", 3, 2, 1)
+	if _, err := live.Switch(AgentCoder, AgentChange{Provider: set("unknown")}); err == nil {
+		t.Fatal("an unknown provider was accepted")
+	}
+	want("refused switch", 3, 2, 1)
+	mustSwitch(t, live, AgentCoder, AgentChange{Effort: set("medium")})
+	want("temporary coder", 4, 3, 1)
+	mustReload(t, live, strings.Replace(strings.Replace(liveAgentsJSON, `"model":"opus","effort":"high"},`, `"model":"opus","effort":"medium"},`, 1), `"model":"gemini","effort":"high"`, `"model":"gemini","effort":"low"`, 1))
+	want("reload of the effective settings", 5, 3, 1)
+	mustReload(t, live, liveAgentsJSON)
+	want("reload of both roles", 6, 4, 2)
+}

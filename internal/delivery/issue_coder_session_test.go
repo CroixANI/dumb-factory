@@ -94,7 +94,10 @@ func retainedCoderPeer(c testcmd.Command) int {
 						continue
 					}
 				case "planned":
-					if action := nextLiveAction(c, "agy"); action != liveEdit {
+					action := nextLiveAction(c, "agy")
+					if action == liveHold {
+						holdFixture(c)
+					} else if action != liveEdit {
 						if action == liveEditQuota {
 							testcmd.Write("partial.txt", "unfinished")
 						}

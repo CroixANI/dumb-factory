@@ -27,6 +27,7 @@ const (
 	liveQuota     = "quota"
 	liveEditQuota = "edit then quota"
 	liveEditMerge = "edit then merge"
+	liveHold      = "hold then edit"
 )
 
 func nextLiveAction(c testcmd.Command, name string) string {

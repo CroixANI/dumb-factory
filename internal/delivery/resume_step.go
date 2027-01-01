@@ -500,7 +500,7 @@ func (s *ResumeStep) fix(ctx context.Context, logger *slog.Logger, in ResumeStep
 		}
 		verifyIntent = checkpoint.verifyFixIntent
 		if turn != nil {
-			session = s.openSession(ctx, turn.agent, in.Issue.Number, wt.Path())
+			session = turn.bind(s.openSession(ctx, turn.agent, in.Issue.Number, wt.Path()))
 		} else {
 			session = s.openIssueCoder(ctx, in.Issue.Number, wt.Path())
 		}

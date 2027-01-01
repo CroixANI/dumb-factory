@@ -16,10 +16,10 @@ import (
 var errACPCommit = errors.New("ACP host commit failed")
 
 type issueCoderSession struct {
+	agentSelection
 	worker            *issueWorker
 	live              *acp.CoderSession
 	scope             store.AttemptScope
-	agent             config.AgentConfig
 	dir, branch, head string
 	edits             *git.EditSession
 	endIdle           func()
@@ -74,7 +74,7 @@ func (w *issueWorker) openIssueCoder(ctx context.Context, issue int, dir string)
 }
 
 func (w *issueWorker) openSession(ctx context.Context, agent config.AgentConfig, issue int, dir string) *issueCoderSession {
-	return &issueCoderSession{worker: w, scope: w.coderScope(ctx, issue), agent: agent, dir: dir}
+	return &issueCoderSession{worker: w, scope: w.coderScope(ctx, issue), agentSelection: agentSelection{agent: agent}, dir: dir}
 }
 
 func (w *issueWorker) coderLauncher() acp.Launcher {
@@ -84,11 +84,16 @@ func (w *issueWorker) coderLauncher() acp.Launcher {
 	return acp.NativeCommand
 }
 
-func (s *issueCoderSession) expectedAgent(ctx context.Context) config.AgentConfig {
+func (t *agentTurn) bind(session *issueCoderSession) *issueCoderSession {
+	session.agentSelection = t.agentSelection
+	return session
+}
+
+func (s *issueCoderSession) expectedAgent(ctx context.Context) agentSelection {
 	if turn := agentTurnFrom(ctx); turn != nil {
-		return turn.agent
+		return turn.agentSelection
 	}
-	return s.worker.cfg.Coder.ResolvedCoder()
+	return agentSelection{agent: s.worker.cfg.Coder.ResolvedCoder()}
 }
 
 func (s *issueCoderSession) watchIdle(ctx context.Context) {
@@ -102,7 +107,7 @@ func (s *issueCoderSession) watchIdle(ctx context.Context) {
 		<-stopped
 		s.endIdle = nil
 	}
-	watched := &agentTurn{role: turn.role, live: turn.live, agent: s.agent}
+	watched := &agentTurn{role: turn.role, live: turn.live, agentSelection: s.agentSelection}
 	go func() {
 		defer close(stopped)
 		for {
@@ -159,7 +164,7 @@ func (s *issueCoderSession) run(ctx context.Context, kind stepKind, issue int, d
 	}
 	var result *runner.CoderResult
 	err := w.gate.invoke(ctx, s.agent.Provider, role, func(ctx context.Context) error {
-		if w.coderScope(ctx, issue) != s.scope || s.expectedAgent(ctx) != s.agent || s.agent.Provider != runner.ProviderAntigravity || dir != s.dir ||
+		if w.coderScope(ctx, issue) != s.scope || s.expectedAgent(ctx) != s.agentSelection || s.agent.Provider != runner.ProviderAntigravity || dir != s.dir ||
 			branch != s.branch || head != s.head || (continued && (!git.IsCommitID(head) || branch == "" || verify == nil)) {
 			return errors.New("retained coder identity changed")
 		}

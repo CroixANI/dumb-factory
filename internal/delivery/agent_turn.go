@@ -17,11 +17,16 @@ func settingsChanged(err error) bool {
 	return errors.Is(err, errReviewerChanged) || errors.Is(err, errCoderChanged)
 }
 
+type agentSelection struct {
+	agent      config.AgentConfig
+	generation uint64
+}
+
 type agentTurn struct {
+	agentSelection
 	role    config.AgentRole
 	startup config.AgentConfig
 	live    *config.LiveAgents
-	agent   config.AgentConfig
 }
 
 func newReviewerTurn(startup *config.ReviewerConfig, live *config.LiveAgents) *agentTurn {
@@ -30,26 +35,26 @@ func newReviewerTurn(startup *config.ReviewerConfig, live *config.LiveAgents) *a
 
 func newAgentTurn(role config.AgentRole, startup config.AgentConfig, live *config.LiveAgents) *agentTurn {
 	t := &agentTurn{role: role, startup: startup, live: live}
-	t.agent = t.current()
+	t.agentSelection = t.current()
 	return t
 }
 
-func (t *agentTurn) current() config.AgentConfig {
+func (t *agentTurn) current() agentSelection {
 	if t.live != nil {
-		return t.settingsIn(t.live.Snapshot())
+		return t.selectionIn(t.live.Snapshot())
 	}
-	return t.startup
+	return agentSelection{agent: t.startup}
 }
 
-func (t *agentTurn) settingsIn(snapshot config.AgentSnapshot) config.AgentConfig {
+func (t *agentTurn) selectionIn(snapshot config.AgentSnapshot) agentSelection {
 	role := snapshot.Coder
 	if t.role == config.AgentReviewer {
 		role = snapshot.Reviewer
 	}
 	if role.Enabled {
-		return role.Settings.AgentConfig()
+		return agentSelection{agent: role.Settings.AgentConfig(), generation: snapshot.Generation(t.role)}
 	}
-	return t.startup
+	return agentSelection{agent: t.startup}
 }
 
 func (t *agentTurn) changedError() error {
@@ -63,14 +68,14 @@ func (t *agentTurn) refresh() bool {
 	if t == nil {
 		return false
 	}
-	agent := t.current()
-	changed := agent != t.agent
-	t.agent = agent
+	selection := t.current()
+	changed := selection != t.agentSelection
+	t.agentSelection = selection
 	return changed
 }
 
 func (t *agentTurn) verifyLaunch() error {
-	if t != nil && t.current() != t.agent {
+	if t != nil && t.current() != t.agentSelection {
 		return t.changedError()
 	}
 	return nil
@@ -81,7 +86,7 @@ func (t *agentTurn) guardStart(start func() error) error {
 		return start()
 	}
 	return t.live.Hold(func(snapshot config.AgentSnapshot) error {
-		if t.settingsIn(snapshot) != t.agent {
+		if t.selectionIn(snapshot) != t.agentSelection {
 			return t.changedError()
 		}
 		return start()
@@ -93,7 +98,7 @@ func (t *agentTurn) leftProvider(provider string) (bool, <-chan struct{}) {
 		return false, nil
 	}
 	changes := t.live.Changes()
-	return canonicalProvider(t.current().Provider) != provider, changes
+	return canonicalProvider(t.current().agent.Provider) != provider, changes
 }
 
 func (t *agentTurn) provider(otherwise string) string {

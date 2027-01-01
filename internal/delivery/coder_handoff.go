@@ -85,7 +85,7 @@ func keepMovedCheckout(wm *git.WorktreeManager, logger *slog.Logger, repo, dir, 
 
 func selectSession(ctx context.Context, session *issueCoderSession, turn *agentTurn, open sessionOpener, branch, head string) (*issueCoderSession, error) {
 	retained := open != nil && turn.usesACP()
-	if session != nil && retained && session.agent == turn.agent {
+	if session != nil && retained && session.agentSelection == turn.agentSelection {
 		return session, nil
 	}
 	if session != nil {
@@ -96,5 +96,5 @@ func selectSession(ctx context.Context, session *issueCoderSession, turn *agentT
 	if !retained {
 		return nil, nil
 	}
-	return open(ctx, turn.agent, branch, head), nil
+	return turn.bind(open(ctx, turn.agent, branch, head)), nil
 }

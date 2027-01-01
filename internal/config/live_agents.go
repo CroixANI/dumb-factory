@@ -44,6 +44,20 @@ type AgentSnapshot struct {
 	Revision uint64
 	Coder    RoleSnapshot
 	Reviewer RoleSnapshot
+
+	generations roleGenerations
+}
+
+type roleGenerations struct {
+	coder    uint64
+	reviewer uint64
+}
+
+func (s AgentSnapshot) Generation(role AgentRole) uint64 {
+	if role == AgentReviewer {
+		return s.generations.reviewer
+	}
+	return s.generations.coder
 }
 
 type AgentUpdate struct {
@@ -71,12 +85,13 @@ type LiveAgents struct {
 	repo            string
 	reviewerEnabled bool
 
-	mu       sync.Mutex
-	accepted agentPair
-	current  agentPair
-	revision uint64
-	changed  chan struct{}
-	notify   func()
+	mu          sync.Mutex
+	accepted    agentPair
+	current     agentPair
+	revision    uint64
+	generations roleGenerations
+	changed     chan struct{}
+	notify      func()
 }
 
 func NewLiveAgents(cfg *Config) *LiveAgents {
@@ -204,6 +219,12 @@ func checkPreconditions(preconditions []func() error) error {
 func (l *LiveAgents) commit(accepted, current agentPair) AgentUpdate {
 	before := l.snapshot()
 	if accepted != l.accepted || current != l.current {
+		if current.coder != l.current.coder {
+			l.generations.coder++
+		}
+		if current.reviewer != l.current.reviewer {
+			l.generations.reviewer++
+		}
 		l.accepted, l.current = accepted, current
 		l.revision++
 		close(l.changed)
@@ -219,6 +240,8 @@ func (l *LiveAgents) snapshot() AgentSnapshot {
 	snap := AgentSnapshot{
 		Revision: l.revision,
 		Coder:    RoleSnapshot{Enabled: true, Settings: l.current.coder, Temporary: l.current.coder != l.accepted.coder},
+
+		generations: l.generations,
 	}
 	if l.reviewerEnabled {
 		snap.Reviewer = RoleSnapshot{Enabled: true, Settings: l.current.reviewer, Temporary: l.current.reviewer != l.accepted.reviewer}
