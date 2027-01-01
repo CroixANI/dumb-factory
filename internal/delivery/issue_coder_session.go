@@ -90,7 +90,10 @@ func (s *issueCoderSession) run(ctx context.Context, kind stepKind, issue int, d
 		var report acp.Report
 		var err error
 		if s.live == nil {
-			settings := acp.Attempt{Dir: s.dir, Binary: s.agent.Binary, Model: s.agent.Model, Effort: s.agent.Effort}
+			settings := acp.Attempt{
+				Dir: s.dir, Binary: s.agent.Binary, Model: s.agent.Model, Effort: s.agent.Effort,
+				HostChecks: len(w.cfg.Repository.DeclaredChecks()) > 0,
+			}
 			s.live = acp.NewCoderSession(w.wm.RuntimeRoot(), s.scope, settings, w.coderACP)
 		}
 		result, report, err = s.live.Code(ctx, prompt, begin)

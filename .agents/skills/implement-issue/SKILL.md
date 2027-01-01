@@ -5,7 +5,7 @@ compatibility: Requires git, Go 1.21+, and golangci-lint v2.16.0. Intended for o
 allowed-tools: Read Edit Write Glob Grep Bash(git:*) Bash(go:*) Bash(gofmt:*) Bash(golangci-lint:*)
 metadata:
   author: dumb-factory
-  version: "1.4"
+  version: "1.5"
 ---
 
 # Implement GitHub Issue (`dumb-factory`)
@@ -34,21 +34,17 @@ You are an autonomous coding agent invoked by `dumb-factory` to implement a sing
    - Inspect all relevant source files and existing tests before making changes.
 3. **Implement cleanly & keep OpenSpec in sync:**
    - Keep changes focused strictly on the issue scope.
-   - Follow existing Go style and error wrapping (`%w`). Keep sources and tests comment-free except for required `//go:build` and `//go:embed` directives. Run `go test -run '^TestSourceComments' .`.
+   - Follow existing Go style and error wrapping (`%w`). Keep sources and tests comment-free except for required `//go:build` and `//go:embed` directives.
    - Add or update unit tests covering happy paths and edge cases.
    - If the issue maps to items in an active `openspec/changes/<change>/tasks.md`, mark only the tasks completed in this PR as `- [x]`. Do **not** archive the change or modify unrelated OpenSpec artifacts unless the issue explicitly asks for it.
-4. **Run all required verification checks before handoff:**
-   - `gofmt -l .` (output must be empty)
-   - `golangci-lint run ./...` (must report 0 issues)
-   - `go vet ./...`
-   - `go test -race -v ./...`
-   - `go build ./...`
-   - Determine success from the exit code of `go test`, not a subsequent filter.
-   - Fix any failure before proceeding.
+4. **Verify the final edits before handoff.**
+   - Follow the verification rules in `AGENTS.md`. When the host assigns itself repository checks, run focused tests for affected packages and check formatting with `gofmt -l .`. Run required checks outside the host list. Leave the full race suite to the host when it lists `go test -race ./...`.
+   - Without host checks, run the full list in `AGENTS.md`. Use verbose test output to identify failures and sandbox-only skips.
+   - Judge each command by its exit code. Fix failures caused by your edits. Report only the checks you ran.
 5. **Check the edit list.** Leave every intended change unstaged. Do not commit, push or open a PR. The host checks the paths, commits with the provider's Co-Authored-By trailer, pushes and opens the PR with its milestone.
 6. **Return the final structured JSON response:**
    - Match the required JSON schema exactly:
-     - `"status"`: `"success"` if all checks passed and the edit list is complete, otherwise `"failed"`.
+     - `"status"`: `"success"` if the checks assigned to you passed and the edit list is complete, otherwise `"failed"`.
      - `"prUrl"`: `null` (the host opens the PR after you exit).
      - `"branch"`: assigned branch name, or `null` on failure.
      - `"files"`: all added, modified and deleted repository-relative paths exactly once, or an empty array on failure.

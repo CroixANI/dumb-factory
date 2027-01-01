@@ -34,9 +34,10 @@ func (p publishedRepair) checkCI(ctx context.Context, s github.PRSnapshot, state
 	return p.repair(ctx, s, state)
 }
 
-func (w *issueWorker) ciCoder(logger *slog.Logger) func(int) runner.Coder {
+func (w *issueWorker) ciCoder(logger *slog.Logger, task taskPrompts) func(int) runner.Coder {
 	return func(n int) runner.Coder {
 		coder := w.newCoder(fmt.Sprintf("ci-fix-%d", n), logger)
+		coder.HostChecks = coder.HostChecks && !task.archive
 		configureEdits(coder, w.cfg, w.wm, "")
 		return w.gate.gateCoder(coder, roleFix)
 	}
