@@ -445,6 +445,7 @@ func (l *reviewLoop) review(ctx context.Context, logger *slog.Logger, round, max
 			return nil, reviewCanceled, false
 		}
 		if errors.Is(err, errReviewerChanged) {
+			logger.Info("reviewer settings changed before launch; rechecking the pull request", "err", err)
 			if outcome, ok := l.revalidatePR(ctx, logger, round, maxRounds, a.head, headChanged); !ok {
 				return nil, outcome, false
 			}

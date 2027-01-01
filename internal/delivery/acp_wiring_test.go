@@ -61,7 +61,8 @@ func TestACPReviewLoopAfterFix(t *testing.T) {
 	}
 }
 
-func TestResumeACPReview(t *testing.T) {
+func newResumeACPFixture(t *testing.T) (*resumeStepFixture, *git.BranchWorktree, string) {
+	t.Helper()
 	f := newResumeStepFixture(t)
 	ctx := context.Background()
 	gitFixture(t, f.clone, "checkout", "-qb", rsBranch, "origin/"+rsBranch)
@@ -76,21 +77,26 @@ func TestResumeACPReview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() {
+	t.Cleanup(func() {
 		if _, err := wt.Release(); err != nil {
 			t.Error(err)
 		}
-	}()
+	})
 	gitFixture(t, f.clone, "remote", "set-url", "origin", "https://github.com/o/r.git")
 	f.in.Decision = f.reviewDecision(f.head)
-	rc := f.step.Config.Reviewer
-	rc.Provider, rc.Transport = "agy", "acp"
 	base := gitFixture(t, f.clone, "rev-parse", reviewBaseRef)
 	f.step.snapshot = func(context.Context, string, string) (github.PRSnapshot, error) {
 		s := draftSnapshot(f.head)
 		s.URL, s.HeadRefName, s.BaseSHA = rsPR, rsBranch, base
 		return s, nil
 	}
+	return f, wt, base
+}
+
+func TestResumeACPReview(t *testing.T) {
+	f, wt, base := newResumeACPFixture(t)
+	rc := f.step.Config.Reviewer
+	rc.Provider, rc.Transport = "agy", "acp"
 	f.step.reviewACP = func(_ context.Context, p preparedReview) (*runner.ReviewResult, error) {
 		if p.inventory.round != 2 || !strings.Contains(p.prompt, f.head) {
 			t.Fatal("wrong resumed assignment")
@@ -98,7 +104,7 @@ func TestResumeACPReview(t *testing.T) {
 		return approve(), nil
 	}
 	res := ResumeStepResult{}
-	f.step.review(ctx, discardLogger(), f.in, wt, &res)
+	f.step.review(context.Background(), discardLogger(), f.in, wt, &res)
 	if res.Outcome != ResumeStepDone || res.Review.BaseSHA != base || res.Calls != 1 || f.reviewer.calls != 0 {
 		t.Fatalf("resumed review: %+v", res)
 	}

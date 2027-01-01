@@ -392,6 +392,13 @@ func (s *ResumeStep) harness(ctx context.Context, logger *slog.Logger, in Resume
 			res.Calls--
 			res.stop(ResumeStepCanceled, ResumeStepStopRequested, err)
 			return false
+		case errors.Is(err, errReviewerChanged):
+			logger.Info("reviewer settings changed before launch; rechecking the resumed step", "err", err)
+			res.Calls--
+			if !recheck() {
+				return false
+			}
+			continue
 		case runner.IsNotStarted(err):
 			if ctx.Err() != nil {
 				res.stop(ResumeStepCanceled, ResumeStepStopRequested, err)
@@ -400,13 +407,6 @@ func (s *ResumeStep) harness(ctx context.Context, logger *slog.Logger, in Resume
 				res.stop(ResumeStepFailed, ResumeStepHarness, err)
 			}
 			return false
-		case errors.Is(err, errReviewerChanged):
-			logger.Info("reviewer settings changed before launch; rechecking the resumed step")
-			res.Calls--
-			if !recheck() {
-				return false
-			}
-			continue
 		case !writersStopped(err):
 			res.writersMayRun = role != roleFix || s.openIssueCoder == nil || errors.Is(err, errACPCommit)
 			if ctx.Err() != nil || errors.Is(err, context.Canceled) {

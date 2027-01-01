@@ -21,13 +21,34 @@ func Track(ctx context.Context, onStart func()) (context.Context, *Attempt) {
 	return context.WithValue(ctx, attemptKey{}, attempt), attempt
 }
 
+type guardKey struct{}
+
+func Guard(ctx context.Context, guard func(start func() error) error) context.Context {
+	if outer := guardFrom(ctx); outer != nil {
+		inner := guard
+		guard = func(start func() error) error {
+			return outer(func() error { return inner(start) })
+		}
+	}
+	return context.WithValue(ctx, guardKey{}, guard)
+}
+
+func guardFrom(ctx context.Context) func(func() error) error {
+	guard, _ := ctx.Value(guardKey{}).(func(func() error) error)
+	return guard
+}
+
 type Process interface {
 	Command() *exec.Cmd
 	Start() error
 }
 
 func Start(ctx context.Context, process Process) error {
-	err := process.Start()
+	start := process.Start
+	if guard := guardFrom(ctx); guard != nil {
+		start = func() error { return guard(process.Start) }
+	}
+	err := start()
 	if process.Command().Process != nil {
 		Started(ctx)
 	}

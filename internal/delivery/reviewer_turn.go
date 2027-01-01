@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"dumb-factory/internal/config"
+	"dumb-factory/internal/launch"
 )
 
 var errReviewerChanged = errors.New("reviewer settings changed before launch")
@@ -23,9 +24,14 @@ func newReviewerTurn(startup *config.ReviewerConfig, live *config.LiveAgents) *r
 
 func (t *reviewerTurn) current() config.AgentConfig {
 	if t.live != nil {
-		if role := t.live.Snapshot().Reviewer; role.Enabled {
-			return role.Settings.AgentConfig()
-		}
+		return t.settingsIn(t.live.Snapshot())
+	}
+	return t.startup.ResolvedReviewer()
+}
+
+func (t *reviewerTurn) settingsIn(snapshot config.AgentSnapshot) config.AgentConfig {
+	if role := snapshot.Reviewer; role.Enabled {
+		return role.Settings.AgentConfig()
 	}
 	return t.startup.ResolvedReviewer()
 }
@@ -44,6 +50,18 @@ func (t *reviewerTurn) verifyLaunch() error {
 	return nil
 }
 
+func (t *reviewerTurn) guardStart(start func() error) error {
+	if t.live == nil {
+		return start()
+	}
+	return t.live.Hold(func(snapshot config.AgentSnapshot) error {
+		if t.settingsIn(snapshot) != t.agent {
+			return errReviewerChanged
+		}
+		return start()
+	})
+}
+
 func (t *reviewerTurn) leftProvider(provider string) (bool, <-chan struct{}) {
 	if t == nil || t.live == nil {
 		return false, nil
@@ -55,7 +73,7 @@ func (t *reviewerTurn) leftProvider(provider string) (bool, <-chan struct{}) {
 type reviewerTurnKey struct{}
 
 func withReviewerTurn(ctx context.Context, t *reviewerTurn) context.Context {
-	return context.WithValue(ctx, reviewerTurnKey{}, t)
+	return launch.Guard(context.WithValue(ctx, reviewerTurnKey{}, t), t.guardStart)
 }
 
 func reviewerTurnFrom(ctx context.Context) *reviewerTurn {

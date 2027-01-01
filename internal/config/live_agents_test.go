@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -412,4 +413,25 @@ func TestLiveAgentsSignalAcceptedChanges(t *testing.T) {
 	if !signaled(third) {
 		t.Fatal("a reload gave no signal")
 	}
+}
+
+func TestLiveAgentsHoldExcludesChanges(t *testing.T) {
+	live := NewLiveAgents(loadFromString(t, liveAgentsJSON))
+	mustSwitch(t, live, AgentReviewer, AgentChange{Effort: set("low")})
+	want := live.Snapshot()
+	cause := errors.New("not started")
+	err := live.Hold(func(got AgentSnapshot) error {
+		if got != want {
+			t.Errorf("held settings = %+v, want %+v", got, want)
+		}
+		if live.mu.TryLock() {
+			live.mu.Unlock()
+			t.Error("the settings can change while they are held")
+		}
+		return cause
+	})
+	if !errors.Is(err, cause) {
+		t.Fatalf("Hold = %v, want %v", err, cause)
+	}
+	mustSwitch(t, live, AgentReviewer, AgentChange{Effort: set("high")})
 }

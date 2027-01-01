@@ -114,6 +114,12 @@ func (l *LiveAgents) Snapshot() AgentSnapshot {
 	return l.snapshot()
 }
 
+func (l *LiveAgents) Hold(use func(AgentSnapshot) error) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return use(l.snapshot())
+}
+
 func (l *LiveAgents) Switch(role AgentRole, change AgentChange) (AgentUpdate, error) {
 	if change == (AgentChange{}) {
 		return AgentUpdate{}, errors.New("a switch must name at least one setting")
