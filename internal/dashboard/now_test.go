@@ -110,7 +110,8 @@ func TestCompactSlotRowsOpenTheTaskPage(t *testing.T) {
 	css := pageAsset(t, "dashboard.css")
 	requireAll(t, "dashboard.css", css,
 		`[data-page="now"] .slot:not(.is-free)>.slot-head>.label:not(.slot-outside){position:absolute;`,
-		`[data-page="now"] .slot-title{display:flex;`)
+		`[data-page="now"] .slot-title{display:flex;`,
+		`[data-page="now"] .slot[data-slot]>.rail-scroll{order:1;margin-top:auto}`)
 	for _, hidden := range regexp.MustCompile(`([^{}]*)\{display:none\}`).FindAllStringSubmatch(css, -1) {
 		for _, kept := range []string{".row-task", ".row-elapsed", ".row-pr", ".slot-no-pr", ".slot-wait", ".slot-outside"} {
 			if strings.Contains(hidden[1], kept) {
