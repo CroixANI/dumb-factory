@@ -110,6 +110,7 @@ details>.detail{padding:0 var(--s-3) var(--s-3)}
 [data-page="now"] .slot-head>.chip{margin-left:auto}
 [data-page="now"] .slot-title{display:flex;justify-content:space-between;gap:var(--s-3);align-items:baseline}
 [data-page="now"] .slot-title>.text-2{min-width:0}
+[data-page="now"] .slot[data-slot]>.rail-scroll{order:1;margin-top:auto}
 [data-page="now"] .limits{gap:var(--s-3);border:0;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr))}
 [data-page="now"] .limits:not(:has(.limit-paused))>.limit{grid-row:span 3}
 [data-page="now"] .limit{border:0}
