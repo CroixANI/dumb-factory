@@ -44,6 +44,7 @@ type session struct {
 	attempt *store.Attempt
 	thread  Thread
 	usage   *usageMeter
+	rec     *recorder
 }
 
 type threadStartParams struct {
@@ -87,16 +88,25 @@ type threadStarted struct {
 }
 
 func openSession(ctx context.Context, a Attempt) (*session, error) {
+	return openRecordedSession(ctx, a, newRecorder(a, ""))
+}
+
+func openRecordedSession(ctx context.Context, a Attempt, rec *recorder) (*session, error) {
 	s, attempt, err := startAttempt(ctx, a)
 	if err != nil {
 		return nil, err
 	}
+	rec.launched(attempt.ID(), s.version)
+	rec.phase(phaseThread)
 	thread, err := s.startThread(ctx, a.Dir, a.Settings)
 	if err == nil {
+		rec.threadStarted(thread)
+		rec.phase(phaseInventory)
 		err = s.verifyInventory(ctx, thread.ID, serverName(attempt), attempt.Tool())
 	}
 	if err == nil {
-		return &session{server: s, attempt: attempt, thread: thread, usage: newUsageMeter(true)}, nil
+		rec.phase(phaseTurn)
+		return &session{server: s, attempt: attempt, thread: thread, usage: newUsageMeter(true), rec: rec}, nil
 	}
 	if closeErr := s.close(); closeErr != nil {
 		err = errors.Join(err, closeErr)

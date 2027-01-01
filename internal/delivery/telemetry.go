@@ -17,6 +17,7 @@ import (
 	"dumb-factory/internal/launch"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/runner/acp"
+	"dumb-factory/internal/runner/codex"
 	"dumb-factory/internal/shutdown"
 	"dumb-factory/internal/store"
 )
@@ -44,6 +45,8 @@ const (
 )
 
 const maxStepSummaryBytes = 512
+
+const transportAppServer = "app-server"
 
 type stepKind struct {
 	stage   store.Stage
@@ -644,6 +647,7 @@ type stepOutcome struct {
 	logFile string
 	metrics runner.Metrics
 	acp     *store.ACPAttempt
+	codex   *store.CodexAttempt
 }
 
 func (sr *stepRun) completedStep(blueprint string, end time.Time, out stepOutcome) store.Step {
@@ -668,6 +672,10 @@ func (sr *stepRun) completedStep(blueprint string, end time.Time, out stepOutcom
 	if out.acp != nil {
 		step.Transport = "acp"
 		step.ACP = out.acp
+	}
+	if out.codex != nil {
+		step.Transport = transportAppServer
+		step.Codex = out.codex.Clone()
 	}
 	return step
 }
@@ -1025,6 +1033,34 @@ func (p preparedReview) reviewACP(ctx context.Context, g *providerGate, runtimeR
 		return err
 	})
 	return result, err
+}
+
+type codexRun func(context.Context, codex.Attempt, string) (codex.Turn, codex.Report, error)
+
+func tracedCodexAttempt(ctx context.Context, kind stepKind, a codex.Attempt, prompt string, run codexRun) (codex.Turn, error) {
+	tr := traceFrom(ctx)
+	settings := &store.AgentSettings{Model: a.Settings.Model, Effort: a.Settings.Effort}
+	ctx, step := tr.startStepAtLaunch(ctx, kind, runner.ProviderCodex, "", roundFrom(ctx), settings)
+	a.OnProgress = func(p runner.Progress) { tr.progress(p.Label, p.Turn) }
+	turn, report, err := run(ctx, a, prompt)
+	out := stepOutcome{status: outcomeStatus(err), metrics: report.Metrics, codex: &report.Attempt}
+	if err == nil {
+		out.status = submissionStatus(turn.Submission)
+	}
+	started := step(err)
+	tr.stepModel(started, report.Model)
+	tr.finishStep(started, out)
+	return turn, err
+}
+
+func submissionStatus(s runner.Submission) string {
+	switch {
+	case s.Review != nil:
+		return s.Review.Verdict
+	case s.Coder != nil:
+		return s.Coder.Status
+	}
+	return ""
 }
 
 func truncateText(s string, n int) string {

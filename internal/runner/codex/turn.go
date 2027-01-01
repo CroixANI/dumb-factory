@@ -116,12 +116,13 @@ type turnState struct {
 	idBytes int
 	gate    *submissionGate
 	usage   *usageMeter
+	rec     *recorder
 }
 
 func (s *session) runTurn(ctx context.Context, prompt string) (Turn, error) {
 	t := &turnState{
 		conn: s.server.conn, thread: s.thread.ID, items: make(map[string]bool),
-		gate: newSubmissionGate(s.attempt), usage: s.usage,
+		gate: newSubmissionGate(s.attempt), usage: s.usage, rec: s.rec,
 	}
 	s.server.watch(ctx)
 	err := t.run(ctx, prompt, s.thread.Effort)
@@ -135,6 +136,9 @@ func (s *session) runTurn(ctx context.Context, prompt string) (Turn, error) {
 	if ctx.Err() != nil {
 		err = s.stopTurn(t, context.Cause(ctx))
 	}
+	if err == nil {
+		s.rec.phase(phaseShutdown)
+	}
 	err = errors.Join(err, s.server.close())
 	if err == nil && ctx.Err() != nil {
 		err = errors.Join(fmt.Errorf("stop Codex App Server turn: %w", context.Cause(ctx)), s.revoke())
@@ -142,6 +146,7 @@ func (s *session) runTurn(ctx context.Context, prompt string) (Turn, error) {
 	if err != nil {
 		return Turn{}, errors.Join(err, cleanupAttempt(s.attempt))
 	}
+	s.rec.phase(phaseSubmission)
 	submission, err := t.gate.consume()
 	if ctx.Err() != nil {
 		return Turn{}, errors.Join(fmt.Errorf("stop Codex App Server turn: %w", context.Cause(ctx)), err)
@@ -182,6 +187,7 @@ func (t *turnState) run(ctx context.Context, prompt, effort string) error {
 		return t.conn.fail(fmt.Errorf("%w: turn response", errTurn))
 	}
 	t.id = result.Turn.ID
+	t.rec.turnStarted(t.id)
 	early := t.early
 	t.early = nil
 	for _, m := range early {
@@ -290,12 +296,14 @@ func (t *turnState) advance(m message) error {
 		if err := t.track(e.Item.ID, known); err != nil {
 			return err
 		}
+		t.rec.itemStarted(*e.Item)
 		return t.gate.start(*e.Item)
 	}
 	if !known || completed {
 		return fmt.Errorf("%w: unmatched item completion", errTurn)
 	}
 	t.items[e.Item.ID] = true
+	t.rec.itemCompleted(*e.Item)
 	return t.gate.complete(*e.Item)
 }
 

@@ -85,6 +85,36 @@ type ACPAttempt struct {
 	TotalTokens       *int64 `json:"total_tokens,omitempty"`
 }
 
+type CodexAttempt struct {
+	AttemptID    string      `json:"attempt_id,omitempty"`
+	ThreadID     string      `json:"thread_id,omitempty"`
+	TurnID       string      `json:"turn_id,omitempty"`
+	Version      string      `json:"version,omitempty"`
+	Effort       string      `json:"effort,omitempty"`
+	PromptBytes  int         `json:"prompt_bytes"`
+	FailurePhase string      `json:"failure_phase,omitempty"`
+	Tools        []CodexTool `json:"tools,omitempty"`
+	TotalTokens  *int64      `json:"total_tokens,omitempty"`
+}
+
+type CodexTool struct {
+	Kind      string `json:"kind"`
+	Started   int    `json:"started"`
+	Completed int    `json:"completed"`
+	Failed    int    `json:"failed"`
+	Declined  int    `json:"declined"`
+}
+
+func (a *CodexAttempt) Clone() *CodexAttempt {
+	if a == nil {
+		return nil
+	}
+	c := *a
+	c.Tools = slices.Clone(a.Tools)
+	c.TotalTokens = clonePtr(a.TotalTokens)
+	return &c
+}
+
 type Step struct {
 	Slot         int        `json:"slot,omitempty"`
 	BlueprintID  string     `json:"blueprint_id,omitempty"`
@@ -117,8 +147,9 @@ type Step struct {
 	ExecutionID  string `json:"execution_id,omitempty"`
 	RetryCause   string `json:"retry_cause,omitempty"`
 
-	Transport string      `json:"transport,omitempty"`
-	ACP       *ACPAttempt `json:"acp,omitempty"`
+	Transport string        `json:"transport,omitempty"`
+	ACP       *ACPAttempt   `json:"acp,omitempty"`
+	Codex     *CodexAttempt `json:"codex,omitempty"`
 
 	Settings *AgentSettings `json:"settings,omitempty"`
 }

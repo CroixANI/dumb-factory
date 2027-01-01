@@ -1415,6 +1415,7 @@ func cloneStep(s Step) Step {
 		a.TotalTokens = clonePtr(a.TotalTokens)
 		s.ACP = &a
 	}
+	s.Codex = s.Codex.Clone()
 	return s
 }
 
