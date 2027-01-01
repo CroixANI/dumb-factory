@@ -113,6 +113,19 @@ func tokensText(tokens float64) string {
 	return panel.CompactCount(int64(math.Round(tokens)))
 }
 
+func tokensBoundText(tokens float64) string {
+	const threeSignificantDigits = 1000
+	floor := int64(math.MaxInt64)
+	if tokens < math.MaxInt64 {
+		floor = int64(math.Floor(tokens))
+	}
+	step := int64(1)
+	for floor/step >= threeSignificantDigits {
+		step *= 10
+	}
+	return "≥ " + panel.CompactCount(floor/step*step)
+}
+
 func roundsText(rounds float64) string { return strconv.FormatFloat(rounds, 'f', 1, 64) }
 
 func secondsText(seconds float64) string {

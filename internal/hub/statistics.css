@@ -80,9 +80,9 @@
 .facts-checks th:nth-child(1){width:30%}
 .facts-checks th:nth-child(2){width:18%}
 .facts-checks th:nth-child(3){width:16%}
-#repositories .facts :is(td,thead th:not(:first-child)){text-align:right}
+:is(#repositories,#sessions) .facts :is(td,thead th:not(:first-child)){text-align:right}
 #repositories .facts .is-wide{text-align:left}
-#repositories .figure{justify-content:flex-end}
+:is(#repositories,#sessions) .figure{justify-content:flex-end}
 .fact-name{display:none}
 .row-name{display:flex;gap:var(--s-2);align-items:baseline}
 .row-name>:last-child{min-width:0}
@@ -118,8 +118,8 @@
 .facts>tbody>tr>*{padding:0;border:0}
 .facts>tbody>tr>th,.facts>tbody>tr>.is-wide,.facts-checks>tbody>tr>:last-child{grid-column:1/-1}
 .is-absent{display:none}
-#repositories .facts td{text-align:left}
-#repositories .figure{justify-content:flex-start}
+:is(#repositories,#sessions) .facts td{text-align:left}
+:is(#repositories,#sessions) .figure{justify-content:flex-start}
 .facts>tbody>tr>th{font-weight:600}
 .fact-name{display:block;font-size:12px;color:var(--muted)}
 }

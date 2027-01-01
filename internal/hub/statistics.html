@@ -126,6 +126,15 @@
 {{range .Details}}{{template "statistics-fold" .}}
 {{end}}</div>
 </section>{{end}}
+{{define "statistics-sessions"}}<section id="sessions" class="band is-plain" aria-labelledby="sessions-title">
+<div class="band-head"><h2 class="label" id="sessions-title">Sessions outside factories</h2><p class="note mono" data-sessions>{{.Summary}}</p></div>
+{{if .Categories.Rows}}<h3 class="label" id="session-categories-title">By category</h3>
+{{template "statistics-table" .Categories}}
+<h3 class="label" id="session-models-title">By provider and model</h3>
+{{template "statistics-table" .Models}}
+{{else}}<p class="note" data-sessions-empty>{{.Empty}}</p>
+{{end}}{{range .Notes}}<p class="note">{{.}}</p>
+{{end}}</section>{{end}}
 <div class="container">
 <header class="fp-header">
 <div><span class="label">dumb-factory cloud</span><h1>Statistics</h1></div>
@@ -142,12 +151,13 @@
 {{end}}{{if .Selected.UnknownRepository}}<p class="banner" data-notice="repository">The address names a repository that this hub does not list.</p>
 {{end}}{{template "statistics-selection" .}}
 {{if .Selected.Unusable}}<p class="empty"><a id="repository-all" href="{{.AllHref}}">Show all repositories</a></p>
-{{else if not .Total}}<p class="empty">No factory of this user has stored its state on this machine yet.</p>
+{{else}}{{if not .Total}}<p class="empty">No factory of this user has stored its state on this machine yet.</p>
 {{else if not .Counted}}<p class="empty">No selected repository has usable statistics, so there are no figures.</p>
 {{template "statistics-repositories" .}}
 {{else}}{{template "statistics-figures" .}}
 {{template "statistics-repositories" .}}
 {{template "statistics-details" .}}
+{{end}}{{template "statistics-sessions" .Sessions}}
 {{end}}</main>
 <footer class="fp-footer"><p>Days are UTC days. Cost is what the provider reported and can differ from a subscription bill. <span class="mono">unknown</span> means missing measurements, never zero.</p></footer>
 </div>
