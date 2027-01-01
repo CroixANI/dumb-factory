@@ -63,6 +63,13 @@ A worker SHALL count a delivery as made in one run only when, in the same proces
 - **WHEN** the configuration has no reviewer
 - **THEN** no delivery is made in one run
 
+### Requirement: Other heads
+A delivery SHALL NOT count as made in one run once the worker saw any other head on the pull request, also when the pull request returns to the first head.
+
+#### Scenario: Head returns after a push by a person
+- **WHEN** the worker published and reviewed head A, a person pushes head B and then restores head A
+- **THEN** the delivery of A is not made in one run and the factory does not merge it
+
 ### Requirement: Repairs and inferred publication
 A delivery SHALL NOT count as made in one run if the worker started any repair for the pull request, before or after publication and with or without a new head: a check repair, a conflict repair or a CI repair. It SHALL NOT count either if the worker did not confirm directly that its own request created the pull request and that its own push published the head. A repair that starts after an assessment SHALL end the right to merge that head.
 
@@ -283,11 +290,15 @@ The factory SHALL merge with one direct request that names the assessed head and
 - **THEN** GitHub rejects the request for the old head, and the factory assesses the new head
 
 ### Requirement: Merge attempts
-A confirmed response SHALL mark the merge as made by the factory. If the response does not arrive, the factory SHALL send no second request for that head, and a pull request later found merged SHALL have an unknown merging party. After three rejected requests for the same head the factory SHALL post the last reason once and leave that head to a human.
+A confirmed response SHALL mark the merge as made by the factory. If the response does not arrive, the factory SHALL send no second request for that head, and a pull request later found merged at that head SHALL have an unknown merging party. After three rejected requests for the same head the factory SHALL post the last reason once and leave that head to a human.
 
 #### Scenario: Lost response
 - **WHEN** the factory sends a merge, the response does not arrive, and the next read shows the pull request as merged
 - **THEN** the record holds an unknown merging party and the factory continues as after any merge
+
+#### Scenario: Lost response and another head merged
+- **WHEN** the response to a merge of head A does not arrive and a person later pushes and merges head B
+- **THEN** the record holds a merge by another party
 
 #### Scenario: Three rejections
 - **WHEN** GitHub rejects three merges of the same head
@@ -327,7 +338,7 @@ The factory SHALL merge a head only if the posted assessment comment for that he
 - **THEN** the factory does not merge that head
 
 ### Requirement: Assessment record
-The store SHALL keep, for each assessment, the head, the tier or the missing fact, the rules that applied, the counted lines, the limits in force, the mode and the time. For each merged pull request it SHALL keep the merged head and whether the factory or another party merged it. Without a recorded factory merge the merging party SHALL be another party, or unknown after a lost response. The record SHALL serve the dashboard and the statistics and SHALL NOT decide a merge.
+The store SHALL keep, for each assessment, the head, the tier or the missing fact, the rules that applied, the counted lines, the limits in force, the mode and the time. For each merged pull request it SHALL keep the merged head and whether the factory or another party merged it. Without a recorded factory merge the merging party SHALL be another party, or unknown after a lost response for the merged head. The record SHALL serve the dashboard and the statistics and SHALL NOT decide a merge.
 
 #### Scenario: Human merges a low-tier pull request in report mode
 - **WHEN** a pull request is assessed as `low` in `report` mode and a person merges it

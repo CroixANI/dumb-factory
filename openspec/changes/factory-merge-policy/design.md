@@ -7,7 +7,7 @@ See `proposal.md` for the motivation. The current system shapes the design in th
 - The host measures changed lines by category for each published head (`internal/delivery/change_size.go`). The categories serve statistics. Executable source under documentation and fixture folders counts as documentation or test data there, and the read ignores submodules, old rename paths and binary rows.
 - The review record (`store.ReviewRecord`) is a recovery checkpoint. The factory retires and deletes it at Ready. A CI repair or a conflict repair starts a new review cycle whose rounds start at 1 again.
 - Telemetry summaries pass through a bounded queue and can be lost.
-- A worker that holds a slot watches its Ready pull request until merge, also after a restart. With `max_open_issue_prs` a background monitor takes over, and `issue-claim-tracking` limits its writes to branch updates. `resume` never merges (`pr-review-resume`).
+- A worker that holds a slot watches its Ready pull request until merge. With `max_open_issue_prs` a background monitor takes over, and `issue-claim-tracking` limits its writes to branch updates. `resume` never merges (`pr-review-resume`).
 - After a restart a waiting pull request takes its slot again through its monitor (`internal/factory/ready_watchers.go`). No worker waits for it, and the monitor accepts the first head it reads from GitHub as the expected head.
 - The configuration file may lie in the main checkout (`docs/operations.md`, "Command source"). A configured skill path may be any file in the repository.
 - The agents never merge. `AGENTS.md` and `openspec/config.yaml` stay as they are.
@@ -83,7 +83,7 @@ The existing rule that a worker waits for the merge in its slot is what the merg
 
 `low` requires exactly one published head and exactly one verdict, an approval of that head, seen by the same worker, and the assessed head must be that head. This rule covers a fix round, a new review cycle, a branch update and a push by a person, without a definition of a logical first round.
 
-Some repairs leave one head and one approval: a conflict repair or a check repair before the first publication, and a CI repair that ends without a commit. The worker therefore keeps a repair flag for the delivery. Any repair sets it, and a set flag means a human merges. A retry after a quota pause and a retried reviewer answer are not repairs; the accepted verdict counts once, as in the review loop today.
+Some repairs leave one head and one approval: a conflict repair or a check repair before the first publication, and a CI repair that ends without a commit. The worker therefore keeps a repair flag for the delivery. Any repair sets it, and a set flag means a human merges. In the same way, any other head that the worker sees on the pull request ends `low` for the rest of the run, also when the first head returns: the wait for merge only logs a foreign head today and would accept the first head again. A retry after a quota pause and a retried reviewer answer are not repairs; the accepted verdict counts once, as in the review loop today.
 
 The publisher can report success after it found a matching pull request or a matching remote head that it did not create itself in this attempt. The worker carries this provenance, and an inferred creation or publication means a human merges. In a repository that requires up-to-date branches, a pull request leaves `low` as soon as the factory updates its branch.
 
