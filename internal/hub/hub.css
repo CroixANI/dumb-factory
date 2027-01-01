@@ -34,7 +34,7 @@
 .hidden-squares,.released{font:11px var(--font-mono);color:var(--muted);white-space:nowrap}
 .hidden-squares{margin-left:var(--s-1)}
 .repos{list-style:none;margin:0;padding:0}
-.repo,.repo-head{display:grid;grid-template-columns:minmax(220px,2fr) 170px minmax(200px,2fr) 120px 90px;gap:6px var(--s-4);padding:var(--s-3)}
+.repo,.repo-head{display:grid;grid-template-columns:minmax(220px,2fr) 170px minmax(200px,2fr) 120px repeat(2,110px);gap:6px var(--s-4);padding:var(--s-3)}
 .repo-head{padding-block:var(--s-2);border-block:1px solid var(--line)}
 .repo{position:relative;align-items:center;border-bottom:1px solid var(--line-faint);font:12px/1.5 var(--font-mono)}
 .repo>*{min-width:0;overflow-wrap:anywhere}
@@ -51,14 +51,14 @@
 .repo-name .note{position:relative;z-index:1}
 .repo-runs{color:var(--text-2)}
 .repo-cost{align-items:flex-end;font-size:var(--fs-data);text-align:right}
-.repo-head>:last-child{text-align:right}
+.repo-head>:nth-last-child(-n+2){text-align:right}
 .repo-runs,.repo-cost{font-variant-numeric:tabular-nums}
 .repo-alert{grid-column:1/-1;margin:0;font-size:11px;color:var(--warn-text)}
-.field{display:none}
-@media (max-width:900px){
+@media (width > 1100px){.field{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}}
+@media (max-width:1100px){
 .repo-head{display:none}
 .repos{border-top:1px solid var(--line)}
-.repo{grid-template-columns:minmax(0,1fr) minmax(0,1fr);padding:var(--s-3) 0}
+.repo{grid-template-columns:repeat(3,minmax(0,1fr));padding:var(--s-3) 0}
 .repo-name,.repo-state,.repo-slots{grid-column:1/-1}
 .repo-state,.repo-cost{flex-flow:row wrap;gap:var(--s-1) var(--s-2);align-items:baseline;text-align:left}
 .field{display:inline;color:var(--muted)}

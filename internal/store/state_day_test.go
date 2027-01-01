@@ -106,15 +106,20 @@ func TestHeartbeatMovesIdleFactoryToNewDay(t *testing.T) {
 		t.Errorf("today before midnight = %+v", st.Today)
 	}
 	h.ticker.tick(t, h.clock.Advance(time.Second))
-	checkDay(t, h.waitState(t, writes+2, nil), DaySummary{Day: "2026-12-19"})
+	st = h.waitState(t, writes+2, nil)
+	checkDay(t, st, DaySummary{Day: "2026-12-19"})
+	checkMetric(t, "all-time cost after midnight", *st.AllTimeCostUSD, ptr(2.0), 1, 1)
 	if h.snapshots() != snapshots {
 		t.Errorf("day change triggered %d snapshot callbacks", h.snapshots()-snapshots)
 	}
 }
 
 func TestStateDayIsNotAliased(t *testing.T) {
-	st := cloneState(FactoryState{Today: &DaySummary{Day: "2026-12-18", CostUSD: Metric[float64]{Total: ptr(1.0)}}})
+	st := cloneState(FactoryState{Today: &DaySummary{Day: "2026-12-18", CostUSD: Metric[float64]{Total: ptr(1.0), Measured: 1, Eligible: 1}}})
+	st.AllTimeCostUSD = st.Today.CostUSD.Clone()
 	copied := cloneState(st)
+	*copied.AllTimeCostUSD.Total = 7
+	checkMetric(t, "original all-time cost", *st.AllTimeCostUSD, ptr(1.0), 1, 1)
 	copied.Today.Day = "changed"
 	*copied.Today.CostUSD.Total = 9
 	if st.Today.Day != "2026-12-18" || *st.Today.CostUSD.Total != 1 {
@@ -165,6 +170,15 @@ func TestStateFolderAndDaySurviveRestart(t *testing.T) {
 		t.Errorf("today = %s, want %s", jsonString(t, after.Today), jsonString(t, before.Today))
 	}
 	checkMetric(t, "cost after restart", after.Today.CostUSD, ptr(0.75), 1, 2)
+
+	clock.Advance(24 * time.Hour)
+	closeWriter(t, start())
+	idle, err := s.ReadState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkDay(t, idle, DaySummary{Day: clock.Now().UTC().Format(DayLayout)})
+	checkMetric(t, "all-time cost after restart", *idle.AllTimeCostUSD, ptr(0.75), 1, 2)
 }
 
 func TestReadStateWithoutFolderAndDay(t *testing.T) {
@@ -174,14 +188,14 @@ func TestReadStateWithoutFolderAndDay(t *testing.T) {
 		t.Fatal(err)
 	}
 	st, err := s.ReadState()
-	if err != nil || st.Folder != "" || st.Today != nil {
+	if err != nil || st.Folder != "" || st.Today != nil || st.AllTimeCostUSD != nil {
 		t.Fatalf("state = %+v, %v; want unknown folder and day", st, err)
 	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(jsonString(t, st)), &fields); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"folder", "today"} {
+	for _, name := range []string{"folder", "today", "all_time_cost_usd"} {
 		if _, written := fields[name]; written {
 			t.Errorf("unknown %s was written", name)
 		}

@@ -156,6 +156,20 @@ func TestOverviewUpdatesWhenAFactoryStartsStopping(t *testing.T) {
 	requireAll(t, "page", request(s, http.MethodGet, "/").Body.String(), `data-version="2"`, `<span class="chip is-stopping">`)
 }
 
+func TestOverviewUpdatesWhenOnlyAllTimeCostChanges(t *testing.T) {
+	repo := activeRepository("o/r")
+	s := newTestServer(t, snapshot(repo))
+	first := readStatus(t, s)
+	repo.AllTimeCostUSD = &store.Metric[float64]{Total: ptr(7.1234), Measured: 2, Eligible: 3}
+	s.Publish(snapshot(repo))
+	st := readStatus(t, s)
+	cost := st.Repositories[0].AllTimeCostUSD
+	if st.Version != first.Version+1 || cost == nil || cost.Total == nil || *cost.Total != 7.1234 || cost.Measured != 2 || cost.Eligible != 3 {
+		t.Errorf("updated overview = %+v", st)
+	}
+	requireAll(t, "costs", plainText(row(t, request(s, http.MethodGet, "/").Body.String(), "o/r")), "Cost today $1.50 Cost all time $7.12 2 of 3 steps")
+}
+
 func TestStatusKeepsUnknownValuesApartFromZero(t *testing.T) {
 	unmeasured := activeRepository("o/unmeasured")
 	unmeasured.Today = day(2, nil, 0, 3)

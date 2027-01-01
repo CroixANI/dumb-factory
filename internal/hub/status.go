@@ -34,19 +34,20 @@ type costStatus struct {
 }
 
 type repositoryStatus struct {
-	Repository     string            `json:"repository"`
-	Folder         string            `json:"folder,omitempty"`
-	State          fleet.State       `json:"state"`
-	HeartbeatAt    *time.Time        `json:"heartbeat_at,omitempty"`
-	StartedAt      *time.Time        `json:"started_at,omitempty"`
-	StoppingSince  *time.Time        `json:"stopping_since,omitempty"`
-	Slots          slotCounts        `json:"slots"`
-	OutsideSlots   []outsideStatus   `json:"outside_slots"`
-	WaitingPRs     int               `json:"waiting_prs"`
-	OwnerPRs       int               `json:"owner_prs"`
-	Pauses         []pauseStatus     `json:"pauses"`
-	Today          *store.DaySummary `json:"today,omitempty"`
-	NeedsAttention bool              `json:"needs_attention"`
+	Repository     string                 `json:"repository"`
+	Folder         string                 `json:"folder,omitempty"`
+	State          fleet.State            `json:"state"`
+	HeartbeatAt    *time.Time             `json:"heartbeat_at,omitempty"`
+	StartedAt      *time.Time             `json:"started_at,omitempty"`
+	StoppingSince  *time.Time             `json:"stopping_since,omitempty"`
+	Slots          slotCounts             `json:"slots"`
+	OutsideSlots   []outsideStatus        `json:"outside_slots"`
+	WaitingPRs     int                    `json:"waiting_prs"`
+	OwnerPRs       int                    `json:"owner_prs"`
+	Pauses         []pauseStatus          `json:"pauses"`
+	Today          *store.DaySummary      `json:"today,omitempty"`
+	AllTimeCostUSD *store.Metric[float64] `json:"all_time_cost_usd,omitempty"`
+	NeedsAttention bool                   `json:"needs_attention"`
 }
 
 type slotCounts struct {
@@ -89,7 +90,8 @@ func newRepositoryStatus(repo fleet.Repository) repositoryStatus {
 		Repository: repo.Name, Folder: repo.Folder, State: repo.State,
 		Slots:      slotCounts{Working: repo.Slots.Working, Waiting: repo.Slots.Waiting, Free: repo.Slots.Free},
 		WaitingPRs: repo.WaitingPRs, OwnerPRs: repo.OwnerPRs, Pauses: make([]pauseStatus, 0, len(repo.Pauses)),
-		Today: repo.Today, NeedsAttention: repo.NeedsAttention, StartedAt: repo.StartedAt, StoppingSince: repo.StoppingSince,
+		Today: repo.Today, AllTimeCostUSD: repo.AllTimeCostUSD,
+		NeedsAttention: repo.NeedsAttention, StartedAt: repo.StartedAt, StoppingSince: repo.StoppingSince,
 	}
 	st.OutsideSlots = make([]outsideStatus, 0, len(repo.Outside))
 	for _, work := range repo.Outside {

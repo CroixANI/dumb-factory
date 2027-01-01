@@ -16,6 +16,15 @@ type Metric[T int64 | float64] struct {
 	Eligible int `json:"eligible"`
 }
 
+func (m *Metric[T]) Clone() *Metric[T] {
+	if m == nil {
+		return nil
+	}
+	out := *m
+	out.Total = clonePtr(m.Total)
+	return &out
+}
+
 func (m Metric[T]) Known() bool { return m.Total != nil }
 
 func (m Metric[T]) Partial() bool { return m.Measured > 0 && m.Measured < m.Eligible }

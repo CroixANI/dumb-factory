@@ -29,12 +29,14 @@
 {{- if .Since.ISO}}<span class="note">since {{template "clock" .Since}}</span>{{end}}{{end}}
 {{define "slots"}}{{if or .Counts .ReleasedPRs}}<span class="slot-line"><span class="squares{{if .LastKnown}} is-last-known{{end}}" aria-hidden="true">{{range .Squares}}<span class="square is-square-{{.}}"></span>{{end}}{{if .Hidden}}<span class="hidden-squares">+{{.Hidden}}</span>{{end}}</span>{{if .ReleasedPRs}}<span class="released" title="Pull requests that wait for a merge without a slot">+{{.ReleasedPRs}} PR</span>{{end}}</span>
 {{end}}{{if .Counts}}<span class="note slot-counts">{{.Counts}}</span>{{else}}<span class="unknown">unknown</span>{{end}}{{with .Outside}}<span class="note" data-outside>{{if $.LastKnown}}last known: {{end}}{{.}}</span>{{end}}{{end}}
+{{define "repo-cost"}}<span class="{{.State}}">{{.Text}}</span>{{if .Note}}<span class="note">{{.Note}}</span>{{end}}{{end}}
 {{define "row"}}<li class="repo" data-repository="{{.Name}}" data-filters="{{range $index, $filter := .Filters}}{{if $index}} {{end}}{{$filter}}{{end}}">
 <div class="repo-name"><a id="repo-{{.Name}}" href="r/{{.Name}}/"><strong class="mono">{{.Name}}</strong> <span class="note"{{with .Path}} title="{{.}}"{{end}}>{{if .Folder}}{{.Folder}}{{else}}folder unknown{{end}}</span></a></div>
 <div class="repo-state">{{template "state" .State}}</div>
 <div class="repo-slots"><span class="sr-only">Slots </span>{{template "slots" .Slots}}</div>
 <div class="repo-runs"><span class="field">Today </span>{{with .Runs}}<span>{{.Text}}{{if .Any}} · {{.Succeeded}}&nbsp;<span aria-hidden="true">✓</span><span class="sr-only">succeeded</span>{{end}}</span>{{else}}<span class="unknown">unknown</span>{{end}}</div>
-<div class="repo-cost"><span class="field">Cost </span><span class="{{.Cost.State}}">{{.Cost.Text}}</span>{{if .Cost.Note}}<span class="note">{{.Cost.Note}}</span>{{end}}</div>
+<div class="repo-cost"><span class="field">Cost today </span>{{template "repo-cost" .CostToday}}</div>
+<div class="repo-cost"><span class="field">Cost all time </span>{{template "repo-cost" .CostAllTime}}</div>
 {{with .Owner}}<p class="repo-alert" data-owner-prs><span aria-hidden="true">! </span>{{.}}</p>
 {{end}}{{range .Pauses}}<p class="repo-alert"><span aria-hidden="true">! </span>{{.Name}} paused · {{if .NextAttempt.ISO}}resumes {{template "clock" .NextAttempt}}{{else}}next attempt unknown{{end}}</p>
 {{end}}{{range .Limits}}<p class="repo-alert"><span aria-hidden="true">! </span>{{.Name}} at {{.Percent}}{{if .LimitAt.ISO}} · limit ~{{template "clock" .LimitAt}} at this pace{{end}}</p>
@@ -42,7 +44,7 @@
 {{end}}</li>{{end}}
 {{define "repositories"}}<section id="repositories" aria-labelledby="repositories-title">
 <h2 class="sr-only" id="repositories-title">Repositories</h2>
-{{if .Rows}}<div class="repo-head" aria-hidden="true"><span class="label">Repository</span><span class="label">Factory</span><span class="label">Slots</span><span class="label">Today</span><span class="label">Cost</span></div>
+{{if .Rows}}<div class="repo-head" aria-hidden="true"><span class="label">Repository</span><span class="label">Factory</span><span class="label">Slots</span><span class="label">Today</span><span class="label">Cost today</span><span class="label">Cost all time</span></div>
 <ul class="repos">
 {{range .Rows}}{{template "row" .}}
 {{end}}</ul>
@@ -65,7 +67,7 @@
 {{template "tools" .Filters}}
 {{template "repositories" .}}
 </main>
-<footer class="fp-footer"><p>A factory counts as active while it reported within the last {{.SignalSeconds}}s. Runs and cost cover the current UTC day.</p></footer>
+<footer class="fp-footer"><p>A factory counts as active while it reported within the last {{.SignalSeconds}}s. Today uses UTC. Cost all time covers all recorded runs.</p></footer>
 </div>
 <script>
 (function(){
