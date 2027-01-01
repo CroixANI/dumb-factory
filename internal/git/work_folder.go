@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"dumb-factory/internal/hostcmd"
@@ -183,30 +184,29 @@ func insideFactoryRoot(root string, paths ...string) bool {
 }
 
 func within(root, path string) bool {
-	return lexicallyWithin(root, path) || sameFileWithin(root, path)
-}
+	root, path = filepath.Clean(root), filepath.Clean(path)
+	if path == root || strings.HasPrefix(path, root+string(filepath.Separator)) {
+		return true
+	}
 
-func lexicallyWithin(root, path string) bool {
-	rel, err := filepath.Rel(root, path)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-}
-
-func sameFileWithin(root, path string) bool {
 	rootBase, rootMissing := splitExistingAncestor(root)
 	rootInfo, err := os.Stat(rootBase)
 	if err != nil {
 		return false
 	}
-	var below []string
-	for dir := filepath.Clean(path); ; {
-		if info, err := os.Stat(dir); err == nil && os.SameFile(info, rootInfo) && hasFoldedPrefix(below, rootMissing) {
+	if len(rootMissing) > 0 {
+		base, missing := splitExistingAncestor(path)
+		info, err := os.Stat(base)
+		return err == nil && os.SameFile(info, rootInfo) && missingPathPrefix(rootBase, missing, rootMissing)
+	}
+	for dir := path; ; {
+		if info, err := os.Stat(dir); err == nil && os.SameFile(info, rootInfo) {
 			return true
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
 			return false
 		}
-		below = append([]string{filepath.Base(dir)}, below...)
 		dir = parent
 	}
 }
@@ -227,16 +227,35 @@ func splitExistingAncestor(path string) (string, []string) {
 	}
 }
 
-func hasFoldedPrefix(names, prefix []string) bool {
+func missingPathPrefix(base string, names, prefix []string) bool {
 	if len(names) < len(prefix) {
 		return false
 	}
-	for i, name := range prefix {
-		if !strings.EqualFold(names[i], name) {
+	names = names[:len(prefix)]
+	return slices.Equal(names, prefix) || (slices.EqualFunc(names, prefix, strings.EqualFold) && caseInsensitivePath(base))
+}
+
+func caseInsensitivePath(dir string) bool {
+	for {
+		parent := filepath.Dir(dir)
+		if parent == dir {
 			return false
 		}
+		name := filepath.Base(dir)
+		other := strings.ToUpper(name)
+		if other == name {
+			other = strings.ToLower(name)
+		}
+		if other != name {
+			info, err := os.Lstat(dir)
+			if err != nil {
+				return false
+			}
+			alias, err := os.Lstat(filepath.Join(parent, other))
+			return err == nil && os.SameFile(info, alias)
+		}
+		dir = parent
 	}
-	return true
 }
 
 func localGitHubRepository(ctx context.Context, dir string, run Runner) (string, error) {

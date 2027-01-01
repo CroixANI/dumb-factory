@@ -245,6 +245,33 @@ func TestResolveWorkFolderRejectsLinksIntoFactory(t *testing.T) {
 	}
 }
 
+func TestResolveWorkFolderAllowsDistinctCaseSibling(t *testing.T) {
+	_, factoryRoot := workFolderSandbox(t)
+	sibling := filepath.Join(filepath.Dir(factoryRoot), "Dumb-Factory")
+	initRepository(t, sibling, "https://github.com/example/project")
+	if _, err := os.Stat(factoryRoot); err == nil {
+		t.Skip("the temporary directory is case-insensitive")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+
+	roots := []string{factoryRoot}
+	got, err := resolveWorkFolder(context.Background(), sibling, roots, hostcmd.Git)
+	if err != nil || got != (WorkFolder{Path: sibling, Exists: true, Repo: "example/project"}) {
+		t.Errorf("existing sibling = %+v, %v", got, err)
+	}
+	if err := os.RemoveAll(sibling); err != nil {
+		t.Fatal(err)
+	}
+	got, err = resolveWorkFolder(context.Background(), sibling, roots, noGit(t))
+	if err != nil || got != (WorkFolder{Path: sibling}) {
+		t.Errorf("deleted sibling = %+v, %v", got, err)
+	}
+	if _, err := resolveWorkFolder(context.Background(), factoryRoot, roots, noGit(t)); !errors.Is(err, ErrFactoryFolder) {
+		t.Errorf("missing factory root = %v, want ErrFactoryFolder", err)
+	}
+}
+
 func TestResolveWorkFolderRejectsFactoryPathsInOtherCase(t *testing.T) {
 	base, factoryRoot := workFolderSandbox(t)
 	worktree := filepath.Join(factoryRoot, "example-project", "worktrees", "issue-3")
