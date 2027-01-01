@@ -69,14 +69,14 @@ func resolveWorkFolder(ctx context.Context, folder string, factoryRoots []string
 }
 
 func resolveWorkFolderPath(path string) (string, error) {
+	var walk pathWalk
 	if !filepath.IsAbs(path) {
 		wd, err := os.Getwd()
 		if err != nil {
 			return "", err
 		}
-		path = wd + string(filepath.Separator) + path
+		walk.existing = wd
 	}
-	var walk pathWalk
 	if err := walk.follow(path); err != nil {
 		return "", err
 	}
@@ -93,14 +93,33 @@ type pathWalk struct {
 	links    int
 }
 
-func (w *pathWalk) follow(path string) error {
-	if filepath.IsAbs(path) {
-		volume := filepath.VolumeName(path)
-		w.existing = volume + string(filepath.Separator)
-		w.missing = nil
-		path = path[len(volume):]
+func absolutePathFrom(path, base string) (string, error) {
+	volume := filepath.VolumeName(path)
+	rest := path[len(volume):]
+	switch {
+	case filepath.IsAbs(path):
+		return path, nil
+	case rest != "" && os.IsPathSeparator(rest[0]):
+		return filepath.VolumeName(base) + rest, nil
+	case volume != "":
+		current, err := filepath.Abs(volume + ".")
+		if err != nil {
+			return "", err
+		}
+		return current + string(filepath.Separator) + rest, nil
 	}
-	for _, name := range strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == filepath.Separator }) {
+	return base + string(filepath.Separator) + path, nil
+}
+
+func (w *pathWalk) follow(path string) error {
+	absolute, err := absolutePathFrom(path, w.existing)
+	if err != nil {
+		return err
+	}
+	volume := filepath.VolumeName(absolute)
+	w.existing = volume + string(filepath.Separator)
+	w.missing = nil
+	for _, name := range strings.FieldsFunc(absolute[len(volume):], func(r rune) bool { return r == '/' || r == filepath.Separator }) {
 		if err := w.step(name); err != nil {
 			return err
 		}
@@ -164,8 +183,60 @@ func insideFactoryRoot(root string, paths ...string) bool {
 }
 
 func within(root, path string) bool {
+	return lexicallyWithin(root, path) || sameFileWithin(root, path)
+}
+
+func lexicallyWithin(root, path string) bool {
 	rel, err := filepath.Rel(root, path)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func sameFileWithin(root, path string) bool {
+	rootBase, rootMissing := splitExistingAncestor(root)
+	rootInfo, err := os.Stat(rootBase)
+	if err != nil {
+		return false
+	}
+	var below []string
+	for dir := filepath.Clean(path); ; {
+		if info, err := os.Stat(dir); err == nil && os.SameFile(info, rootInfo) && hasFoldedPrefix(below, rootMissing) {
+			return true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false
+		}
+		below = append([]string{filepath.Base(dir)}, below...)
+		dir = parent
+	}
+}
+
+func splitExistingAncestor(path string) (string, []string) {
+	var missing []string
+	dir := filepath.Clean(path)
+	for {
+		if _, err := os.Stat(dir); err == nil {
+			return dir, missing
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return dir, missing
+		}
+		missing = append([]string{filepath.Base(dir)}, missing...)
+		dir = parent
+	}
+}
+
+func hasFoldedPrefix(names, prefix []string) bool {
+	if len(names) < len(prefix) {
+		return false
+	}
+	for i, name := range prefix {
+		if !strings.EqualFold(names[i], name) {
+			return false
+		}
+	}
+	return true
 }
 
 func localGitHubRepository(ctx context.Context, dir string, run Runner) (string, error) {

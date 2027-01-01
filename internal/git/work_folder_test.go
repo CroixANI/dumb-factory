@@ -245,6 +245,69 @@ func TestResolveWorkFolderRejectsLinksIntoFactory(t *testing.T) {
 	}
 }
 
+func TestResolveWorkFolderRejectsFactoryPathsInOtherCase(t *testing.T) {
+	base, factoryRoot := workFolderSandbox(t)
+	worktree := filepath.Join(factoryRoot, "example-project", "worktrees", "issue-3")
+	mkdirs(t, worktree)
+	otherCase := filepath.Join(base, "CACHE", strings.ToUpper(appDirName))
+	if _, err := os.Stat(otherCase); err != nil {
+		t.Skipf("the temporary directory is case-sensitive: %v", err)
+	}
+	missingRoot := filepath.Join(base, "tmp", appDirName)
+
+	cases := []struct {
+		dir  string
+		root string
+	}{
+		{filepath.Join(otherCase, "example-project", "worktrees", "issue-3"), factoryRoot},
+		{filepath.Join(otherCase, "EXAMPLE-PROJECT", "worktrees", "issue-4"), factoryRoot},
+		{filepath.Join(base, "Cache", appDirName, "gone", "issue-5"), factoryRoot},
+		{worktree, filepath.Join(base, "CACHE", strings.ToUpper(appDirName))},
+		{filepath.Join(base, "TMP", strings.ToUpper(appDirName), "issue-6"), missingRoot},
+	}
+	for _, tc := range cases {
+		got, err := resolveWorkFolder(context.Background(), tc.dir, []string{tc.root}, noGit(t))
+		if !errors.Is(err, ErrFactoryFolder) {
+			t.Errorf("resolveWorkFolder(%s) with root %s = %+v, %v; want ErrFactoryFolder", tc.dir, tc.root, got, err)
+		}
+	}
+	outside := filepath.Join(base, "CACHE", "outside")
+	mkdirs(t, outside)
+	if _, err := resolveWorkFolder(context.Background(), outside, []string{factoryRoot}, hostcmd.Git); err != nil {
+		t.Errorf("resolveWorkFolder(%s): %v", outside, err)
+	}
+}
+
+func TestWithinComparesFileIdentity(t *testing.T) {
+	base, factoryRoot := workFolderSandbox(t)
+	mkdirs(t, filepath.Join(factoryRoot, "example-project"), filepath.Join(base, "outside"))
+	cacheAlias := filepath.Join(base, "cache-alias")
+	symlinkOrSkip(t, filepath.Dir(factoryRoot), cacheAlias)
+	baseAlias := filepath.Join(base, "base-alias")
+	symlinkOrSkip(t, base, baseAlias)
+	missingRoot := filepath.Join(base, "tmp", appDirName)
+
+	cases := []struct {
+		root string
+		path string
+		want bool
+	}{
+		{factoryRoot, filepath.Join(cacheAlias, appDirName), true},
+		{factoryRoot, filepath.Join(cacheAlias, appDirName, "example-project"), true},
+		{factoryRoot, filepath.Join(cacheAlias, appDirName, "gone", "issue-1"), true},
+		{missingRoot, filepath.Join(baseAlias, "tmp", appDirName, "issue-2"), true},
+		{factoryRoot, filepath.Join(cacheAlias, appDirName+"-notes"), false},
+		{factoryRoot, filepath.Join(baseAlias, "outside"), false},
+		{missingRoot, filepath.Join(baseAlias, "tmp"), false},
+		{missingRoot, filepath.Join(baseAlias, "temp", appDirName), false},
+	}
+	for _, tc := range cases {
+		if got := within(tc.root, tc.path); got != tc.want {
+			t.Errorf("within(%s, %s) = %t, want %t", tc.root, tc.path, got, tc.want)
+		}
+	}
+}
+
 func TestResolveWorkFolderUsesRuntimeRoots(t *testing.T) {
 	roots := FactoryRuntimeRoots()
 	want := []string{filepath.Join(os.TempDir(), appDirName)}
