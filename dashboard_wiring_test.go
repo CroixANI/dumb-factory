@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"dumb-factory/internal/config"
 	"dumb-factory/internal/dashboard"
 	"dumb-factory/internal/delivery"
 	"dumb-factory/internal/runner"
@@ -64,7 +65,11 @@ func startTeleEnvUI(t *testing.T, root string, slots int, ui string) *teleEnv {
 	}
 	logs := &syncBuffer{}
 	env := &teleEnv{t: t, root: root, logs: logs, logger: textLogger(logs), ticker: newManualTicker()}
-	env.tele = startTelemetry(env.logger, stateRootFunc(root), "O", "R", testFolder, slots, false, nil, nil, ui, time.Now, func(time.Duration) store.Ticker { return env.ticker })
+	cfg := &config.Config{
+		Coder:    config.AgentConfig{Binary: "claude", Model: "claude-sonnet-4-5", Effort: "medium"},
+		Reviewer: &config.ReviewerConfig{AgentConfig: config.AgentConfig{Provider: "claude", Model: "opus", Effort: "high"}},
+	}
+	env.tele = startTelemetry(env.logger, stateRootFunc(root), "O", "R", testFolder, slots, false, cfg, nil, ui, time.Now, func(time.Duration) store.Ticker { return env.ticker })
 	if env.tele == nil {
 		t.Fatalf("telemetry did not start:\n%s", logText(logs))
 	}
@@ -196,7 +201,11 @@ func TestLiveAndOfflineViewsAgree(t *testing.T) {
 	}
 	generated := live.GeneratedAt.UTC().Format("2006-01-02 15:04:05 UTC")
 	for name, page := range map[string]string{"live page": livePage, "offline file": offline} {
-		for _, want := range []string{prURL, "#7", transcript, "claude", runner.QuotaReasonUsageLimit, generated} {
+		for _, want := range []string{
+			prURL, "#7", transcript, runner.QuotaReasonUsageLimit, generated,
+			`<strong>Coder</strong> <span>claude · <span class="muted">model</span> claude-sonnet-4-5 · <span class="muted">effort</span> medium`,
+			`<strong>Reviewer</strong> <span>claude · <span class="muted">model</span> opus · <span class="muted">effort</span> high`,
+		} {
 			if !strings.Contains(page, want) {
 				t.Errorf("%s does not show %q", name, want)
 			}

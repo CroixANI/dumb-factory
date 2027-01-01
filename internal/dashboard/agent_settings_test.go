@@ -46,3 +46,37 @@ func TestRunDetailsShowRequestedAgentSettings(t *testing.T) {
 		requireAll(t, mode+" review row", review, `<td>claude<div class="cov">opus</div><div class="cov">requested model CLI default, effort CLI default</div></td>`)
 	}
 }
+
+func TestConfiguredAgentsWhenIdle(t *testing.T) {
+	roles := AgentRoles{Coder: Agent{Provider: "codex"}}
+	active := dashboardSection(t, render(t, Input{Agents: roles}), "active")
+	requireAll(t, "configured roles", active,
+		`<strong>Coder</strong> <span>codex · <span class="muted">model</span> CLI default · <span class="muted">effort</span> CLI default`,
+		`<strong>Reviewer</strong> <span class="muted">Disabled</span>`)
+}
+
+func TestConfiguredAgentsIgnoreIssueSettings(t *testing.T) {
+	roles := AgentRoles{
+		Coder:    Agent{Provider: "codex", Model: "gpt-5.2", Effort: "high"},
+		Reviewer: Agent{Provider: "antigravity", Model: "gemini-4-neon", Effort: "medium"},
+	}
+	run := slotCodingRun()
+	run.ActiveStep.Settings = &store.AgentSettings{Model: "issue-model", Effort: "low"}
+	snap := groupedSnapshot(slotAt(30), []store.RunSummary{run})
+	server := NewServer(ServerOptions{Agents: roles, Slots: 2})
+	server.Publish(snap)
+	for mode, page := range map[string]string{
+		"live":    liveResponse(t, server, "/"),
+		"offline": render(t, Input{Agents: roles, Slots: 2, Snapshot: snap}),
+	} {
+		active := dashboardSection(t, page, "active")
+		requireAll(t, mode, active, "<strong>Coder</strong> <span>codex", "gpt-5.2", "high",
+			"<strong>Reviewer</strong> <span>antigravity", "gemini-4-neon", "medium")
+		if strings.Count(active, "gpt-5.2") != 1 || strings.Contains(active, "issue-model") {
+			t.Errorf("%s: repeated or overridden configured roles", mode)
+		}
+		if strings.Contains(dashboardSection(t, page, "limits"), "agent-roles") {
+			t.Errorf("%s: agent roles appear in provider limits", mode)
+		}
+	}
+}

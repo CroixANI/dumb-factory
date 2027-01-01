@@ -145,7 +145,7 @@ func TestShutdownKeepsLockWhileWriterDrainBlocked(t *testing.T) {
 			}
 
 			logs = &syncBuffer{}
-			again := startTelemetry(slog.New(slog.NewTextHandler(logs, nil)), stateRootFunc(root), "o", "r", testFolder, 1, false, nil, nil, "", time.Now, nil)
+			again := startTelemetry(slog.New(slog.NewTextHandler(logs, nil)), stateRootFunc(root), "o", "r", testFolder, 1, false, &config.Config{}, nil, "", time.Now, nil)
 			if again == nil {
 				t.Fatalf("telemetry did not restart:\n%s", logText(logs))
 			}
