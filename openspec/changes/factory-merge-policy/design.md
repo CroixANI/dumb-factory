@@ -117,19 +117,26 @@ The interval in which the factory is the party to merge is recorded as factory m
 
 Slot time that waits for a merge is stored as one hourly total and keeps including the factory part. A separate total is left for later, because the factory part is minutes per pull request.
 
+### Delivery in two stages
+
+Stage 1 ships `report` mode: the configuration block, the facts, the assessment, the comment, the record and the counts by tier. It merges nothing, and the configuration refuses `mode: "merge"` until stage 2. A mistake in the rules then costs a wrong comment, not a wrong merge.
+
+Stage 2 ships `merge` mode: the admission reads, the readiness check, the merge, the merging party and the factory merge wait. It starts only after a period in `report` mode and a second review of its requirements with the figures of that period. If few pull requests reach `low`, the rules change before the merge is built.
+
 ### Rollout in this repository
 
-1. Move the configuration file outside the main checkout if it is inside, and set `protected_paths`.
-2. Install with `mode: "report"` and compare the assessments with the maintainer's own judgment for a period.
-3. Adjust the limits and path lists.
-4. The maintainer removes the required approval from `protect-main` and keeps the pull request rule, squash and the required `lint` and `test` checks.
-5. Switch to `mode: "merge"`.
+1. Install stage 1 with `mode: "report"` and set `safe_paths` and `protected_paths`.
+2. For at least two weeks, compare the assessments with the maintainer's own judgment and count the merged pull requests by tier.
+3. Adjust the limits and path lists, and review the stage 2 requirements.
+4. Install stage 2. Move the configuration file outside the main checkout if it is inside.
+5. The maintainer removes the required approval from `protect-main` and keeps the pull request rule, squash and the required `lint` and `test` checks.
+6. Switch to `mode: "merge"`.
 
 To roll back, set `mode` to `off` or `report` and restart. No stored data needs a change.
 
 ## Risks / Trade-offs
 
-- [After step 4, GitHub enforces only the required checks] → The review, path and size rules live in the factory. Any session with the maintainer's `gh` token could merge a green pull request. The rule in `AGENTS.md` that agents never merge stays, and this setup is meant for a single maintainer.
+- [After step 5, GitHub enforces only the required checks] → The review, path and size rules live in the factory. Any session with the maintainer's `gh` token could merge a green pull request. The rule in `AGENTS.md` that agents never merge stays, and this setup is meant for a single maintainer.
 - [One reviewer shares blind spots with the coder] → `low` needs one approval with no fix, a small or safe-path change and no protected path. A second reviewer is later work.
 - [The owner list of protected paths is incomplete] → The factory cannot check its content. The `report` period and the required non-empty list reduce the risk but do not remove it.
 - [A mass rename changes many paths and few lines] → A renamed or deleted file outside safe paths gives `medium`.
@@ -145,5 +152,5 @@ The block is optional and `off` by default, so an upgrade changes nothing. Pull 
 
 ## Open Questions
 
-- Which release carries this work. The roadmap entry says to assign one when the change is written.
+- Which release carries stage 2. Stage 1 is planned for 0.0.14. Stage 2 gets a release after the review that follows the `report` period.
 - Whether the defaults of 20 and 400 lines hold after the period in `report` mode.

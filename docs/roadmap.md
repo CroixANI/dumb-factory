@@ -17,12 +17,12 @@ Only released features are available today. Later targets can move as we validat
 | 0.0.11 | Released | Stop taking new work immediately and let agents in every slot finish and save their results. See every local factory on one page. |
 | 0.0.12 | Released | Use built-in skills, choose a coder model and effort per issue, and define repository setup commands and checks. Compare costs and delivery times across factories. |
 | 0.0.13 | Next | Follow Codex sessions with structured progress and token counts. See token usage and reported costs for your own Claude Code and Codex sessions by pull request or release. |
-| 0.0.14 | Planned | See the tokens of your own Antigravity sessions next to factory work. |
+| 0.0.14 | Planned | See the tokens of your own Antigravity sessions next to factory work. See on each pull request whether the factory rates it as low risk. |
 | 0.0.15 | Planned | Track Claude Code sessions and tool activity through hooks. |
 | 0.0.16 | Planned | Reuse workspaces and dependency caches safely across tasks. |
 | 0.0.17 | Planned | Trace agent work and compare instruction versions. |
 | 0.1.0 | Planned | Define workflows with agent roles, automated steps and human approval gates. |
-| 0.1.x | Exploring | Compare delivery time, cost and defects, evaluate agents on repeatable tasks and study change risk. Then let the factory merge low-risk pull requests if you opt in. |
+| 0.1.x | Exploring | Compare delivery time, cost and defects and evaluate agents on repeatable tasks. Let the factory merge low-risk pull requests if you opt in. |
 | 0.2.0 | Planned | See available releases in the dashboard and install manually with SHA-256 verification. |
 | 0.2.1 | Planned | Run the factory continuously on Linux with an optional systemd user service. |
 | 0.2.7 | Planned | Check your factories from a phone on a read-only site that you deploy yourself. |
@@ -120,6 +120,10 @@ Add Codex App Server as an opt-in transport for review first, then coding. Verif
 
 - [ ] Document Antigravity sessions and their limits. Verify an example against the usage that the harness reports.
 
+[Merge policy](../openspec/changes/factory-merge-policy/proposal.md), stage 1, adds an opt-in `report` mode. The factory assesses each Ready issue pull request as `low`, `medium` or `high` from changed paths, changed lines and the delivery, and posts the result on the pull request. It merges nothing. See [Merging low-risk pull requests](#merging-low-risk-pull-requests) for stage 2.
+
+- [ ] Document the `merge_policy` block and `report` mode.
+
 For factory work, [compare coding time per changed line](https://github.com/CroixANI/dumb-factory/issues/625) when task sizes are known. [Show the median number of changed lines per task and flag oversized tasks](https://github.com/CroixANI/dumb-factory/issues/627).
 
 ### 0.0.15 — Claude Code sessions and hooks
@@ -147,21 +151,18 @@ Build on [measurements collected since the first adapter](agent-runtime.md#measu
 
 ### 0.1.x — Analytics, evaluations and experiments
 
-First aggregate cost and delivery time by issue, feature and release. Separate AI approval from human and CI waits. Next evaluate agents on fixed historical fixtures with known outcomes. Finally compare skill revisions and calibrate risk against confirmed defects over equal observation windows.
+First aggregate cost and delivery time by issue, feature and release. Separate AI approval from human and CI waits. Next evaluate agents on fixed historical fixtures with known outcomes. Finally compare skill revisions over equal observation windows.
 
 #### Merging low-risk pull requests
 
-Once the risk assessment is calibrated, let the factory merge PRs that it rates as low risk. Today it never merges. Write an OpenSpec change before planning this work and assign it a release then.
+[Merge policy](../openspec/changes/factory-merge-policy/proposal.md), stage 2, lets the factory merge pull requests that it assessed as `low`. Today it never merges. The change replaces the calibrated risk score that was planned here with a tier from deterministic rules, and it holds the requirements.
 
-- Keep merging off by default. A human merges every PR with a higher or unknown risk, and any PR with a manual hold.
-- Decide on risk in Go from recorded facts such as changed paths, diff size and review history. A model can raise the risk but never lower it. Always leave changes to workflows, permissions, credentials, release automation and the merge policy itself to a human.
-- Merge only the exact reviewed head SHA after an approving review and all required checks. Any push requires a new assessment.
-- Record the assessment and its reasons on the PR and in telemetry. Provide one switch that returns every merge to the human.
-- Record who must merge the PR for each wait. Count slots waiting on automatic merges separately. Exclude factory waits from human-wait figures.
-- Resolve repository protection first. `main` requires a code owner approval, and the factory opens PRs as the maintainer, who cannot approve their own PR. Compare a separate GitHub identity with a narrower ruleset. Never use an administrator bypass.
-- First run the assessment without merging and compare it with human decisions and later defects. Agree on the threshold for enabling merges from that evidence.
+- Stage 1 ships in 0.0.14 and only reports. Run it for at least two weeks and compare the assessments with the maintainer's decisions.
+- Review the stage 2 requirements with those figures before any stage 2 issue is created. Assign the release then. It can be earlier than 0.1.x.
+- Before `merge` mode is enabled in this repository, the maintainer removes the required approval from the `protect-main` ruleset. A separate GitHub identity for the factory is later work. Never use an administrator bypass.
+- Later work: a tier that a model can raise, review by several models, a separate count of slots that wait for a factory merge, and detection of reverts.
 
-- [ ] Update the statements that the factory never merges in the [README](../README.md), [tool setup](tool-setup.md), [repository setup](repo-setup.md) and [runtime direction](agent-runtime.md) when this ships.
+- [ ] Update the statements that the factory never merges in the [README](../README.md), [tool setup](tool-setup.md), [repository setup](repo-setup.md) and [runtime direction](agent-runtime.md) when stage 2 ships.
 
 ### Project Website and Documentation (after 0.1.0)
 

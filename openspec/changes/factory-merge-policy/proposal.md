@@ -15,6 +15,8 @@ A human merges every factory pull request today, including a two-line fix that p
 - Merge only from that worker while it waits in its slot, only the assessed head, only when GitHub reports the merge state `CLEAN`, with one direct request. After a restart, a Ready handoff, `resume` or `--once` a human merges. The factory never bypasses branch rules, enables GitHub auto-merge or uses a merge queue.
 - Record each assessment and the merging party. Show them on the pull request, the dashboard and the statistics page, and keep the factory's merge wait out of the human wait figures.
 
+The work ships in two stages: `report` mode first, and `merge` mode after a period of observation and a second review of its requirements. See `design.md`.
+
 Review by several models with a judge, a tier proposed by a model, automatic reverts and identities other than the `gh` account are outside this change.
 
 ## Capabilities
