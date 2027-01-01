@@ -199,6 +199,9 @@ func (r *claudeTotalsReader) total(models map[string]json.RawMessage) {
 		}
 		read[model] = total
 	}
+	for _, model := range unreadable {
+		r.mark(model).leaveUnresolved(r.earliestDay)
+	}
 	if len(read) == 0 {
 		r.result.Partial = true
 		return
@@ -207,9 +210,6 @@ func (r *claudeTotalsReader) total(models map[string]json.RawMessage) {
 	r.messages = nil
 	intervalDay := r.earliestDay
 	r.earliestDay = ""
-	for _, model := range unreadable {
-		r.mark(model)
-	}
 	var contributions []claudeContribution
 	for model, total := range read {
 		mark := r.mark(model)
