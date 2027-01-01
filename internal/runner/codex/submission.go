@@ -14,7 +14,7 @@ const mcpToolCallItem = "mcpToolCall"
 
 var (
 	errSubmission     = errors.New("unverified Codex App Server submission")
-	errUnassignedTool = errors.New("Codex App Server tool call outside the attempt")
+	errUnassignedTool = errors.New("tool call outside the Codex App Server attempt")
 )
 
 type toolCallResult struct {
