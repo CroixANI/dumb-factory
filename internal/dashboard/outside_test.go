@@ -94,6 +94,8 @@ func TestNoPRLineFollowsTheStage(t *testing.T) {
 	publishing.StageTransitions = append(publishing.StageTransitions, slotMove(store.StagePublishingPR, "", 10))
 	opened := slotCodingRun()
 	opened.PRURL = slotPR
+	published := publishing
+	published.PRURL = slotPR
 	repair := slotIssueConflictRun()
 	repair.PRURL = ""
 	archive := slotArchiveRun()
@@ -101,19 +103,22 @@ func TestNoPRLineFollowsTheStage(t *testing.T) {
 	archive.StageTransitions = archive.StageTransitions[:2]
 	for name, c := range map[string]struct {
 		run  store.RunSummary
-		want bool
+		want string
 	}{
-		"preparing":       {preparing, true},
-		"coding":          {slotCodingRun(), true},
-		"coding with PR":  {opened, false},
-		"publishing":      {publishing, false},
-		"review fix":      {slotFixRun(), false},
-		"conflict repair": {repair, false},
-		"archive":         {archive, false},
+		"preparing":          {preparing, noPRLine},
+		"coding":             {slotCodingRun(), noPRLine},
+		"coding with PR":     {opened, ""},
+		"publishing":         {publishing, publishingLine},
+		"publishing with PR": {published, ""},
+		"review fix":         {slotFixRun(), ""},
+		"conflict repair":    {repair, ""},
+		"archive":            {archive, ""},
 	} {
 		card := slotArticle(t, slotSection(t, 1, groupedSnapshot(slotAt(30), []store.RunSummary{c.run}), "active"), 1)
-		if got := strings.Contains(card, noPRLine); got != c.want {
-			t.Errorf("%s: pull request line = %t, want %t: %s", name, got, c.want, card)
+		for _, line := range []string{noPRLine, publishingLine} {
+			if got := strings.Contains(card, line); got != (line == c.want) {
+				t.Errorf("%s: %s shown = %t, want %t: %s", name, line, got, line == c.want, card)
+			}
 		}
 	}
 }
