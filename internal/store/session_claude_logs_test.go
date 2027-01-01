@@ -179,6 +179,30 @@ func TestReadClaudeSessionTreeUsageWithoutTotalsCountsChildMessagesOnce(t *testi
 	wantClaudeTestTree(t, usage, "root", 147, true, false)
 }
 
+func TestReadClaudeSessionTreeUsageJudgesTheRootForkByRootEntriesAlone(t *testing.T) {
+	home := t.TempDir()
+	writeClaudeTestLog(t, home, "-work-a/root.jsonl", claudeTestHead(t, "root", "", "/work/a"),
+		`{"type":"assistant","timestamp":"2027-01-01T09:01:00Z","requestRef":"req_root","message":{"id":"msg_root","model":"claude-opus-5-5","usage":{"input_tokens":100,"output_tokens":0}}}`)
+	writeClaudeTestLog(t, home, "-work-a/root/subagents/agent-one.jsonl", claudeTestHead(t, "root", "one", "/work/a"),
+		`{"type":"api-request","id":"req_child"}`,
+		`{"type":"assistant","timestamp":"2027-01-01T09:02:00Z","requestRef":"req_child","message":{"id":"msg_child","model":"claude-opus-5-5","usage":{"input_tokens":40,"output_tokens":0}}}`,
+		`{"type":"assistant","timestamp":"2027-01-01T09:03:00Z","requestRef":"req_root","message":{"id":"msg_root","model":"claude-opus-5-5","usage":{"input_tokens":100,"output_tokens":0}}}`)
+	wantClaudeTestTree(t, readClaudeTestTree(t, home, "root"), "root", 140, true, false)
+}
+
+func TestReadClaudeSessionTreeUsageExcludesInheritedForkWithoutTotals(t *testing.T) {
+	home := t.TempDir()
+	writeClaudeTestLog(t, home, "-work-a/fork.jsonl", claudeTestHead(t, "fork", "", "/work/a"),
+		`{"type":"assistant","timestamp":"2027-01-01T09:01:00Z","requestRef":"req_original","message":{"id":"msg_copied","model":"claude-opus-5-5","usage":{"input_tokens":500,"output_tokens":0}}}`,
+		`{"type":"api-request","id":"req_local"}`,
+		`{"type":"assistant","timestamp":"2027-01-01T09:02:00Z","requestRef":"req_local","message":{"id":"msg_local","model":"claude-opus-5-5","usage":{"input_tokens":30,"output_tokens":0}}}`)
+	writeClaudeTestLog(t, home, "-work-a/fork/subagents/agent-one.jsonl", claudeTestHead(t, "fork", "one", "/work/a"),
+		`{"type":"api-request","id":"req_child"}`,
+		`{"type":"assistant","timestamp":"2027-01-01T09:03:00Z","requestRef":"req_child","message":{"id":"msg_child","model":"claude-opus-5-5","usage":{"input_tokens":7,"output_tokens":0}}}`,
+		`{"type":"assistant","timestamp":"2027-01-01T09:04:00Z","requestRef":"req_child","message":{"id":"msg_copied","model":"claude-opus-5-5","usage":{"input_tokens":500,"output_tokens":0}}}`)
+	wantClaudeTestTree(t, readClaudeTestTree(t, home, "fork"), "fork", 37, true, false)
+}
+
 func TestReadClaudeSessionTreeUsageExcludesInheritedForkUsage(t *testing.T) {
 	home := t.TempDir()
 	writeClaudeTestLog(t, home, "-work-example/synthetic-fork.jsonl", strings.TrimSuffix(claudeFixtureText(t, "inherited-fork.jsonl"), "\n"))
@@ -252,14 +276,26 @@ func TestClaudeUnmatchedRequestAloneKeepsTheZeroBaseline(t *testing.T) {
 	}
 }
 
-func TestClaudeForkModelWithUnreadableFirstTotalTakesItsBaselineLater(t *testing.T) {
+func TestClaudeForkModelMissingFromFirstTotalTakesItsBaselineLater(t *testing.T) {
+	for name, sonnetEntry := range map[string]string{
+		"unreadable": `,"claude-sonnet-5-5":{"inputTokens":"unreadable"}`,
+		"omitted":    "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			assertClaudeForkModelTakesItsBaselineLater(t, sonnetEntry)
+		})
+	}
+}
+
+func assertClaudeForkModelTakesItsBaselineLater(t *testing.T, sonnetEntry string) {
+	t.Helper()
 	log := strings.Join([]string{
 		`{"type":"assistant","timestamp":"2027-01-01T08:00:00Z","requestRef":"req_original","message":{"id":"msg_0","model":"claude-sonnet-5-5","usage":{"input_tokens":300,"output_tokens":0}}}`,
 		`{"type":"api-request","id":"req_1"}`,
 		`{"type":"assistant","timestamp":"2027-01-01T09:00:00Z","requestRef":"req_1","message":{"id":"msg_1","model":"claude-opus-5-5","usage":{"input_tokens":10,"output_tokens":0}}}`,
 		`{"type":"api-request","id":"req_2"}`,
 		`{"type":"assistant","timestamp":"2027-01-01T09:01:00Z","requestRef":"req_2","message":{"id":"msg_2","model":"claude-sonnet-5-5","usage":{"input_tokens":20,"output_tokens":0}}}`,
-		`{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":510,"outputTokens":0,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":5},"claude-sonnet-5-5":{"inputTokens":"unreadable"}}}`,
+		`{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":510,"outputTokens":0,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":5}` + sonnetEntry + `}}`,
 		`{"type":"user","timestamp":"2027-01-02T09:00:00Z"}`,
 		`{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":530,"outputTokens":0,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":7},"claude-sonnet-5-5":{"inputTokens":820,"outputTokens":0,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":8}}}`,
 		`{"type":"user","timestamp":"2027-01-03T09:00:00Z"}`,

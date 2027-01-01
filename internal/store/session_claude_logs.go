@@ -233,7 +233,7 @@ func ReadClaudeSessionTreeUsage(home, sessionID string, checkFolder func(string)
 		return ClaudeSessionUsage{}, err
 	}
 	if reader.totals == 0 {
-		reader.child = true
+		reader.startChildren()
 		for _, child := range tree.Descendants {
 			_ = readClaudeLogFile(reader, child)
 		}

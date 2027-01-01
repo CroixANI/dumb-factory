@@ -130,6 +130,7 @@ type claudeTotalsReader struct {
 	requests      map[string]bool
 	localRequests bool
 	child         bool
+	rootInherited bool
 	result        SessionLogUsage
 }
 
@@ -168,7 +169,10 @@ func (r *claudeTotalsReader) read(in io.Reader) error {
 
 func (r *claudeTotalsReader) usage() (SessionLogUsage, error) {
 	if r.totals == 0 {
-		return r.messages.provablyLocal(r.requests).usage()
+		if r.forkedRoot() {
+			return r.messages.matchingRequests(r.requests).usage()
+		}
+		return r.messages.usage()
 	}
 	for model, mark := range r.marks {
 		if mark.costMissing {
@@ -180,6 +184,20 @@ func (r *claudeTotalsReader) usage() (SessionLogUsage, error) {
 		return SessionLogUsage{}, errNoClaudeSessionUsage
 	}
 	return r.result, nil
+}
+
+func (r *claudeTotalsReader) startChildren() {
+	if !r.child {
+		r.rootInherited = r.messages.inherited(r.requests)
+		r.child = true
+	}
+}
+
+func (r *claudeTotalsReader) forkedRoot() bool {
+	if r.child {
+		return r.rootInherited
+	}
+	return r.messages.inherited(r.requests)
 }
 
 func (r *claudeTotalsReader) observe(line []byte) {
@@ -242,6 +260,11 @@ func (r *claudeTotalsReader) total(models map[string]json.RawMessage) {
 	}
 	inherited := r.totals == 0 && r.messages.inherited(r.requests)
 	before := r.messages
+	if inherited {
+		for _, message := range before {
+			r.mark(message.model)
+		}
+	}
 	r.totals++
 	r.messages = nil
 	intervalDay := r.earliestDay
@@ -275,7 +298,7 @@ func (r *claudeTotalsReader) total(models map[string]json.RawMessage) {
 	}
 	if inherited {
 		r.result.Partial = true
-		before.provablyLocal(r.requests).addTo(r.buckets)
+		before.matchingRequests(r.requests).addTo(r.buckets)
 		return
 	}
 	r.assign(contributions)

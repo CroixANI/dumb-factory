@@ -93,10 +93,7 @@ func (m claudeMessages) inherited(requests map[string]bool) bool {
 	return copied && local
 }
 
-func (m claudeMessages) provablyLocal(requests map[string]bool) claudeMessages {
-	if !m.inherited(requests) {
-		return m
-	}
+func (m claudeMessages) matchingRequests(requests map[string]bool) claudeMessages {
 	local := claudeMessages{}
 	for id, message := range m {
 		if requests[message.requestRef] {
