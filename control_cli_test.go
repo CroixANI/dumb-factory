@@ -52,7 +52,7 @@ func startControlOwner(t *testing.T, state, repository, batch, configPath, body 
 	writeCLIFile(t, dir, configPath, body, 0o600)
 	p := &controlOwnerProcess{dir: dir, output: &syncBuffer{}}
 	p.cmd = controlCLICommand(context.Background(), dir, state, args...)
-	p.cmd.Env = append(p.cmd.Env, "BATCH="+batch, "FAKE_REPOSITORY="+repository)
+	p.cmd.Env = append(p.cmd.Env, "BATCH="+batch, "FAKE_REPOSITORY="+repository, helperControlPollEnv+"=20ms")
 	p.cmd.Stdout, p.cmd.Stderr = p.output, p.output
 	if err := p.cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -87,6 +87,7 @@ const controlE2EFirst = "o/r\n" +
 	"  Reviewer  antigravity · gemini · high · binary agy · transport acp\n"
 
 func TestLiveAgentCommandsEndToEnd(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "linux" {
 		t.Skip("requires Linux XDG paths")
 	}
@@ -175,6 +176,7 @@ func TestLiveAgentCommandsEndToEnd(t *testing.T) {
 }
 
 func TestReloadReadsTheStartedFile(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "linux" {
 		t.Skip("requires Linux XDG paths")
 	}
@@ -188,6 +190,7 @@ func TestReloadReadsTheStartedFile(t *testing.T) {
 }
 
 func TestBoundedOwnerAcceptsNoLiveChanges(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "linux" {
 		t.Skip("requires Linux XDG paths")
 	}
@@ -219,6 +222,7 @@ func TestUsageNamesTheAvailableSwitch(t *testing.T) {
 }
 
 func TestLiveAgentCommandsRejectArguments(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "linux" {
 		t.Skip("requires Linux XDG paths")
 	}
@@ -243,7 +247,9 @@ func TestLiveAgentCommandsRejectArguments(t *testing.T) {
 		{"switch coder --model a --model b", "supply it once"},
 		{"switch coder --slots 2", "flag provided but not defined"},
 	} {
+		tc := tc
 		t.Run(tc.args, func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			requireCLIText(t, runControl(t, dir, dir, exitUsage, strings.Fields(tc.args)...), tc.want, "Usage: dumb-factory ")
 			if names := dirNames(t, dir); len(names) != 0 {

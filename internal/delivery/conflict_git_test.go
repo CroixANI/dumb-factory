@@ -246,7 +246,7 @@ func TestPublicationAndMergeWaitShareRepairBudget(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
 			if tc.name == "issue" {
-				w := &issueWorker{cfg: cfg, repoRoot: dir, logDir: logDir, wm: wm, registry: registry}
+				w := &issueWorker{cfg: cfg, repoRoot: dir, logDir: logDir, wm: wm, registry: registry, minRetry: time.Millisecond}
 				if got := w.process(ctx, logger, github.Issue{Number: 7, Title: "Do X"}); got != ResultEscalated {
 					t.Fatalf("issue result = %v, want escalation", got)
 				}
@@ -260,7 +260,7 @@ func TestPublicationAndMergeWaitShareRepairBudget(t *testing.T) {
 					t.Fatalf("archive worktree still exists: %v", err)
 				}
 				repair := newPublishedRepair(cfg, "o", "r", dir, logDir, 1, wm, logger, nil, nil)
-				if got := waitForArchiveMerge(ctx, cfg.Repo, pr, 0, logger, registry, repair); got != PRClosed {
+				if got := waitForArchiveMerge(ctx, cfg.Repo, pr, 0, time.Millisecond, logger, registry, repair); got != PRClosed {
 					t.Fatalf("archive wait = %v, want escalation", got)
 				}
 			}

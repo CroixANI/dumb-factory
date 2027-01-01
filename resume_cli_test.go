@@ -76,6 +76,7 @@ func TestResumeCLIStandaloneReport(t *testing.T) {
 }
 
 func TestResumeCLIInvalidArguments(t *testing.T) {
+	t.Parallel()
 	tests := map[string][]string{
 		"missing number":   {"resume"},
 		"missing value":    {"resume", "--pr"},
@@ -98,7 +99,9 @@ func TestResumeCLIInvalidArguments(t *testing.T) {
 		"dashboard after":  {"resume", "--pr=42", "--ui=127.0.0.1:8080"},
 	}
 	for name, args := range tests {
+		args := args
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
@@ -113,6 +116,7 @@ func TestResumeCLIInvalidArguments(t *testing.T) {
 }
 
 func TestResumeCLIOwnershipAndObservationFailures(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, diagnostic string
 	}{
@@ -122,7 +126,9 @@ func TestResumeCLIOwnershipAndObservationFailures(t *testing.T) {
 		{"short SHA", "did not return the requested PR identity"},
 		{"no mailbox", "disposition=refused"},
 	} {
+		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			dir := writeResumeCLIFixtures(t)
 			switch tc.name {
 			case "lock error":
@@ -153,6 +159,7 @@ func TestResumeCLIOwnershipAndObservationFailures(t *testing.T) {
 }
 
 func TestResumeCLIMailbox(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		disposition store.ResumeDisposition
@@ -163,7 +170,9 @@ func TestResumeCLIMailbox(t *testing.T) {
 		{"refused", store.ResumeRefused, exitFailure},
 		{"lost reply", store.ResumeAccepted, exitFailure},
 	} {
+		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			dir := writeResumeCLIFixtures(t)
 			writeCLIFile(t, dir, "config.json", `{"repo":"o/r","coder":"claude"}`, 0600)
 			lock := holdResumeCLILock(t, dir)
@@ -240,6 +249,7 @@ func TestResumeCLIMailbox(t *testing.T) {
 }
 
 func TestResumeCLIStandaloneRequiresReviewerBeforeResources(t *testing.T) {
+	t.Parallel()
 	dir := writeResumeCLIFixtures(t)
 	writeCLIFile(t, dir, "config.json", `{"repo":"o/r","coder":"claude"}`, 0600)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

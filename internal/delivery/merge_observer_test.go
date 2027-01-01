@@ -43,7 +43,15 @@ func TestIssueMonitorPollFloor(t *testing.T) {
 			d := New(Options{Config: &config.Config{Repo: "o/r"}, Poll: tc.poll, MinPRPoll: tc.minimum})
 			monitor := d.worker.newMonitor(&github.Issue{Number: 7}, taskPrompts{}, "", "", testPRURL, &conflictRepairer{}, d.logger)
 			ready := d.worker.readyObserver(publishedPR{repo: "o/r", url: testPRURL}, &prRepairState{}, github.NewClient(nil), 7)
-			for name, observer := range map[string]*mergeObserver{"in slot": &monitor.mergeObserver, "ready": &ready.mergeObserver} {
+			p := PreparedResume{d: d, auth: &ResumeEvidenceAuthorizer{bound: &resumeBinding{url: testPRURL}}, state: &prRepairState{}}
+			resumed := p.mergeMonitor(ResumeResult{}, d.logger, prWrites{})
+			archive := d.archiveMonitor(testArchivePR(testPRURL, 2), &prRepairState{}, true)
+			for name, observer := range map[string]*mergeObserver{
+				"in slot": &monitor.mergeObserver,
+				"ready":   &ready.mergeObserver,
+				"resumed": &resumed.mergeObserver,
+				"archive": &archive.mergeObserver,
+			} {
 				if got := observer.delay(false); got != tc.want {
 					t.Errorf("%s poll = %v, want %v", name, got, tc.want)
 				}

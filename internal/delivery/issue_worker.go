@@ -28,6 +28,7 @@ type issueWorker struct {
 	logDir      string
 	poll        time.Duration
 	minRetry    time.Duration
+	checkSleep  func(context.Context, time.Duration) error
 	slots       int
 	wm          *git.WorktreeManager
 	logger      *slog.Logger

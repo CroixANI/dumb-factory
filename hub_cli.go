@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"sync"
 	"syscall"
+	"time"
 	_ "time/tzdata"
 
 	"dumb-factory/internal/fleet"
@@ -24,7 +25,7 @@ type fleetOutput interface {
 
 const hubUsage = "hub --ui <host:port> [--time-zone <IANA name>] [--quiet-hours <HH:MM-HH:MM>]"
 
-func runHubCLI(args []string) int {
+func runHubCLI(args []string, interval time.Duration) int {
 	var misplaced string
 	flag.Visit(func(f *flag.Flag) {
 		switch f.Name {
@@ -66,7 +67,7 @@ func runHubCLI(args []string) int {
 	slog.SetDefault(logger)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	if err := runHub(ctx, logger, *addr, schedule); err != nil {
+	if err := runHub(ctx, logger, *addr, schedule, interval); err != nil {
 		logger.Error("hub failed", "err", err)
 		return exitFailure
 	}
@@ -74,7 +75,7 @@ func runHubCLI(args []string) int {
 	return exitOK
 }
 
-func runHub(ctx context.Context, logger *slog.Logger, addr string, schedule hub.Schedule) error {
+func runHub(ctx context.Context, logger *slog.Logger, addr string, schedule hub.Schedule, interval time.Duration) error {
 	root, err := store.StateRoot()
 	if err != nil {
 		return fmt.Errorf("resolve state directory: %w", err)
@@ -90,12 +91,12 @@ func runHub(ctx context.Context, logger *slog.Logger, addr string, schedule hub.
 	readers.Add(2)
 	go func() {
 		defer readers.Done()
-		publishFleet(readerCtx, fleet.NewReader(root, fleet.Options{Warn: warn}), overview)
+		publishFleet(readerCtx, fleet.NewReader(root, fleet.Options{Warn: warn, Interval: interval}), overview)
 	}()
 	go func() {
 		defer readers.Done()
 		warnStatistics := func(err error) { warn(fmt.Errorf("statistics: %w", err)) }
-		fleet.NewStatisticsReader(root, fleet.Options{Warn: warnStatistics}).Run(readerCtx, overview.PublishStatistics)
+		fleet.NewStatisticsReader(root, fleet.Options{Warn: warnStatistics, Interval: interval}).Run(readerCtx, overview.PublishStatistics)
 	}()
 	defer func() {
 		stopReaders()
