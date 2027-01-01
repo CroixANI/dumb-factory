@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
+
+	"dumb-factory/internal/runner"
 )
 
 const (
@@ -32,7 +35,8 @@ var (
 )
 
 type Turn struct {
-	ID string
+	ID         string
+	Submission runner.Submission
 }
 
 type turnInput struct {
@@ -67,7 +71,18 @@ type eventScope struct {
 }
 
 type itemInfo struct {
-	ID string `json:"id"`
+	ID        string          `json:"id"`
+	Type      string          `json:"type"`
+	Server    string          `json:"server"`
+	Tool      string          `json:"tool"`
+	Status    string          `json:"status"`
+	Arguments json.RawMessage `json:"arguments"`
+	Result    json.RawMessage `json:"result"`
+	Error     json.RawMessage `json:"error"`
+}
+
+func (item itemInfo) hasIdentity() bool {
+	return strings.TrimSpace(item.ID) != "" && strings.TrimSpace(item.Type) != ""
 }
 
 type errorDetails struct {
@@ -93,11 +108,15 @@ type turnState struct {
 	outcome error
 	items   map[string]bool
 	idBytes int
+	gate    *submissionGate
 	usage   *usageMeter
 }
 
 func (s *session) runTurn(ctx context.Context, prompt string) (Turn, error) {
-	t := &turnState{conn: s.server.conn, thread: s.thread.ID, items: make(map[string]bool), usage: s.usage}
+	t := &turnState{
+		conn: s.server.conn, thread: s.thread.ID, items: make(map[string]bool),
+		gate: newSubmissionGate(s.attempt), usage: s.usage,
+	}
 	err := t.run(ctx, prompt, s.thread.Effort)
 	if err == nil {
 		s.server.abort()
@@ -109,10 +128,20 @@ func (s *session) runTurn(ctx context.Context, prompt string) (Turn, error) {
 	if closeErr := s.server.close(); closeErr != nil {
 		err = errors.Join(err, closeErr)
 	}
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		if cleanup := s.attempt.Cleanup(); cleanup != nil {
+			err = errors.Join(err, fmt.Errorf("remove Codex submission: %w", cleanup))
+		}
+		return Turn{}, err
+	}
+	submission, err := t.gate.consume()
 	if err != nil {
 		return Turn{}, err
 	}
-	return Turn{ID: t.id}, nil
+	return Turn{ID: t.id, Submission: submission}, nil
 }
 
 func (t *turnState) run(ctx context.Context, prompt, effort string) error {
@@ -225,18 +254,24 @@ func (t *turnState) advance(m message) error {
 	case errorNotice:
 		return turnError(e)
 	}
-	if !t.started || e.Item == nil || e.Item.ID == "" {
+	if !t.started || e.Item == nil {
 		return fmt.Errorf("%w: item outside the turn", errTurn)
+	}
+	if !e.Item.hasIdentity() {
+		return fmt.Errorf("%w: missing item ID or type", errTurn)
 	}
 	completed, known := t.items[e.Item.ID]
 	if m.method == itemStartedMethod {
-		return t.track(e.Item.ID, known)
+		if err := t.track(e.Item.ID, known); err != nil {
+			return err
+		}
+		return t.gate.start(*e.Item)
 	}
 	if !known || completed {
 		return fmt.Errorf("%w: unmatched item completion", errTurn)
 	}
 	t.items[e.Item.ID] = true
-	return nil
+	return t.gate.complete(*e.Item)
 }
 
 func (t *turnState) track(id string, known bool) error {
@@ -277,6 +312,7 @@ func (t *turnState) complete(turn *turnInfo) error {
 	failed := turn.Error != nil && string(turn.Error) != "null"
 	switch {
 	case turn.Status == completedStatus && !failed:
+		t.outcome = t.gate.finish(turn.Items)
 	case turn.Status == completedStatus || turn.Status == failedStatus:
 		t.outcome = errTurnFailed
 	case turn.Status == interruptedStatus:

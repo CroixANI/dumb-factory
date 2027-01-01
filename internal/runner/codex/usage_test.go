@@ -237,15 +237,13 @@ func usageFrame(t *testing.T, f *turnFrames, total string) map[string]any {
 
 func meteredFixtureTurn(t *testing.T, edit func(*testing.T, *turnFrames)) (*usageMeter, error) {
 	t.Helper()
-	a, _ := turnAttempt(t, func(_ *threadReply, f *turnFrames) { edit(t, f) })
+	a, root := turnAttempt(t, func(_ *threadReply, f *turnFrames) { edit(t, f) })
 	s, err := openSession(context.Background(), a)
 	if err != nil {
 		t.Fatalf("openSession: %v", err)
 	}
 	_, err = s.runTurn(context.Background(), fixturePrompt(t))
-	if cleanup := s.attempt.Cleanup(); cleanup != nil {
-		t.Error(cleanup)
-	}
+	assertEmpty(t, root)
 	return s.usage, err
 }
 

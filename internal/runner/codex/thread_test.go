@@ -59,7 +59,11 @@ func serveThread(c testcmd.Command) int {
 		var batch []json.RawMessage
 		testcmd.Must(json.Unmarshal([]byte(batches[i]), &batch))
 		for _, frame := range batch {
-			testcmd.Must(writeAll(os.Stdout, append(frame, '\n')))
+			line, arguments := publishDirective(frame)
+			testcmd.Must(writeAll(os.Stdout, append(line, '\n')))
+			if arguments != nil {
+				publish(c.Args, arguments)
+			}
 		}
 		if i == len(batches)-1 && len(c.Data) > 1 {
 			testcmd.Must(os.Stdout.Close())

@@ -45,6 +45,7 @@ func newTurnFrames(t *testing.T) *turnFrames {
 		usage:         fixtureFrame(t, usageStep),
 		completed:     fixtureFrame(t, turnCompletedStep),
 	}
+	f.itemStarted[publishKey] = toolItem(f.itemStarted)["arguments"]
 	f.frames = []any{f.response, f.started, f.itemStarted, f.itemCompleted, f.usage, f.completed}
 	return f
 }
@@ -131,11 +132,7 @@ func runFixtureTurn(t *testing.T, a Attempt) (Turn, error) {
 	if err != nil {
 		t.Fatalf("openSession: %v", err)
 	}
-	turn, err := s.runTurn(context.Background(), fixturePrompt(t))
-	if cleanup := s.attempt.Cleanup(); cleanup != nil {
-		t.Error(cleanup)
-	}
-	return turn, err
+	return s.runTurn(context.Background(), fixturePrompt(t))
 }
 
 func lastRequest(t *testing.T, a Attempt) string {
@@ -189,6 +186,7 @@ func TestRunTurnMatchesTheAssignedTurn(t *testing.T) {
 		"other items": {
 			edit: func(_ *threadReply, f *turnFrames) {
 				message := copyFrame(t, f.itemStarted)
+				delete(message, publishKey)
 				params(message)["item"] = map[string]any{"type": "agentMessage", "id": "item-fixture-2", "text": agentMarker}
 				done := copyFrame(t, message)
 				done["method"] = itemCompletedMethod

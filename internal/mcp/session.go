@@ -10,6 +10,10 @@ const (
 	legacyVersion = "2025-11-25"
 	modernVersion = "2026-07-28"
 	prefix        = "io.modelcontextprotocol/"
+
+	SubmissionAccepted = "Submission accepted"
+	submissionRejected = "Submission rejected"
+	TextContent        = "text"
 )
 
 var (
@@ -128,11 +132,11 @@ func (s *session) call(p fields) (object, *rpcError) {
 		return nil, badParams
 	}
 	if err := s.endpoint.Submit(p["arguments"]); err != nil {
-		return toolResult("Submission rejected", true), nil
+		return toolResult(submissionRejected, true), nil
 	}
-	return toolResult("Submission accepted", false), nil
+	return toolResult(SubmissionAccepted, false), nil
 }
 
 func toolResult(text string, failed bool) object {
-	return object{"content": []object{{"type": "text", "text": text}}, "isError": failed}
+	return object{"content": []object{{"type": TextContent, "text": text}}, "isError": failed}
 }
