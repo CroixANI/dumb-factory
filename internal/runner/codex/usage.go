@@ -39,16 +39,17 @@ type counter struct {
 	invalid  bool
 }
 
-func (c *counter) observe(raw json.RawMessage) {
+func (c *counter) observe(raw json.RawMessage) bool {
 	if c.invalid || len(raw) == 0 || string(raw) == "null" {
-		return
+		return false
 	}
 	var n int64
 	if json.Unmarshal(raw, &n) != nil || n < c.latest {
 		c.invalid = true
-		return
+		return false
 	}
 	c.latest, c.reported = n, true
+	return true
 }
 
 func (c counter) value() *int64 {
@@ -78,14 +79,18 @@ func (u *usageMeter) observe(params json.RawMessage, thread, turn string) {
 	if json.Unmarshal(params, &e) != nil || e.ThreadID != thread || e.TurnID != turn || e.TokenUsage == nil {
 		return
 	}
+	var observed [usageCounters]bool
 	for i, field := range counterFields {
-		u.counters[i].observe(e.TokenUsage.Total[field])
+		observed[i] = u.counters[i].observe(e.TokenUsage.Total[field])
 	}
-	u.checkSubset(cachedInputCounter, inputCounter)
-	u.checkSubset(reasoningCounter, outputCounter)
+	u.checkSubset(cachedInputCounter, inputCounter, observed[inputCounter])
+	u.checkSubset(reasoningCounter, outputCounter, observed[outputCounter])
 }
 
-func (u *usageMeter) checkSubset(part, whole int) {
+func (u *usageMeter) checkSubset(part, whole int, wholeObserved bool) {
+	if !wholeObserved {
+		return
+	}
 	p, w := u.counters[part].value(), u.counters[whole].value()
 	if p != nil && w != nil && *p > *w {
 		u.counters[part].invalid = true
