@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -28,6 +29,7 @@ var (
 	errInvalidLaunch   = errors.New("invalid Codex App Server executable or working directory")
 	errUnsupportedPeer = errors.New("unsupported Codex App Server peer")
 	errForcedStop      = errors.New("forced stop of Codex App Server after its input closed")
+	errServerExit      = errors.New("unsuccessful exit of Codex App Server")
 
 	peerAgent         = regexp.MustCompile(`^[A-Za-z0-9_.-]+/([0-9]+\.[0-9]+\.[0-9]+)(?: |$)`)
 	supportedVersions = map[string]bool{"0.177.3": true}
@@ -105,7 +107,7 @@ func start(ctx context.Context, l Launch) (*server, error) {
 }
 
 func validateLaunch(l Launch) error {
-	if l.Executable == "" || !filepath.IsAbs(l.Dir) {
+	if !isProgramNameOrAbsolutePath(l.Executable) || !filepath.IsAbs(l.Dir) {
 		return errInvalidLaunch
 	}
 	info, err := os.Stat(l.Dir)
@@ -116,6 +118,14 @@ func validateLaunch(l Launch) error {
 		return errInvalidLaunch
 	}
 	return nil
+}
+
+func isProgramNameOrAbsolutePath(executable string) bool {
+	if executable == "" {
+		return false
+	}
+	isPath := strings.ContainsAny(executable, `/\`) || filepath.VolumeName(executable) != ""
+	return !isPath || filepath.IsAbs(executable)
 }
 
 func (s *server) initialize(ctx context.Context) error {
@@ -165,16 +175,27 @@ func (s *server) close() error {
 	s.closed.Do(func() {
 		s.release()
 		s.abort()
-		_ = s.cmd.Wait()
+		waitErr := s.cmd.Wait()
 		s.mu.Lock()
 		s.grace.Stop()
 		s.mu.Unlock()
 		_ = s.tree.Kill()
 		s.tree.Close()
 		s.conn.close()
-		if s.forced.Load() {
+		switch {
+		case s.forced.Load():
 			s.err = errForcedStop
+		case waitErr != nil:
+			s.err = exitFailure(waitErr)
 		}
 	})
 	return s.err
+}
+
+func exitFailure(err error) error {
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return fmt.Errorf("%w with code %d", errServerExit, exit.ExitCode())
+	}
+	return fmt.Errorf("%w: %w", errServerExit, err)
 }

@@ -27,6 +27,10 @@ const (
 	floodMode  = "codex-flood"
 	stallMode  = "codex-stall"
 	deafMode   = "codex-deaf"
+	exitMode   = "codex-exit"
+
+	initializationSteps = 3
+	unexpectedExitCode  = 5
 
 	launchFile    = "launch.json"
 	framesFile    = "frames.jsonl"
@@ -64,7 +68,13 @@ func runPeer(c testcmd.Command) int {
 				}
 			}
 		}()
-		return serveFixture(c, os.Stdin)
+		return serveInitialization(c, os.Stdin)
+	case exitMode:
+		if serveInitialization(c, os.Stdin) != 0 {
+			return 1
+		}
+		testcmd.Must(writeAll(os.Stderr, []byte(stderrMarker)))
+		return unexpectedExitCode
 	case answerMode:
 		c.StartHeartbeat(c.Data[1])
 		answerInitialize(c.Data[0])
@@ -97,15 +107,41 @@ func recordLaunch(c testcmd.Command) int {
 	frames, err := os.Create(c.File(framesFile))
 	testcmd.Must(err)
 	defer func() { testcmd.Must(frames.Close()) }()
-	return serveFixture(c, io.TeeReader(os.Stdin, frames))
+	return serveInitialization(c, io.TeeReader(os.Stdin, frames))
 }
 
-func serveFixture(c testcmd.Command, in io.Reader) int {
-	if err := codexpeer.Serve(codexpeer.Version, c.Args, in, os.Stdout); err != nil {
+func serveInitialization(c testcmd.Command, in io.Reader) int {
+	if err := replayInitialization(c.Args, in); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
 	return 0
+}
+
+func replayInitialization(args []string, in io.Reader) error {
+	if !slices.Equal(args, []string{"app-server"}) {
+		return fmt.Errorf("unsupported arguments %q", args)
+	}
+	steps, err := codexpeer.Exchange(codexpeer.Version)
+	if err != nil {
+		return err
+	}
+	frames := bufio.NewScanner(in)
+	for i, step := range steps[:initializationSteps] {
+		if step.From == codexpeer.FromServer {
+			if err := writeAll(os.Stdout, append(slices.Clip(step.Frame), '\n')); err != nil {
+				return err
+			}
+			continue
+		}
+		if !frames.Scan() || !codexpeer.SameJSON(frames.Bytes(), step.Frame) {
+			return fmt.Errorf("step %d: missing or unexpected client frame: %w", i+1, frames.Err())
+		}
+	}
+	if frames.Scan() {
+		return errors.New("unexpected client frame after initialization")
+	}
+	return frames.Err()
 }
 
 func answerInitialize(userAgent string) {
@@ -179,6 +215,11 @@ func TestStartRejectsInvalidLaunchBeforeStarting(t *testing.T) {
 	dir := workDir(t)
 	file := filepath.Join(dir, "file")
 	testcmd.Write(file, "")
+	planted := filepath.Join(dir, "bin")
+	if err := os.Mkdir(planted, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	plantedName := filepath.Base(testcmd.Install(t, filepath.Join(planted, "codex"), recordMode))
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
 	for name, tc := range map[string]struct {
@@ -193,6 +234,9 @@ func TestStartRejectsInvalidLaunchBeforeStarting(t *testing.T) {
 		"file as directory":  {context.Background(), Launch{Executable: exe, Dir: file}, errInvalidLaunch},
 		"absent program":     {context.Background(), Launch{Executable: filepath.Join(dir, "absent"), Dir: dir}, fs.ErrNotExist},
 		"unknown program":    {context.Background(), Launch{Executable: "dumb-factory-missing-codex", Dir: dir}, exec.ErrNotFound},
+		"dot relative path":  {context.Background(), Launch{Executable: "./bin/" + plantedName, Dir: dir}, errInvalidLaunch},
+		"relative path":      {context.Background(), Launch{Executable: filepath.Join("bin", plantedName), Dir: dir}, errInvalidLaunch},
+		"backslash path":     {context.Background(), Launch{Executable: `bin\` + plantedName, Dir: dir}, errInvalidLaunch},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if s, err := start(tc.ctx, tc.l); s != nil || !errors.Is(err, tc.want) {
@@ -202,6 +246,26 @@ func TestStartRejectsInvalidLaunchBeforeStarting(t *testing.T) {
 	}
 	if testcmd.Exists(filepath.Join(filepath.Dir(exe), launchFile)) {
 		t.Error("an invalid launch started the executable")
+	}
+	if testcmd.Exists(filepath.Join(planted, launchFile)) {
+		t.Error("a relative path started an executable from the working directory")
+	}
+}
+
+func TestCloseReportsAnUnsuccessfulExit(t *testing.T) {
+	s := startServer(context.Background(), t, Launch{Executable: install(t, exitMode), Dir: workDir(t)})
+	err := s.close()
+	if !errors.Is(err, errServerExit) || errors.Is(err, errForcedStop) {
+		t.Fatalf("close = %v, want an unsuccessful exit", err)
+	}
+	if want := fmt.Sprintf("code %d", unexpectedExitCode); !strings.Contains(err.Error(), want) {
+		t.Errorf("close = %v, want %s", err, want)
+	}
+	if strings.Contains(err.Error(), strings.TrimSpace(stderrMarker)) {
+		t.Errorf("close = %v, want no diagnostic output", err)
+	}
+	if again := s.close(); !errors.Is(again, errServerExit) {
+		t.Errorf("second close = %v, want the same exit failure", again)
 	}
 }
 
