@@ -68,7 +68,7 @@ The `test` job passes only when all these parallel jobs succeed:
 
 | Jobs | Tests |
 | --- | --- |
-| `test delivery (1/6)` to `(6/6)` | `internal/delivery` |
+| `test delivery (1/7)` to `(7/7)` | `internal/delivery` |
 | `test root (1/4)` to `(4/4)` | the root package |
 | `test git (1/2)` to `(2/2)` | `internal/git` |
 | `test other packages` | every other package |
@@ -86,7 +86,7 @@ go run ./scripts/testshard rest -short -race
 
 In a pull request, each of these jobs has a budget of 120 seconds. The
 `test-budget` job compares the time of every job with the budget and lists the
-times in its job summary. The jobs run in parallel, so the budget applies to the
+times in its log and job summary. The jobs run in parallel, so the budget applies to the
 slowest job. The times are not added up.
 
 The time covers the whole run of `scripts/testshard`: test listing, compilation,

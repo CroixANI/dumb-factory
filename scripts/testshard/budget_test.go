@@ -166,7 +166,13 @@ func TestBudget(t *testing.T) {
 				if code != wantCode {
 					t.Errorf("enforce %t: exit code = %d, want %d", enforce, code, wantCode)
 				}
-				if got := strings.FieldsFunc(out.String(), func(r rune) bool { return r == '\n' }); !slices.Equal(got, want) {
+				var got []string
+				for _, line := range strings.Split(out.String(), "\n") {
+					if strings.HasPrefix(line, "::") {
+						got = append(got, line)
+					}
+				}
+				if !slices.Equal(got, want) {
 					t.Errorf("enforce %t: annotations = %q, want %q", enforce, got, want)
 				}
 			}
@@ -187,8 +193,13 @@ func TestBudgetSummary(t *testing.T) {
 	for enforce, want := range map[bool]string{true: enforcedSummary, false: reportSummary} {
 		path := filepath.Join(t.TempDir(), "summary.md")
 		testcmd.Write(path, "earlier step\n")
-		checkBudget([]string{fmt.Sprintf("-enforce=%t", enforce), "-records", dir, "-summary", path, "root/2", "rest"}, &bytes.Buffer{})
-		want = "earlier step\n" + strings.ReplaceAll(want, "\r\n", "\n")
+		var out bytes.Buffer
+		checkBudget([]string{fmt.Sprintf("-enforce=%t", enforce), "-records", dir, "-summary", path, "root/2", "rest"}, &out)
+		want = strings.ReplaceAll(want, "\r\n", "\n")
+		if got := strings.ReplaceAll(out.String(), "\r\n", "\n"); !strings.HasPrefix(got, want) {
+			t.Errorf("enforce %t: log = %s\nwant %s", enforce, got, want)
+		}
+		want = "earlier step\n" + want
 		if got := strings.ReplaceAll(testcmd.Read(path), "\r\n", "\n"); got != want {
 			t.Errorf("enforce %t: summary = %s\nwant %s", enforce, got, want)
 		}

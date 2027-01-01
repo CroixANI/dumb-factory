@@ -146,12 +146,12 @@ func summarize(jobs []string, records map[string]record, problems []string) summ
 	return s
 }
 
-func (s summary) append(path string) error {
+func (s summary) write(out io.Writer, path string) error {
 	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
 	}
-	return errors.Join(summaryTemplate.Execute(file, s), file.Close())
+	return errors.Join(summaryTemplate.Execute(io.MultiWriter(out, file), s), file.Close())
 }
 
 func checkBudget(args []string, out io.Writer) int {
@@ -177,7 +177,7 @@ func checkBudget(args []string, out io.Writer) int {
 	}
 	s := summarize(jobs, records, problems)
 	s.Enforced = *enforce
-	if err := s.append(*path); err != nil {
+	if err := s.write(out, *path); err != nil {
 		log.Printf("write the summary: %v", err)
 		return 1
 	}

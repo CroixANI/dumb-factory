@@ -120,7 +120,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7]
     runs-on: ubuntu-latest
     env:
       GO_CACHE_JOB: go-test-delivery-${{ matrix.shard }}
@@ -293,7 +293,7 @@ jobs:
         env:
           ENFORCE: ${{ github.event_name == 'pull_request' && !inputs.full }}
           RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: go run ./scripts/testshard budget -enforce="$ENFORCE" -records "$RUNNER_TEMP/test-times" -results "$RESULTS" -summary "$GITHUB_STEP_SUMMARY" delivery/6 root/4 git/2 rest
+        run: go run ./scripts/testshard budget -enforce="$ENFORCE" -records "$RUNNER_TEMP/test-times" -results "$RESULTS" -summary "$GITHUB_STEP_SUMMARY" delivery/7 root/4 git/2 rest
 
   runtime-path:
     name: restricted runtime PATH (${{ matrix.os }})
