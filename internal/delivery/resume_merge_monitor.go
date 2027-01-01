@@ -31,7 +31,7 @@ func (p *PreparedResume) mergeMonitor(result ResumeResult, logger *slog.Logger, 
 
 	return &mergeMonitor{
 		mergeObserver: mergeObserver{
-			repo: d.cfg.Repo, prURL: b.url, branch: b.branch, poll: d.poll,
+			repo: d.cfg.Repo, prURL: b.url, branch: b.branch, poll: d.worker.poll, minRetry: d.worker.minRetry,
 			state: p.state, snapshot: repair.snapshot, validateSnapshot: checkIdentity,
 			updates: repair.updates, updatable: func(snap github.PRSnapshot) bool {
 				_, eligible := readyRepairLabels(snap)

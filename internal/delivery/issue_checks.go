@@ -33,6 +33,7 @@ type hostChecks struct {
 	dir            string
 	verifyCheckout func(ctx context.Context, head string) error
 	approve        func(ctx context.Context) error
+	sleep          func(context.Context, time.Duration) error
 	recovered      bool
 	repairs        int
 	passed         string
@@ -92,7 +93,7 @@ func (c *issueChecks) published() bool {
 }
 
 func (w *issueWorker) newHostChecks(logger *slog.Logger, dir string, verifyCheckout func(ctx context.Context, head string) error) *hostChecks {
-	host := &hostChecks{repository: w.cfg.Repository, logger: logger, dir: dir, verifyCheckout: verifyCheckout}
+	host := &hostChecks{repository: w.cfg.Repository, logger: logger, dir: dir, verifyCheckout: verifyCheckout, sleep: w.checkSleep}
 	if w.gate != nil {
 		host.approve = func(ctx context.Context) error { return w.gate.authorizeLaunch(ctx, roleImplementation) }
 	}
@@ -171,6 +172,10 @@ func (c *hostChecks) run(ctx context.Context, head string) (*checkFailure, error
 
 func (c *hostChecks) runCheck(ctx context.Context, head string, r repocmd.Runner, check config.Check) (repocmd.Result, error) {
 	delays := [...]time.Duration{time.Second, 5 * time.Second}
+	sleep := c.sleep
+	if sleep == nil {
+		sleep = shutdown.Sleep
+	}
 	for attempt := 0; ; attempt++ {
 		res := tracedRepositoryCommand(ctx, roleCheck, check.Name, r, check.Run)
 		if !res.TransientFailure() {
@@ -181,7 +186,7 @@ func (c *hostChecks) runCheck(ctx context.Context, head string, r repocmd.Runner
 		}
 		c.logger.Warn("retrying check after a transient failure", "check", check.Name, "head", head,
 			"retry", attempt+1, "delay", delays[attempt], "err", res.Err(), "output", res.Output)
-		if err := shutdown.Sleep(ctx, delays[attempt]); err != nil {
+		if err := sleep(ctx, delays[attempt]); err != nil {
 			return res, fmt.Errorf("%w: retry check %q: %w", errCheckCanceled, check.Name, err)
 		}
 		if err := c.verify(ctx, head); err != nil {

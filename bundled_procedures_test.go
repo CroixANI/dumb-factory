@@ -17,6 +17,7 @@ import (
 )
 
 func TestCleanStartupTwiceUsesBundledProcedures(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "linux" {
 		t.Skip("requires Linux XDG paths")
 	}
@@ -75,6 +76,7 @@ func TestCleanStartupTwiceUsesBundledProcedures(t *testing.T) {
 }
 
 func TestBundledProceduresKeepResponseValidation(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "linux" {
 		t.Skip("requires Linux XDG paths")
 	}

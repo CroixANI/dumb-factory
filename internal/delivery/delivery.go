@@ -68,7 +68,6 @@ type Options struct {
 
 type Delivery struct {
 	cfg    *config.Config
-	poll   time.Duration
 	logger *slog.Logger
 
 	registry   *prRegistry
@@ -137,7 +136,6 @@ func New(opts Options) *Delivery {
 	recovered.report = newConflictReporter(logger, writes)
 	return &Delivery{
 		cfg:      cfg,
-		poll:     opts.Poll,
 		logger:   logger,
 		registry: registry,
 		gate:     gate,
@@ -185,10 +183,6 @@ func (d *Delivery) UpdateArchives(ctx context.Context) {
 
 func (d *Delivery) RunArchive(ctx context.Context, ms github.MilestoneInfo, changes []string, resume ArchiveResumeFunc) (github.ArchivePR, error) {
 	return d.archive.run(ctx, ms, changes, resume)
-}
-
-func (d *Delivery) WaitArchiveMerge(ctx context.Context, pr github.ArchivePR) PROutcome {
-	return waitForArchiveMerge(ctx, d.cfg.Repo, pr, d.poll, d.logger, d.registry, d.repair)
 }
 
 func (d *Delivery) DispatchReady() (bool, <-chan struct{}, time.Time) {

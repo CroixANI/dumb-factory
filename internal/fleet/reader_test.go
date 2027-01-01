@@ -356,6 +356,12 @@ func blockListing(t *testing.T, dir string) func() {
 	return restore
 }
 
+func TestDefaultPollInterval(t *testing.T) {
+	if got := NewReader(t.TempDir(), Options{}).opts.Interval; got != 2*time.Second {
+		t.Fatalf("default poll interval = %v, want 2s", got)
+	}
+}
+
 func TestRunPublishesUntilCanceled(t *testing.T) {
 	d := newStateDir(t)
 	if err := os.WriteFile(d.path(), nil, store.FilePerm); err != nil {

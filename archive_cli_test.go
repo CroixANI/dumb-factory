@@ -19,6 +19,7 @@ import (
 )
 
 func TestArchiveCLIInvalidArguments(t *testing.T) {
+	t.Parallel()
 	tests := map[string][]string{
 		"missing feature":  {"archive"},
 		"changes only":     {"archive", "--change", "add-thing"},
@@ -45,7 +46,9 @@ func TestArchiveCLIInvalidArguments(t *testing.T) {
 		"dashboard before": {"--ui=127.0.0.1:8080", "archive", "--feature=7"},
 	}
 	for name, args := range tests {
+		args := args
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
@@ -78,6 +81,7 @@ func TestArchiveCLIParsesRequest(t *testing.T) {
 }
 
 func TestArchiveCLIActiveFactoryStopsBeforeGitHub(t *testing.T) {
+	t.Parallel()
 	dir := writeResumeCLIFixtures(t)
 	holdResumeCLILock(t, dir)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

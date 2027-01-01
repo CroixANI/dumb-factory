@@ -69,7 +69,9 @@ func TestCLIExitWithBlockedTelemetry(t *testing.T) {
 			onUndrained: func(process *os.Process, _ *os.File) { _ = process.Signal(syscall.SIGTERM) },
 		},
 	} {
+		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			writeOnceFixtures(t, dir, 1)
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

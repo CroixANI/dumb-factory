@@ -672,7 +672,7 @@ func TestArchiveWaitVerifiesAnUpdateRequestedByIdleReconciliation(t *testing.T) 
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			repair := &publishedRepair{repo: "o/r", logger: discardLogger(), updates: w.c.updates}
-			got := waitForArchiveMerge(ctx, "o/r", pr, 0, discardLogger(), w.c.registry, repair)
+			got := waitForArchiveMerge(ctx, "o/r", pr, 0, 0, discardLogger(), w.c.registry, repair)
 			if got != tc.want || len(w.verified) != 1 || w.state().expectedHead != tc.head {
 				t.Fatalf("archive wait = %v, verified = %v, state = %+v", got, w.verified, w.state())
 			}

@@ -604,11 +604,11 @@ func TestArchiveWaitUpdatesABehindBranch(t *testing.T) {
 	u.put = func(string) error { stop(); return nil }
 	registry := newPRRegistry()
 	repair := &publishedRepair{repo: "o/r", logger: discardLogger(), updates: u.updater()}
-	if got := waitForArchiveMerge(waiting, "o/r", pr, 0, discardLogger(), registry, repair); got != PRCanceled || u.puts != 1 {
+	if got := waitForArchiveMerge(waiting, "o/r", pr, 0, 0, discardLogger(), registry, repair); got != PRCanceled || u.puts != 1 {
 		t.Fatalf("archive wait = %v, updates = %d", got, u.puts)
 	}
 	publish(publishedSHA(1), "MERGED")
-	if got := waitForArchiveMerge(ctx, "o/r", pr, 0, discardLogger(), registry, repair); got != PRMerged || len(u.verified) != 1 {
+	if got := waitForArchiveMerge(ctx, "o/r", pr, 0, 0, discardLogger(), registry, repair); got != PRMerged || len(u.verified) != 1 {
 		t.Fatalf("archive wait after the update = %v, verified = %v", got, u.verified)
 	}
 }

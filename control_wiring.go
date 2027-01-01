@@ -19,10 +19,18 @@ import (
 const controlPollInterval = time.Second
 
 type agentControl struct {
-	startup *config.Config
-	live    *config.LiveAgents
-	load    func(context.Context) (*config.Config, error)
-	logger  *slog.Logger
+	interval time.Duration
+	startup  *config.Config
+	live     *config.LiveAgents
+	load     func(context.Context) (*config.Config, error)
+	logger   *slog.Logger
+}
+
+func (c *agentControl) pollInterval() time.Duration {
+	if c.interval > 0 {
+		return c.interval
+	}
+	return controlPollInterval
 }
 
 func startAgentControl(ctx context.Context, lock *store.RepoLock, control *agentControl) (stop func()) {
@@ -35,7 +43,7 @@ func startAgentControl(ctx context.Context, lock *store.RepoLock, control *agent
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		ticker := time.NewTicker(controlPollInterval)
+		ticker := time.NewTicker(control.pollInterval())
 		defer ticker.Stop()
 		control.serve(ctx, mailbox, ticker.C)
 	}()

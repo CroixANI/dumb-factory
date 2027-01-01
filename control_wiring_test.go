@@ -27,6 +27,12 @@ func newTestAgentControl() *agentControl {
 
 func controlValue(value string) *string { return &value }
 
+func TestAgentControlPollInterval(t *testing.T) {
+	if got := (&agentControl{}).pollInterval(); got != time.Second {
+		t.Fatalf("default control poll interval = %v, want 1s", got)
+	}
+}
+
 func pendingControlRequest(command store.ControlCommand) store.ControlRequest {
 	return store.ControlRequest{Deadline: time.Now().Add(store.ControlRequestTimeout), ControlCommand: command}
 }
