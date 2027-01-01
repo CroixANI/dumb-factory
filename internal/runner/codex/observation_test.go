@@ -124,28 +124,43 @@ func TestRunReportsSanitizedToolActivity(t *testing.T) {
 
 func TestRunCountsEachToolItemOnce(t *testing.T) {
 	for name, tc := range map[string]struct {
-		frames func(*turnFrames) []any
-		want   store.CodexTool
-		labels int
-		failed bool
+		frames  func(*turnFrames) []any
+		want    store.CodexTool
+		labels  int
+		failed  bool
+		partial bool
 	}{
 		"repeated start": {
 			frames: func(f *turnFrames) []any {
 				return []any{f.response, f.started, toolStart("item-1", "commandExecution"), toolStart("item-1", "commandExecution")}
 			},
-			want: store.CodexTool{Kind: "commandExecution", Started: 1}, labels: 1, failed: true,
+			want: store.CodexTool{Kind: "commandExecution", Started: 1}, labels: 1, failed: true, partial: true,
 		},
 		"repeated completion": {
 			frames: func(f *turnFrames) []any {
 				return []any{f.response, f.started, toolStart("item-1", "commandExecution"), toolDone("item-1", "commandExecution", completedStatus), toolDone("item-1", "commandExecution", failedStatus)}
 			},
-			want: store.CodexTool{Kind: "commandExecution", Started: 1, Completed: 1}, labels: 2, failed: true,
+			want: store.CodexTool{Kind: "commandExecution", Started: 1, Completed: 1}, labels: 2, failed: true, partial: true,
 		},
 		"completion without a start": {
 			frames: func(f *turnFrames) []any {
 				return []any{f.response, f.started, toolDone("item-1", "commandExecution", completedStatus)}
 			},
-			failed: true,
+			failed: true, partial: true,
+		},
+		"command completion without an ID": {
+			frames: func(f *turnFrames) []any {
+				orphan := toolDone("item-1", "commandExecution", completedStatus)
+				toolItem(orphan)["id"] = " "
+				return []any{f.response, f.started, toolStart("item-2", "fileChange"), toolDone("item-2", "fileChange", completedStatus), orphan}
+			},
+			want: store.CodexTool{Kind: "fileChange", Started: 1, Completed: 1}, labels: 2, failed: true, partial: true,
+		},
+		"file change completion without a start": {
+			frames: func(f *turnFrames) []any {
+				return []any{f.response, f.started, toolStart("item-1", "commandExecution"), toolDone("item-1", "commandExecution", completedStatus), toolDone("item-2", "fileChange", completedStatus)}
+			},
+			want: store.CodexTool{Kind: "commandExecution", Started: 1, Completed: 1}, labels: 2, failed: true,
 		},
 		"completed item listed again by the terminal turn": {
 			frames: func(f *turnFrames) []any {
@@ -167,6 +182,9 @@ func TestRunCountsEachToolItemOnce(t *testing.T) {
 			}
 			if len(got.labels) != tc.labels {
 				t.Errorf("labels = %q, want %d", got.labels, tc.labels)
+			}
+			if ct := got.report.Metrics.CommandTime; ct == nil || ct.Partial != tc.partial {
+				t.Errorf("command time = %+v, want partial %t", ct, tc.partial)
 			}
 			wantPhase := ""
 			if tc.failed {
@@ -340,24 +358,35 @@ func TestRunPublishesInterimReportsBeforeTheFinalOne(t *testing.T) {
 	if got.err != nil {
 		t.Fatalf("Run = %v", got.err)
 	}
-	if len(got.interim) != 5 {
-		t.Fatalf("interim reports = %d, want thread, turn and three usage updates", len(got.interim))
+	if len(got.interim) != 9 {
+		t.Fatalf("interim reports = %d, want thread, turn, four tool boundaries and three usage updates", len(got.interim))
 	}
 	thread, turn := got.interim[0], got.interim[1]
-	if thread.Model != "gpt-fixture" || thread.Attempt.ThreadID == "" || thread.Attempt.TurnID != "" || thread.Attempt.FailurePhase != phaseThread {
+	if thread.Model != "gpt-fixture" || thread.Attempt.ThreadID == "" || thread.Attempt.TurnID != "" || thread.Attempt.FailurePhase != phaseThread || thread.Metrics.CommandTime != nil {
 		t.Errorf("thread report = %+v", thread)
 	}
-	if turn.Attempt.TurnID == "" || turn.Attempt.FailurePhase != phaseTurn || turn.Metrics.InputTokens != nil {
+	if turn.Attempt.TurnID == "" || turn.Attempt.FailurePhase != phaseTurn || turn.Metrics.InputTokens != nil || !reflect.DeepEqual(turn.Metrics.CommandTime, &runner.CommandTime{}) {
 		t.Errorf("turn report = %+v", turn)
 	}
-	for i, want := range []struct{ input, output *int64 }{{tokens(40), tokens(5)}, {tokens(100), tokens(7)}, {nil, tokens(9)}} {
+	running := store.CodexTool{Kind: "commandExecution", Started: 1}
+	for i, want := range []struct{ input, output *int64 }{{nil, nil}, {tokens(40), tokens(5)}, {tokens(100), tokens(7)}, {nil, tokens(9)}} {
 		r := got.interim[i+2]
-		if !reflect.DeepEqual(r.Metrics.InputTokens, want.input) || !reflect.DeepEqual(r.Metrics.OutputTokens, want.output) || r.Metrics.CommandTime != nil {
-			t.Errorf("usage report %d = %+v", i, r.Metrics)
+		if !reflect.DeepEqual(r.Metrics.InputTokens, want.input) || !reflect.DeepEqual(r.Metrics.OutputTokens, want.output) {
+			t.Errorf("running report %d = %+v", i, r.Metrics)
 		}
-		if tools := r.Attempt.Tools; len(tools) != 1 || tools[0] != (store.CodexTool{Kind: "commandExecution", Started: 1}) {
-			t.Errorf("usage report %d tools = %+v", i, tools)
+		if ct := r.Metrics.CommandTime; ct == nil || !ct.Partial {
+			t.Errorf("running report %d command time = %+v, want partial", i, ct)
 		}
+		if tools := r.Attempt.Tools; len(tools) != 1 || tools[0] != running {
+			t.Errorf("running report %d tools = %+v", i, tools)
+		}
+	}
+	completed := got.interim[6]
+	if tools := completed.Attempt.Tools; len(tools) != 1 || tools[0] != (store.CodexTool{Kind: "commandExecution", Started: 1, Completed: 1}) {
+		t.Errorf("completion report tools = %+v", tools)
+	}
+	if ct := completed.Metrics.CommandTime; ct == nil || ct.Partial || completed.Metrics.OutputTokens == nil || *completed.Metrics.OutputTokens != 9 {
+		t.Errorf("completion report = %+v, command time %+v", completed.Metrics, ct)
 	}
 	got.interim[2].Attempt.Tools[0].Started = 99
 	m := got.report.Metrics
@@ -416,6 +445,10 @@ func TestRecorderMeasuresCommandTime(t *testing.T) {
 			events: []event{start(0, "argv", []string{"go", "test"}), done(3, "argv", completedStatus)},
 			want:   &runner.CommandTime{Partial: true},
 		},
+		"repeated boundaries keep the measured pair": {
+			events: []event{start(0, "vet", "go vet ./..."), start(1, "vet", "go vet ./..."), done(2, "vet", completedStatus), done(3, "vet", completedStatus), done(4, "orphan", completedStatus)},
+			want:   &runner.CommandTime{ChecksMS: 2_000, Partial: true},
+		},
 		"other tools": {
 			events: []event{
 				{at: 0, start: true, item: itemInfo{ID: "edit", Type: "fileChange", Status: inProgressStatus}},
@@ -428,16 +461,15 @@ func TestRecorderMeasuresCommandTime(t *testing.T) {
 			clock := &stepClock{}
 			var interim []Report
 			rec := newRecorder(Attempt{OnReport: func(r Report) { interim = append(interim, r) }}, "")
-			rec.now = clock.now
 			if !tc.noTurn {
 				rec.turnStarted(fixtureTurn)
 			}
 			for _, e := range tc.events {
 				clock.set(e.at)
 				if e.start {
-					rec.itemStarted(e.item)
+					rec.itemStarted(e.item, clock.now())
 				} else {
-					rec.itemCompleted(e.item)
+					rec.itemCompleted(e.item, clock.now())
 				}
 			}
 			report := rec.finish(errors.New(agentMarker))
@@ -450,6 +482,99 @@ func TestRecorderMeasuresCommandTime(t *testing.T) {
 			}
 			if strings.Contains(string(data), agentMarker) || strings.Contains(string(data), "go test") {
 				t.Errorf("report %s repeats the command", data)
+			}
+		})
+	}
+}
+
+type timedFrame struct {
+	at    int
+	frame map[string]any
+}
+
+func frameMessage(t *testing.T, frame map[string]any) message {
+	t.Helper()
+	line, err := encodeFrame(frame)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := parseFrame(line[:len(line)-1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func commandFrame(method, id, command, status string) map[string]any {
+	frame := toolFrame(method, id, commandExecutionItem, status)
+	toolItem(frame)["command"] = command
+	return frame
+}
+
+func TestTurnTimesCommandsFromTheirArrival(t *testing.T) {
+	f := newTurnFrames(t)
+	testStart := func(at int, id string) timedFrame {
+		return timedFrame{at, commandFrame(itemStartedMethod, id, "go test ./...", inProgressStatus)}
+	}
+	checkStart := func(at int, id string) timedFrame {
+		return timedFrame{at, commandFrame(itemStartedMethod, id, "go vet ./...", inProgressStatus)}
+	}
+	done := func(at int, id string) timedFrame {
+		return timedFrame{at, commandFrame(itemCompletedMethod, id, "", completedStatus)}
+	}
+	for name, tc := range map[string]struct {
+		early   []timedFrame
+		begin   int
+		late    []timedFrame
+		want    runner.CommandTime
+		invalid bool
+	}{
+		"start and completion before the response": {
+			early: []timedFrame{{0, f.started}, testStart(1, "test"), done(5, "test")},
+			begin: 9,
+			want:  runner.CommandTime{TestsMS: 4_000, TestCommands: 1},
+		},
+		"command spanning the response": {
+			early: []timedFrame{{0, f.started}, testStart(1, "test")},
+			begin: 3,
+			late:  []timedFrame{done(8, "test")},
+			want:  runner.CommandTime{TestsMS: 7_000, TestCommands: 1},
+		},
+		"unmatched completion beside a valid pair": {
+			early:   []timedFrame{{0, f.started}, checkStart(0, "vet")},
+			begin:   1,
+			late:    []timedFrame{done(2, "vet"), done(3, "orphan")},
+			want:    runner.CommandTime{ChecksMS: 2_000, Partial: true},
+			invalid: true,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			clock := &stepClock{}
+			rec := newRecorder(Attempt{}, "")
+			rec.now = clock.now
+			ts := &turnState{thread: fixtureThread, items: make(map[string]bool), gate: &submissionGate{}, usage: newUsageMeter(true), rec: rec}
+			for _, e := range tc.early {
+				clock.set(e.at)
+				if err := ts.handle(frameMessage(t, e.frame)); err != nil {
+					t.Fatalf("early event: %v", err)
+				}
+			}
+			clock.set(tc.begin)
+			if err := ts.begin(fixtureTurn); err != nil {
+				t.Fatalf("begin: %v", err)
+			}
+			var err error
+			for _, e := range tc.late {
+				clock.set(e.at)
+				if err = ts.handle(frameMessage(t, e.frame)); err != nil {
+					break
+				}
+			}
+			if (err != nil) != tc.invalid {
+				t.Fatalf("late event error = %v, want failure %t", err, tc.invalid)
+			}
+			if got := rec.finish(err).Metrics.CommandTime; got == nil || *got != tc.want {
+				t.Errorf("command time = %+v, want %+v", got, tc.want)
 			}
 		})
 	}

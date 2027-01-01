@@ -196,12 +196,11 @@ type CommandTimer struct {
 	tracker *commandTracker
 }
 
-func NewCommandTimer(now func() time.Time) *CommandTimer {
-	return &CommandTimer{tracker: newCommandTracker(now)}
+func NewCommandTimer() *CommandTimer {
+	return &CommandTimer{tracker: newCommandTracker(nil)}
 }
 
-func (c *CommandTimer) Start(id, command string) {
-	at := c.tracker.arrival()
+func (c *CommandTimer) Start(id, command string, at time.Time) {
 	if command == "" {
 		c.tracker.reject(id)
 		return
@@ -209,8 +208,12 @@ func (c *CommandTimer) Start(id, command string) {
 	c.tracker.start(id, at, classifyCommand(command, 0))
 }
 
-func (c *CommandTimer) End(id string) {
-	c.tracker.end(id, c.tracker.arrival())
+func (c *CommandTimer) End(id string, at time.Time) {
+	c.tracker.end(id, at)
+}
+
+func (c *CommandTimer) MarkPartial() {
+	c.tracker.markPartial()
 }
 
 func (c *CommandTimer) Measured() *CommandTime {

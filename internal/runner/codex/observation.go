@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"dumb-factory/internal/runner"
@@ -102,34 +103,36 @@ func (r *recorder) threadStarted(t Thread) {
 
 func (r *recorder) turnStarted(id string) {
 	r.report.Attempt.TurnID = correlationID(id)
-	r.commands = runner.NewCommandTimer(r.now)
+	r.commands = runner.NewCommandTimer()
 	r.publish()
 }
 
-func (r *recorder) itemStarted(item itemInfo) {
+func (r *recorder) itemStarted(item itemInfo, at time.Time) {
 	kind, ok := toolKind(item.Type)
 	if !ok {
 		return
 	}
 	if _, seen := r.items[item.ID]; seen {
+		r.rejectedItem(&item)
 		return
 	}
 	r.items[item.ID] = &toolItemState{kind: kind}
 	if kind == commandExecutionItem && r.commands != nil {
-		r.commands.Start(item.ID, jsonString(item.Command))
+		r.commands.Start(item.ID, jsonString(item.Command), at)
 	}
 	r.tool(kind).Started++
-	r.emit(kind, startedState)
+	r.emit(kind, startedState, at)
 }
 
-func (r *recorder) itemCompleted(item itemInfo) {
+func (r *recorder) itemCompleted(item itemInfo, at time.Time) {
 	state, ok := r.items[item.ID]
 	if !ok || state.done {
+		r.rejectedItem(&item)
 		return
 	}
 	state.done = true
 	if state.kind == commandExecutionItem && r.commands != nil {
-		r.commands.End(item.ID)
+		r.commands.End(item.ID, at)
 	}
 	tool, outcome := r.tool(state.kind), finishedState
 	switch item.Status {
@@ -143,7 +146,18 @@ func (r *recorder) itemCompleted(item itemInfo) {
 		tool.Declined++
 		outcome = declinedStatus
 	}
-	r.emit(state.kind, outcome)
+	r.emit(state.kind, outcome, at)
+}
+
+func (r *recorder) rejectedItem(item *itemInfo) {
+	if r.commands == nil {
+		return
+	}
+	if item != nil && strings.TrimSpace(item.Type) != "" && item.Type != commandExecutionItem {
+		return
+	}
+	r.commands.MarkPartial()
+	r.publish()
 }
 
 func (r *recorder) tool(kind string) *store.CodexTool {
@@ -156,10 +170,11 @@ func (r *recorder) tool(kind string) *store.CodexTool {
 	return &r.report.Attempt.Tools[i]
 }
 
-func (r *recorder) emit(kind, state string) {
+func (r *recorder) emit(kind, state string, at time.Time) {
 	if r.progress != nil {
-		r.progress(runner.Progress{Role: r.role, Provider: runner.ProviderCodex, Label: kind + " " + state, Turn: progressTurn, At: time.Now()})
+		r.progress(runner.Progress{Role: r.role, Provider: runner.ProviderCodex, Label: kind + " " + state, Turn: progressTurn, At: at})
 	}
+	r.publish()
 }
 
 func (r *recorder) publish() {
@@ -174,6 +189,9 @@ func (r *recorder) snapshot() Report {
 		report.Metrics = r.usage.metrics()
 		report.Attempt.TotalTokens = r.usage.totalTokens()
 	}
+	if r.commands != nil {
+		report.Metrics.CommandTime = r.commands.Measured()
+	}
 	report.Attempt = *report.Attempt.Clone()
 	return report
 }
@@ -182,11 +200,7 @@ func (r *recorder) finish(err error) Report {
 	if err == nil {
 		r.report.Attempt.FailurePhase = ""
 	}
-	report := r.snapshot()
-	if r.commands != nil {
-		report.Metrics.CommandTime = r.commands.Measured()
-	}
-	return report
+	return r.snapshot()
 }
 
 func jsonString(raw json.RawMessage) string {

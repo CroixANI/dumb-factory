@@ -236,6 +236,8 @@ func TestCodexInterimObservationsSurviveRecovery(t *testing.T) {
 	tr := env.tele.beginIssue(1, &issue)
 	ctx := withRound(withTrace(context.Background(), tr), 1)
 	command := store.CodexTool{Kind: "commandExecution", Started: 2, Completed: 1}
+	finished := store.CodexTool{Kind: "commandExecution", Started: 2, Completed: 2}
+	commands := runner.CommandTime{TestsMS: 4_000, ChecksMS: 1_000, TestCommands: 1}
 	observed, release := make(chan struct{}), make(chan struct{})
 	run := func(ctx context.Context, a codex.Attempt, _ string) (codex.Turn, codex.Report, error) {
 		launchCodex(ctx, t)
@@ -246,6 +248,11 @@ func TestCodexInterimObservationsSurviveRecovery(t *testing.T) {
 		regressed.Metrics.OutputTokens = codexCount(9)
 		regressed.Attempt.TotalTokens = codexCount(109)
 		a.OnReport(regressed)
+		completed := regressed
+		completed.Attempt = *regressed.Attempt.Clone()
+		completed.Attempt.Tools = []store.CodexTool{finished}
+		completed.Metrics.CommandTime = &commands
+		a.OnReport(completed)
 		close(observed)
 		<-release
 		return codex.Turn{}, codex.Report{}, context.Canceled
@@ -256,8 +263,9 @@ func TestCodexInterimObservationsSurviveRecovery(t *testing.T) {
 		_, _ = tracedCodexAttempt(ctx, stepReview, codex.Attempt{}, codexSentinel, run)
 	}()
 	<-observed
-	activeRun(t, env.w, "regressed interim usage", func(r store.RunSummary) bool {
-		return r.ActiveStep != nil && r.ActiveStep.OutputTokens != nil && *r.ActiveStep.OutputTokens == 9
+	activeRun(t, env.w, "completed command without a later usage update", func(r store.RunSummary) bool {
+		a := r.ActiveStep
+		return a != nil && a.OutputTokens != nil && *a.OutputTokens == 9 && a.CommandTime != nil && a.Codex != nil && reflect.DeepEqual(a.Codex.Tools, []store.CodexTool{finished})
 	})
 	env.close(5 * time.Second)
 	close(release)
@@ -275,8 +283,11 @@ func TestCodexInterimObservationsSurviveRecovery(t *testing.T) {
 	if st.InputTokens != nil || st.CacheReadTokens != nil || st.OutputTokens == nil || *st.OutputTokens != 9 {
 		t.Errorf("recovered usage = input %v cached %v output %v", st.InputTokens, st.CacheReadTokens, st.OutputTokens)
 	}
-	if st.Codex == nil || st.Codex.AttemptID != "attempt-1" || !reflect.DeepEqual(st.Codex.Tools, []store.CodexTool{command}) || *st.Codex.TotalTokens != 109 {
+	if st.Codex == nil || st.Codex.AttemptID != "attempt-1" || !reflect.DeepEqual(st.Codex.Tools, []store.CodexTool{finished}) || *st.Codex.TotalTokens != 109 {
 		t.Errorf("recovered Codex attempt = %+v", st.Codex)
+	}
+	if st.CommandTime == nil || *st.CommandTime != commands {
+		t.Errorf("recovered command time = %+v, want %+v", st.CommandTime, commands)
 	}
 	assertNoCodexSentinel(t, env)
 }

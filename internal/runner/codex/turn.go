@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"dumb-factory/internal/runner"
 )
@@ -105,11 +106,16 @@ type lifecycleEvent struct {
 	Error     json.RawMessage `json:"error"`
 }
 
+type arrival struct {
+	m  message
+	at time.Time
+}
+
 type turnState struct {
 	conn    *conn
 	thread  string
 	id      string
-	early   []message
+	early   []arrival
 	started bool
 	done    bool
 	outcome error
@@ -187,14 +193,8 @@ func (t *turnState) run(ctx context.Context, prompt, effort string) error {
 	if result.Turn.ID == "" || result.Turn.Status != inProgressStatus {
 		return t.conn.fail(fmt.Errorf("%w: turn response", errTurn))
 	}
-	t.id = result.Turn.ID
-	t.rec.turnStarted(t.id)
-	early := t.early
-	t.early = nil
-	for _, m := range early {
-		if err := t.handle(m); err != nil {
-			return t.conn.fail(err)
-		}
+	if err := t.begin(result.Turn.ID); err != nil {
+		return t.conn.fail(err)
 	}
 	for !t.done {
 		m, err := t.conn.receive(ctx)
@@ -208,7 +208,24 @@ func (t *turnState) run(ctx context.Context, prompt, effort string) error {
 	return nil
 }
 
+func (t *turnState) begin(id string) error {
+	t.id = id
+	t.rec.turnStarted(id)
+	early := t.early
+	t.early = nil
+	for _, e := range early {
+		if err := t.handleAt(e.m, e.at); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (t *turnState) handle(m message) error {
+	return t.handleAt(m, t.rec.now())
+}
+
+func (t *turnState) handleAt(m message, at time.Time) error {
 	switch {
 	case m.kind == serverRequest:
 		return t.reject(m)
@@ -217,7 +234,7 @@ func (t *turnState) handle(m message) error {
 	}
 	var scope eventScope
 	if m.params != nil && json.Unmarshal(m.params, &scope) != nil {
-		return errMalformed
+		return t.rejectItem(m.method, nil, errMalformed)
 	}
 	lifecycle := isLifecycle(m.method)
 	if !lifecycle && scope.ThreadID == nil && scope.TurnID == nil {
@@ -227,7 +244,7 @@ func (t *turnState) handle(m message) error {
 		if len(t.early) == maxEarlyEvents {
 			return fmt.Errorf("%w: too many early events", errTurn)
 		}
-		t.early = append(t.early, m)
+		t.early = append(t.early, arrival{m: m, at: at})
 		return nil
 	}
 	if !lifecycle {
@@ -240,7 +257,7 @@ func (t *turnState) handle(m message) error {
 		}
 		return nil
 	}
-	return t.advance(m)
+	return t.advance(m, at)
 }
 
 func (t *turnState) reject(m message) error {
@@ -260,10 +277,17 @@ func isLifecycle(method string) bool {
 	return false
 }
 
-func (t *turnState) advance(m message) error {
+func (t *turnState) rejectItem(method string, item *itemInfo, err error) error {
+	if method == itemStartedMethod || method == itemCompletedMethod {
+		t.rec.rejectedItem(item)
+	}
+	return err
+}
+
+func (t *turnState) advance(m message, at time.Time) error {
 	var e lifecycleEvent
 	if m.params == nil || json.Unmarshal(m.params, &e) != nil {
-		return errMalformed
+		return t.rejectItem(m.method, nil, errMalformed)
 	}
 	turnEvent := m.method == turnStartedMethod || m.method == turnCompletedMethod
 	turnID := e.TurnID
@@ -277,7 +301,7 @@ func (t *turnState) advance(m message) error {
 		return errTurnIdentity
 	}
 	if t.done {
-		return fmt.Errorf("%w: event after completion", errTurn)
+		return t.rejectItem(m.method, e.Item, fmt.Errorf("%w: event after completion", errTurn))
 	}
 	switch m.method {
 	case turnStartedMethod:
@@ -288,24 +312,24 @@ func (t *turnState) advance(m message) error {
 		return turnError(e)
 	}
 	if !t.started || e.Item == nil {
-		return fmt.Errorf("%w: item outside the turn", errTurn)
+		return t.rejectItem(m.method, e.Item, fmt.Errorf("%w: item outside the turn", errTurn))
 	}
 	if !e.Item.hasIdentity() {
-		return fmt.Errorf("%w: missing item ID or type", errTurn)
+		return t.rejectItem(m.method, e.Item, fmt.Errorf("%w: missing item ID or type", errTurn))
 	}
 	completed, known := t.items[e.Item.ID]
 	if m.method == itemStartedMethod {
 		if err := t.track(e.Item.ID, known); err != nil {
-			return err
+			return t.rejectItem(m.method, e.Item, err)
 		}
-		t.rec.itemStarted(*e.Item)
+		t.rec.itemStarted(*e.Item, at)
 		return t.gate.start(*e.Item)
 	}
 	if !known || completed {
-		return fmt.Errorf("%w: unmatched item completion", errTurn)
+		return t.rejectItem(m.method, e.Item, fmt.Errorf("%w: unmatched item completion", errTurn))
 	}
 	t.items[e.Item.ID] = true
-	t.rec.itemCompleted(*e.Item)
+	t.rec.itemCompleted(*e.Item, at)
 	return t.gate.complete(*e.Item)
 }
 
