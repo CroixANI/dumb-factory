@@ -124,6 +124,7 @@ type conflictRepairer struct {
 	readback           *readRetries
 	readbackHead       string
 	returnedToDraft    bool
+	handoffRefused     bool
 
 	beginMerge       func(context.Context, string, git.MergeCheck) (conflictMerge, error)
 	replaceMerge     func(ctx context.Context, provider string, mc git.MergeCheck, rejected string) (conflictMerge, error)
@@ -135,12 +136,17 @@ type conflictRepairer struct {
 	newCoder         func(attempt int) runner.Coder
 
 	provider     string
+	coderTurn    func(ctx context.Context) *agentTurn
 	waitProvider func(ctx context.Context, provider string) error
 	verifyRepair func(ctx context.Context, workDir, repo, branch, head string) error
 	snapshot     func(ctx context.Context, repo, prURL string) (github.PRSnapshot, error)
 	reportRead   func(ctx context.Context, repo, prURL string) (github.PRSnapshot, error)
 	revalidate   func(ctx context.Context) error
-	sleep        func(ctx context.Context, d time.Duration) error
+	handoff      handoffGuard
+	verifyClaim  claimCheck
+
+	authorizeRepair func(ctx context.Context) error
+	sleep           func(ctx context.Context, d time.Duration) error
 }
 
 func (r *conflictRepairer) log() *slog.Logger {
@@ -498,8 +504,44 @@ func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc
 		}
 	}()
 	initialRepairs := r.repairs
+	r.handoffRefused = false
 	attemptPrompt := prompt
 	resumed := false
+	hint := ""
+	var turn *agentTurn
+	if r.coderTurn != nil {
+		turn = r.coderTurn(ctx)
+	}
+	refuse := func(cause error) gateResult {
+		handedOff, r.handoffRefused, r.repairs = true, true, initialRepairs
+		_ = refuseGuarded(r.handoff, logger, r.workDir, cause)
+		if ctx.Err() != nil {
+			return gateCanceled
+		}
+		return r.fail(coderHandoffRefused)
+	}
+	rejectMerge := func(cause error) gateResult {
+		if turn == nil || ctx.Err() != nil {
+			return r.mergeFailure(ctx, true, cause)
+		}
+		return refuse(cause)
+	}
+	verifyLocal := func(ctx context.Context) gateResult {
+		if r.verifyRepair == nil {
+			return gateClean
+		}
+		err := r.verifyRepair(ctx, r.workDir, r.repo, r.branch, mc.HeadSHA)
+		switch {
+		case err == nil:
+			return gateClean
+		case ctx.Err() != nil:
+			return gateCanceled
+		case merge != nil && turn != nil:
+			return refuse(err)
+		}
+		logger.Error("retained conflict repair no longer matches the expected local state", "err", err)
+		return r.fail(conflictStateChanged)
+	}
 	for attempt := 1; ; attempt++ {
 		if ctx.Err() != nil {
 			return nil, nil, gateCanceled
@@ -508,31 +550,49 @@ func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc
 			logger.Info("conflict repair not started: stopped by shutdown", "attempt", attempt)
 			return nil, nil, gateCanceled
 		}
+		if turn.refresh() {
+			logCoderChange(logger, turn.agent, r.workDir)
+		}
+		r.provider = turn.provider(r.provider)
+		retained := merge != nil
+		if retained {
+			if err := merge.Validate(ctx); err != nil {
+				return nil, nil, rejectMerge(err)
+			}
+		}
 		var prepareErr error
 		prepare := func(ctx context.Context) (string, error) {
 			preparedPrompt := attemptPrompt
 			if merge == nil {
 				merge, prepareErr = begin(ctx)
 				if prepareErr == nil {
-					var hint string
 					hint, prepareErr = conflictCheckboxHint(ctx, merge)
-					preparedPrompt += hint
 				}
-			} else {
+			} else if prepareErr = useMergeProvider(merge, turn); prepareErr == nil {
 				prepareErr = merge.Validate(ctx)
+			}
+			if !resumed {
+				preparedPrompt += hint
 			}
 			if prepareErr == nil {
 				r.repairs = repairAttempt
 			}
 			return preparedPrompt, prepareErr
 		}
-		resp, err := runPreparedConflictCoder(ctx, r.newCoder(repairAttempt), r.workDir, prepare)
+		resp, err := runPreparedConflictCoder(turn.enter(ctx), r.newCoder(repairAttempt), r.workDir, prepare)
 		if prepareErr != nil {
+			if retained {
+				return nil, nil, rejectMerge(prepareErr)
+			}
 			return nil, nil, r.mergeFailure(ctx, merge != nil, prepareErr)
+		}
+		if writersMayRun(err) {
+			return nil, nil, refuse(errWritersMayRun)
 		}
 		skipped := errors.Is(err, errProviderPaused)
 		refused := shutdown.IsStopped(err) && ctx.Err() == nil
-		if (skipped || refused) && !resumed {
+		changed := errors.Is(err, errCoderChanged)
+		if (skipped || refused || changed) && !resumed {
 			r.repairs = initialRepairs
 		}
 		if refused {
@@ -545,6 +605,14 @@ func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc
 		}
 		if errors.Is(err, context.Canceled) {
 			return nil, nil, gateCanceled
+		}
+		if changed {
+			logger.Info("coder settings changed before launch; rechecking the conflict repair", "attempt", attempt)
+			if res := r.revalidateAfterPause(ctx, logger, mc, verifyLocal); res != gateClean {
+				return nil, nil, res
+			}
+			r.deferPush = true
+			continue
 		}
 		if !isQuotaPause(err) {
 			logger.Error("conflict repair coder run failed", "err", err)
@@ -561,10 +629,10 @@ func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc
 		}
 		logger.Warn("conflict repair paused by provider quota; keeping worktree, partial merge and repair budget",
 			"provider", r.provider, "attempt", attempt, "interrupted", interrupted, "worktree", r.workDir)
-		if err := r.waitProvider(ctx, r.provider); err != nil || ctx.Err() != nil {
+		if err := r.waitProvider(turn.enter(ctx), r.provider); err != nil || ctx.Err() != nil {
 			return nil, nil, gateCanceled
 		}
-		if res := r.revalidateAfterPause(ctx, logger, mc); res != gateClean {
+		if res := r.revalidateAfterPause(ctx, logger, mc, verifyLocal); res != gateClean {
 			return nil, nil, res
 		}
 		resumed = resumed || interrupted
@@ -577,7 +645,15 @@ func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc
 	}
 }
 
-func (r *conflictRepairer) revalidateAfterPause(ctx context.Context, logger *slog.Logger, mc git.MergeCheck) gateResult {
+func useMergeProvider(merge conflictMerge, turn *agentTurn) error {
+	host, ok := merge.(interface{ UseProvider(string) error })
+	if !ok || turn == nil {
+		return nil
+	}
+	return host.UseProvider(turn.provider(""))
+}
+
+func (r *conflictRepairer) revalidateAfterPause(ctx context.Context, logger *slog.Logger, mc git.MergeCheck, verifyLocal func(context.Context) gateResult) gateResult {
 	delay := r.retryDelay
 	if delay <= 0 {
 		delay = mergeCheckRetryDelay
@@ -599,29 +675,31 @@ func (r *conflictRepairer) revalidateAfterPause(ctx context.Context, logger *slo
 		}
 		if r.prURL != "" {
 			pr := r.publication()
+			head := r.remoteHead(mc)
 			snap, err := readPRSnapshot(ctx, pr, r.snapshot)
+			if err == nil {
+				if res := r.publishedCheckResult(ctx, head, pr.admit(snap, head)); res != gateClean {
+					return res
+				}
+				if r.verifyClaim != nil {
+					err = r.verifyClaim(ctx, snap)
+				}
+			}
+			refusal := refusedStep(err)
 			switch {
 			case ctx.Err() != nil:
 				return gateCanceled
+			case errors.Is(refusal, errPublishedStale):
+				return r.publishedCheckResult(ctx, head, refusal)
 			case err != nil:
 				if retry(err) == gateCanceled {
 					return gateCanceled
 				}
 				continue
 			}
-			head := r.remoteHead(mc)
-			if res := r.publishedCheckResult(ctx, head, pr.admit(snap, head)); res != gateClean {
-				return res
-			}
 		}
-		if r.verifyRepair != nil {
-			if err := r.verifyRepair(ctx, r.workDir, r.repo, r.branch, mc.HeadSHA); err != nil {
-				if ctx.Err() != nil {
-					return gateCanceled
-				}
-				logger.Error("retained conflict repair no longer matches the expected local state", "err", err)
-				return r.fail(conflictStateChanged)
-			}
+		if res := verifyLocal(ctx); res != gateClean {
+			return res
 		}
 		if r.prURL == "" && r.revalidate != nil {
 			err := r.revalidate(ctx)
@@ -730,8 +808,10 @@ func (r *conflictRepairer) resumeAfterPause(g *providerGate, revalidate func(ctx
 		return r
 	}
 	r.provider = g.provider
+	r.coderTurn = g.coderTurn
 	r.waitProvider = g.waitAvailable
 	r.revalidate = revalidate
+	r.authorizeRepair = func(ctx context.Context) error { return g.authorizeLaunch(ctx, roleFix) }
 	return r
 }
 

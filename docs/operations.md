@@ -192,6 +192,8 @@ The host runs neither setup nor checks for Milestone and Feature archives, inclu
 While it waits for a Ready factory PR to merge, the host checks completed `pull_request` workflows for the same repository, branch, PR and head. After a restart, the factory continues with its [open Ready PRs](#ready-prs-and-slots). A pending run, an unrelated workflow, missing approval or a human hold does not start a fix. External checks and push-only workflows are outside this loop.
 
 - **Failed steps.** The coder receives the job and step names and up to 8 KiB of failed log output as untrusted evidence. Keep secrets out of CI output. The host verifies the checkout and PR again before it pushes. With review enabled, an issue PR returns to Draft before the push and passes internal review again.
+- **Review after a CI fix.** The new commit needs its own approval. The reviewer starts at round 1 with the usual limit and checks the full change, including the repair. The prompt includes the failed run, job and steps, the repair commit and recent review excerpts when available. It excludes the failed log.
+- **Review history.** The factory keeps up to 20 entries per issue PR in `review-records/history-<N>.json`. It reuses them across restarts only for the same repository, issue, PR, branch and commit. A missing or unreadable file leaves the full review in place. This file cannot authorize `resume` or mark a PR Ready.
 - **Infrastructure failures** without a failed step: the host can rerun failed jobs. A billing restriction, or a job that never started and whose annotations cannot be read, needs the operator. The factory never changes billing settings. `gh` needs Actions read access for diagnosis and write access for reruns.
 - **Budget.** Three attempts per PR across pushes and restarts. A coder invocation or a workflow rerun uses one. Review and merge-conflict budgets are separate. The [check repairs](#host-check-step) of a CI fix belong to its attempt and use no other one. When they are spent, the attempt fails and recovery stops.
 - **After the push.** GitHub can show the previous head for a moment after the factory pushed the fix. The factory reads the PR again up to three times and starts the last read about seven seconds after the first unsuccessful one at the latest. The first shutdown signal ends the wait and leaves the Draft for `resume`. The second signal cancels it. If GitHub still shows the previous head, the factory stops without a review of the fix. If someone else moved the head, it stops at once: it no longer pushes, reviews or marks the PR Ready, and writes only the comment and label described below.
@@ -498,30 +500,63 @@ acme/web
 - A factory that is stopping, runs with `--once` or runs a foreground `resume` is not listed. Files that a crashed factory left behind are ignored.
 - The factory publishes its settings in `control-mailbox/owner.json` and holds a lock on `control-mailbox/owner.lock` while it accepts requests. `agents` tests only this second lock, so it never competes for `factory.lock`. Paths, permissions and JSON follow the same rules as the [resume mailbox](#resume-admission-mailbox), with at most 64 KiB per file.
 
-### Change the reviewer
+### Change the agents
 
-`dumb-factory switch reviewer` changes the reviewer of a running continuous factory without a restart. The change lives in memory. It writes no file, and a restart returns to the startup file.
+`dumb-factory switch` changes the coder or the reviewer of a running continuous factory without a restart. `dumb-factory reload` reads the startup file again and applies both roles. Changes live in memory. The commands write no file, and a restart returns to the startup file.
 
 ```text
-$ dumb-factory switch reviewer --repo acme/web --provider codex --model <model> --effort high
+$ dumb-factory switch coder --repo acme/web --provider codex --model <model> --effort high
 acme/web: applied
-$ dumb-factory switch reviewer --repo acme/web --reset
+$ dumb-factory switch coder --repo acme/web --reset
 acme/web: applied
+$ dumb-factory reload --repo acme/web
+acme/web: applied; changed settings that need a restart: slots
 ```
 
+- `switch` takes one role, `coder` or `reviewer`. The other role stays as it is.
 - `--provider`, `--binary`, `--transport`, `--model` and `--effort` name the new values. A field that the command does not name stays as it is. A new provider first sets the other four fields to its defaults.
-- `--reset` restores the settings of the startup file. It cannot be combined with new values.
+- `--reset` restores one role from the accepted file settings. These are the settings of the startup file at the start or at the last successful `reload`. It cannot be combined with new values.
 - `--repo <owner/repo>` selects the factory. Without it the command uses the GitHub origin of the current checkout. `--config` is refused with code `2`.
-- A binary must be the default program of the provider or named for it in the startup file. A path must be absolute.
+- A binary must be the default program of the provider or named for it in the accepted file settings. A path must be absolute.
 - The reply is `applied` or `unchanged` with exit code `0`. A refused request, a factory that does not run and an unconfirmed result exit with code `1`. After `unconfirmed`, compare `dumb-factory agents` before you repeat the command.
-- `agents` marks a reviewer that differs from the startup file with `(temporary)`. The dashboard still shows the settings of the startup file.
-- The command cannot enable a reviewer that the startup file leaves out.
+- `agents` marks a role that differs from the accepted file settings with `(temporary)`. The dashboard still shows the settings of the start.
 
-Each new review attempt uses the current settings, also after a fix or in a resume that the running factory accepted. A review that already runs keeps its settings, and its verdict, comment and history name the reviewer that did the work. The next review starts a fresh session.
+`reload` always reads the file that the factory started with. It checks the whole file and changes both roles together. A success also ends temporary changes. Nothing changes if the file is missing or invalid, names another repository, or enables or disables the reviewer. Other changed settings take effect after a restart, and the reply names them.
 
-A review that waits for a [provider quota](tool-setup.md#provider-quota-pauses) continues in the same round when the reviewer moves to another provider. The factory first checks the PR, its head, the labels, the checkout and the approval again. The former provider stays paused for the other roles. A change that keeps the paused provider waits for its deadline.
+### When a change takes effect
 
-Planned: `switch coder` and `reload` ([#803](https://github.com/CroixANI/dumb-factory/issues/803)). In this version the factory checks these requests and refuses them. Its settings do not change.
+Each new attempt uses the current settings of its role, also in a resume that the running factory accepted. An attempt that already runs keeps its settings. Commits, PR labels, comments and history name the agent that did the work. An idle ACP coder session closes when the coder settings change, also if they change back before the next step. The next step then starts a fresh session. A change of only the reviewer does not close it.
+
+- **Coder.** The settings apply to new issues, review fixes, check, CI and conflict repairs, and Milestone archives. CI and conflict repairs and archives always run headless.
+- **Labelled issues.** An issue whose [coder labels](tool-setup.md#coder-settings-per-issue) selected a pair keeps the coder of its start until its work ends.
+- **Quota wait.** Work that waits for a [provider quota](tool-setup.md#provider-quota-pauses) continues when its role moves to another provider. The factory first repeats the checks of the interrupted step. The review round and the repair budgets stay the same. New issues start again if the new coder provider is available. The former provider stays paused. A change that keeps the paused provider waits for its deadline.
+
+### Interrupted work
+
+A quota can stop a coder after it changed files. What happens next depends on the transport of the stopped coder and of the current one:
+
+| Stopped coder | Current coder | Result |
+|---|---|---|
+| headless | headless | The current coder continues with the verified edits. |
+| headless, in an implementation | ACP | No coder starts once the headless coder ran and created its branch. |
+| headless, in a fix or repair | ACP | The current coder continues only in a clean checkout at the expected commit. |
+| ACP | any | Uncommitted edits stay for inspection, and no coder starts. A clean checkout at the expected commit continues with a fresh session. |
+
+Before each continuation the factory compares the checkout with the branch and commit of the step. A step that waited before its first call, including an archive, needs a clean checkout at that commit. No coder starts if the branch or commit changed or if a Git operation such as a merge is unfinished. An unfinished operation also stops the host commit after a coder run. A headless check repair also needs a clean checkout before it continues. If the settings change again before the coder of a review fix starts, the next coder receives the edits as they are at that moment.
+
+An implementation with a headless coder makes this comparison before it waits for the provider of the current coder, and again after the wait.
+
+A process that a headless coder started can still run after the coder reports a quota. That process could change files later. No coder continues in that checkout, even if the settings did not change or the factory is stopping.
+
+A CI repair keeps its attempt and its edits during a quota pause. Before the current coder continues, the factory checks the checkout and then the PR. While GitHub has not reported whether the PR can merge, the factory waits and repeats only the PR checks: its state, head, labels, issue and approval. The factory checks the failed run only after GitHub reports that the PR can merge, so a successful rerun does not end the wait earlier. After these checks pass, the factory checks the checkout again, and the current coder receives the edits as they are at that moment. If the repair is no longer needed or the PR has a merge conflict, the factory ends the repair and gives the attempt back.
+
+A check repair of a CI fix repeats the PR checks and checks the failed run in the same way. It checks the checkout after GitHub confirms the PR and the failed run, and continues only without uncommitted edits. If the CI repair is no longer needed or the PR has a merge conflict, the factory gives the attempt back, and the fix stays local and is not pushed.
+
+A CI repair of an issue PR, its first start included, also needs a PR that still claims the issue.
+
+After the PR exists, a check repair, a review fix or a conflict repair continues only if the PR keeps its head, issue and approval and no label holds it. If the factory recorded the review comment that requested a fix, that comment must also still exist unchanged. If the review recorded its base commit, `main` must still be at that commit in the checkout and on GitHub. These two rules also apply to a check repair of that fix. If GitHub cannot be read, the factory repeats all these checks until they succeed or refuse.
+
+When no coder starts, the log line `the coder did not start` gives the worktree path and the reason. The worktree, its edits, branch and commits stay unchanged, also after the factory stops. The attempt uses no review round or repair. An issue without a PR is not started again until the factory restarts. A Draft gets a comment with the reason and the label `automation-stopped`. A later change of settings does not continue this work. Inspect the worktree and keep what you need before you remove it.
 
 ## Archive a completed Feature
 

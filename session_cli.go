@@ -156,6 +156,9 @@ func recordClaudeSession(ctx context.Context, call sessionRecordCall, env sessio
 	if err != nil {
 		return exitFailure, err
 	}
+	if err := ctx.Err(); err != nil {
+		return exitFailure, err
+	}
 	lock, err := store.AcquireSessionLock(stateRoot, store.SessionProviderClaude, tree.Root.ID)
 	if errors.Is(err, store.ErrSessionLocked) {
 		return exitFailure, err
@@ -169,6 +172,9 @@ func recordClaudeSession(ctx context.Context, call sessionRecordCall, env sessio
 		return exitFailure, errors.New("the Claude Code logs of this session hold no readable usage; nothing was recorded")
 	}
 	if err != nil {
+		return exitFailure, err
+	}
+	if err := ctx.Err(); err != nil {
 		return exitFailure, err
 	}
 	result, err := lock.Record(store.SessionReading{

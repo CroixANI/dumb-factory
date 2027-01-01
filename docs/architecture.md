@@ -439,7 +439,7 @@ For example, with `slots` set to two and `max_open_issue_prs` set to three, thre
 | [`internal/delivery`](../internal/delivery) | Run issue, archive and resume workflows. Own PR reservations, publication, review, repair and monitoring. |
 | [`internal/git`](../internal/git) and [`internal/github`](../internal/github) | Verify and execute Git and GitHub operations through host commands. |
 | [`internal/runner`](../internal/runner) and [`internal/hostcmd`](../internal/hostcmd) | Adapt headless CLIs and Antigravity ACP sessions and manage subprocess deadlines, output and cancellation. Runner owns provider quota classification and pause coordination. |
-| [`internal/launch`](../internal/launch/launch.go) | Start agent processes. Tell the scheduler whether a worker started one and why it failed before that. Let a caller refuse a start, for example after a [reviewer change](operations.md#change-the-reviewer). |
+| [`internal/launch`](../internal/launch/launch.go) | Start agent processes. Tell the scheduler whether a worker started one and why it failed before that. Let a caller refuse a start, for example after an [agent change](operations.md#change-the-agents). |
 | [`internal/shutdown`](../internal/shutdown/shutdown.go) | Own the scheduling and execution contexts of one factory or foreground resume. Admit each agent turn before it starts and end scheduling waits on the first step. |
 | [`internal/limits`](../internal/limits) | Read provider limit windows in the background. Own one adapter per provider, the read schedule and the backoff. |
 | [`internal/release`](../internal/release) | Decide Feature and Milestone closure. Use delivery for archive PRs. |
@@ -522,7 +522,7 @@ Set up issue labels and dependency links. Skills are built in. Add a skill overr
 
 Headless Claude, headless Antigravity and both Antigravity ACP roles recognize verified quota failures. Headless Codex uses ordinary harness error handling. Continuous mode shares the pause across slots and roles on that provider. The pause uses a reset time or bounded backoff. At expiry one caller probes recovery. A restart clears the pause. In `--once` the provider stays exhausted for the batch. See [quota detector](../internal/runner/quota.go) and [quota operations](tool-setup.md#provider-quota-pauses).
 
-A waiting slot keeps its current work and review round. Active PR monitoring can continue. After a wait, issue and archive steps recheck eligibility. Review, fix and published conflict repair recheck the PR and expected head. Explicit resume rechecks its authorization and checkout before retrying the interrupted step. In continuous mode a [reviewer change](operations.md#change-the-reviewer) to another provider ends the wait of a review early, with the same checks. See [two-slot recovery tests](../internal/delivery/quota_recovery_test.go) and [resume step code](../internal/delivery/resume_step.go).
+A waiting slot keeps its current work and review round. Active PR monitoring can continue. After a wait, issue and archive steps recheck eligibility. Review, fix and published conflict repair recheck the PR and expected head. Explicit resume rechecks its authorization and checkout before retrying the interrupted step. In continuous mode an [agent change](operations.md#change-the-agents) to another provider ends the wait of that role early, with the same checks. See [two-slot recovery tests](../internal/delivery/quota_recovery_test.go) and [resume step code](../internal/delivery/resume_step.go).
 
 ## Constraints & Current Limitations
 

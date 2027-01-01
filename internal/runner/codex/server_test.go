@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"dumb-factory/internal/hostcmd"
 	"dumb-factory/internal/testcmd"
 	"dumb-factory/internal/testcmd/codexpeer"
 )
@@ -451,6 +452,83 @@ func TestCancellationBoundsABlockedWrite(t *testing.T) {
 		}
 	case <-time.After(cleanupBudget):
 		t.Fatal("close did not finish")
+	}
+	testcmd.AssertHeartbeatStopped(t, heartbeat)
+}
+
+func spawnServer(ctx context.Context, t *testing.T, l Launch) *server {
+	t.Helper()
+	s, err := spawn(ctx, l)
+	if err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	return s
+}
+
+func awaitResult(t *testing.T, result <-chan error) error {
+	t.Helper()
+	select {
+	case err := <-result:
+		return err
+	case <-time.After(cleanupBudget):
+		t.Fatal("the server outlived its cleanup budget")
+	}
+	return nil
+}
+
+func TestStartReportsAFailedProcessCleanup(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mode   string
+		data   []string
+		cancel bool
+		want   error
+	}{
+		"unsupported peer": {mode: answerMode, data: []string{agentMarker}, want: errUnsupportedPeer},
+		"cancellation":     {mode: stallMode, cancel: true, want: context.Canceled},
+	} {
+		t.Run(name, func(t *testing.T) {
+			heartbeat := filepath.Join(t.TempDir(), "heartbeat")
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			s := spawnServer(ctx, t, Launch{Executable: install(t, tc.mode, append(tc.data, heartbeat)...), Dir: workDir(t)})
+			stop := s.stopTree
+			s.stopTree = func(limit time.Duration) error {
+				return errors.Join(stop(limit), hostcmd.ErrSurvivors)
+			}
+			result := make(chan error, 1)
+			go func() { result <- s.handshake(ctx) }()
+			if tc.cancel {
+				testcmd.AwaitHeartbeat(t, heartbeat)
+				cancel()
+			}
+			err := awaitResult(t, result)
+			if !errors.Is(err, tc.want) || !errors.Is(err, errProcessCleanup) || !errors.Is(err, hostcmd.ErrSurvivors) {
+				t.Errorf("start = %v; want %v with a process cleanup failure", err, tc.want)
+			}
+			testcmd.AssertHeartbeatStopped(t, heartbeat)
+		})
+	}
+}
+
+func TestCloseBoundsAServerThatSurvivesItsForcedStop(t *testing.T) {
+	heartbeat := filepath.Join(t.TempDir(), "heartbeat")
+	s := spawnServer(context.Background(), t, Launch{Executable: install(t, stallMode, heartbeat), Dir: workDir(t)})
+	testcmd.AwaitHeartbeat(t, heartbeat)
+	refused := errors.New("fixture refused the forced stop")
+	s.killTree = func() error { return refused }
+	result := make(chan error, 1)
+	go func() { result <- s.close() }()
+	err := awaitResult(t, result)
+	for _, want := range []error{errForcedStop, errProcessCleanup, errServerAlive, refused} {
+		if !errors.Is(err, want) {
+			t.Errorf("close = %v, want %v", err, want)
+		}
+	}
+	if errors.Is(err, hostcmd.ErrSurvivors) {
+		t.Errorf("close = %v, want verified descendant termination", err)
+	}
+	if again := s.close(); !errors.Is(again, errServerAlive) {
+		t.Errorf("second close = %v, want the same unverified stop", again)
 	}
 	testcmd.AssertHeartbeatStopped(t, heartbeat)
 }

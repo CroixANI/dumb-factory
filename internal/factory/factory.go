@@ -24,6 +24,7 @@ const (
 	WorkFailed
 	WorkCanceled
 	WorkTransferred
+	WorkHeld
 )
 
 func (r WorkResult) String() string {
@@ -40,12 +41,14 @@ func (r WorkResult) String() string {
 		return "canceled"
 	case WorkTransferred:
 		return "ready-transferred"
+	case WorkHeld:
+		return "held"
 	}
 	return fmt.Sprintf("WorkResult(%d)", int(r))
 }
 
 func (r WorkResult) Failed() bool {
-	return r == WorkEscalated || r == WorkFailed
+	return r == WorkEscalated || r == WorkFailed || r == WorkHeld
 }
 
 type WorkFunc func(ctx context.Context, slot int, issue github.Issue, published func(string)) WorkResult
@@ -432,7 +435,8 @@ func (p *Pool) finish(run *poolRun, d claimCompletion, logger *slog.Logger, now 
 	if d.result == WorkMerged && p.Merged != nil {
 		p.Merged[d.owner.issue] = claim.reopenCount
 	}
-	if d.result == WorkFailed && !p.Once && d.launchFailure == nil && (p.HoldFailedIssues || claim.public) {
+	failureHeld := d.result == WorkFailed && !p.Once && d.launchFailure == nil && (p.HoldFailedIssues || claim.public)
+	if failureHeld || d.result == WorkHeld {
 		run.cooldowns[d.owner.issue] = time.Time{}
 		logger.Warn("issue held after failure until restart", "slot", claim.slot, "issue", d.owner.issue)
 	} else if d.result == WorkFailed && !p.Once {
@@ -448,7 +452,7 @@ func (p *Pool) finish(run *poolRun, d claimCompletion, logger *slog.Logger, now 
 	switch d.result {
 	case WorkMerged, WorkHandoff:
 		run.report.Succeeded++
-	case WorkFailed, WorkEscalated:
+	case WorkFailed, WorkEscalated, WorkHeld:
 		run.report.Failed++
 	case WorkCanceled:
 		run.report.Stopped++

@@ -80,6 +80,7 @@ type BranchWorktree struct {
 
 	preservedRef string
 	retained     *RetainedError
+	held         string
 	released     bool
 }
 

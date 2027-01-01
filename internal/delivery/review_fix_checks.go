@@ -10,13 +10,19 @@ import (
 
 const checksFailed escalationReason = "the review fix did not pass the host checks"
 
-func (l *reviewLoop) checkFix(ctx context.Context, logger *slog.Logger, round, maxRounds int, publishedSHA string) (string, reviewOutcome, bool) {
+func (l *reviewLoop) checkFix(ctx context.Context, logger *slog.Logger, maxRounds int, evidence reviewFixEvidence) (string, reviewOutcome, bool) {
+	round, publishedSHA := evidence.round, evidence.head
 	if l.newChecks == nil {
 		return "", 0, true
 	}
 	checks := l.newChecks(l.session, round)
 	if checks == nil {
 		return "", 0, true
+	}
+	checks.openSession = l.openSession
+	checks.recheckPublished = func(ctx context.Context) error {
+		_, err := l.publishedFix(evidence, checks.approve).await(ctx, logger)
+		return err
 	}
 	head, err := l.localFixHead(ctx)
 	if ctx.Err() != nil {
@@ -30,6 +36,7 @@ func (l *reviewLoop) checkFix(ctx context.Context, logger *slog.Logger, round, m
 	}
 	for {
 		repaired, err := checks.checkHead(ctx, head, "")
+		l.session = checks.session
 		if err != nil {
 			return "", l.checksWithheld(ctx, logger, round, maxRounds, head, err), false
 		}
@@ -62,6 +69,11 @@ func (l *reviewLoop) checksWithheld(ctx context.Context, logger *slog.Logger, ro
 	case shutdown.IsStopped(err), errors.Is(err, context.Canceled):
 		logger.Warn("withholding the review fix push during shutdown: no check repair starts; the commits stay on the local branch", attrs...)
 		return reviewCanceled
+	case errors.Is(err, errCoderHandoff):
+		return l.escalate(ctx, logger, round, maxRounds, coderHandoffRefused)
+	case errors.Is(err, errPublishedStale):
+		logger.Warn("withholding the review fix push: the published pull request or its review evidence changed during the check repair; the commits stay on the local branch", attrs...)
+		return l.rejectWrite(ctx, logger, round, maxRounds, staleFixReason(err, headChanged), err)
 	case errors.Is(err, errCheckRepairPaused):
 		logger.Warn("check repair stopped by provider quota; withholding the review fix push; the commits stay on the local branch", attrs...)
 		return reviewPaused

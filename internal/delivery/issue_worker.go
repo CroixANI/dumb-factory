@@ -35,9 +35,11 @@ type issueWorker struct {
 	registry    *prRegistry
 	gate        *providerGate
 	revalidate  func(ctx context.Context, issue int) error
+	claim       claimReader
 	tele        *Telemetry
 	records     *store.ReviewRecords
 	updates     *branchUpdater
+	pinned      *config.AgentConfig
 }
 
 func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) Result {
@@ -49,6 +51,10 @@ func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) Res
 
 	assigned, err := w.assign(issue)
 	if err != nil {
+		if w.liveAgents() != nil {
+			logger.Warn("skipping issue: its coder labels do not fit the current coder", "err", err)
+			return ResultCanceled
+		}
 		logger.Error("refusing issue with invalid coder labels", "err", err)
 		return ResultFailed
 	}
@@ -56,7 +62,7 @@ func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) Res
 		logger.Info("assigned coder settings", "model", assigned.cfg.Coder.Model, "effort", assigned.cfg.Coder.Effort)
 	}
 	tr := w.tele.beginIssue(slot, &issue)
-	ctx = context.WithValue(ctx, launchIssueKey{}, issue)
+	ctx = withPinnedCoder(context.WithValue(ctx, launchIssueKey{}, issue), assigned.pinned)
 	res := assigned.process(withTrace(ctx, tr), logger, issue)
 	if res != ResultTransferred {
 		tr.finishIssue(res)
@@ -68,14 +74,28 @@ func (w *issueWorker) assign(issue github.Issue) (*issueWorker, error) {
 	if !w.cfg.CoderLabelsEnabled() {
 		return w, nil
 	}
-	coder, err := w.cfg.CoderForIssue(issue.Number, issue.LabelNames())
+	current := w.cfg.Coder.ResolvedCoder()
+	agents := w.liveAgents()
+	if agents != nil {
+		current = agents.Snapshot().Coder.Settings.AgentConfig()
+	}
+	coder, labelled, err := w.cfg.AssignCoder(current, issue.Number, issue.LabelNames())
 	if err != nil {
 		return nil, err
 	}
 	cfg := *w.cfg
-	cfg.Coder.Model, cfg.Coder.Effort = coder.Model, coder.Effort
 	assigned := *w
 	assigned.cfg = &cfg
+	if agents == nil {
+		cfg.Coder.Model, cfg.Coder.Effort = coder.Model, coder.Effort
+		return &assigned, nil
+	}
+	skill := cfg.Coder.Skill
+	cfg.Coder = coder
+	cfg.Coder.Skill = skill
+	if labelled {
+		assigned.pinned = &coder
+	}
 	return &assigned, nil
 }
 
@@ -118,20 +138,31 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 	}
 
 	coder := w.newCoder(fmt.Sprintf("issue-%d", issue.Number), logger)
-	session := w.openIssueCoder(ctx, issue.Number, dir)
+	sessions := &coderSessions{worker: w, issue: issue.Number, dir: dir}
+	defer func() {
+		if err := sessions.close(); err != nil {
+			logger.Warn("failed to close issue coder", "err", err)
+		}
+	}()
+	var session *issueCoderSession
 	var resp *runner.CoderResult
-	if session != nil {
-		defer func() {
-			if err := session.close(); err != nil {
-				logger.Warn("failed to close issue coder", "err", err)
-			}
-		}()
+	turn := w.gate.coderTurn(ctx)
+	if turn != nil {
+		resp, session, err = w.runImplementation(ctx, logger, &issue, task.implement, dir, base, coder, turn, sessions.open)
+		coder = coder.WithAgent(turn.agent)
+	} else if session = sessions.openStartup(ctx); session != nil {
 		resp, err = session.run(ctx, stepImplement, issue.Number, dir, "", "", task.implement, nil)
 	} else {
 		provider := coder.EffectiveProvider()
 		edits := w.wm.EditSession(w.cfg.Repo, fmt.Sprintf("work/issue-%d-", issue.Number), provider)
 		coder.BeginEdits = edits.Begin
 		resp, err = w.implement(ctx, logger, &issue, task.implement, dir, coder, provider, edits.ImplementationSnapshot)
+	}
+	if writersMayRun(err) && !errors.Is(err, errCoderHandoff) {
+		err = errors.Join(refuseRunningWriters(w, logger, dir), err)
+	}
+	if errors.Is(err, errCoderHandoff) {
+		return ResultHeld
 	}
 	if err != nil {
 		res := w.launchError(ctx, logger, "coder run failed", err)
@@ -162,8 +193,13 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 		return ResultFailed
 	}
 
-	pub, res, stop := w.publishIssue(ctx, logger, &issue, task, dir, coder, resp, session)
+	var openSession sessionOpener
+	if turn != nil {
+		openSession = sessions.open
+	}
+	pub, res, stop := w.publishIssue(ctx, logger, &issue, task, dir, coder, resp, session, openSession)
 	watchedPR = pub.watched
+	session = pub.session
 	if stop {
 		if pub.prURL == "" {
 			undelivered(ctx, logger, dir, pub.branch)
@@ -177,7 +213,7 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 
 	if loop := w.newReviewLoop(&issue, task, dir, branch, prURL, logger); loop != nil {
 		loop.conflicts = repairer
-		loop.session = session
+		loop.session, loop.openSession = session, openSession
 		if loop.checkpoint = newReviewCheckpoint(w.records, issue.Number, prURL, branch, logger); loop.checkpoint != nil {
 			loop.checkpoint.reads = productionCommentReads()
 		}
@@ -190,10 +226,8 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 		}
 	}
 
-	if session != nil {
-		if err := session.close(); err != nil {
-			return workError(logger, "failed to close issue coder before merge monitoring", err)
-		}
+	if err := sessions.close(); err != nil {
+		return workError(logger, "failed to close issue coder before merge monitoring", err)
 	}
 	if result, done := w.transferReady(ctx, issue.Number, repairer.publication(), repairer.prRepairState, false, repairer.snapshot, cleanup); done {
 		if result == ResultTransferred {
@@ -245,10 +279,11 @@ type issuePublication struct {
 	branch   string
 	repairer *conflictRepairer
 	watched  string
+	session  *issueCoderSession
 }
 
 func (w *issueWorker) publishIssue(ctx context.Context, logger *slog.Logger, issue *github.Issue, task taskPrompts, dir string,
-	coder *runner.SubprocessCoder, resp *runner.CoderResult, session *issueCoderSession,
+	coder *runner.SubprocessCoder, resp *runner.CoderResult, session *issueCoderSession, openSession sessionOpener,
 ) (pub issuePublication, result Result, stop bool) {
 	tr := traceFrom(ctx)
 	prURL := deref(resp.PRUrl)
@@ -258,7 +293,7 @@ func (w *issueWorker) publishIssue(ctx context.Context, logger *slog.Logger, iss
 		logger.Info("shutdown requested; skipping publication")
 		return pub, ResultCanceled, true
 	}
-	pub.branch = branch
+	pub.branch, pub.session = branch, session
 	tr.stage(store.StagePublishingPR)
 	draft := reviewEnabled(w.cfg)
 	checkout, supplied, err := productionPublisher().verifyPublication(ctx, publicationRequest{
@@ -285,15 +320,22 @@ func (w *issueWorker) publishIssue(ctx context.Context, logger *slog.Logger, iss
 		checkout: checkout, supplied: supplied, draft: draft,
 		create: issuePROptions(issue, resp, coder),
 	}
-	if checks := w.newIssueChecks(logger, issue, task, dir, branch, session); checks != nil {
+	checks := w.newIssueChecks(logger, issue, task, dir, branch, session)
+	if checks != nil {
+		checks.openSession = openSession
 		req.checkHead = checks.checkHead
 		repairer.checks = checks.hostChecks
 	}
 	published := publish(ctx, req, repairer)
+	if checks != nil {
+		pub.session = checks.session
+	}
 	pub.watched, pub.prURL = published.watched, published.url
 	switch {
 	case published.gateStopped():
 		return pub, w.issueGateResult(ctx, logger, published, repairer, prURL), true
+	case errors.Is(published.err, errCoderHandoff):
+		return pub, ResultHeld, true
 	case errors.Is(published.err, errPRWatched) && published.supplied:
 		logger.Error("cannot acquire verified PR for conflict checks", "pr_url", published.url)
 		return pub, ResultFailed, true
@@ -346,6 +388,10 @@ func (w *issueWorker) issueGateResult(ctx context.Context, logger *slog.Logger, 
 		report := newConflictReporter(logger, repairer.reportWrites())
 		report(ctx, repairer.publication(), repairer.expectedHead, repairer.failure)
 		return ResultEscalated
+	}
+	if repairer.failure == coderHandoffRefused {
+		logger.Error("withholding publication: the conflict repair could not safely continue", "reason", repairer.failure)
+		return ResultHeld
 	}
 	logger.Error("withholding publication: branch does not merge cleanly with main", "reason", repairer.failure)
 	return ResultFailed
@@ -440,6 +486,7 @@ func (w *issueWorker) newRepairer(issue *github.Issue, task taskPrompts, dir, br
 	r.newCIChecks = func(attempt int) *issueChecks {
 		return w.newCIChecks(logger, issue, task.implement, dir, branch, attempt)
 	}
+	r.handoff, r.verifyClaim = w, w.claimCheck(issue)
 	var revalidate func(ctx context.Context) error
 	if w.revalidate != nil {
 		revalidate = func(ctx context.Context) error { return w.revalidate(ctx, issue.Number) }
@@ -570,6 +617,8 @@ func (w *issueWorker) newReviewLoop(issue *github.Issue, task taskPrompts, dir, 
 			return co.HeadSHA, err
 		},
 		coderProvider: w.cfg.Coder.ResolvedCoder().Provider,
+		handoff:       w,
+		verifyClaim:   w.claimCheck(issue),
 		snapshot:      github.FetchPRSnapshot,
 		retryDelay:    w.poll,
 		records:       w.records,
@@ -606,6 +655,15 @@ func promptIssue(skill string, issue *github.Issue) prompts.Issue {
 
 func configureEdits(coder *runner.SubprocessCoder, cfg *config.Config, wm *git.WorktreeManager, branch string) *git.EditSession {
 	session := wm.EditSession(cfg.Repo, branch, coder.EffectiveProvider())
-	coder.BeginEdits = session.Begin
+	beginEditsAs(coder, session)
 	return session
+}
+
+func beginEditsAs(coder *runner.SubprocessCoder, session *git.EditSession) {
+	coder.BeginEdits = func(ctx context.Context, dir string) (string, func(context.Context, []string, string) error, error) {
+		if turn := agentTurnFrom(ctx); turn != nil {
+			session.Attempt(turn.provider(""), false)
+		}
+		return session.Begin(ctx, dir)
+	}
 }

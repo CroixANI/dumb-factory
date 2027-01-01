@@ -80,6 +80,8 @@ func runDeliveryCommand(c testcmd.Command) int {
 	case "approving-reviewer":
 		c.Input()
 		fmt.Println(`{"type":"result","subtype":"success","structured_output":{"verdict":"approve","summary":"ok","comments":[]}}`)
+	case "live-coder":
+		return runLiveCoder(c)
 	case "retained-coder":
 		return retainedCoderPeer(c)
 	case "drain-coder":

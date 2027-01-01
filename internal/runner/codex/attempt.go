@@ -31,6 +31,7 @@ const (
 
 var (
 	errIsolation    = errors.New("cannot isolate the Codex App Server attempt")
+	errCleanup      = errors.New("remove Codex submission")
 	errRelativeHome = errors.New("relative " + codexHomeEnv)
 	errUnsafeConfig = errors.New("configuration must be a regular file of at most 1 MiB without project symlinks")
 
@@ -69,10 +70,14 @@ func startAttempt(ctx context.Context, a Attempt) (*server, *store.Attempt, erro
 			return s, attempt, nil
 		}
 	}
-	if cleanup := attempt.Cleanup(); cleanup != nil {
-		err = errors.Join(err, fmt.Errorf("remove Codex submission: %w", cleanup))
+	return nil, nil, errors.Join(err, cleanupAttempt(attempt))
+}
+
+func cleanupAttempt(attempt *store.Attempt) error {
+	if err := attempt.Cleanup(); err != nil {
+		return fmt.Errorf("%w: %w", errCleanup, err)
 	}
-	return nil, nil, err
+	return nil
 }
 
 func serverName(attempt *store.Attempt) string {

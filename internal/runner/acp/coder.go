@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 
+	"dumb-factory/internal/launch"
 	"dumb-factory/internal/prompts"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/shutdown"
@@ -160,7 +161,7 @@ func (s *CoderSession) prompt(ctx context.Context, a Attempt, gate *coderGate, r
 		return live.prompt(ctx, a.Assignment, gate, report)
 	}
 	report.Attempt.Continuation = "reused"
-	err := s.live.prompt(ctx, a.Assignment, gate, report)
+	err := s.live.promptAdmitted(ctx, a.Assignment, gate, report, func(submit func() error) error { return launch.Admit(ctx, submit) })
 	var exit *exec.ExitError
 	if errors.Is(err, io.EOF) || errors.Is(err, errSessionClosed) || errors.As(err, &exit) {
 		return errors.Join(ErrCoderDisconnected, err)

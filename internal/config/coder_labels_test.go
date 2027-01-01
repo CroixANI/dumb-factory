@@ -288,3 +288,25 @@ func TestCoderLabelPairsSaveRoundTrip(t *testing.T) {
 		t.Error("saved config without pairs writes coder_label_pairs")
 	}
 }
+
+func TestAssignCoderCombinesLabelsWithTheCurrentCoder(t *testing.T) {
+	cfg := &Config{Repo: "o/r", Coder: AgentConfig{Provider: "claude", Model: "sonnet", Effort: "high"},
+		CoderLabelPairs: []CoderPair{{Model: "sonnet", Effort: "high"}, {Model: "opus", Effort: "medium"}}}
+	current := AgentConfig{Provider: "claude", Binary: "claude", Transport: "headless", Model: "sonnet", Effort: "medium"}
+	want := current
+	want.Model = "opus"
+	if got, labelled, err := cfg.AssignCoder(current, 7, []string{"model:opus"}); err != nil || !labelled || got != want {
+		t.Fatalf("labelled coder = %+v, %t, %v", got, labelled, err)
+	}
+	if got, labelled, err := cfg.AssignCoder(current, 7, nil); err != nil || labelled || got != current {
+		t.Fatalf("coder without labels = %+v, %t, %v", got, labelled, err)
+	}
+	other := AgentConfig{Provider: "codex", Binary: "codex", Transport: "headless"}
+	var labelErr *CoderLabelError
+	if _, _, err := cfg.AssignCoder(other, 7, []string{"model:opus"}); !errors.As(err, &labelErr) || !strings.Contains(err.Error(), "startup provider") {
+		t.Fatalf("labels with another provider = %v", err)
+	}
+	if got, labelled, err := cfg.AssignCoder(other, 7, nil); err != nil || labelled || got != other {
+		t.Fatalf("other provider without labels = %+v, %t, %v", got, labelled, err)
+	}
+}

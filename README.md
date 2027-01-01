@@ -88,7 +88,7 @@ dumb-factory archive --feature 614 --change add-thing  # archive a completed Fea
 | `--ui <host:port>` | Serves the live dashboard. Without it, the factory writes an offline `dashboard.html` only. It has no authentication, so use a loopback address. | [Dashboard](docs/dashboard.md) |
 | `hub --ui <host:port>` | Read-only overview and statistics of all factories of the current user. Optional: `--time-zone` and `--quiet-hours`. Needs no configuration, `git` or `gh`. | [Overview](docs/hub.md) |
 | `resume --pr <n>` | Continues an interrupted review through verified Ready. | [Resume](docs/operations.md#resume-an-interrupted-review) |
-| `switch reviewer` | Changes the reviewer of a running factory without a restart. `dumb-factory agents` shows the current settings. | [Change the reviewer](docs/operations.md#change-the-reviewer) |
+| `switch`, `reload` | Change the coder and the reviewer of a running factory without a restart. `dumb-factory agents` shows the current settings. | [Change the agents](docs/operations.md#change-the-agents) |
 | `archive --feature <n>` | Opens one archive PR for the OpenSpec changes of a completed Feature without a release Milestone. Stop the running factory first. | [Feature archive](docs/operations.md#archive-a-completed-feature) |
 
 By default each PR keeps its slot until it is merged or closed. After a restart, open Ready PRs of the factory [take slots](docs/operations.md#ready-prs-and-slots) before new issues. To free the slot after a verified Ready handoff, set `"slots": 2` and `"max_open_issue_prs": 3`. See [bounded Ready handoff](docs/operations.md#bounded-ready-handoff).

@@ -59,6 +59,9 @@ func serveThread(c testcmd.Command) int {
 		var batch []json.RawMessage
 		testcmd.Must(json.Unmarshal([]byte(batches[i]), &batch))
 		for _, frame := range batch {
+			if runDirective(c, frame) {
+				continue
+			}
 			line, arguments := publishDirective(frame)
 			testcmd.Must(writeAll(os.Stdout, append(line, '\n')))
 			if arguments != nil {
@@ -92,6 +95,7 @@ type threadReply struct {
 	frames    []any
 	inventory [][]any
 	turn      []any
+	after     [][]any
 	hangUp    bool
 }
 
@@ -135,6 +139,7 @@ func threadAttempt(t *testing.T, settings Settings, edit func(*threadReply)) (At
 	if reply.turn != nil {
 		batches = append(batches, reply.turn)
 	}
+	batches = append(batches, reply.after...)
 	var script bytes.Buffer
 	for _, batch := range batches {
 		data, err := json.Marshal(batch)

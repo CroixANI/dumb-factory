@@ -145,6 +145,9 @@ func TestListCodexLogsFindsActiveAndArchivedLogs(t *testing.T) {
 	if !reflect.DeepEqual(logs.Paths, want) || logs.UnreadableDirs != 0 {
 		t.Fatalf("logs = %q (%d unreadable), want %q", logs.Paths, logs.UnreadableDirs, want)
 	}
+	if len(logs.Compressed) != 1 || codexLogID(logs.Compressed[0]) != "zst" {
+		t.Fatalf("compressed logs = %q, want the one compressed rollout", logs.Compressed)
+	}
 	empty, err := ListCodexLogs(filepath.Join(home, "missing"))
 	if err != nil || len(empty.Paths) != 0 {
 		t.Fatalf("missing home = %v, %v", empty, err)

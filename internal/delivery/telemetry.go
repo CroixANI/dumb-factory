@@ -577,7 +577,7 @@ func (tr *runTrace) startStepAtLaunch(ctx context.Context, kind stepKind, provid
 		return start()
 	})
 	return ctx, func(err error) *stepRun {
-		if errors.Is(err, errReviewerChanged) {
+		if settingsChanged(err) {
 			return nil
 		}
 		return begin()
@@ -934,21 +934,27 @@ func tracedCoderRun(ctx context.Context, c runner.Coder, role, provider, prompt,
 	if err := shutdown.Admit(ctx); err != nil {
 		return nil, err
 	}
+	sc, subprocess := c.(*runner.SubprocessCoder)
+	if turn := agentTurnFrom(ctx); subprocess && turn != nil {
+		sc = sc.WithAgent(turn.agent)
+		c = sc
+	}
 	tr := traceFrom(ctx)
 	if tr == nil {
 		return c.Run(ctx, prompt, dir)
 	}
-	model := ""
-	var settings *store.AgentSettings
-	if sc, ok := c.(*runner.SubprocessCoder); ok {
-		model = sc.Model
-		settings = &store.AgentSettings{Model: sc.Model, Effort: sc.Effort}
+	kind, round := stepKindForRole(role, tr.blueprint), roundFrom(ctx)
+	var step func(error) *stepRun
+	if subprocess {
+		ctx, step = tr.startStepAtLaunch(ctx, kind, provider, sc.Model, round, &store.AgentSettings{Model: sc.Model, Effort: sc.Effort})
 		cc := *sc
 		cc.OnProgress = func(p runner.Progress) { tr.progress(p.Label, p.Turn) }
 		cc.OnLimits = tr.t.recordLimits
 		c = &cc
+	} else {
+		started := tr.startStep(kind, provider, "", round, nil)
+		step = func(error) *stepRun { return started }
 	}
-	sr := tr.startStep(stepKindForRole(role, tr.blueprint), provider, model, roundFrom(ctx), settings)
 	resp, err := c.Run(ctx, prompt, dir)
 	out := stepOutcome{status: outcomeStatus(err)}
 	if err == nil && resp != nil {
@@ -956,7 +962,7 @@ func tracedCoderRun(ctx context.Context, c runner.Coder, role, provider, prompt,
 	} else if resp != nil {
 		out.logFile, out.metrics = resp.LogFile, resp.Metrics
 	}
-	tr.finishStep(sr, out)
+	tr.finishStep(step(err), out)
 	return resp, err
 }
 

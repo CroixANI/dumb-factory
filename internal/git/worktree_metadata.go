@@ -175,10 +175,22 @@ var operationMarkers = []struct{ name, label string }{
 }
 
 func (m *WorktreeManager) operationInProgress(ctx context.Context, path string) (string, error) {
-	gitDir, err := m.gitIn(ctx, path, "rev-parse", "--absolute-git-dir")
+	return operationIn(ctx, m.gitIn, path)
+}
+
+func (c Checker) UnfinishedOperation(ctx context.Context, path string) (string, error) {
+	return operationIn(ctx, c.run, path)
+}
+
+func operationIn(ctx context.Context, run Runner, path string) (string, error) {
+	gitDir, err := run(ctx, path, "rev-parse", "--absolute-git-dir")
 	if err != nil {
 		return "", err
 	}
+	return unfinishedOperation(gitDir)
+}
+
+func unfinishedOperation(gitDir string) (string, error) {
 	for _, marker := range operationMarkers {
 		if _, err := os.Lstat(filepath.Join(gitDir, marker.name)); err == nil {
 			return marker.label, nil

@@ -23,6 +23,7 @@ const (
 	clientName    = "dumb-factory"
 	clientVersion = "0"
 	shutdownGrace = 2 * time.Second
+	survivorLimit = 2 * time.Second
 )
 
 var (
@@ -30,6 +31,8 @@ var (
 	errUnsupportedPeer = errors.New("unsupported Codex App Server peer")
 	errForcedStop      = errors.New("forced stop of Codex App Server after its input closed")
 	errServerExit      = errors.New("unsuccessful exit of Codex App Server")
+	errProcessCleanup  = errors.New("unverified stop of Codex App Server processes")
+	errServerAlive     = errors.New("no exit of Codex App Server after its forced stop")
 
 	peerAgent         = regexp.MustCompile(`^[A-Za-z0-9_.-]+/([0-9]+\.[0-9]+\.[0-9]+)(?: |$)`)
 	supportedVersions = map[string]bool{"0.177.3": true}
@@ -64,22 +67,36 @@ type initializeResult struct {
 }
 
 type server struct {
-	conn    *conn
-	cmd     *exec.Cmd
-	tree    *hostcmd.ProcessTree
-	input   io.WriteCloser
-	output  io.ReadCloser
-	version string
+	conn     *conn
+	cmd      *exec.Cmd
+	tree     *hostcmd.ProcessTree
+	killTree func() error
+	stopTree func(time.Duration) error
+	input    io.WriteCloser
+	output   io.ReadCloser
+	version  string
 
 	release func() bool
 	mu      sync.Mutex
 	grace   *time.Timer
+	killErr error
 	forced  atomic.Bool
 	closed  sync.Once
 	err     error
 }
 
 func start(ctx context.Context, l Launch) (*server, error) {
+	s, err := spawn(ctx, l)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.handshake(ctx); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+func spawn(ctx context.Context, l Launch) (*server, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("start Codex App Server: %w", err)
 	}
@@ -103,16 +120,20 @@ func start(ctx context.Context, l Launch) (*server, error) {
 		_ = output.Close()
 		return nil, fmt.Errorf("start Codex App Server: %w", err)
 	}
-	s := &server{cmd: cmd, tree: tree, input: input, output: output, conn: newConn(output, input)}
+	s := &server{cmd: cmd, tree: tree, killTree: tree.Kill, stopTree: tree.Stop, input: input, output: output, conn: newConn(output, input)}
 	s.release = context.AfterFunc(ctx, s.abort)
-	if err := s.initialize(ctx); err != nil {
-		_ = s.close()
-		if ctx.Err() != nil {
-			err = fmt.Errorf("initialize Codex App Server: %w", context.Cause(ctx))
-		}
-		return nil, err
-	}
 	return s, nil
+}
+
+func (s *server) handshake(ctx context.Context) error {
+	err := s.initialize(ctx)
+	if err == nil {
+		return nil
+	}
+	if ctx.Err() != nil {
+		err = fmt.Errorf("initialize Codex App Server: %w", context.Cause(ctx))
+	}
+	return errors.Join(err, s.close())
 }
 
 func validateLaunch(l Launch) error {
@@ -165,8 +186,17 @@ func peerVersion(userAgent string) (string, error) {
 	return match[1], nil
 }
 
+func (s *server) watch(ctx context.Context) {
+	s.release()
+	s.release = context.AfterFunc(ctx, s.expire)
+}
+
 func (s *server) abort() {
 	_ = s.input.Close()
+	s.expire()
+}
+
+func (s *server) expire() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.grace == nil {
@@ -176,7 +206,14 @@ func (s *server) abort() {
 
 func (s *server) kill() {
 	s.forced.Store(true)
-	_ = s.tree.Kill()
+	err := s.killTree()
+	if errors.Is(err, os.ErrProcessDone) {
+		err = nil
+	}
+	s.mu.Lock()
+	s.killErr = err
+	s.mu.Unlock()
+	_ = s.input.Close()
 	_ = s.output.Close()
 }
 
@@ -184,11 +221,15 @@ func (s *server) close() error {
 	s.closed.Do(func() {
 		s.release()
 		s.abort()
-		waitErr := s.cmd.Wait()
+		exited, waitErr := s.awaitExit()
 		s.mu.Lock()
 		s.grace.Stop()
+		cleanupErr := s.killErr
 		s.mu.Unlock()
-		_ = s.tree.Kill()
+		if !exited {
+			cleanupErr = errors.Join(cleanupErr, errServerAlive)
+		}
+		cleanupErr = errors.Join(cleanupErr, s.stopTree(survivorLimit))
 		s.tree.Close()
 		s.conn.close()
 		switch {
@@ -197,8 +238,22 @@ func (s *server) close() error {
 		case waitErr != nil:
 			s.err = exitFailure(waitErr)
 		}
+		if cleanupErr != nil {
+			s.err = errors.Join(s.err, fmt.Errorf("%w: %w", errProcessCleanup, cleanupErr))
+		}
 	})
 	return s.err
+}
+
+func (s *server) awaitExit() (bool, error) {
+	exit := make(chan error, 1)
+	go func() { exit <- s.cmd.Wait() }()
+	select {
+	case err := <-exit:
+		return true, err
+	case <-time.After(shutdownGrace + survivorLimit):
+		return false, nil
+	}
 }
 
 func exitFailure(err error) error {

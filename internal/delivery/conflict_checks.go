@@ -123,6 +123,9 @@ func (r *conflictRepairer) checkResolution(ctx context.Context, logger *slog.Log
 		}
 		r.checks.repairs++
 		next, res := r.replaceResolution(ctx, logger, mc, head, *failure)
+		if r.handoffRefused {
+			r.checks.repairs--
+		}
 		if res != gateRepaired {
 			return "", res
 		}

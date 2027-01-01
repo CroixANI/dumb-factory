@@ -44,7 +44,11 @@ func newSessionTest(t *testing.T) *sessionTest {
 func (s *sessionTest) run(args ...string) int {
 	s.stdout.Reset()
 	s.stderr.Reset()
-	return runSession(context.Background(), args, sessionEnv{
+	return runSession(context.Background(), args, s.env())
+}
+
+func (s *sessionTest) env() sessionEnv {
+	return sessionEnv{
 		getenv:        func(name string) string { return s.vars[name] },
 		userHome:      func() (string, error) { return "", errors.New("no user home in tests") },
 		stateRoot:     func() (string, error) { return s.state, nil },
@@ -52,7 +56,7 @@ func (s *sessionTest) run(args ...string) int {
 		resolveFolder: git.ResolveWorkFolder,
 		stdout:        &s.stdout,
 		stderr:        &s.stderr,
-	})
+	}
 }
 
 func (s *sessionTest) writeLog(id string, lines ...string) {
@@ -373,4 +377,58 @@ func TestSessionCLIOutsideASession(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSessionRecordCanceledDuringFolderLookup(t *testing.T) {
+	s := newSessionTest(t)
+	s.writeLog(sessionTestID, sessionTestHead(t, sessionTestID, filepath.Join(t.TempDir(), "gone")), sessionTestTotal(t, 100))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	env := s.env()
+	env.resolveFolder = func(context.Context, string) (git.WorkFolder, error) {
+		cancel()
+		return git.WorkFolder{}, nil
+	}
+	if code := runSession(ctx, []string{"record", "--provider", "claude", "--category", "coding"}, env); code != exitFailure {
+		t.Fatalf("exit = %d, stdout = %s", code, &s.stdout)
+	}
+	s.wantNothingStored()
+}
+
+func TestSessionRecordFromChildUsesRootOnce(t *testing.T) {
+	s := newSessionTest(t)
+	cwd := filepath.Join(t.TempDir(), "gone")
+	s.writeLog(sessionTestID, sessionTestHead(t, sessionTestID, cwd), sessionTestTotal(t, 100))
+	dir := filepath.Join(s.home, "projects", "-synthetic-work", sessionTestID, "subagents")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const child = "agent-synthetic"
+	log := sessionTestHead(t, sessionTestID, cwd) + "\n" + sessionTestTotal(t, 30) + "\n"
+	if err := os.WriteFile(filepath.Join(dir, child+".jsonl"), []byte(log), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.vars[claudeSessionVariable] = child
+	if code := s.run("record", "--provider", "claude", "--category", "review"); code != exitOK {
+		t.Fatalf("record from child: exit = %d, stderr = %s", code, &s.stderr)
+	}
+	r, _ := s.record(sessionTestID)
+	wantSessionUsage(t, r, "review", 100, false)
+	s.vars[claudeSessionVariable] = sessionTestID
+	if code := s.run("record", "--provider", "claude"); code != exitOK {
+		t.Fatalf("record from root: exit = %d, stderr = %s", code, &s.stderr)
+	}
+	r, _ = s.record(sessionTestID)
+	wantSessionUsage(t, r, "review", 100, false)
+	if path, _ := store.SessionRecordPath(s.state, store.SessionProviderClaude, child); testcmd.Exists(path) {
+		t.Fatal("the child received its own record")
+	}
+}
+
+func TestUsageNamesSessionRecordAndReload(t *testing.T) {
+	out, err := hubCLICommand(t, t.TempDir(), "--help").CombinedOutput()
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireCLIText(t, string(out), "session record --provider claude [--category <name>]", "reload [--repo <owner/repo>]")
 }

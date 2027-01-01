@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -369,15 +370,49 @@ func TestLiveAgentsConcurrentChangesStayWhole(t *testing.T) {
 	wg.Wait()
 }
 
-func TestLiveAgentsCloneIsIndependent(t *testing.T) {
-	live := NewLiveAgents(&Config{Repo: "o/r", Coder: AgentConfig{Provider: "claude"}})
-	model := "opus"
-	clone := live.Clone()
-	if update, err := clone.Switch(AgentCoder, AgentChange{Model: &model}); err != nil || !update.Changed() {
-		t.Fatalf("switch of the clone = %+v, %v", update, err)
+func TestLiveAgentsReloadChecksItsRequestLast(t *testing.T) {
+	live := NewLiveAgents(loadFromString(t, liveAgentsJSON))
+	before, late := live.Snapshot(), errors.New("late")
+	cfg := loadFromString(t, strings.Replace(liveAgentsJSON, "gemini", "other", 1))
+	if _, err := live.Reload(cfg, func() error { return late }); !errors.Is(err, late) || live.Snapshot() != before {
+		t.Fatalf("late reload = %v, settings %+v", err, live.Snapshot())
 	}
-	if snap := live.Snapshot(); snap.Revision != 0 || snap.Coder.Settings.Model != "" {
-		t.Fatalf("the clone changed the original: %+v", snap)
+	if update, err := live.Reload(cfg, func() error { return nil }); err != nil || !update.Changed() {
+		t.Fatalf("timely reload = %+v, %v", update, err)
+	}
+}
+
+func TestLiveAgentsNotifyAfterAcceptedChanges(t *testing.T) {
+	live := NewLiveAgents(loadFromString(t, liveAgentsJSON))
+	calls := 0
+	live.Notify(func() { calls++ })
+	mustSwitch(t, live, AgentCoder, AgentChange{Model: set("haiku")})
+	mustSwitch(t, live, AgentCoder, AgentChange{Model: set("haiku")})
+	if _, err := live.Switch(AgentCoder, AgentChange{Provider: set("unknown")}); err == nil || calls != 1 {
+		t.Fatalf("notifications = %d, %v", calls, err)
+	}
+	if _, err := live.Reset(AgentCoder); err != nil || calls != 2 {
+		t.Fatalf("notifications after the reset = %d, %v", calls, err)
+	}
+}
+
+func TestRestartSettingsNamesOnlyFixedFields(t *testing.T) {
+	running := loadFromString(t, liveAgentsJSON)
+	same := loadFromString(t, liveAgentsJSON)
+	same.Coder = AgentConfig{Provider: "codex", Model: "m", Effort: "low", Skill: same.Coder.Skill}
+	same.Slots = same.EffectiveSlots()
+	same.Repo = strings.ToUpper(same.Repo)
+	if got := RestartSettings(running, same); len(got) != 0 {
+		t.Fatalf("live fields need a restart: %v", got)
+	}
+	changed := loadFromString(t, liveAgentsJSON)
+	changed.Coder.Skill, changed.Reviewer.Skill = "a.md", "b.md"
+	changed.Reviewer.MaxRounds = running.Reviewer.EffectiveMaxRounds() + 1
+	changed.Slots = running.EffectiveSlots() + 1
+	got := RestartSettings(running, changed)
+	slices.Sort(got)
+	if want := []string{"coder.skill", "reviewer.max_rounds", "reviewer.skill", "slots"}; !slices.Equal(got, want) {
+		t.Fatalf("restart settings = %v, want %v", got, want)
 	}
 }
 
@@ -396,7 +431,6 @@ func TestLiveAgentsSignalAcceptedChanges(t *testing.T) {
 	if _, err := live.Switch(AgentReviewer, AgentChange{Provider: set("unknown")}); err == nil {
 		t.Fatal("an unknown provider was accepted")
 	}
-	mustSwitch(t, live.Clone(), AgentReviewer, AgentChange{Provider: set("codex")})
 	if signaled(first) {
 		t.Fatal("a request without effect signaled a change")
 	}
@@ -473,4 +507,35 @@ func TestLiveAgentsCheckPreconditionsUnderTheLock(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLiveAgentsCountEffectiveChangesPerRole(t *testing.T) {
+	live := NewLiveAgents(loadFromString(t, liveAgentsJSON))
+	want := func(step string, revision, coder, reviewer uint64) {
+		t.Helper()
+		got := live.Snapshot()
+		if got.Revision != revision || got.Generation(AgentCoder) != coder || got.Generation(AgentReviewer) != reviewer {
+			t.Fatalf("%s: revision %d, coder %d, reviewer %d; want %d, %d, %d", step,
+				got.Revision, got.Generation(AgentCoder), got.Generation(AgentReviewer), revision, coder, reviewer)
+		}
+	}
+	want("start", 0, 0, 0)
+	mustSwitch(t, live, AgentCoder, AgentChange{Effort: set("high")})
+	want("same coder settings", 0, 0, 0)
+	mustSwitch(t, live, AgentReviewer, AgentChange{Effort: set("low")})
+	want("reviewer switch", 1, 0, 1)
+	mustSwitch(t, live, AgentCoder, AgentChange{Effort: set("low")})
+	want("coder switch", 2, 1, 1)
+	mustSwitch(t, live, AgentCoder, AgentChange{Effort: set("high")})
+	want("coder switch back", 3, 2, 1)
+	if _, err := live.Switch(AgentCoder, AgentChange{Provider: set("unknown")}); err == nil {
+		t.Fatal("an unknown provider was accepted")
+	}
+	want("refused switch", 3, 2, 1)
+	mustSwitch(t, live, AgentCoder, AgentChange{Effort: set("medium")})
+	want("temporary coder", 4, 3, 1)
+	mustReload(t, live, strings.Replace(strings.Replace(liveAgentsJSON, `"model":"opus","effort":"high"},`, `"model":"opus","effort":"medium"},`, 1), `"model":"gemini","effort":"high"`, `"model":"gemini","effort":"low"`, 1))
+	want("reload of the effective settings", 5, 3, 1)
+	mustReload(t, live, liveAgentsJSON)
+	want("reload of both roles", 6, 4, 2)
 }

@@ -32,6 +32,9 @@ func (b *BranchWorktree) releaseLocked(ctx context.Context) (string, error) {
 	if b.released {
 		return b.preservedRef, nil
 	}
+	if b.held != "" {
+		return b.retainLocked("", b.held, nil)
+	}
 	retain := b.retainLocked
 	done := b.doneLocked
 
