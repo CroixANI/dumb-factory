@@ -21,9 +21,14 @@ When an accepted change gives a role another explicit model of the same paused p
 - **WHEN** an authorization check, a shutdown or a newer change stops the attempt before the provider call
 - **THEN** the early attempt is not used up, unless the newer change replaced its model
 
+#### Scenario: Only other settings change before launch
+- **WHEN** the operator selects another model during a pause and then changes only effort, binary or transport before the early attempt starts
+- **THEN** the one early attempt for that model remains and uses the latest settings
+- **AND** the later change adds no second early attempt, also when the first was already used
+
 #### Scenario: No early attempt
 - **WHEN** a request repeats the current model, changes only other settings, selects the CLI default, moves the role to a provider that is already paused or selects a model that already reached the quota in this pause
-- **THEN** waiting work keeps the ordinary deadline
+- **THEN** the request creates no early attempt, and work without an earlier unused one keeps the ordinary deadline
 
 #### Scenario: Deadline passes at the same time
 - **WHEN** the deadline passes while an early attempt is still unused
@@ -57,7 +62,7 @@ The factory SHALL suspend new invocations of a limited provider across all slots
 
 #### Scenario: Switch to an available provider
 - **WHEN** the operator switches a role from a paused provider to an available one
-- **THEN** waiting work of that role and the scheduler wake at once and use the new provider
+- **THEN** waiting work of that role and the scheduler wake at once and use the new provider, subject to the rules for [safe continuation and partial edits](../live-agent-settings/spec.md)
 - **AND** the former provider stays paused until its own recovery, and nothing switches back automatically
 
 ### Requirement: Conflict repair across a provider pause

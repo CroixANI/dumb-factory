@@ -115,6 +115,9 @@ func (l *LiveAgents) Switch(role AgentRole, change AgentChange) (AgentUpdate, er
 		return AgentUpdate{}, fmt.Errorf("switch %s: binary %q is neither the default program of %s nor named for it in the accepted configuration; add it to the configuration file and reload",
 			role, settings.Binary, settings.Provider)
 	}
+	if err := settings.validateProgramPath(); err != nil {
+		return AgentUpdate{}, fmt.Errorf("switch %s: %w", role, err)
+	}
 	*target = settings
 	return l.commit(l.accepted, next), nil
 }
@@ -150,8 +153,8 @@ func (l *LiveAgents) Reload(cfg *Config) (AgentUpdate, error) {
 		if err := settings.validate(role); err != nil {
 			return AgentUpdate{}, fmt.Errorf("reload %s: %w", role, err)
 		}
-		if strings.ContainsAny(settings.Binary, `/\`) && !filepath.IsAbs(settings.Binary) {
-			return AgentUpdate{}, fmt.Errorf("reload %s: binary %q must be a program name or an absolute path", role, settings.Binary)
+		if err := settings.validateProgramPath(); err != nil {
+			return AgentUpdate{}, fmt.Errorf("reload %s: %w", role, err)
 		}
 	}
 	l.mu.Lock()
@@ -266,6 +269,13 @@ func (s AgentSettings) validate(role AgentRole) error {
 		return err
 	}
 	return validateAgentValue("effort", s.Effort)
+}
+
+func (s AgentSettings) validateProgramPath() error {
+	if strings.ContainsAny(s.Binary, `/\`) && !filepath.IsAbs(s.Binary) {
+		return fmt.Errorf("binary %q must be a program name or an absolute path; correct it in the configuration file and reload", s.Binary)
+	}
+	return nil
 }
 
 func validateAgentValue(field, value string) error {

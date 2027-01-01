@@ -8,9 +8,9 @@ When a provider reaches its quota, the operator of a running factory can only wa
 
 - Add `dumb-factory switch <coder|reviewer>` to change the provider, binary, transport, model or effort of one role in one running factory. `--reset` restores the role from the last accepted file settings.
 - Add `dumb-factory reload`. The running factory reads its own startup file again, applies the agent settings of both roles together and clears temporary changes.
-- Add `dumb-factory agents` to list the running factories of this machine with their effective coder and reviewer.
+- Add `dumb-factory agents` to list the running factories of this machine with all five effective settings of the coder and the reviewer.
 - Select a factory by its GitHub repository with `--repo OWNER/REPO` from any directory. Factories with different startup files stay independent.
-- Apply a change to the next attempt. A running attempt finishes with its original settings. Work that waits for a quota can continue at once with another available provider.
+- Apply a change to the next attempt. A running attempt finishes with its original settings. Work that waits for a quota can continue at once with another available provider. Partial edits that the old or new transport cannot hand over safely stay for the operator.
 - Allow one early attempt when the operator selects another model of a paused provider.
 - Add `(temporary)` to the settings of each role that differs from the accepted file settings, in the existing dashboard row and in `agents`.
 

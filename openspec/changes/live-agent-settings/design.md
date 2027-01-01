@@ -42,7 +42,9 @@ The factory starts the configured binary with the operator's account. A request 
 - It is the default program of the provider, such as `codex`, found through `PATH`.
 - The accepted file settings of either role name it for the same provider.
 
-To use another program, the operator edits the startup file and runs `reload`. In a reloaded file a program is a bare name or an absolute path. A relative path would resolve inside a worktree, where repository content decides what runs.
+To use another program, the operator edits the startup file and runs `reload`. After a switch or a reload, the program of each changed role is a bare name or an absolute path. This also applies to a program that the accepted settings name. A relative path would resolve inside a worktree, where repository content decides what runs.
+
+A startup file can still name a relative path, as today. A switch that would keep or select it is refused, even if it changes only another field. The operator can select the default program in the same switch or correct the file and reload. A reset restores the accepted value.
 
 Reload reads only the path that the owner fixed as an absolute path at startup. It repeats the startup checks of that file and always refuses a file inside a linked worktree, because agents write there. A request carries no path to a configuration file and no command line.
 
@@ -56,7 +58,7 @@ Use a private control directory next to the resume mailbox with the same protect
 - The owner validates the request again. The CLI check is only for early messages.
 - The reply is `applied`, `unchanged` or `refused` with a reason. Without a valid reply in time the result is `unconfirmed`.
 - The owner applies a request ID once. It ignores a request with another generation or repository, or past its deadline.
-- A switch names target values, not steps. After `unconfirmed` the operator can check `agents` and send the same command again.
+- A switch names target values, not steps. After `unconfirmed` the operator can compare all five settings in `agents` and send the same command again.
 - The owner publishes its effective settings with its generation after each accepted change. `agents` reads this record. It sends no request and needs no current checkout.
 
 A factory that runs `--once`, foreground `resume` or is stopping accepts no changes. A command never starts a factory and never takes the repository lock to do the work itself.
@@ -67,16 +69,18 @@ A factory that runs `--once`, foreground `resume` or is stopping accepts no chan
 
 `agents` without `--repo` lists all running continuous factories. An owner counts as running when it holds its repository lock and its record belongs to its current generation.
 
+Each role line of `agents` shows the provider, model, effort, binary and transport. Without the last two, an unconfirmed change of only the binary or transport of a temporary role would be invisible. The dashboard row keeps its format and gains only the suffix.
+
 Example with two factories, where the first started with `--config ~/factory/web.json` and the second with the default file:
 
 ```text
 $ dumb-factory switch reviewer --repo acme/web --provider codex --model gpt-6.3-astra --effort high
 $ dumb-factory agents
 acme/web
-  Coder     claude · opus · high
-  Reviewer  codex · gpt-6.3-astra · high (temporary)
+  Coder     claude · opus · high · binary claude · transport headless
+  Reviewer  codex · gpt-6.3-astra · high · binary codex · transport headless (temporary)
 acme/api
-  Coder     codex · CLI default · CLI default
+  Coder     codex · CLI default · CLI default · binary codex · transport headless
   Reviewer  Disabled
 ```
 
@@ -94,7 +98,7 @@ Resolve the settings, obtain quota admission for their provider and model, and c
 | --- | --- |
 | Attempt is running | It finishes with its settings. Its result counts as usual. |
 | Attempt waits for a quota | It wakes, checks its state again and uses the current settings. |
-| Attempt was interrupted by a quota | The same step and round continue as a fresh attempt. |
+| Attempt was interrupted by a quota | The same step and round continue as a fresh attempt if the [edits can move](#partial-edits-need-both-transports). Otherwise the work stops for the operator. |
 | Result was accepted or an external write is pending | The step is not repeated. The existing readback rules apply. |
 | Result arrives from an invalidated attempt | It is discarded, as today. It cannot replace the newer attempt. |
 
@@ -102,7 +106,21 @@ Before a waiting attempt starts, run the existing checks for the issue, the PR h
 
 ### Sessions do not move between settings
 
-Headless attempts start a new process, so a new provider can continue from a verified worktree with the existing retry prompt. An Antigravity ACP coder keeps a live session across fixes. When any setting of the coder changes, the host closes that session while it is idle and starts a fresh attempt from verified evidence. Where the ACP contract requires inspection of uncertain edits, the work stops for the operator as it does today. A switch never hands such edits to another provider. Any later retained transport follows the same rule.
+An Antigravity ACP coder keeps a live session across fixes. When any setting of the coder changes, the host closes that session while it is idle and starts a fresh attempt from verified evidence. Any later retained transport follows the same rule.
+
+### Partial edits need both transports
+
+An interrupted attempt can leave edits, an unfinished Git operation or a created branch. A fresh attempt takes over this checkout only if the interrupted transport allows the handoff and the new transport can adopt the checkout as it is.
+
+| Interrupted | New | Checkout with partial work |
+| --- | --- | --- |
+| headless | headless | A fresh process continues with the existing retry prompt after the existing checkout checks. |
+| headless | Antigravity ACP | The work stops for the operator. An ACP coder starts only from a clean checkout, and new implementation work also needs a detached HEAD. |
+| Antigravity ACP | any | The work stops for the operator, as the ACP contract requires for uncertain edits. |
+
+The host checks this before quota admission, so a refused handoff uses no attempt, round, repair or early attempt. When it stops, it starts no coder, leaves the checkout unchanged, reports its path and the reason, and keeps it through cleanup and shutdown. It does not clean, commit, stash or move edits to satisfy the new transport, and it does not use another transport instead. A later switch does not restart the stopped work. The operator inspects the checkout and uses the existing recovery procedure.
+
+A checkout without partial work that passes the checks of the new transport continues with a fresh attempt.
 
 Archive, CI and conflict work uses the current coder within its present transport limits. An Antigravity coder with `acp` keeps the headless path for archives.
 
@@ -120,8 +138,9 @@ Moving a labelled assignment would replace a maintainer's explicit choice with a
 
 Quota windows can differ by model, but a pause covers a provider. An accepted change of the effective model of a role on the same paused provider creates one grant. It names the provider, the pause, the role and the model. Switch, reset and reload are treated alike.
 
-- No grant exists for an unchanged model, a change of other fields only, a change to a paused provider from another one, a change to the CLI default, or a model that already hit the quota in this pause.
-- A newer change of that role replaces an unused grant. The end of the pause removes it.
+- No grant is created for an unchanged model, a change of other fields only, a change to a paused provider from another one, a change to the CLI default, or a model that already hit the quota in this pause.
+- A newer change of the provider or model of that role removes an unused grant and can create a new one under these rules. The end of the pause also removes it.
+- A change of only effort, binary or transport keeps the unused grant for the same role, provider, pause and model. It creates no second grant, also after the grant was used. The attempt uses the settings that are current at its launch.
 - The next eligible attempt of that role takes the grant. The factory starts no synthetic call. If the attempt ends before the provider call, the grant returns.
 - A provider has at most one probe at a time, early or ordinary. After the deadline the ordinary recovery probe has priority over an unused grant.
 

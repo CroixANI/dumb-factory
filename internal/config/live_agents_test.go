@@ -155,6 +155,48 @@ func TestLiveAgentsRejectedSwitchChangesNothing(t *testing.T) {
 	}
 }
 
+func TestLiveAgentsSwitchRejectsRelativeStartupPrograms(t *testing.T) {
+	cfg := loadFromString(t, `{"repo":"o/r",
+		"coder":{"provider":"claude","binary":"tools/claude","model":"opus"},
+		"reviewer":{"provider":"codex","binary":"./codex","model":"gpt"}}`)
+	live := NewLiveAgents(cfg)
+	start := live.Snapshot()
+	check := func(t *testing.T) {
+		t.Helper()
+		before := live.Snapshot()
+		for _, tc := range []struct {
+			name   string
+			role   AgentRole
+			change AgentChange
+		}{
+			{"reviewer borrows the coder program", AgentReviewer, AgentChange{Provider: set("claude"), Binary: set("tools/claude")}},
+			{"coder borrows the reviewer program", AgentCoder, AgentChange{Provider: set("codex"), Binary: set("./codex")}},
+			{"coder selects its own program", AgentCoder, AgentChange{Binary: set("tools/claude"), Model: set("sonnet")}},
+			{"reviewer selects its own program", AgentReviewer, AgentChange{Provider: set("codex"), Binary: set("./codex"), Model: set("other")}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				if _, err := live.Switch(tc.role, tc.change); err == nil || !strings.Contains(err.Error(), "absolute path") {
+					t.Errorf("Switch error = %v, want a refused relative path", err)
+				}
+				if got := live.Snapshot(); got != before {
+					t.Errorf("snapshot = %+v, want %+v", got, before)
+				}
+			})
+		}
+	}
+	t.Run("startup settings", check)
+	mustSwitch(t, live, AgentCoder, AgentChange{Binary: set("")})
+	mustSwitch(t, live, AgentReviewer, AgentChange{Provider: set("agy"), Transport: set("acp")})
+	t.Run("temporary settings", check)
+
+	for _, role := range []AgentRole{AgentCoder, AgentReviewer} {
+		if _, err := live.Reset(role); err != nil {
+			t.Fatalf("Reset(%s): %v", role, err)
+		}
+	}
+	checkRoles(t, live.Snapshot(), start.Coder, start.Reviewer)
+}
+
 func TestLiveAgentsNoOpAndReturnToBaseline(t *testing.T) {
 	live := NewLiveAgents(loadFromString(t, liveAgentsJSON))
 	start := live.Snapshot()

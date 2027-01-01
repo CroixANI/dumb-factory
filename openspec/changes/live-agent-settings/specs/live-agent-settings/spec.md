@@ -44,7 +44,7 @@ A change of the provider SHALL first set binary, transport, model and effort of 
 - **THEN** the factory refuses the whole request and keeps the settings of both roles
 
 ### Requirement: Accepted programs
-A switch SHALL accept a binary only if it is the default program of the effective provider or the accepted file settings of a role name it for that provider. A reload SHALL require a program name or an absolute path. Issue content, labels, comments, repository files and agent output SHALL NOT change live settings.
+A switch SHALL accept a binary only if it is the default program of the effective provider or the accepted file settings of a role name it for that provider. After a switch or a reload, the binary of each changed role SHALL be a program name or an absolute path, also when the accepted file settings name it. A refusal SHALL leave both roles unchanged. Issue content, labels, comments, repository files and agent output SHALL NOT change live settings.
 
 #### Scenario: Unknown program
 - **WHEN** a switch names a program that the accepted file does not contain
@@ -53,6 +53,10 @@ A switch SHALL accept a binary only if it is the default program of the effectiv
 #### Scenario: Program inside the repository
 - **WHEN** a reloaded file names the relative path `tools/codex`
 - **THEN** the factory refuses the reload and keeps all settings
+
+#### Scenario: Relative program borrowed from the startup file
+- **WHEN** the startup coder uses `tools/claude` and the operator switches the reviewer to Claude with that binary
+- **THEN** the factory refuses the switch and keeps the settings of both roles
 
 ### Requirement: Atomic reload
 `dumb-factory reload` SHALL make the owner read the file it was started with. The owner SHALL validate the complete file and both roles first, then replace the accepted and current settings of both roles together. It SHALL refuse a file for another repository, a file inside a linked worktree and a change that enables or disables the reviewer. It SHALL report other changed settings as needing a restart.
@@ -89,11 +93,15 @@ The commands SHALL identify a running continuous factory by its GitHub repositor
 - **THEN** the command reports this with exit code 1 and starts no factory
 
 ### Requirement: List of running factories
-`dumb-factory agents` SHALL list the running continuous factories with the effective provider, model and effort of each role. `--repo` SHALL limit the list to one repository. The settings of a temporary role SHALL end with `(temporary)`.
+`dumb-factory agents` SHALL list the running continuous factories with the effective provider, model, effort, binary and transport of each role. `--repo` SHALL limit the list to one repository. The settings of a temporary role SHALL end with `(temporary)`.
 
 #### Scenario: Several factories
 - **WHEN** two factories run and only the reviewer of the first is temporary
 - **THEN** the list shows both repositories, and only that reviewer line ends with `(temporary)`
+
+#### Scenario: Check of an unconfirmed switch
+- **WHEN** a switch that changes only the binary or transport of an already temporary role ends as `unconfirmed`
+- **THEN** the role line of `agents` shows the binary and transport in effect, so the operator can tell whether the change applied
 
 #### Scenario: Stopped factory
 - **WHEN** a factory stopped or crashed and left files in the state directory
@@ -153,13 +161,21 @@ Waiting work SHALL wake after a change of its role and continue the same step wi
 - **WHEN** the PR was closed or its head moved before the switch
 - **THEN** the host starts no review, fix or promotion for the old state
 
-#### Scenario: Partial edits of a headless coder
-- **WHEN** a quota interrupted an implementation and the operator switches to an available provider
-- **THEN** a fresh attempt continues in the same verified worktree and keeps the partial edits
-
 #### Scenario: Live coder session
 - **WHEN** any coder setting changes while an Antigravity ACP session is idle between turns
 - **THEN** the host closes the session and starts a fresh attempt only from verified evidence
+
+### Requirement: Transfer of partial edits
+A fresh attempt SHALL take over a checkout with partial work only if the interrupted transport allows the handoff and the new transport can adopt the checkout without weakening its checks. Otherwise the host SHALL start no coder, keep the checkout unchanged for operator inspection and report its path and the reason. It SHALL NOT clean, commit, stash or move the edits to make them fit.
+
+#### Scenario: Partial edits of a headless coder
+- **WHEN** a quota interrupted a headless implementation and the operator switches to an available headless provider
+- **THEN** a fresh attempt continues in the same verified worktree and keeps the partial edits
+
+#### Scenario: Partial edits and an ACP destination
+- **WHEN** a quota interrupted a headless implementation after edits and the operator switches the coder to Antigravity with `acp`
+- **THEN** the switch applies, but the host starts no coder in that checkout and reports the retained path for inspection
+- **AND** the edits, branch and HEAD stay as they were, also after cleanup and shutdown, and no round, repair or early attempt is used
 
 #### Scenario: Edits that need inspection
 - **WHEN** the transport of the interrupted attempt requires manual inspection of its edits
