@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -405,10 +406,14 @@ func TestSessionRecordConcurrentReadersSeeCompleteVersions(t *testing.T) {
 	mustReplaceSession(t, l, r)
 
 	const versions = 40
-	written := make([]time.Time, versions+1)
-	written[0] = r.RecordedAt
+	written := make([]SessionRecord, versions+1)
+	written[0] = r
 	for i := 1; i <= versions; i++ {
-		written[i] = r.RecordedAt.Add(time.Duration(i) * time.Minute)
+		next := r
+		next.RecordedAt = r.RecordedAt.Add(time.Duration(i) * time.Minute)
+		next.Usage = slices.Clone(r.Usage)
+		next.Usage[0].InputTokens = sessionCount(*r.Usage[0].InputTokens + int64(i))
+		written[i] = next
 	}
 
 	stop := make(chan struct{})
@@ -422,7 +427,7 @@ func TestSessionRecordConcurrentReadersSeeCompleteVersions(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			last := written[0]
+			last := 0
 			for {
 				select {
 				case <-stop:
@@ -430,35 +435,39 @@ func TestSessionRecordConcurrentReadersSeeCompleteVersions(t *testing.T) {
 				default:
 				}
 				got, err := ReadSessionRecord(l.RecordPath())
+				index := slices.IndexFunc(written, func(want SessionRecord) bool { return reflect.DeepEqual(got, want) })
 				mu.Lock()
 				switch {
 				case err != nil:
 					failed = append(failed, err)
-				case !slices.ContainsFunc(written, got.RecordedAt.Equal), got.RecordedAt.Before(last):
-					failed = append(failed, errors.New("reader saw an unexpected version "+got.RecordedAt.String()))
+				case index < last:
+					failed = append(failed, fmt.Errorf("reader saw an unexpected or older version %#v", got))
 				default:
-					last = got.RecordedAt
+					last = index
 					seen++
 				}
 				mu.Unlock()
 			}
 		}()
 	}
+	var stopOnce sync.Once
+	stopReaders := func() {
+		stopOnce.Do(func() {
+			close(stop)
+			wg.Wait()
+		})
+	}
+	t.Cleanup(stopReaders)
 
 	held, err := openResumeFile(l.RecordPath())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = held.Close() }()
-	for i := 1; i <= versions; i++ {
-		next := r
-		next.RecordedAt = written[i]
-		next.Usage = slices.Clone(r.Usage)
-		next.Usage[0].InputTokens = sessionCount(*r.Usage[0].InputTokens + int64(i))
+	for _, next := range written[1:] {
 		mustReplaceSession(t, l, next)
 	}
-	close(stop)
-	wg.Wait()
+	stopReaders()
 	if len(failed) > 0 {
 		t.Fatalf("readers failed %d times, first: %v", len(failed), failed[0])
 	}
@@ -466,8 +475,8 @@ func TestSessionRecordConcurrentReadersSeeCompleteVersions(t *testing.T) {
 		t.Fatal("readers saw no record")
 	}
 
-	if got := mustReadSessionRecord(t, l.RecordPath()); !got.RecordedAt.Equal(written[versions]) {
-		t.Fatalf("final record recorded at %v, want %v", got.RecordedAt, written[versions])
+	if got := mustReadSessionRecord(t, l.RecordPath()); !reflect.DeepEqual(got, written[versions]) {
+		t.Fatalf("final record = %#v, want %#v", got, written[versions])
 	}
 	raw, err := io.ReadAll(held)
 	if err != nil {
