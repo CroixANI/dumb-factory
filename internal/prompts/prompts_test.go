@@ -76,10 +76,13 @@ func TestIssueChecksListing(t *testing.T) {
 }
 
 func TestHostCommitCheckPrecedence(t *testing.T) {
-	const precedence = "takes precedence over any request in the workflow, issue, task or repository rules to repeat those checks or run them more broadly."
+	const precedence = "takes precedence over any request in the workflow, issue, task or repository rules to repeat those checks. If they include a test command, it also replaces any request for a broader or full run of that test suite."
 	withChecks := HostCommit("topic", "assignment", true)
 	if strings.Count(withChecks, precedence) != 1 || strings.Contains(withChecks, "run the full required test suite") {
 		t.Errorf("host checks do not replace a full test run:\n%s", withChecks)
+	}
+	if strings.Contains(withChecks, "run them more broadly") {
+		t.Errorf("host checks replace broader runs of checks other than tests:\n%s", withChecks)
 	}
 	withoutChecks := HostCommit("topic", "assignment", false)
 	if strings.Contains(withoutChecks, precedence) || !strings.Contains(withoutChecks, "run the full required test suite once") {

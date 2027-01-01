@@ -238,12 +238,12 @@ func (c *checkEnv) requireFocusedChecks() {
 	c.t.Helper()
 	prompt := c.read(filepath.Join(c.bin, "last-coder.prompt"))
 	for _, want := range []string{"The host runs the declared repository checks", "Run focused tests", "Run any required checks the host does not cover",
-		"to repeat those checks or run them more broadly", "do not run the full suite yourself"} {
+		"to repeat those checks. If they include a test command, it also replaces any request for a broader or full run of that test suite.", "do not run the full suite yourself"} {
 		if !strings.Contains(prompt, want) {
 			c.t.Errorf("coder prompt lacks %q", want)
 		}
 	}
-	for _, unwanted := range []string{"run the full required test suite", "Run every check in the working tree", "every other declared check again"} {
+	for _, unwanted := range []string{"run the full required test suite", "Run every check in the working tree", "every other declared check again", "run them more broadly"} {
 		if strings.Contains(prompt, unwanted) {
 			c.t.Errorf("coder prompt repeats host checks: %q", unwanted)
 		}

@@ -1,7 +1,7 @@
 Host commit mode supersedes all branch creation, staging and commit steps below.
 The host owns Git metadata and has already checked out {{.Branch}}. Edit files only in this worktree.
 Do not switch branches, stage, commit, push or request elevated permissions.
-{{if .HostChecks}}The host runs the declared repository checks on the final commit. Follow the verification instructions in the Repository checks section before the issue. This division of work takes precedence over any request in the workflow, issue, task or repository rules to repeat those checks or run them more broadly.
+{{if .HostChecks}}The host runs the declared repository checks on the final commit. Follow the verification instructions in the Repository checks section before the issue. This division of work takes precedence over any request in the workflow, issue, task or repository rules to repeat those checks. If they include a test command, it also replaces any request for a broader or full run of that test suite.
 {{else}}Run targeted tests while working. After the last edit, run the full required test suite once with detailed output showing failures and sandbox-only skips. If the tool does not save long output itself and a temporary file outside the worktree is permitted, send output there during this run. If output is truncated, read the saved file. Read both from that output; do not repeat the suite only to list skips. Never write test output into the worktree.
 Run all other required checks. After any edit, run all required checks again on the final state. Fix failures caused by your changes. Use writable temporary caches if the project tools need them.
 Report any sandbox-only test skips. CI must still exercise the full suite.
