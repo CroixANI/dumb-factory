@@ -545,6 +545,15 @@ func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc
 		if prepareErr != nil {
 			return nil, nil, r.mergeFailure(ctx, merge != nil, prepareErr)
 		}
+		if writersMayRun(err) {
+			handedOff = true
+			r.repairs = initialRepairs
+			_ = refuseRunningWriters(r.handoff, logger, r.workDir)
+			if ctx.Err() != nil {
+				return nil, nil, gateCanceled
+			}
+			return nil, nil, r.fail(coderHandoffRefused)
+		}
 		skipped := errors.Is(err, errProviderPaused)
 		refused := shutdown.IsStopped(err) && ctx.Err() == nil
 		changed := errors.Is(err, errCoderChanged)

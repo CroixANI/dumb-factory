@@ -158,6 +158,9 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 		coder.BeginEdits = edits.Begin
 		resp, err = w.implement(ctx, logger, &issue, task.implement, dir, coder, provider, edits.ImplementationSnapshot)
 	}
+	if writersMayRun(err) && !errors.Is(err, errCoderHandoff) {
+		err = errors.Join(refuseRunningWriters(w, logger, dir), err)
+	}
 	if errors.Is(err, errCoderHandoff) {
 		return ResultHeld
 	}
@@ -385,6 +388,10 @@ func (w *issueWorker) issueGateResult(ctx context.Context, logger *slog.Logger, 
 		report := newConflictReporter(logger, repairer.reportWrites())
 		report(ctx, repairer.publication(), repairer.expectedHead, repairer.failure)
 		return ResultEscalated
+	}
+	if repairer.failure == coderHandoffRefused {
+		logger.Error("withholding publication: the conflict repair could not safely continue", "reason", repairer.failure)
+		return ResultHeld
 	}
 	logger.Error("withholding publication: branch does not merge cleanly with main", "reason", repairer.failure)
 	return ResultFailed

@@ -216,14 +216,15 @@ func (r *conflictRepairer) runCI(ctx context.Context, s github.PRSnapshot, f *gi
 	}
 	attempt := ciAttempt{r: r, logger: logger, turn: turn, snap: s, failed: f, client: client, number: b.Attempts}
 	resp, runErr := attempt.run(ctx, prompt)
+	if ctx.Err() == nil && errors.Is(runErr, errCoderHandoff) {
+		b = unreserved
+		return handoff(ciUnsafe)
+	}
 	if turn != nil && ctx.Err() == nil {
 		outcome, ended := endedPR(runErr)
 		switch {
 		case ended:
 			return conflictAction{stop: true, outcome: outcome}, unreserved.save(path)
-		case errors.Is(runErr, errCoderHandoff):
-			b = unreserved
-			return handoff(ciUnsafe)
 		case errors.Is(runErr, errCIObsolete):
 			logger.Info("interrupted CI recovery is no longer needed; its attempt is not spent", "attempts", unreserved.Attempts, "err", runErr)
 			return conflictAction{}, unreserved.save(path)
@@ -268,8 +269,13 @@ func (r *conflictRepairer) runCI(ctx context.Context, s github.PRSnapshot, f *gi
 	if runErr != nil || resp == nil || resp.Status != "success" || (deref(resp.Branch) != "" && deref(resp.Branch) != r.branch) {
 		return handoff(ciUnsafe)
 	}
-	checked, failedCheck, err := r.checkCIFix(ctx, logger, b.Attempts, s.HeadSHA, co.HeadSHA)
+	checked, failedCheck, err := r.checkCIFix(ctx, logger, b.Attempts, s, co.HeadSHA, r.confirmFailedRun(client, s, f))
 	if err != nil {
+		if errors.Is(err, errCIObsolete) && !errors.Is(err, errCoderHandoff) && ctx.Err() == nil {
+			logger.Info("the failed CI run is no longer current; withholding the CI fix, whose commits stay on the local branch, and not spending its attempt",
+				"branch", r.branch, "local_head", co.HeadSHA, "attempts", unreserved.Attempts, "err", err)
+			return conflictAction{}, unreserved.save(path)
+		}
 		return r.ciChecksWithheld(ctx, logger, failedCheck, err, handoff)
 	}
 	if client != nil {

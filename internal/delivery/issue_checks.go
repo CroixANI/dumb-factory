@@ -274,6 +274,9 @@ func (c *issueChecks) runRepairCoder(ctx context.Context, head, prompt string) (
 	interrupted := false
 	for attempt := 1; ; attempt++ {
 		resp, provider, err := c.runRepairTurn(ctx, turn, head, prompt, attempt > 1)
+		if writersMayRun(err) {
+			return nil, errors.Join(refuseRunningWriters(c.w, c.logger, c.dir), ctx.Err())
+		}
 		if errors.Is(err, errCoderChanged) {
 			c.logger.Info("coder settings changed before launch; rechecking the check repair", "check_repair", c.repairs)
 			if err := c.recheckRepair(ctx, turn, head, interrupted); err != nil {

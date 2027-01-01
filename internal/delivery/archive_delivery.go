@@ -290,6 +290,7 @@ func (a *archiveRunner) publishArchive(ctx context.Context, logger *slog.Logger,
 			return a.gate.gateCoder(a.newCoder(fmt.Sprintf("%s-conflict-%d", name, attempt), logger), roleConflict)
 		}).resumeAfterPause(a.gate, archiveRepairRevalidator(resume))
 	repairer.provider = coder.EffectiveProvider()
+	repairer.handoff = &issueWorker{cfg: a.cfg, wm: a.wm}
 	var supplied github.ArchivePR
 	if suppliedPR != nil {
 		supplied = github.ArchivePR{
@@ -465,6 +466,9 @@ func (l archiveCoderLoop) run(ctx context.Context, changes []string) (archiveCod
 				result.coder = &turn.agent
 			}
 			return result, nil
+		}
+		if writersMayRun(err) {
+			return archiveCoderResult{}, fmt.Errorf("archive coder run: %w: %w: %w", errCheckoutUnsafe, errWritersMayRun, err)
 		}
 		changed := errors.Is(err, errCoderChanged)
 		if (!changed && !isQuotaPause(err)) || l.gate == nil || l.gate.once || l.resume == nil {

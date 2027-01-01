@@ -9,6 +9,7 @@ import (
 
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/hostcmd"
+	"dumb-factory/internal/runner"
 )
 
 const coderHandoffRefused escalationReason = "interrupted work in the local checkout cannot pass to the current coder"
@@ -17,12 +18,25 @@ var (
 	errCoderHandoff   = errors.New("interrupted work cannot pass to the current coder")
 	errCoderTransport = errors.New("the current coder uses another transport")
 	errCheckoutUnsafe = errors.New("the checkout does not match the interrupted step")
+	errWritersMayRun  = errors.New("a process of the interrupted coder may still run")
 )
 
 type handoffGuard interface {
 	admitHandoff(ctx context.Context, logger *slog.Logger, dir, branch, head string) error
 	admitHeadless(ctx context.Context, logger *slog.Logger, dir, branch, head string) error
 	refuseHandoff(logger *slog.Logger, dir string, cause error) error
+}
+
+func writersMayRun(err error) bool {
+	quota, stopped := runner.AsQuotaError(err)
+	return stopped && quota.Unreaped && !errors.Is(err, errProviderPaused)
+}
+
+func refuseRunningWriters(guard handoffGuard, logger *slog.Logger, dir string) error {
+	if guard == nil {
+		return fmt.Errorf("%w: worktree %s: %w", errCoderHandoff, dir, errWritersMayRun)
+	}
+	return guard.refuseHandoff(logger, dir, errWritersMayRun)
 }
 
 func (w *issueWorker) admitHandoff(ctx context.Context, logger *slog.Logger, dir, branch, head string) error {

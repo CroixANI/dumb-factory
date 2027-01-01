@@ -636,6 +636,9 @@ func (l *reviewLoop) runFix(ctx context.Context, logger *slog.Logger, maxRounds 
 		if err == nil {
 			break
 		}
+		if writersMayRun(err) {
+			return nil, l.refuseFixHandoff(ctx, logger, round, maxRounds, publishedSHA, refuseRunningWriters(l.handoff, logger, l.workDir)), false
+		}
 		if errors.Is(err, context.Canceled) {
 			return nil, reviewCanceled, false
 		}

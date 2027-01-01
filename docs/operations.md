@@ -540,7 +540,11 @@ A quota can stop a coder after it changed files. What happens next depends on th
 
 Before each continuation the factory compares the checkout with the branch and commit of the step. A step that waited before its first call, including an archive, needs a clean checkout at that commit. No coder starts if the branch or commit changed or if a Git operation such as a merge is unfinished. An unfinished operation also stops the host commit after a coder run. A headless check repair also needs a clean checkout before it continues.
 
-A CI repair keeps its attempt and its edits during a quota pause. The factory rechecks the failed run, the PR and the edits before the current coder continues. If the repair is no longer needed, the factory ends it and gives the attempt back.
+An implementation with a headless coder makes this comparison before it waits for the provider of the current coder, and again after the wait.
+
+A process that a headless coder started can still run after the coder reports a quota. That process could change files later. No coder continues in that checkout, even if the settings did not change or the factory is stopping.
+
+A CI repair keeps its attempt and its edits during a quota pause. The factory rechecks the failed run, the PR and the edits before the current coder continues. If the repair is no longer needed, the factory ends it and gives the attempt back. The same applies to a check repair of a CI fix when the failed run is no longer current. The fix then stays local and is not pushed.
 
 After the PR exists, a check repair, a review fix or a conflict repair continues only if the PR keeps its head, issue and approval and no label holds it. If the factory recorded the review comment that requested a fix, that comment must also still exist unchanged. If the review recorded its base commit, `main` must still be at that commit in the checkout and on GitHub. These two rules also apply to a check repair of that fix. If GitHub cannot be read, the factory repeats all these checks until they succeed or refuse.
 

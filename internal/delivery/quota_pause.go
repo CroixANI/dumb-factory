@@ -391,27 +391,25 @@ func (w *issueWorker) implementVerified(ctx context.Context, logger *slog.Logger
 		if err := shutdown.Admit(ctx); err != nil {
 			return nil, err
 		}
-		permit, ok := g.pauses.TryAcquire(provider, roleImplementation)
-		if !ok {
-			logger.Info("implementation waiting for provider quota pause; keeping slot, claim and worktree",
-				append(g.pauseAttrs(provider, roleImplementation), "attempt", attempt, "worktree", dir)...)
-			waited = true
-			continue
-		}
 		attemptPrompt := prompt
 		if attempt == 1 && verifyFresh != nil {
 			if err := verifyFresh(ctx, waited); err != nil {
-				permit.Release()
 				return nil, err
 			}
 		}
 		if attempt > 1 {
 			retry, err := implementationRetryPrompt(ctx, dir, collect)
 			if err != nil {
-				permit.Release()
 				return nil, err
 			}
 			attemptPrompt += retry
+		}
+		permit, ok := g.pauses.TryAcquire(provider, roleImplementation)
+		if !ok {
+			logger.Info("implementation waiting for provider quota pause; keeping slot, claim and worktree",
+				append(g.pauseAttrs(provider, roleImplementation), "attempt", attempt, "worktree", dir)...)
+			waited = true
+			continue
 		}
 		if err := g.authorizeLaunch(ctx, roleImplementation); err != nil {
 			permit.Done(err)
@@ -439,6 +437,9 @@ func (w *issueWorker) implementVerified(ctx context.Context, logger *slog.Logger
 		qe, quota := runner.AsQuotaError(err)
 		if !quota {
 			return resp, err
+		}
+		if writersMayRun(err) {
+			return nil, err
 		}
 		if err := ctx.Err(); err != nil {
 			return nil, err

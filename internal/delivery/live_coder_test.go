@@ -42,6 +42,9 @@ func nextLiveAction(c testcmd.Command, name string) string {
 }
 
 func runLiveCoder(c testcmd.Command) int {
+	if c.Arg(0) == lateWriterArg {
+		return runLateWriter(c)
+	}
 	name := c.Data[0]
 	testcmd.Append(c.File("calls"), name+"\n")
 	if name == "agy" && !slices.Contains(c.Args, "--json-schema") {
@@ -72,7 +75,10 @@ func runLiveCoder(c testcmd.Command) int {
 	if action != liveQuota {
 		testcmd.Append(name+".txt", name+"\n")
 	}
-	if action == liveQuota || action == liveEditQuota {
+	if action == liveWriterQuota {
+		startLateWriter(c)
+	}
+	if action == liveQuota || action == liveEditQuota || action == liveWriterQuota {
 		fmt.Println(limitEnvelope)
 		return 1
 	}

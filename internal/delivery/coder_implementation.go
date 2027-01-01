@@ -121,24 +121,24 @@ func (r *implementationRun) verifyUntouched(ctx context.Context) error {
 	return r.w.wm.VerifyBranchWorktree(ctx, r.dir, r.w.cfg.Repo, r.edits.Branch(), r.edits.BaseHead())
 }
 
-func (r *implementationRun) verifyStoppedACP(ctx context.Context, err error, quota *runner.QuotaError) error {
-	switch {
-	case quota.Unreaped:
-		return errors.New("a process of the interrupted ACP coder may still run")
-	case errors.Is(err, errACPCommit):
+func (r *implementationRun) verifyStoppedACP(ctx context.Context, err error) error {
+	if errors.Is(err, errACPCommit) {
 		return errors.New("the interrupted ACP coder already reached its commit")
 	}
 	return r.verifyUntouched(ctx)
 }
 
 func (r *implementationRun) afterACP(ctx context.Context, err error) (bool, error) {
-	quota, stopped := runner.AsQuotaError(err)
+	if writersMayRun(err) {
+		return false, errors.Join(refuseRunningWriters(r.w, r.logger, r.dir), err)
+	}
+	_, stopped := runner.AsQuotaError(err)
 	skipped, changed := errors.Is(err, errProviderPaused), errors.Is(err, errCoderChanged)
 	if ctx.Err() != nil || (!stopped && !skipped && !changed) {
 		return false, err
 	}
 	if stopped && !skipped {
-		if cause := r.verifyStoppedACP(ctx, err, quota); cause != nil {
+		if cause := r.verifyStoppedACP(ctx, err); cause != nil {
 			if ctx.Err() != nil {
 				return false, ctx.Err()
 			}

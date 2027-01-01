@@ -14,7 +14,7 @@ func ciChecksFailed(check string) escalationReason {
 	return escalationReason(fmt.Sprintf("the CI fix did not pass the host check %q", check))
 }
 
-func (r *conflictRepairer) checkCIFix(ctx context.Context, logger *slog.Logger, attempt int, published, head string) (string, string, error) {
+func (r *conflictRepairer) checkCIFix(ctx context.Context, logger *slog.Logger, attempt int, s github.PRSnapshot, head string, confirm func(context.Context) error) (string, string, error) {
 	if r.newCIChecks == nil {
 		return head, "", nil
 	}
@@ -26,7 +26,9 @@ func (r *conflictRepairer) checkCIFix(ctx context.Context, logger *slog.Logger, 
 		checks.approve = r.approve
 	}
 	checks.recheckPublished = func(ctx context.Context) error {
-		_, err := r.publishedStep(published, checks.approve).await(ctx, logger)
+		step := r.publishedStep(s.HeadSHA, checks.approve)
+		step.confirm = confirm
+		_, err := step.await(ctx, logger)
 		return err
 	}
 	for {
@@ -48,6 +50,19 @@ func (r *conflictRepairer) checkCIFix(ctx context.Context, logger *slog.Logger, 
 			return "", "", fmt.Errorf("%w: after a check repair: %w", errCheckStateUnconfirmed, err)
 		}
 		head = co.HeadSHA
+	}
+}
+
+func (r *conflictRepairer) confirmFailedRun(client *github.Client, s github.PRSnapshot, f *github.CIFailure) func(context.Context) error {
+	if client == nil {
+		return nil
+	}
+	return func(ctx context.Context) error {
+		current, err := client.StillFailed(ctx, r.repo, s, f)
+		if err == nil && !current {
+			return fmt.Errorf("%w: %w: %w", errPublishedStale, errCIObsolete, errCINotCurrent)
+		}
+		return err
 	}
 }
 

@@ -13,7 +13,10 @@ import (
 	"dumb-factory/internal/shutdown"
 )
 
-var errCIObsolete = errors.New("the interrupted CI repair is no longer needed")
+var (
+	errCIObsolete   = errors.New("the interrupted CI repair is no longer needed")
+	errCINotCurrent = errors.New("the failed CI run is not current any more")
+)
 
 type ciAttempt struct {
 	r      *conflictRepairer
@@ -35,14 +38,15 @@ func (a ciAttempt) run(ctx context.Context, prompt string) (*runner.CoderResult,
 	attemptPrompt, interrupted := prompt, false
 	for {
 		resp, err := coder.Run(a.turn.enter(ctx), attemptPrompt, a.r.workDir)
+		if writersMayRun(err) {
+			return nil, refuseRunningWriters(a.r.handoff, a.logger, a.r.workDir)
+		}
 		if err == nil || a.turn == nil || !continuable || ctx.Err() != nil {
 			return resp, err
 		}
-		quota, stopped := runner.AsQuotaError(err)
+		_, stopped := runner.AsQuotaError(err)
 		skipped, changed := errors.Is(err, errProviderPaused), errors.Is(err, errCoderChanged)
 		switch {
-		case stopped && !skipped && quota.Unreaped:
-			return nil, a.r.handoff.refuseHandoff(a.logger, a.r.workDir, errors.New("a process of the interrupted coder may still run"))
 		case stopped && !skipped:
 			interrupted = true
 		case interrupted && (skipped || changed):
@@ -105,7 +109,7 @@ func (a ciAttempt) confirm(ctx context.Context) error {
 		case ctx.Err() != nil:
 			return ctx.Err()
 		case err == nil && !current:
-			return errors.New("the failed CI run is not current any more")
+			return errCINotCurrent
 		case err == nil:
 			return nil
 		}
