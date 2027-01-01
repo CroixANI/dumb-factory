@@ -160,6 +160,7 @@ func (f *readyRepairFixture) conflict(t *testing.T) {
 
 func recordReadyReportWrites(t *testing.T) string {
 	t.Helper()
+	requireProcessTier(t)
 	bin := t.TempDir()
 	testcmd.Install(t, filepath.Join(bin, "gh"), "conflict-report-gh")
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))

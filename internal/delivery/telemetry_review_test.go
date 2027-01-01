@@ -68,6 +68,7 @@ func tracedReview(t *testing.T, rl *recordedLoop, want reviewOutcome) (store.Run
 }
 
 func TestReviewRoundsLinkTheFixToTheNextReviewedHead(t *testing.T) {
+	requireProcessTier(t)
 	rev := &fakeReviewer{results: []*runner.ReviewResult{twoChangesInOneFile(), approve()}}
 	rl, w := newMarkedLoop(t, 3, rev, successCoder())
 	rl.checkpoint.reads.history = linkedHistory(w)
@@ -117,6 +118,7 @@ func TestReviewRoundsLinkTheFixToTheNextReviewedHead(t *testing.T) {
 }
 
 func TestReviewRoundsCountRetriesWithinOneRound(t *testing.T) {
+	requireProcessTier(t)
 	rev := &fakeReviewer{
 		results: []*runner.ReviewResult{nil, requestChanges(), approve()},
 		errs:    []error{reviewQuota()},
@@ -143,6 +145,7 @@ func TestReviewRoundsCountRetriesWithinOneRound(t *testing.T) {
 
 func TestReviewRoundsLinkAvailability(t *testing.T) {
 	t.Run("comment history without links", func(t *testing.T) {
+		requireProcessTier(t)
 		rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), approve()}}
 		rl, _ := newMarkedLoop(t, 3, rev, successCoder())
 		r, _ := tracedReview(t, rl, reviewApproved)
@@ -159,6 +162,7 @@ func TestReviewRoundsLinkAvailability(t *testing.T) {
 		}
 	})
 	t.Run("untracked comments", func(t *testing.T) {
+		requireProcessTier(t)
 		rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), approve()}}
 		rl := newRecordedLoop(t, 3, rev, successCoder(), &fakeGH{})
 		r, _ := tracedReview(t, rl, reviewApproved)
@@ -199,6 +203,7 @@ func TestReviewRoundsDistinguishFailureFromRequestedChanges(t *testing.T) {
 		}
 	})
 	t.Run("rounds exhausted", func(t *testing.T) {
+		requireProcessTier(t)
 		rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), requestChanges()}}
 		rl := newRecordedLoop(t, 2, rev, successCoder(), &fakeGH{})
 		r, _ := tracedReview(t, rl, reviewEscalated)

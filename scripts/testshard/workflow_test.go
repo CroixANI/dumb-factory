@@ -181,6 +181,41 @@ func TestWorkflowMeasuresEveryTestJob(t *testing.T) {
 	}
 }
 
+func TestWorkflowRunsProcessTestsInEveryTestJob(t *testing.T) {
+	source, err := os.ReadFile(filepath.Join("..", "..", "internal", "delivery", "full_suite_test.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, name, found := strings.Cut(string(source), `const processTestsEnv = "`)
+	name, _, closed := strings.Cut(name, `"`)
+	if !found || !closed || name == "" {
+		t.Fatal("internal/delivery does not name the switch of its process tests")
+	}
+	setting := "          " + name + ": '1'\n"
+	jobs := workflowJobs(t)
+	_, shared, _ := strings.Cut(jobs["test-delivery"], "        env: &test-env\n")
+	shared, _, _ = strings.Cut(shared, "        run: ")
+	if !strings.Contains(shared, setting) {
+		t.Errorf("the test-env anchor lost %q", setting)
+	}
+	steps := 0
+	for job, body := range jobs {
+		for _, step := range strings.Split(body, "\n      - ") {
+			sharded := strings.Contains(step, "go run ./scripts/testshard -record ")
+			if !sharded && (!strings.Contains(step, "go test ") || !strings.Contains(step, "-short")) {
+				continue
+			}
+			steps++
+			if !strings.Contains(step, "        env: *test-env\n") && !strings.Contains(step, setting) {
+				t.Errorf("CI job %s runs short tests without %s", job, name)
+			}
+		}
+	}
+	if steps == 0 {
+		t.Error("CI workflow has no step with short tests")
+	}
+}
+
 func TestWorkflowEnforcesTheBudgetOnlyInPullRequests(t *testing.T) {
 	jobs := workflowJobs(t)
 	for _, check := range []string{

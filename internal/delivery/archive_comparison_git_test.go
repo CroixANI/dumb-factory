@@ -18,6 +18,7 @@ import (
 
 func writeComparisonFixture(t *testing.T) (string, string) {
 	t.Helper()
+	requireProcessTier(t)
 	gittest.Isolate(t)
 	dir := filepath.Join(t.TempDir(), "repo")
 	gittest.Git(t, "", false, "init", "-q", "-b", "main", dir)

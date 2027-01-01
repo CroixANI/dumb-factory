@@ -113,6 +113,7 @@ func TestRecoveredConflictRevalidatesAfterPreparingWorkspace(t *testing.T) {
 }
 
 func TestIssueMonitorRevalidatesConflictReports(t *testing.T) {
+	requireProcessTier(t)
 	for _, tc := range []struct {
 		name           string
 		incomplete     bool

@@ -16,6 +16,7 @@ import (
 )
 
 func TestRepositoryCommandsAreHostSteps(t *testing.T) {
+	requireProcessTier(t)
 	gittest.Isolate(t)
 	work := t.TempDir()
 	gittest.Git(t, work, false, "init", "-q")

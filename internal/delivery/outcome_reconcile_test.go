@@ -75,6 +75,7 @@ type outcomeGH struct {
 
 func installOutcomeGH(t *testing.T, prs map[int]string) outcomeGH {
 	t.Helper()
+	requireProcessTier(t)
 	dir := t.TempDir()
 	testcmd.Install(t, filepath.Join(dir, "gh"), "outcome-gh")
 	gh := outcomeGH{calls: filepath.Join(dir, "calls"), fail: filepath.Join(dir, "fail")}
@@ -244,6 +245,7 @@ func TestOutcomeReconcilerSettlesDowntimeThroughWriter(t *testing.T) {
 }
 
 func TestOutcomeReconcilerRecordsMergedHeadOnStartup(t *testing.T) {
+	requireProcessTier(t)
 	before := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
 	merged := before.Add(time.Hour)
 	env := startTeleEnv(t, 1, func() time.Time { return before })

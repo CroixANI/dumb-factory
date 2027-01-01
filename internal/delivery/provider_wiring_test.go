@@ -160,6 +160,7 @@ func TestUnknownCoderProviderFailsFast(t *testing.T) {
 }
 
 func TestIssueCoderRunsConfiguredAgyHarness(t *testing.T) {
+	requireProcessTier(t)
 	dir := t.TempDir()
 	argsFile := filepath.Join(dir, "args.txt")
 	binaryPath := testcmd.Install(t, filepath.Join(dir, "fake-agy"), "agy")

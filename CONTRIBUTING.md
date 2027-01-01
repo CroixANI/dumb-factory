@@ -48,12 +48,8 @@ as third-party material with compatible terms.
 
 Live dashboard tests probe loopback independently. Outside CI, an OS permission denial skips only the tests that need live sockets. With `CI=true`, which GitHub Actions sets, a denied probe is a failure. To confirm locally that these tests ran, use `CI=true go test -short -race ./...` on a host with loopback.
 
-Pull requests and pushes to `main` run all tests with `-short -race`. New tests
-run by default. Keep the publication matrix, preserved push checks, recovery
-smoke tests and CI retry budget in this path. Use `requireFullSuite(t)` in
-individual delivery tests only for expensive integration scenarios. Avoid
-skipping shared fixtures. The full suite includes the legacy CLI recovery
-flow, extended restart and intervention cases, and real process delays.
+Pull requests and pushes to `main` run the short and process tiers with
+`-short -race`. See [Test tiers](#test-tiers).
 
 The two required checks are `lint` and `test`. The `lint` job passes only when
 four parallel jobs succeed. `lint source` checks formatting and runs
@@ -75,12 +71,45 @@ The `test` job passes only when all these parallel jobs succeed:
 
 The parts of a package are computed from `go test -list`. Each test belongs to
 exactly one part, and a new test joins a part automatically. Use the same command
-to run one job locally:
+to run one job locally. Set the switch from [Test tiers](#test-tiers) to run the
+same `internal/delivery` tests as CI:
 
 ```sh
 go run ./scripts/testshard root 1/4 -short -race
 go run ./scripts/testshard rest -short -race
 ```
+
+### Test tiers
+
+| Tier | What it adds | Local command |
+| --- | --- | --- |
+| Short | every test outside the next two tiers | `go test -short -race ./...` |
+| Process | `internal/delivery` tests that start processes, such as `git`, or install fake `gh` or agent executables | the same command with `DUMB_FACTORY_TEST_PROCESSES=1` in the environment |
+| Full | expensive integration scenarios: the legacy CLI recovery flow, extended restart and intervention cases, and real process delays | `go test -race ./...` |
+
+Each tier includes the tiers above it. Without `-short` every tier runs, and the
+switch has no effect. Only the value `1` turns the switch on. Other packages
+ignore the switch and run their process-based tests in the short tier.
+
+The factory host runs the short tier. Every `test ...` job in CI sets the switch,
+so a pull request runs the process tier before merge. A test in
+`scripts/testshard` fails if a job does not set it. Nightly, manual and release
+runs use the full tier.
+
+After a change to code that process tests cover, run the affected tests with the
+switch:
+
+```sh
+DUMB_FACTORY_TEST_PROCESSES=1 go test -short -race -run '^TestResumeStep' ./internal/delivery
+```
+
+New tests run in the short tier by default. In `internal/delivery`, call
+`requireProcessTier(t)` first in a test that starts a process or installs a fake
+executable. A fixture that always does so makes the call itself. Keep the
+publication matrix, preserved push checks, recovery smoke tests and CI retry
+budget out of the full tier, so that pull requests run them. Use
+`requireFullSuite(t)` in individual delivery tests only for expensive
+integration scenarios, not in shared fixtures.
 
 ### Test time budget
 

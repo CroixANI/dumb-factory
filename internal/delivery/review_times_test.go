@@ -344,6 +344,7 @@ func reviewJSON(id int, login, typ, submitted, commit string) map[string]any {
 }
 
 func TestReviewCollectorThroughWriterAndGH(t *testing.T) {
+	requireProcessTier(t)
 	dir := t.TempDir()
 	testcmd.Install(t, filepath.Join(dir, "gh"), "reviews-gh")
 	calls, fail := filepath.Join(dir, "calls"), filepath.Join(dir, "fail")

@@ -186,6 +186,7 @@ func TestAssignmentWithoutAllowlistKeepsTheSharedConfiguration(t *testing.T) {
 }
 
 func TestAssignedCoderSettingsReachTheCLI(t *testing.T) {
+	requireProcessTier(t)
 	cases := []struct {
 		name   string
 		coder  config.AgentConfig
@@ -236,6 +237,7 @@ func TestAssignedCoderSettingsReachTheCLI(t *testing.T) {
 }
 
 func TestAssignedCoderSettingsSurviveQuotaPause(t *testing.T) {
+	requireProcessTier(t)
 	dir := t.TempDir()
 	cfg := assignmentConfig()
 	cfg.Coder.Binary = testcmd.Install(t, filepath.Join(t.TempDir(), "claude"), "settings-agent", "quota")
@@ -277,6 +279,7 @@ func TestAssignedCoderSettingsSurviveQuotaPause(t *testing.T) {
 }
 
 func TestTelemetryRecordsSuppliedAgentSettingsPerAttempt(t *testing.T) {
+	requireProcessTier(t)
 	dir := t.TempDir()
 	coderBin := testcmd.Install(t, filepath.Join(t.TempDir(), "claude"), "settings-agent", "code")
 	reviewerBin := testcmd.Install(t, filepath.Join(t.TempDir(), "reviewer"), "settings-agent", "review")
