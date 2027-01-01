@@ -81,7 +81,7 @@ func TestAgentSubprocessWiring(t *testing.T) {
 				t.Fatalf("review loop fix provider: got %+v, want %q", loop, c.coderProvider)
 			}
 
-			reviewer, ok := loop.newReviewer(1).(gatedReviewer)
+			reviewer, ok := loop.newReviewer(loop.reviewerCfg.ResolvedReviewer(), 1).(gatedReviewer)
 			if !ok || reviewer.provider != c.reviewerProvider {
 				t.Fatalf("reviewer quota provider = %q, want %q", reviewer.provider, c.reviewerProvider)
 			}
@@ -97,7 +97,7 @@ func TestAgentSubprocessWiring(t *testing.T) {
 			repair := w.newRepairer(issue, testTask("prompt"), "dir", "branch", logger)
 			published := newPublishedRepair(cfg, "o", "r", "repo", "logs", 2, nil, logger, gate, nil)
 			publishedReview := published.newReviewLoop(issue, testTask("prompt"), "dir", "branch", "url", logger)
-			if !publishedReview.newReviewer(1).(gatedReviewer).inner.(*runner.SubprocessReviewer).SuppressStderr {
+			if !publishedReview.newReviewer(publishedReview.reviewerCfg.ResolvedReviewer(), 1).(gatedReviewer).inner.(*runner.SubprocessReviewer).SuppressStderr {
 				t.Fatal("published PR re-review writes stderr to a shared console")
 			}
 			publishedRepair := published.newRepairer("dir", "spec/archive-milestone-5", "url", "archive", testTask("prompt"), logger)

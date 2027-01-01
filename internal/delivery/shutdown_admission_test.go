@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"dumb-factory/internal/config"
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
@@ -298,7 +299,9 @@ func TestRefusedReviewFixSpendsNoRound(t *testing.T) {
 	gh := &fakeGH{}
 	l := newTestLoop(t, 3, rev, coder, gh)
 	gate := newProviderGate(runner.NewPauseCoordinator(runner.PauseOptions{Logger: discardLogger()}), nil, false, "claude", discardLogger())
-	l.newReviewer = func(int) runner.Reviewer { return gatedReviewer{gate: gate, inner: rev, provider: "codex"} }
+	l.newReviewer = func(config.AgentConfig, int) runner.Reviewer {
+		return gatedReviewer{gate: gate, inner: rev, provider: "codex"}
+	}
 	l.newCoder = func(int) runner.Coder {
 		return gatedCoder{gate: gate, inner: fixCoder{inner: coder, gh: gh}, provider: "claude", role: roleFix}
 	}
@@ -353,7 +356,7 @@ func TestRefusedResumeTurnSpendsNoCall(t *testing.T) {
 	coder := &scriptedCoder{step: func(int, string, string) (*runner.CoderResult, error) { return success() }}
 	res := &ResumeStepResult{}
 	step := &ResumeStep{}
-	ok := step.harness(stoppedExecution(), discardLogger(), in, res, "claude", roleFix, func(ctx context.Context, _ bool) error {
+	ok := step.harness(stoppedExecution(), discardLogger(), in, res, func() string { return "claude" }, roleFix, func(ctx context.Context, _ bool) error {
 		_, err := gatedCoder{inner: coder, provider: "claude", role: roleFix}.Run(ctx, "p", t.TempDir())
 		return err
 	}, nil)

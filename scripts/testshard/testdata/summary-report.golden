@@ -1,0 +1,16 @@
+## Test budget
+
+Report only. The budget of 120 seconds for each test job applies only to pull requests.
+
+| Job | Mode | Time, s | Budget, s | Over budget, s | Exit code |
+| --- | --- | ---: | ---: | ---: | ---: |
+| test root (1/2) | full | 61.25 | 120 | 0 | 0 |
+| test root (2/2) | full | 125.50 | 120 | **5.50** | 1 |
+| test other packages | no record | - | 120 | - | - |
+
+Maximum over the parallel jobs: **125.50 s** in test root (2/2).
+
+The time is measured for the whole test command of each job: test listing, compilation, linking and execution.
+The jobs run in parallel. The budget applies to the slowest job, and the times are not added up.
+The wait for a runner, the environment setup and the compilation of `scripts/testshard` are not included.
+The steps of each job show their own times.

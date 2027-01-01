@@ -24,7 +24,7 @@ const (
 	agentsCommand = "agents"
 	agentsUsage   = agentsCommand + " [--repo <owner/repo>]"
 	reloadUsage   = store.ControlReload + " [--repo <owner/repo>]"
-	switchUsage   = store.ControlSwitch + " <coder|reviewer> [--repo <owner/repo>] (--reset | [--provider <name>] [--binary <program>] [--transport <name>] [--model <name>] [--effort <level>])"
+	switchUsage   = store.ControlSwitch + " reviewer [--repo <owner/repo>] (--reset | [--provider <name>] [--binary <program>] [--transport <name>] [--model <name>] [--effort <level>])"
 
 	selectFactoryHint = "name the factory with --repo <owner/repo>; dumb-factory agents lists the running factories"
 )
@@ -141,7 +141,7 @@ func parseControlCall(name string, args []string) (call controlCall, code int, o
 		return call, exitOK, true
 	}
 	if role := call.command.Role; role != "coder" && role != "reviewer" {
-		return refuse("name the role first: coder or reviewer")
+		return refuse("name the role first: reviewer, or coder, which this version still refuses to change")
 	}
 	named := change != (store.ControlChange{})
 	switch {

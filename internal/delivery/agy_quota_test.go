@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"dumb-factory/internal/config"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/testcmd"
 )
@@ -42,7 +43,7 @@ func TestHeadlessAgyQuotaPausesReviewWithoutEscalation(t *testing.T) {
 			l.prepareReview = func(context.Context, reviewAssignment, string, string) (preparedReview, error) {
 				return preparedReview{prompt: "review"}, nil
 			}
-			l.newReviewer = func(int) runner.Reviewer {
+			l.newReviewer = func(config.AgentConfig, int) runner.Reviewer {
 				return gate.gateReviewer(&runner.SubprocessReviewer{Provider: "antigravity", Binary: binary, SuppressStderr: true})
 			}
 			if !once {

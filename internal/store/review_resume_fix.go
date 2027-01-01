@@ -2,6 +2,8 @@ package store
 
 import (
 	"errors"
+	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -172,4 +174,37 @@ func checkResumeReviewTransition(prev, next ReviewRecord) error {
 		}
 	}
 	return errors.New("invalid transition of a resume-owned review or its comment")
+}
+
+func (r *ReviewRecords) SaveDrainedReview(want ReviewRecord, fixes []ReviewResumeFix) (ReviewRecord, error) {
+	end, err := r.begin(want.PR)
+	if err != nil {
+		return ReviewRecord{}, err
+	}
+	defer end()
+	rec, err := r.load(want.PR)
+	if err != nil {
+		return ReviewRecord{}, err
+	}
+	if !reflect.DeepEqual(rec, want) {
+		return ReviewRecord{}, ErrReviewRecordStale
+	}
+	if !rec.Interim || !rec.ReconciliationCandidate() || rec.Phase != ReviewPhasePush ||
+		rec.PreservedFixRef != "" || rec.Escalation != nil || rec.ResumeHandoff != nil ||
+		rec.PreviousRepairedFix != nil || len(rec.ResumeFixes) != 0 ||
+		len(fixes) != rec.Round || len(rec.Effects) != 2 {
+		return ReviewRecord{}, ErrReviewRecordInvalid
+	}
+	last := fixes[len(fixes)-1]
+	if last.Review != rec.Effects[0] || last.Push != rec.Effects[1] || last.Push != resumeFixEffect(rec, ReviewEffectConfirmed) {
+		return ReviewRecord{}, ErrReviewRecordInvalid
+	}
+	rec.Round++
+	rec.Phase, rec.HeadSHA, rec.FixSHA = ReviewPhaseReview, rec.FixSHA, ""
+	rec.Verdict, rec.Effects, rec.ResumeFixes = nil, nil, slices.Clone(fixes)
+	rec.UpdatedAt = r.now().UTC()
+	if err := validateReviewRecord(rec, r.lock.repo); err != nil {
+		return ReviewRecord{}, fmt.Errorf("%w: %w", ErrReviewRecordInvalid, err)
+	}
+	return r.persist(rec, r.write)
 }

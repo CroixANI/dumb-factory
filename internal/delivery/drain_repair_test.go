@@ -335,7 +335,7 @@ func newDrainReady(t *testing.T, f *readyRepairFixture) *drainReady {
 	f.worker.newReviewLoop = func(issue *github.Issue, prompt taskPrompts, dir, branch, url string, l *slog.Logger) *reviewLoop {
 		loop := newLoop(issue, prompt, dir, branch, url, l)
 		loop.records = d.recs
-		loop.newReviewer = func(int) runner.Reviewer {
+		loop.newReviewer = func(config.AgentConfig, int) runner.Reviewer {
 			t.Fatal("a review started after the first step")
 			return nil
 		}

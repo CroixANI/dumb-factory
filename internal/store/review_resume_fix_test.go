@@ -154,3 +154,50 @@ func TestReviewResumeFixValidatesChain(t *testing.T) {
 		})
 	}
 }
+
+func TestSaveDrainedReviewRequiresExactConfirmedFix(t *testing.T) {
+	_, records := openRecords(t, t.TempDir(), "o", "r")
+	push := baseRecord(116)
+	push.Coverage, push.Interim = ReviewCoverageIntentsV1, true
+	push.Phase, push.Verdict, push.FixSHA = ReviewPhasePush, requestChanges(), testSHA2
+	push.Effects = []ReviewEffect{
+		{Key: "df:v1:review:" + strings.Repeat("a", 64), Kind: ReviewEffectComment, State: ReviewEffectConfirmed,
+			Round: 1, HeadSHA: push.HeadSHA, CommentID: "IC_1"},
+		resumeFixEffect(push, ReviewEffectPending),
+	}
+	pending := mustSave(t, records, push)
+	fixes := reviewAfterPreservedPush(pending).ResumeFixes
+	if _, err := records.SaveDrainedReview(pending, fixes); !errors.Is(err, ErrReviewRecordInvalid) {
+		t.Fatalf("pending push: %v", err)
+	}
+	push = cloneReviewRecord(pending)
+	push.Effects[1].State = ReviewEffectConfirmed
+	push = mustSave(t, records, push)
+	if _, err := records.SaveDrainedReview(pending, fixes); !errors.Is(err, ErrReviewRecordStale) {
+		t.Fatalf("stale push: %v", err)
+	}
+	for name, change := range map[string]func(*ReviewResumeFix){
+		"changed comment": func(f *ReviewResumeFix) { f.Review.CommentID = "IC_other" },
+		"changed push":    func(f *ReviewResumeFix) { f.Push.Target = testSHA1 },
+		"missing viewer":  func(f *ReviewResumeFix) { f.AuthorLogin = "" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			fix := fixes[0]
+			change(&fix)
+			if _, err := records.SaveDrainedReview(push, []ReviewResumeFix{fix}); !errors.Is(err, ErrReviewRecordInvalid) {
+				t.Fatalf("invalid proof: %v", err)
+			}
+		})
+	}
+	saved, err := records.SaveDrainedReview(push, fixes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixes[0].Review.CommentID = "changed"
+	if saved.ResumeFixes[0].Review.CommentID != "IC_1" || saved.HeadSHA != testSHA2 || saved.Round != 2 || saved.Revision != push.Revision+1 {
+		t.Fatalf("saved review = %+v", saved)
+	}
+	if _, err := records.SaveDrainedReview(push, fixes); !errors.Is(err, ErrReviewRecordStale) {
+		t.Fatalf("replayed transition: %v", err)
+	}
+}

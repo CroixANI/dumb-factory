@@ -180,6 +180,9 @@ const (
 	helperLockEnv  = "DUMB_FACTORY_STORE_LOCK_HELPER"
 	helperRootEnv  = "DUMB_FACTORY_STORE_LOCK_ROOT"
 	helperReadyMsg = "locked"
+
+	helperSessionProvider = SessionProviderCodex
+	helperSessionID       = "019b2c3d-4e5f-7a8b-9c0d-1e2f3a4b5c6d"
 )
 
 func TestHelperProcessLock(t *testing.T) {
@@ -187,11 +190,16 @@ func TestHelperProcessLock(t *testing.T) {
 	if mode == "" {
 		t.Skip("helper process only")
 	}
-	if mode == "lock" {
-		if _, err := AcquireRepoLock(os.Getenv(helperRootEnv), "o", "r"); err != nil {
-			_, _ = os.Stdout.WriteString("error: " + err.Error() + "\n")
-			os.Exit(3)
-		}
+	var err error
+	switch mode {
+	case "lock":
+		_, err = AcquireRepoLock(os.Getenv(helperRootEnv), "o", "r")
+	case "session":
+		_, err = AcquireSessionLock(os.Getenv(helperRootEnv), helperSessionProvider, helperSessionID)
+	}
+	if err != nil {
+		_, _ = os.Stdout.WriteString("error: " + err.Error() + "\n")
+		os.Exit(3)
 	}
 	_, _ = os.Stdout.WriteString(helperReadyMsg + "\n")
 	time.Sleep(time.Minute)
