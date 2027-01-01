@@ -64,7 +64,7 @@ func (s *Store) WriteDaily(file DailyFile) error {
 	if len(data)+1 > MaxDailyFileSize {
 		return errors.New("daily records exceed size limit")
 	}
-	return writeDailyAtomic(s.DailyPath(), append(data, '\n'))
+	return writeSharedFileAtomic(s.DailyPath(), append(data, '\n'))
 }
 
 func ReadDaily(path string) (DailyFile, error) {
