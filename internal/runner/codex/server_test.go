@@ -28,6 +28,7 @@ const (
 	stallMode  = "codex-stall"
 	deafMode   = "codex-deaf"
 	exitMode   = "codex-exit"
+	hangUpMode = "codex-hang-up"
 
 	initializationSteps = 3
 	unexpectedExitCode  = 5
@@ -74,6 +75,11 @@ func runPeer(c testcmd.Command) int {
 			return 1
 		}
 		testcmd.Must(writeAll(os.Stderr, []byte(stderrMarker)))
+		return unexpectedExitCode
+	case hangUpMode:
+		if _, err := bufio.NewReader(os.Stdin).ReadBytes('\n'); err != nil {
+			return 3
+		}
 		return unexpectedExitCode
 	case answerMode:
 		c.StartHeartbeat(c.Data[1])
@@ -232,7 +238,7 @@ func TestStartRejectsInvalidLaunchBeforeStarting(t *testing.T) {
 		"relative directory": {context.Background(), Launch{Executable: exe, Dir: "work tree"}, errInvalidLaunch},
 		"missing directory":  {context.Background(), Launch{Executable: exe, Dir: filepath.Join(dir, "missing")}, errInvalidLaunch},
 		"file as directory":  {context.Background(), Launch{Executable: exe, Dir: file}, errInvalidLaunch},
-		"absent program":     {context.Background(), Launch{Executable: filepath.Join(dir, "absent"), Dir: dir}, fs.ErrNotExist},
+		"absent program":     {context.Background(), Launch{Executable: filepath.Join(dir, "absent.exe"), Dir: dir}, fs.ErrNotExist},
 		"unknown program":    {context.Background(), Launch{Executable: "dumb-factory-missing-codex", Dir: dir}, exec.ErrNotFound},
 		"dot relative path":  {context.Background(), Launch{Executable: "./bin/" + plantedName, Dir: dir}, errInvalidLaunch},
 		"relative path":      {context.Background(), Launch{Executable: filepath.Join("bin", plantedName), Dir: dir}, errInvalidLaunch},
@@ -301,7 +307,7 @@ func TestStartRequiresSupportedPeerVersion(t *testing.T) {
 }
 
 func TestStartReportsAPeerThatExitsEarly(t *testing.T) {
-	s, err := start(context.Background(), Launch{Executable: install(t, "fail"), Dir: workDir(t)})
+	s, err := start(context.Background(), Launch{Executable: install(t, hangUpMode), Dir: workDir(t)})
 	if s != nil || !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Errorf("start = %v, %v; want an unexpected EOF", s, err)
 	}
