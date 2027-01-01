@@ -621,6 +621,7 @@ type codexDecoder struct {
 	turn     int
 	usage    cumulativeUsage
 	failed   bool
+	unread   int
 }
 
 func (d *codexDecoder) line(b []byte) {
@@ -650,13 +651,25 @@ func (d *codexDecoder) line(b []byte) {
 	}
 }
 
-func (*codexDecoder) discriminator() string { return "" }
+func (*codexDecoder) discriminator() string { return "type" }
 
-func (d *codexDecoder) oversized(int, *oversizedRecord) { d.commands.markPartial() }
+func (d *codexDecoder) oversized(limit int, record *oversizedRecord) {
+	d.commands.markPartial()
+	switch {
+	case record.plainText:
+	case !record.verified():
+		d.unread = limit
+	case record.kind == "turn.failed":
+		d.failed = true
+	}
+}
 
 func (d *codexDecoder) result() ([]byte, bool, error) {
-	if d.failed {
+	switch {
+	case d.failed:
 		return nil, false, errors.New("codex reported a failed turn")
+	case d.unread > 0:
+		return nil, false, fmt.Errorf("codex stream has an unreadable record larger than %d bytes: %w", d.unread, errOutputTooLarge)
 	}
 	return nil, false, nil
 }

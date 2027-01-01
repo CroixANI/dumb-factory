@@ -248,6 +248,94 @@ func TestCodexDecoderUsageAndFailures(t *testing.T) {
 	}
 }
 
+const oversizedCodexLimit = 256
+
+func codexLongError() string {
+	return `"error":{"message":"` + strings.Repeat(`x\",}{[`, 200) + `"}`
+}
+
+func codexFailedTurnAfterLongError() string {
+	return `{` + codexLongError() + `,"type":"turn.failed"}`
+}
+
+func codexStreamError(raw string, chunk int) error {
+	dec := &codexDecoder{}
+	s := &lineSplitter{limit: oversizedCodexLimit, dec: dec}
+	for i := 0; i < len(raw); i += chunk {
+		_, _ = s.Write([]byte(raw[i:min(i+chunk, len(raw))]))
+	}
+	s.flush()
+	_, _, err := dec.result()
+	return err
+}
+
+func TestCodexDecoderOversizedRecords(t *testing.T) {
+	completed := `{"type":"turn.completed","usage":{"input_tokens":5,"output_tokens":1}}`
+	progress := `{"type":"item.completed","item":{"type":"command_execution","aggregated_output":"` + strings.Repeat("y", 1000) + `"}}`
+	failedBefore := `{"type":"turn.failed",` + codexLongError() + `}`
+	failedAfter := codexFailedTurnAfterLongError()
+	for _, tc := range []struct {
+		name, stream, wantErr string
+	}{
+		{"ordinary success", codexUsageJSONL, ""},
+		{"oversized progress", progress + "\n" + completed, ""},
+		{"oversized plain text", strings.Repeat("z", 1000) + "\n" + completed, ""},
+		{"normal failure", `{"type":"turn.failed","error":{"message":"boom"}}` + "\n" + completed, "failed turn"},
+		{"failure before long field", failedBefore, "failed turn"},
+		{"failure after long field", failedAfter, "failed turn"},
+		{"later success", failedAfter + "\n" + progress + "\n" + completed + "\n", "failed turn"},
+		{"escaped discriminator", strings.Replace(failedAfter, `"type"`, `"TYpE"`, 1), "failed turn"},
+		{"duplicate discriminator", strings.Replace(failedAfter, `{`, `{"type":"turn.completed",`, 1), "larger than 256 bytes"},
+		{"untyped object", `{` + codexLongError() + `}`, "larger than 256 bytes"},
+		{"truncated record", strings.TrimSuffix(failedAfter, `"type":"turn.failed"}`), "larger than 256 bytes"},
+	} {
+		for _, chunk := range []int{1, 7, len(tc.stream)} {
+			t.Run(fmt.Sprintf("%s/%d", tc.name, chunk), func(t *testing.T) {
+				err := codexStreamError(tc.stream, chunk)
+				switch {
+				case tc.wantErr == "" && err != nil:
+					t.Fatalf("unexpected error: %v", err)
+				case tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)):
+					t.Fatalf("err = %v, want %q", err, tc.wantErr)
+				case err != nil && strings.Contains(err.Error(), "xxx"):
+					t.Fatalf("error repeats the skipped payload: %v", err)
+				}
+			})
+		}
+	}
+}
+
+func TestSubprocessCodexOversizedFailedTurnWithOutputFile(t *testing.T) {
+	events := `{"type":"turn.started"}` + "\n" + codexFailedTurnAfterLongError() + "\n" + `{"type":"turn.completed","usage":{"input_tokens":5}}`
+	execution := harnessExecution{limits: harnessLimits{line: oversizedCodexLimit}}
+	for _, tc := range []struct {
+		name, output string
+		run          func(dir, binary string) (any, error)
+	}{
+		{"coder", `{"status":"success","prUrl":null,"branch":"feat/x","prTitle":"feat: x","prBody":"Closes #1","summary":"done"}`,
+			func(dir, binary string) (any, error) {
+				c := &SubprocessCoder{Provider: "codex", Binary: binary, LogDir: dir, SuppressStderr: true, execution: execution}
+				return c.Run(context.Background(), "p", dir)
+			}},
+		{"reviewer", `{"verdict":"approve","summary":"ok","comments":[]}`,
+			func(dir, binary string) (any, error) {
+				r := &SubprocessReviewer{Provider: "codex", Binary: binary, LogDir: dir, SuppressStderr: true, execution: execution}
+				return r.Review(context.Background(), "p", dir)
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("FIXTURE_EVENTS", events)
+			t.Setenv("FIXTURE_OUTPUT", tc.output)
+			binary := writeFakeBinary(t, dir, "codex", "codex-stream")
+			res, err := tc.run(dir, binary)
+			if err == nil || !strings.Contains(err.Error(), "failed turn") {
+				t.Fatalf("accepted a failed turn: res=%+v err=%v", res, err)
+			}
+		})
+	}
+}
+
 func TestSanitizeProgressLabel(t *testing.T) {
 	if got := sanitizeProgressLabel("tool \x1b[31mBash\n\t x\u200b"); got != "tool [31mBash x" {
 		t.Fatalf("got %q", got)
