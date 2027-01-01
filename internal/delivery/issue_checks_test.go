@@ -80,6 +80,7 @@ func awaitRelease(path string) {
 
 func runCheckCoder(c testcmd.Command) int {
 	prompt := c.Input()
+	testcmd.Write(c.File("last-coder.prompt"), prompt)
 	_, rest, _ := strings.Cut(prompt, "has already checked out ")
 	branch, _, _ := strings.Cut(rest, ". Edit files")
 	testcmd.Write(os.Getenv("FIXTURE_EVENTS")+".branch", branch)
@@ -226,6 +227,21 @@ func (c *checkEnv) stepsWith(stageID string) []store.Step {
 
 func transports() []string { return []string{"subprocess", "acp"} }
 
+func (c *checkEnv) requireFocusedChecks() {
+	c.t.Helper()
+	prompt := c.read(filepath.Join(c.bin, "last-coder.prompt"))
+	for _, want := range []string{"The host runs the declared repository checks", "Run focused tests", "Run any required checks the host does not cover"} {
+		if !strings.Contains(prompt, want) {
+			c.t.Errorf("coder prompt lacks %q", want)
+		}
+	}
+	for _, unwanted := range []string{"run the full required test suite", "Run every check in the working tree", "every other declared check again"} {
+		if strings.Contains(prompt, unwanted) {
+			c.t.Errorf("coder prompt repeats host checks: %q", unwanted)
+		}
+	}
+}
+
 func TestChecksPassBeforePublication(t *testing.T) {
 	for _, transport := range transports() {
 		t.Run(transport, func(t *testing.T) {
@@ -237,6 +253,7 @@ func TestChecksPassBeforePublication(t *testing.T) {
 			head := c.localHead()
 			c.requireRuns([]string{head}, "lint", "test")
 			c.requirePublished(head)
+			c.requireFocusedChecks()
 			if c.turns() != 1 {
 				t.Fatalf("coder turns = %d, want only the implementation", c.turns())
 			}
@@ -272,6 +289,7 @@ func TestCheckRepairBeforePublication(t *testing.T) {
 			}
 			c.requireRuns([]string{first, repaired}, "lint", "test")
 			c.requirePublished(repaired)
+			c.requireFocusedChecks()
 			if c.turns() != 2 {
 				t.Fatalf("coder turns = %d, want the implementation and one check repair", c.turns())
 			}

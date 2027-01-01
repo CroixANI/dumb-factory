@@ -434,7 +434,7 @@ func (w *issueWorker) newRepairer(issue *github.Issue, task taskPrompts, dir, br
 		return w.gate.gateCoder(w.newCoder(fmt.Sprintf("issue-%d-conflict-%d", issue.Number, attempt), logger), roleConflict)
 	})
 	r.provider = w.cfg.Coder.ResolvedCoder().Provider
-	r.newCICoder = w.ciCoder(logger)
+	r.newCICoder = w.ciCoder(logger, task)
 	r.newCIChecks = func(attempt int) *issueChecks {
 		return w.newCIChecks(logger, issue, task.implement, dir, branch, attempt)
 	}
@@ -518,6 +518,7 @@ func (w *issueWorker) newCoder(runLabel string, logger *slog.Logger) *runner.Sub
 		SuppressStderr: w.slots > 1,
 		CheckPrograms:  w.cfg.Repository.CheckPrograms(),
 	})
+	coder.HostChecks = len(w.cfg.Repository.DeclaredChecks()) > 0
 	coder.Timeout = w.cfg.EffectiveCoderTimeout()
 	return coder
 }

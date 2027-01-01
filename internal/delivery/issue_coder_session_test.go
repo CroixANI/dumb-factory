@@ -70,6 +70,7 @@ func retainedCoderPeer(c testcmd.Command) int {
 				return 2
 			}
 			prompt := f.Params.Prompt[0].Text
+			testcmd.Write(c.File("last-coder.prompt"), prompt)
 			_, nonce, _ := strings.Cut(prompt, "with attempt set to ")
 			id, _, _ := strings.Cut(nonce, " ")
 			_, branchText, _ := strings.Cut(prompt, "already checked out ")

@@ -12,6 +12,7 @@ import (
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/prompts"
+	"dumb-factory/internal/runner"
 )
 
 func configWithChecks(t *testing.T) (string, *config.Config) {
@@ -55,7 +56,7 @@ func TestIssueWorkPromptsListChecksAndArchivePromptsDoNot(t *testing.T) {
 		"conflict repair": buildConflictPrompt(workflow, "subject", "topic", "pr", mc, 1, 2),
 		"ci repair":       prompts.CIRepair{Workflow: workflow, PR: "pr", Branch: "topic", Head: "head", Attempt: 1, MaxAttempts: 2}.Render(),
 	}
-	listing := []string{"## Repository checks", "- `test`: `[\"npm\",\"test\"]`", "- `lint`: `[\"npm\",\"run\",\"lint\"]`",
+	listing := []string{"## Repository checks", "Run focused tests", "Do not repeat these checks", "- `test`: `[\"npm\",\"test\"]`", "- `lint`: `[\"npm\",\"run\",\"lint\"]`",
 		"- `env check`: `[\"env\",\"A=<b>\",\"make\",\"check\"]`"}
 	for name, prompt := range issueWork {
 		for _, want := range listing {
@@ -105,6 +106,32 @@ func TestPromptWithoutChecksHasNoListing(t *testing.T) {
 		}
 		if strings.Contains(got, "Repository checks") {
 			t.Errorf("repository %+v: prompt lists checks:\n%s", repository, got)
+		}
+	}
+}
+
+func TestHostChecksOnlyForIssueWork(t *testing.T) {
+	_, cfg := configWithChecks(t)
+	w := &issueWorker{cfg: cfg, wm: &git.WorktreeManager{}}
+	logger := discardLogger()
+	for name, coder := range map[string]*runner.SubprocessCoder{
+		"issue":      w.newCoder("issue", logger),
+		"review fix": innerCoder(t, "fix", w.newReviewFixCoder("fix", logger)),
+		"CI fix":     innerCoder(t, "CI", w.ciCoder(logger, testTask("issue"))(1)),
+	} {
+		if !coder.HostChecks {
+			t.Errorf("%s coder repeats host checks", name)
+		}
+	}
+	archive := (&archiveRunner{cfg: cfg}).newCoder("archive", logger)
+	repair := innerCoder(t, "archive CI", w.ciCoder(logger, archiveTaskPrompts("archive"))(1))
+	if archive.HostChecks || repair.HostChecks {
+		t.Error("archive work delegated checks to the host")
+	}
+	for _, repo := range []*config.RepositoryConfig{nil, {}, {SetupCommands: [][]string{{"npm", "ci"}}}} {
+		cfg.Repository = repo
+		if w.newCoder("issue", logger).HostChecks {
+			t.Errorf("delegated checks with repository %+v", repo)
 		}
 	}
 }

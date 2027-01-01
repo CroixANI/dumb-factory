@@ -133,8 +133,11 @@ func ACPCoder(server, attempt, prompt string) string {
 	return render("acp-coder", struct{ Server, Attempt, Prompt string }{server, attempt, prompt})
 }
 
-func HostCommit(branch, prompt string) string {
-	return render("host-commit", struct{ Branch, Prompt string }{branch, prompt})
+func HostCommit(branch, prompt string, hostChecks bool) string {
+	return render("host-commit", struct {
+		Branch, Prompt string
+		HostChecks     bool
+	}{branch, prompt, hostChecks})
 }
 
 func AGYStart(prompt string) string { return render("agy-start", prompt) }

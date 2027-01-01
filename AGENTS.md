@@ -62,6 +62,8 @@ A terminal agent written in Go. It picks an unblocked GitHub issue, launches a c
 
 ## Before opening a pull request
 
+For a factory issue or repair with checks explicitly assigned to the host, run focused tests for the changed behavior and check formatting. Leave the listed host checks to the factory. Run any required checks it does not cover. This applies to verification requests in issues and OpenSpec tasks too. Report only checks you ran. For other work, run the full list below.
+
 - `gofmt -l .` must print nothing.
 - Run `golangci-lint run ./...` with version `2.16.0` and `.golangci.yml`.
 - Run `go vet ./...`.

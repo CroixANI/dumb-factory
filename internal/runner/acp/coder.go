@@ -107,7 +107,7 @@ func (s *CoderSession) codeMeasured(ctx context.Context, prompt string, begin ru
 		gate.tool = runner.TurnSubmissionTool()
 	}
 	a.Server = server
-	a.Assignment = prompts.ACPCoder(server.Name, turnID, prompts.HostCommit(branch, a.Assignment))
+	a.Assignment = prompts.ACPCoder(server.Name, turnID, prompts.HostCommit(branch, a.Assignment, a.HostChecks))
 	report.Attempt.PromptBytes = len(a.Assignment)
 	if retain {
 		err = s.prompt(ctx, a, &gate, &report)

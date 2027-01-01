@@ -12,10 +12,11 @@ import (
 
 type taskPrompts struct {
 	implement, fix, conflict string
+	archive                  bool
 }
 
 func archiveTaskPrompts(prompt string) taskPrompts {
-	return taskPrompts{implement: prompt, conflict: prompt}
+	return taskPrompts{implement: prompt, conflict: prompt, archive: true}
 }
 
 func resolveProcedure(logger *slog.Logger, cfg *config.Config, repoRoot string, role config.WorkerRole) (string, error) {
