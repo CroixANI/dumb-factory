@@ -165,8 +165,17 @@ func peerVersion(userAgent string) (string, error) {
 	return match[1], nil
 }
 
+func (s *server) watch(ctx context.Context) {
+	s.release()
+	s.release = context.AfterFunc(ctx, s.expire)
+}
+
 func (s *server) abort() {
 	_ = s.input.Close()
+	s.expire()
+}
+
+func (s *server) expire() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.grace == nil {

@@ -352,6 +352,16 @@ func (a *Attempt) Consume() (runner.Submission, error) {
 	return result, nil
 }
 
+func (a *Attempt) Revoke() error {
+	if err := a.checkDir(); err != nil {
+		return err
+	}
+	if err := os.Remove(filepath.Join(a.dir, attemptConfig)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
 func (a *Attempt) Cleanup() error {
 	for _, name := range []string{attemptConfig, attemptStage, attemptResult} {
 		if err := a.checkDir(); err != nil {

@@ -215,6 +215,36 @@ func TestAttemptConsumptionRevalidates(t *testing.T) {
 	}
 }
 
+func TestAttemptRevocationEndsSubmissionAuthority(t *testing.T) {
+	root := attemptRoot(t)
+	scope := reviewScope()
+	a := newTestAttempt(t, root, scope)
+	endpoint, err := OpenSubmissionEndpoint(a.Dir(), a.ID(), scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := endpoint.Submit(attemptApproval("before")); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := a.Revoke(); err != nil {
+			t.Fatalf("Revoke: %v", err)
+		}
+	}
+	if _, err := OpenSubmissionEndpoint(a.Dir(), a.ID(), scope); err == nil {
+		t.Error("a revoked attempt accepted a new endpoint")
+	}
+	if _, err := a.CheckPublished(); err == nil {
+		t.Error("a revoked attempt reported its result")
+	}
+	if got, err := a.Consume(); err == nil || got.Review != nil {
+		t.Fatalf("Consume = %+v, %v; want a revoked attempt", got, err)
+	}
+	if entries, err := os.ReadDir(root); err != nil || len(entries) != 0 {
+		t.Errorf("runtime root entries = %v, %v; want none", entries, err)
+	}
+}
+
 func TestAttemptRefusesUnsafePaths(t *testing.T) {
 	root := attemptRoot(t)
 	scope := reviewScope()

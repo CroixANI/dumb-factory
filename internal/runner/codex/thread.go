@@ -101,10 +101,7 @@ func openSession(ctx context.Context, a Attempt) (*session, error) {
 	if closeErr := s.close(); closeErr != nil {
 		err = errors.Join(err, closeErr)
 	}
-	if cleanup := attempt.Cleanup(); cleanup != nil {
-		err = errors.Join(err, fmt.Errorf("remove Codex submission: %w", cleanup))
-	}
-	return nil, err
+	return nil, errors.Join(err, cleanupAttempt(attempt))
 }
 
 func (s *server) startThread(ctx context.Context, dir string, want Settings) (Thread, error) {

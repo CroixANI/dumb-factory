@@ -14,6 +14,7 @@ const (
 	turnStartMethod     = "turn/start"
 	turnStartedMethod   = "turn/started"
 	turnCompletedMethod = "turn/completed"
+	turnInterruptMethod = "turn/interrupt"
 	itemStartedMethod   = "item/started"
 	itemCompletedMethod = "item/completed"
 	textInput           = "text"
@@ -48,6 +49,11 @@ type turnStartParams struct {
 	ThreadID string      `json:"threadId"`
 	Input    []turnInput `json:"input"`
 	Effort   string      `json:"effort,omitempty"`
+}
+
+type turnInterruptParams struct {
+	ThreadID string `json:"threadId"`
+	TurnID   string `json:"turnId"`
 }
 
 type turnInfo struct {
@@ -117,6 +123,7 @@ func (s *session) runTurn(ctx context.Context, prompt string) (Turn, error) {
 		conn: s.server.conn, thread: s.thread.ID, items: make(map[string]bool),
 		gate: newSubmissionGate(s.attempt), usage: s.usage,
 	}
+	s.server.watch(ctx)
 	err := t.run(ctx, prompt, s.thread.Effort)
 	if err == nil {
 		s.server.abort()
@@ -125,23 +132,38 @@ func (s *session) runTurn(ctx context.Context, prompt string) (Turn, error) {
 			err = errors.Join(err, fmt.Errorf("finish Codex App Server turn: %w", drainErr))
 		}
 	}
-	if closeErr := s.server.close(); closeErr != nil {
-		err = errors.Join(err, closeErr)
+	if ctx.Err() != nil {
+		err = s.stopTurn(t, context.Cause(ctx))
 	}
-	if err == nil {
-		err = ctx.Err()
+	err = errors.Join(err, s.server.close())
+	if err == nil && ctx.Err() != nil {
+		err = errors.Join(fmt.Errorf("stop Codex App Server turn: %w", context.Cause(ctx)), s.revoke())
 	}
 	if err != nil {
-		if cleanup := s.attempt.Cleanup(); cleanup != nil {
-			err = errors.Join(err, fmt.Errorf("remove Codex submission: %w", cleanup))
-		}
-		return Turn{}, err
+		return Turn{}, errors.Join(err, cleanupAttempt(s.attempt))
 	}
 	submission, err := t.gate.consume()
 	if err != nil {
 		return Turn{}, err
 	}
 	return Turn{ID: t.id, Submission: submission}, nil
+}
+
+func (s *session) stopTurn(t *turnState, cause error) error {
+	err := errors.Join(fmt.Errorf("stop Codex App Server turn: %w", cause), s.revoke())
+	if t.id != "" && !t.done {
+		_ = t.conn.sendUnanswered(turnInterruptMethod, turnInterruptParams{ThreadID: t.thread, TurnID: t.id})
+	}
+	s.server.abort()
+	t.conn.discard()
+	return err
+}
+
+func (s *session) revoke() error {
+	if err := s.attempt.Revoke(); err != nil {
+		return fmt.Errorf("revoke Codex submission: %w", err)
+	}
+	return nil
 }
 
 func (t *turnState) run(ctx context.Context, prompt, effort string) error {
