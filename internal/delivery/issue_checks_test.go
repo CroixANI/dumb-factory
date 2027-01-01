@@ -32,6 +32,13 @@ func runCheckCommand(c testcmd.Command) int {
 	first := !testcmd.Exists(runs)
 	testcmd.Append(runs, "run\n")
 	switch mode {
+	case "lint-busy", "lint-busy-once":
+		if mode == "lint-busy-once" && !first {
+			return 0
+		}
+		fmt.Fprintln(os.Stderr, "Error: parallel golangci-lint is running")
+		fmt.Fprintln(os.Stderr, "The command is terminated due to an error: parallel golangci-lint is running")
+		return 3
 	case "fail-once":
 		if !first {
 			return 0
@@ -269,6 +276,64 @@ func TestChecksPassBeforePublication(t *testing.T) {
 			}
 		})
 	}
+}
+
+func (c *checkEnv) busyLint(mode string) config.Check {
+	c.t.Helper()
+	binary := testcmd.Install(c.t, filepath.Join(c.bin, "golangci-lint"), "check-command", "lint", mode)
+	return config.Check{Name: "lint", Run: []string{binary, "run", "./..."}}
+}
+
+func TestTransientCheckRetriesOnlyBlockedCommand(t *testing.T) {
+	c := newCheckEnv(t, "subprocess")
+	c.checks(c.check("first", "pass"), c.busyLint("lint-busy-once"), c.check("last", "pass"))
+	if got := c.runUntilPublished(); got != ResultCanceled {
+		t.Fatalf("result = %v, want the published PR left for review\n%s", got, logText(c.logs))
+	}
+	head := c.localHead()
+	c.requireRuns([]string{head}, "first", "lint", "lint", "last")
+	c.requirePublished(head)
+	c.requireLog("retrying check after a transient failure", "retry=1")
+	if c.turns() != 1 || len(c.stepsWith(store.StageIDCheckRepair)) != 0 {
+		t.Fatalf("unexpected repair after a transient failure: %s", c.order())
+	}
+}
+
+func TestTransientCheckExhaustionWithholdsPublication(t *testing.T) {
+	c := newCheckEnv(t, "subprocess")
+	c.checks(c.busyLint("lint-busy"), c.check("last", "pass"))
+	if got := c.runUntilPublished(); got != ResultFailed {
+		t.Fatalf("result = %v, want failed\n%s", got, logText(c.logs))
+	}
+	head := c.localHead()
+	c.requireRuns([]string{head}, "lint", "lint", "lint")
+	c.requireWithheld(head)
+	c.requireLog("still blocked after 2 retries")
+	if c.turns() != 1 || len(c.stepsWith(store.StageIDCheckRepair)) != 0 {
+		t.Fatalf("unexpected repair after retries: %s", c.order())
+	}
+}
+
+func TestTransientCheckRetryRequiresApproval(t *testing.T) {
+	c := newCheckEnv(t, "subprocess")
+	c.checks(c.busyLint("lint-busy-once"))
+	gate := implementationTestGate(nil)
+	asked := 0
+	gate.authorize = func(context.Context, github.Issue) error {
+		asked++
+		if asked > 2 {
+			return errors.New("approval revoked")
+		}
+		return nil
+	}
+	c.w.gate = gate
+	if got := c.runUntilPublished(); got != ResultFailed {
+		t.Fatalf("result = %v, want failed\n%s", got, logText(c.logs))
+	}
+	head := c.localHead()
+	c.requireRuns([]string{head}, "lint")
+	c.requireWithheld(head)
+	c.requireLog("approval revoked")
 }
 
 func TestCheckRepairBeforePublication(t *testing.T) {

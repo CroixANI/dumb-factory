@@ -162,15 +162,22 @@ When repository commands are declared, ignored files SHALL NOT count as uncommit
 - **THEN** they count as uncommitted work as before
 
 ### Requirement: Host checks before publication
-For issue work the host SHALL run the declared checks in order on the committed head before it publishes the pull request and before it pushes a review fix, a CI fix or a conflict repair to it. The write SHALL name the exact SHA on which every check passed. A failed check SHALL start a check repair by the coder, at most twice for each publication or push.
+For issue work the host SHALL run the declared checks in order on the committed head before it publishes the pull request and before it pushes a review fix, a CI fix or a conflict repair to it. The write SHALL name the exact SHA on which every check passed. The host SHALL retry a check blocked by a temporary process start error or a busy golangci-lint lock at most twice without a coder turn. Other check failures SHALL start a check repair by the coder, at most twice for each publication or push.
 
 #### Scenario: Checks pass
 - **WHEN** every check exits with code zero within its time limit
 - **THEN** publication or push continues with the same head
 - **AND** a head that differs from the checked SHA is not published or pushed
 
+#### Scenario: A check is temporarily blocked
+- **WHEN** a check cannot start with `EAGAIN` or `ETXTBSY`, or `golangci-lint run` exits with code 3 and reports only lock contention
+- **THEN** the host retries only that check after 1 second and again after 5 seconds if still blocked
+- **AND** before each retry it verifies the worktree, the same head and any required approval
+- **AND** shutdown stops retries
+- **AND** if both retries are blocked, the host withholds the write without spending a check repair
+
 #### Scenario: A check fails
-- **WHEN** a check fails or exceeds its time limit
+- **WHEN** a check exits with another failure or exceeds its time limit
 - **THEN** the host starts a check repair with the check name and the end of its output and runs all checks again on the new head
 
 #### Scenario: Repairs are spent

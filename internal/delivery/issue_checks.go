@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/git"
@@ -137,7 +138,11 @@ func (c *hostChecks) run(ctx context.Context, head string) (*checkFailure, error
 	r := repocmd.Runner{Dir: c.dir, Timeout: c.repository.EffectiveCheckTimeout()}
 	for i, check := range checks {
 		attrs := []any{"check", check.Name, "number", i + 1, "of", len(checks), "head", head}
-		res := tracedRepositoryCommand(ctx, roleCheck, check.Name, r, check.Run)
+		res, err := c.runCheck(ctx, head, r, check)
+		if err != nil {
+			c.failedCheck = check.Name
+			return nil, err
+		}
 		switch {
 		case res.Passed():
 			c.logger.Info("check passed", append(attrs, "duration", res.Duration().String())...)
@@ -158,6 +163,30 @@ func (c *hostChecks) run(ctx context.Context, head string) (*checkFailure, error
 	}
 	c.passed = head
 	return nil, nil
+}
+
+func (c *hostChecks) runCheck(ctx context.Context, head string, r repocmd.Runner, check config.Check) (repocmd.Result, error) {
+	delays := [...]time.Duration{time.Second, 5 * time.Second}
+	for attempt := 0; ; attempt++ {
+		res := tracedRepositoryCommand(ctx, roleCheck, check.Name, r, check.Run)
+		if !res.TransientFailure() {
+			return res, nil
+		}
+		if attempt == len(delays) {
+			return res, fmt.Errorf("%w: check %q still blocked after %d retries: %w", errChecksFailed, check.Name, attempt, res.Err())
+		}
+		c.logger.Warn("retrying check after a transient failure", "check", check.Name, "head", head,
+			"retry", attempt+1, "delay", delays[attempt], "err", res.Err(), "output", res.Output)
+		if err := shutdown.Sleep(ctx, delays[attempt]); err != nil {
+			return res, fmt.Errorf("%w: retry check %q: %w", errCheckCanceled, check.Name, err)
+		}
+		if err := c.verify(ctx, head); err != nil {
+			return res, fmt.Errorf("%w: retry check %q: %w", errCheckStateUnconfirmed, check.Name, err)
+		}
+		if err := shutdown.Admit(ctx); err != nil {
+			return res, fmt.Errorf("%w: retry check %q: %w", errCheckCanceled, check.Name, err)
+		}
+	}
 }
 
 func (c *hostChecks) verify(ctx context.Context, head string) error {
