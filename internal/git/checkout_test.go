@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -540,6 +541,28 @@ func TestOriginRepository(t *testing.T) {
 	for _, dir := range []string{bare, filepath.Join(checkout, ".git")} {
 		if got, err := OriginRepository(context.Background(), dir); err == nil {
 			t.Fatalf("OriginRepository without a working tree = %q", got)
+		}
+	}
+}
+
+func TestOriginRepositoryKeepsTrailingSpaceInCheckoutPath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows paths cannot end with a space")
+	}
+	gittest.Isolate(t)
+	parent := t.TempDir()
+	checkouts := map[string]string{"web": "o/plain", "web ": "o/spaced"}
+	for name, repo := range checkouts {
+		dir := filepath.Join(parent, name)
+		if err := os.Mkdir(dir, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		gittest.Git(t, dir, false, "init", "-q")
+		gittest.Git(t, dir, false, "remote", "add", "origin", "https://github.com/"+repo+".git")
+	}
+	for name, want := range checkouts {
+		if got, err := OriginRepository(context.Background(), filepath.Join(parent, name)); err != nil || got != want {
+			t.Errorf("OriginRepository in %q = %q, %v, want %q", name, got, err, want)
 		}
 	}
 }

@@ -141,12 +141,11 @@ func OriginRepository(ctx context.Context, dir string) (string, error) {
 }
 
 func (c Checker) OriginRepository(ctx context.Context, dir string) (string, error) {
-	root, err := c.worktreeRoot(ctx, dir)
-	if err != nil {
+	if _, err := c.worktreeRoot(ctx, dir); err != nil {
 		return "", err
 	}
 	var repo string
-	err = c.eachOriginURL(ctx, root, func(_, got string) error {
+	err := c.eachOriginURL(ctx, dir, func(_, got string) error {
 		if repo != "" && !strings.EqualFold(got, repo) {
 			return fmt.Errorf("origin names both %s and %s", repo, got)
 		}
