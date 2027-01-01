@@ -197,6 +197,10 @@ func TestDrainCIRepair(t *testing.T) {
 			t.Fatalf("action %+v, drafts %d, pushes %v, attempts %d, reviews %d", action, d.drafts, d.gh.pushes, ciAttempts(t, path), d.rev.calls)
 		}
 		d.requirePendingReview(t, publishedSHA(1))
+		h := historyFor(d.recs, d.logger, d.prURL, d.branch, d.issue)
+		if got := h.resume(publishedSHA(1), nil); len(got) != 1 || got[0].CIRun != 5 || got[0].Head != publishedSHA(0) {
+			t.Fatalf("pending CI review context = %+v", got)
+		}
 	})
 	t.Run("without a reviewer", func(t *testing.T) {
 		d := newDrainRepair(t, false)

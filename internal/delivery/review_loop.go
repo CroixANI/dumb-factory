@@ -225,6 +225,8 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 				}
 			}
 			l.checkpoint.readyConfirmed()
+			h := historyFor(l.records, rlog, l.prURL, l.branch, l.issue)
+			h.save(headSHA, append(l.history, prompts.ReviewRound{Round: round, Head: headSHA, Findings: body, Approved: true}))
 			traceFrom(ctx).phaseMilestone(store.MilestoneReady, l.prURL, headSHA, store.ReadyConfirmed)
 			if l.conflicts != nil {
 				l.conflicts.draft = false
