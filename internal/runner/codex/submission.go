@@ -51,7 +51,7 @@ func (g *submissionGate) start(item itemInfo) error {
 	if g.item != nil {
 		return fmt.Errorf("%w: repeated submission", errSubmission)
 	}
-	if item.Status != inProgressStatus {
+	if item.Status != inProgressStatus || !isNull(item.Error) || !isNull(item.Result) {
 		return fmt.Errorf("%w: submission start", errSubmission)
 	}
 	expected, err := g.tool.Parse(g.tool.Name(), item.Arguments)
@@ -111,6 +111,8 @@ func (g *submissionGate) reconcile(terminalItems json.RawMessage) error {
 	reported := false
 	for _, item := range items {
 		switch {
+		case item.ID == "" || item.Type == "":
+			return errMalformed
 		case item.ID == g.item.ID && reported:
 			return fmt.Errorf("%w: repeated submission in the completed turn", errSubmission)
 		case item.ID == g.item.ID:

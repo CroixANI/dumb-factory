@@ -184,6 +184,16 @@ func submissionCases(t *testing.T) map[string]rejectedTurn {
 			edit: func(f *turnFrames) { toolItem(f.itemStarted)["status"] = "completed" },
 			want: errSubmission,
 		},
+		"started submission with an error": {
+			edit: func(f *turnFrames) { toolItem(f.itemStarted)["error"] = map[string]any{"message": agentMarker} },
+			want: errSubmission,
+		},
+		"started submission with a result": {
+			edit: func(f *turnFrames) {
+				toolItem(f.itemStarted)["result"] = toolItem(copyFrame(t, f.itemCompleted))["result"]
+			},
+			want: errSubmission,
+		},
 		"completion of an unstarted tool call": {
 			edit: func(f *turnFrames) {
 				text := copyFrame(t, f.itemStarted)
@@ -335,6 +345,26 @@ func terminalItemCases(t *testing.T) map[string]rejectedTurn {
 		},
 		"completed turn with a malformed item": {
 			edit: func(f *turnFrames) { turnOf(f.completed)["items"] = []any{agentMarker} },
+			want: errMalformed,
+		},
+		"completed turn with a null item beside the submission": {
+			edit: func(f *turnFrames) { turnOf(f.completed)["items"] = []any{reported(f), nil} },
+			want: errMalformed,
+		},
+		"completed turn with an empty item beside the submission": {
+			edit: func(f *turnFrames) { turnOf(f.completed)["items"] = []any{map[string]any{}, reported(f)} },
+			want: errMalformed,
+		},
+		"completed turn with an item without an ID": {
+			edit: func(f *turnFrames) {
+				turnOf(f.completed)["items"] = []any{reported(f), map[string]any{"type": "agentMessage", "text": agentMarker}}
+			},
+			want: errMalformed,
+		},
+		"completed turn with an item without a type": {
+			edit: func(f *turnFrames) {
+				turnOf(f.completed)["items"] = []any{reported(f), map[string]any{"id": "item-fixture-2", "text": agentMarker}}
+			},
 			want: errMalformed,
 		},
 	}
