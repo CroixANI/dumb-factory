@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -152,17 +153,31 @@ func TestConnRejectsMalformedFrames(t *testing.T) {
 }
 
 func TestConnBoundsFramesInBothDirections(t *testing.T) {
-	padded := func(prefix, suffix string, size int) string {
+	response := func(size int) string {
+		const prefix, suffix = `{"id":1,"result":{"p":"`, `"}}`
 		return prefix + strings.Repeat("x", size-len(prefix)-len(suffix)-1) + suffix
 	}
-	limit := padded(`{"id":1,"result":{"p":"`, `"}}`, maxFrame)
-	c, _ := connOver(t, frames(limit))
-	if err := c.call(context.Background(), "initialize", nil, nil, nil); err != nil {
-		t.Fatalf("frame at the limit: %v", err)
-	}
-	c, _ = connOver(t, frames("x"+limit))
-	if err := c.call(context.Background(), "initialize", nil, nil, nil); !errors.Is(err, errOversized) {
-		t.Fatalf("incoming overflow = %v", err)
+	for _, size := range []int{maxFrame, maxFrame + 1} {
+		line := response(size)
+		for name, output := range map[string]io.Reader{
+			"plain":         frames(line),
+			"larger buffer": bufio.NewReaderSize(frames(line), 2*maxFrame),
+		} {
+			c, _ := connOver(t, output)
+			err := c.call(context.Background(), "initialize", nil, nil, nil)
+			if size == maxFrame {
+				if err != nil {
+					t.Fatalf("%s at the limit: %v", name, err)
+				}
+				continue
+			}
+			if !errors.Is(err, errOversized) {
+				t.Fatalf("%s incoming overflow = %v", name, err)
+			}
+			if _, err := c.receive(context.Background()); !errors.Is(err, errOversized) {
+				t.Fatalf("%s after incoming overflow = %v", name, err)
+			}
+		}
 	}
 
 	base, err := encodeFrame(outgoing{ID: 1, Method: "turn/start", Params: map[string]string{"text": ""}})

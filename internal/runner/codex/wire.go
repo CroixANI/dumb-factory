@@ -66,7 +66,7 @@ type frameResult struct {
 }
 
 func readFrames(r io.Reader, frames chan<- frameResult, stop <-chan struct{}) {
-	reader := bufio.NewReaderSize(r, maxFrame)
+	reader := bufio.NewReaderSize(struct{ io.Reader }{r}, maxFrame)
 	for {
 		line, err := reader.ReadSlice('\n')
 		var f frameResult
