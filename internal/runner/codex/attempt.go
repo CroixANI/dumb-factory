@@ -51,6 +51,7 @@ type Attempt struct {
 	Root       string
 	Child      string
 	Scope      store.AttemptScope
+	Settings   Settings
 }
 
 func startAttempt(ctx context.Context, a Attempt) (*server, *store.Attempt, error) {
