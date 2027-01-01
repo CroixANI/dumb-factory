@@ -193,6 +193,7 @@ func TestArchiveMonitorRechecksEscalationWrites(t *testing.T) {
 }
 
 func TestWaitForArchiveMergeObservesExternalHead(t *testing.T) {
+	requireProcessTier(t)
 	pr := testArchivePR(testPRURL, 2)
 	expected, external := pr.HeadSHA, publishedSHA(1)
 	const attributed = `[{"name":"agent:claude"}]`
@@ -532,6 +533,7 @@ func TestArchiveHarnessShutdownKeepsObservedOutcome(t *testing.T) {
 }
 
 func TestWaitArchiveMergeExternalHeadAloneCannotMerge(t *testing.T) {
+	requireProcessTier(t)
 	pr := testArchivePR(testPRURL, 2)
 	dir := t.TempDir()
 	testcmd.Install(t, filepath.Join(dir, "gh"), "archive-merged")

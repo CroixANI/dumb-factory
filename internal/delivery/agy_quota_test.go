@@ -20,6 +20,7 @@ var agyQuotaStderr string
 var agyQuotaStdout string
 
 func TestHeadlessAgyQuotaPausesReviewWithoutEscalation(t *testing.T) {
+	requireProcessTier(t)
 	for _, once := range []bool{false, true} {
 		name := "continuous"
 		if once {

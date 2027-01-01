@@ -425,6 +425,7 @@ func TestSwitchAfterAVerdictRepeatsNoReviewOrComment(t *testing.T) {
 }
 
 func TestSwitchChangesTheReviewTransport(t *testing.T) {
+	requireProcessTier(t)
 	headless := config.AgentConfig{Provider: "claude", Binary: "claude", Transport: "headless", Model: "m1"}
 	acpAgent := config.AgentConfig{Provider: "antigravity", Binary: "agy", Transport: "acp", Model: "gemini"}
 	for _, toACP := range []bool{true, false} {

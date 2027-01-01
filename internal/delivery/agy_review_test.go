@@ -22,6 +22,7 @@ func reviewGit(t *testing.T, dir string, args ...string) {
 
 func reviewFixture(t *testing.T, dir string) {
 	t.Helper()
+	requireProcessTier(t)
 	reviewGit(t, dir, "init", "-q")
 	reviewGit(t, dir, "config", "user.name", "Test")
 	reviewGit(t, dir, "config", "user.email", "test@example.org")
@@ -56,6 +57,7 @@ func reviewCommit(t *testing.T, dir, content string) {
 }
 
 func TestAgyReviewRefreshesEvidence(t *testing.T) {
+	requireProcessTier(t)
 	rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), approve()}}
 	gh := &fakeGH{}
 	l := newTestLoop(t, 2, rev, successCoder(), gh)
@@ -84,6 +86,7 @@ func TestAgyReviewRefreshesEvidence(t *testing.T) {
 }
 
 func TestAgyReviewFailsClosed(t *testing.T) {
+	requireProcessTier(t)
 	for _, tc := range []string{"missing base", "missing spec", "oversize", "empty", "binary", "canceled"} {
 		t.Run(tc, func(t *testing.T) {
 			rev := &fakeReviewer{}
@@ -130,6 +133,7 @@ func untrackReviewRules(t *testing.T, dir string, files ...string) {
 }
 
 func TestAgyReviewWithoutTrackedRules(t *testing.T) {
+	requireProcessTier(t)
 	for _, tc := range []struct {
 		name      string
 		untracked []string
@@ -172,6 +176,7 @@ func TestAgyReviewWithoutTrackedRules(t *testing.T) {
 }
 
 func TestAgyReviewWithoutRulesFailsOnMissingSpec(t *testing.T) {
+	requireProcessTier(t)
 	rev := &fakeReviewer{}
 	gh := &fakeGH{}
 	l := newTestLoop(t, 1, rev, successCoder(), gh)
@@ -191,6 +196,7 @@ func TestAgyReviewWithoutRulesFailsOnMissingSpec(t *testing.T) {
 }
 
 func TestAgyEvidenceBeyondArgumentLimit(t *testing.T) {
+	requireProcessTier(t)
 	dir := t.TempDir()
 	reviewFixture(t, dir)
 	content := strings.Repeat("abcdef", 25000) + "tail-marker"

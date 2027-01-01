@@ -88,6 +88,7 @@ func newAdjacentTaskRepo(t *testing.T, branch string) (string, string, string) {
 
 func newTaskRoot(t *testing.T, branch string) (dir, head, main string) {
 	t.Helper()
+	requireProcessTier(t)
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git binary not available")
 	}
@@ -373,6 +374,7 @@ func TestHostRepairerWithMissingManagerFailsBeforeCheckingMerge(t *testing.T) {
 }
 
 func TestHostRepairerChecksPinnedMain(t *testing.T) {
+	requireProcessTier(t)
 	f := gittest.NewTaskFixture(t)
 	remote := t.TempDir()
 	gitFixture(t, remote, "init", "--bare", "-q")

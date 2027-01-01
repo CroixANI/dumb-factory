@@ -56,6 +56,7 @@ func TestImplementationRetryPromptGoldens(t *testing.T) {
 
 func newImplementationCheckout(t *testing.T) (string, *git.EditSession) {
 	t.Helper()
+	requireProcessTier(t)
 	clone, _ := gittest.NewOriginClone(t)
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	wm, err := git.NewWorktreeManager(clone, "o", "r")

@@ -23,6 +23,7 @@ var deliveryGitPaths = []deliveryGitPath{
 
 func installDeliveryGit(t *testing.T, mode string) string {
 	t.Helper()
+	requireProcessTier(t)
 	bin := t.TempDir()
 	testcmd.Install(t, filepath.Join(bin, "git"), mode)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -30,6 +31,7 @@ func installDeliveryGit(t *testing.T, mode string) string {
 }
 
 func TestDeliveryGitProcessGroupIgnoresTerminalInterrupt(t *testing.T) {
+	requireProcessTier(t)
 	testcmd.InForegroundGroup(t, func(interrupt func()) {
 		for _, path := range deliveryGitPaths {
 			bin := installDeliveryGit(t, "await-release")

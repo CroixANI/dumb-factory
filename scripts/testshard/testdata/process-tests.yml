@@ -1,0 +1,22 @@
+jobs:
+  sharded:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Test
+        env: &test-env
+          TEST_FLAGS: -short -race
+          SWITCH: '1'
+        run: &run-tests go run ./scripts/testshard -record "$RUNNER_TEMP/test-time.json" delivery 1/1 $TEST_FLAGS
+
+  shared:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Test
+        env: *test-env
+        run: go run ./scripts/testshard rest $TEST_FLAGS
+
+  budget:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Compare the test times with the budget
+        run: go run ./scripts/testshard budget delivery/1 rest
