@@ -13,8 +13,6 @@ import (
 
 const claudeTotalsEntryType = "cost-state"
 
-var ErrNoClaudeSessionTotals = errors.New("no usage totals in the Claude Code log")
-
 type SessionLogUsage struct {
 	Usage           []SessionUsage
 	Partial         bool
@@ -25,6 +23,7 @@ type claudeLogEntry struct {
 	Type       string          `json:"type"`
 	Timestamp  json.RawMessage `json:"timestamp"`
 	ModelUsage json.RawMessage `json:"modelUsage"`
+	Message    json.RawMessage `json:"message"`
 }
 
 type claudeModelTotal struct {
@@ -41,6 +40,13 @@ type claudeCounts struct {
 
 func (c claudeCounts) zero() bool {
 	return c == claudeCounts{}
+}
+
+func (c *claudeCounts) add(other claudeCounts) {
+	c.input += other.input
+	c.output += other.output
+	c.cacheRead += other.cacheRead
+	c.cacheWrite += other.cacheWrite
 }
 
 type claudeModelMark struct {
@@ -114,13 +120,15 @@ type claudeTotalsReader struct {
 	lastTime    time.Time
 	earliestDay string
 	totals      int
+	messages    claudeMessages
 	result      SessionLogUsage
 }
 
-func ReadClaudeSessionTotals(r io.Reader) (SessionLogUsage, error) {
+func ReadClaudeSessionUsage(r io.Reader) (SessionLogUsage, error) {
 	reader := &claudeTotalsReader{
-		marks:   map[string]*claudeModelMark{},
-		buckets: map[[2]string]*claudeBucket{},
+		marks:    map[string]*claudeModelMark{},
+		buckets:  map[[2]string]*claudeBucket{},
+		messages: claudeMessages{},
 	}
 	lines := bufio.NewReader(r)
 	for {
@@ -136,16 +144,16 @@ func ReadClaudeSessionTotals(r io.Reader) (SessionLogUsage, error) {
 		}
 	}
 	if reader.totals == 0 {
-		return SessionLogUsage{}, ErrNoClaudeSessionTotals
+		return reader.messages.usage()
 	}
 	for model, mark := range reader.marks {
 		if mark.costMissing {
 			reader.forgetCosts(model, mark.costMissingDays)
 		}
 	}
-	reader.result.Usage = reader.usage()
+	reader.result.Usage = claudeBucketUsage(reader.buckets)
 	if len(reader.result.Usage) == 0 {
-		return SessionLogUsage{}, fmt.Errorf("read Claude Code log: %w", ErrNoSessionUsage)
+		return SessionLogUsage{}, errNoClaudeSessionUsage
 	}
 	return reader.result, nil
 }
@@ -170,10 +178,14 @@ func (r *claudeTotalsReader) observe(line []byte) {
 	}
 	r.lastTime = at
 	r.earliestDay = earlierDay(r.earliestDay, SessionDay(at))
+	if r.totals == 0 && entry.Type == claudeMessageEntryType {
+		r.messages.observe(at, entry.Message)
+	}
 }
 
 func (r *claudeTotalsReader) total(models map[string]json.RawMessage) {
 	r.totals++
+	r.messages = nil
 	intervalDay := r.earliestDay
 	r.earliestDay = ""
 	var contributions []claudeContribution
@@ -275,17 +287,19 @@ func (r *claudeTotalsReader) assign(contributions []claudeContribution) {
 }
 
 func (r *claudeTotalsReader) add(day string, c claudeContribution) {
-	key := [2]string{day, c.model}
-	bucket := r.buckets[key]
+	bucket := claudeBucketFor(r.buckets, day, c.model)
+	bucket.counts.add(c.counts)
+	bucket.cost += c.cost
+}
+
+func claudeBucketFor(buckets map[[2]string]*claudeBucket, day, model string) *claudeBucket {
+	key := [2]string{day, model}
+	bucket := buckets[key]
 	if bucket == nil {
 		bucket = &claudeBucket{}
-		r.buckets[key] = bucket
+		buckets[key] = bucket
 	}
-	bucket.counts.input += c.counts.input
-	bucket.counts.output += c.counts.output
-	bucket.counts.cacheRead += c.counts.cacheRead
-	bucket.counts.cacheWrite += c.counts.cacheWrite
-	bucket.cost += c.cost
+	return bucket
 }
 
 func (r *claudeTotalsReader) settleCost(c claudeContribution, day string) {
@@ -307,9 +321,9 @@ func (r *claudeTotalsReader) forgetCosts(model string, days []string) {
 	}
 }
 
-func (r *claudeTotalsReader) usage() []SessionUsage {
-	usage := make([]SessionUsage, 0, len(r.buckets))
-	for key, bucket := range r.buckets {
+func claudeBucketUsage(buckets map[[2]string]*claudeBucket) []SessionUsage {
+	usage := make([]SessionUsage, 0, len(buckets))
+	for key, bucket := range buckets {
 		input := bucket.counts.input + bucket.counts.cacheRead + bucket.counts.cacheWrite
 		entry := SessionUsage{
 			Day:   key[0],

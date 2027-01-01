@@ -18,14 +18,14 @@ func readClaudeTotalsFixture(t *testing.T, name string) (SessionLogUsage, error)
 		t.Fatal(err)
 	}
 	defer func() { _ = f.Close() }()
-	return ReadClaudeSessionTotals(f)
+	return ReadClaudeSessionUsage(f)
 }
 
 func mustReadClaudeTotalsFixture(t *testing.T, name string) SessionLogUsage {
 	t.Helper()
 	got, err := readClaudeTotalsFixture(t, name)
 	if err != nil {
-		t.Fatalf("ReadClaudeSessionTotals(%s): %v", name, err)
+		t.Fatalf("ReadClaudeSessionUsage(%s): %v", name, err)
 	}
 	return got
 }
@@ -82,7 +82,7 @@ func TestClaudeTotalsSplitByModelAndUTCDay(t *testing.T) {
 func TestClaudeTotalsCountCacheCategoriesOnceInInput(t *testing.T) {
 	log := `{"type":"user","timestamp":"2027-01-01T09:00:00Z"}` + "\n" +
 		`{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":10,"outputTokens":4,"cacheReadInputTokens":200,"cacheCreationInputTokens":30,"costUSD":0.5}}}` + "\n"
-	got, err := ReadClaudeSessionTotals(strings.NewReader(log))
+	got, err := ReadClaudeSessionUsage(strings.NewReader(log))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestClaudeModelMissingFromLaterTotalIsPartial(t *testing.T) {
 		`{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":10,"outputTokens":1,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":1},"claude-haiku-5-5":{"inputTokens":4,"outputTokens":2,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":0.25}}}` + "\n" +
 		`{"type":"assistant","timestamp":"2027-01-01T09:05:00Z"}` + "\n" +
 		`{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":15,"outputTokens":3,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":1.5}}}` + "\n"
-	got, err := ReadClaudeSessionTotals(strings.NewReader(log))
+	got, err := ReadClaudeSessionUsage(strings.NewReader(log))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestClaudeCostAfterUnreportedCostStaysUnknownForThatDay(t *testing.T) {
 		`{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":20,"outputTokens":2,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":5}}}` + "\n" +
 		`{"type":"user","timestamp":"2027-01-02T10:00:00Z"}` + "\n" +
 		`{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":30,"outputTokens":3,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":7}}}` + "\n"
-	got, err := ReadClaudeSessionTotals(strings.NewReader(log))
+	got, err := ReadClaudeSessionUsage(strings.NewReader(log))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +167,7 @@ func TestClaudeCostAfterUnreportedCostOnSameDayIsRecovered(t *testing.T) {
 		`{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":20,"outputTokens":2,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":5}}}` + "\n" +
 		`{"type":"user","timestamp":"2027-01-01T10:00:00Z"}` + "\n" +
 		`{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":30,"outputTokens":3,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":7}}}` + "\n"
-	got, err := ReadClaudeSessionTotals(strings.NewReader(log))
+	got, err := ReadClaudeSessionUsage(strings.NewReader(log))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestClaudeCostGapWithoutSameDayRecoveryStaysUnknown(t *testing.T) {
 				`{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":20,"outputTokens":2,"cacheReadInputTokens":0,"cacheCreationInputTokens":0}}}` + "\n" +
 				`{"type":"user","timestamp":"2027-01-01T11:00:00Z"}` + "\n" +
 				closing + "\n"
-			got, err := ReadClaudeSessionTotals(strings.NewReader(log))
+			got, err := ReadClaudeSessionUsage(strings.NewReader(log))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -215,7 +215,7 @@ func TestClaudeModelRecoveredOnLaterDayHasApproximateDays(t *testing.T) {
 				`{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":15,"outputTokens":3,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":1.5}` + gapEntry + `}}` + "\n" +
 				`{"type":"assistant","timestamp":"2027-01-01T09:00:00Z"}` + "\n" +
 				`{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":15,"outputTokens":3,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":1.5},"claude-haiku-5-5":{"inputTokens":9,"outputTokens":4,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":0.5}}}` + "\n"
-			got, err := ReadClaudeSessionTotals(strings.NewReader(log))
+			got, err := ReadClaudeSessionUsage(strings.NewReader(log))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -235,7 +235,7 @@ func TestClaudeModelRecoveredOnLaterDayHasApproximateDays(t *testing.T) {
 func TestClaudeInvalidModelTotalIsLeftOutAndPartial(t *testing.T) {
 	log := `{"type":"user","timestamp":"2027-01-01T09:00:00Z"}` + "\n" +
 		`{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":10,"outputTokens":1,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":1},"../model":{"inputTokens":4,"outputTokens":2,"cacheReadInputTokens":0,"cacheCreationInputTokens":0},"claude-haiku-5-5":{"inputTokens":-1,"outputTokens":2,"cacheReadInputTokens":0,"cacheCreationInputTokens":0}}}` + "\n"
-	got, err := ReadClaudeSessionTotals(strings.NewReader(log))
+	got, err := ReadClaudeSessionUsage(strings.NewReader(log))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,19 +247,17 @@ func TestClaudeInvalidModelTotalIsLeftOutAndPartial(t *testing.T) {
 	})
 }
 
-func TestClaudeLogWithoutTotalsHasNoUsage(t *testing.T) {
-	_, err := readClaudeTotalsFixture(t, "no-totals.jsonl")
-	if !errors.Is(err, ErrNoClaudeSessionTotals) {
-		t.Fatalf("err = %v, want %v", err, ErrNoClaudeSessionTotals)
-	}
-	if !strings.Contains(err.Error(), "Claude Code") {
-		t.Fatalf("err = %q, want the harness name", err)
-	}
+func TestClaudeLogWithoutTotalsCountsMessagesWithUnknownCost(t *testing.T) {
+	got := mustReadClaudeTotalsFixture(t, "no-totals.jsonl")
+	assertClaudeUsage(t, got, SessionLogUsage{
+		Partial: true,
+		Usage:   []SessionUsage{{Day: "2027-01-01", Model: "claude-opus-5-5", SessionTokens: claudeSessionTokens(10, 5, 0, 0)}},
+	})
 }
 
 func TestClaudeTotalsWithoutAnyTimeHaveNoUsage(t *testing.T) {
 	log := `{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":10,"outputTokens":1,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":1}}}` + "\n"
-	_, err := ReadClaudeSessionTotals(strings.NewReader(log))
+	_, err := ReadClaudeSessionUsage(strings.NewReader(log))
 	if !errors.Is(err, ErrNoSessionUsage) || !strings.Contains(err.Error(), "Claude Code") {
 		t.Fatalf("err = %v, want %v naming Claude Code", err, ErrNoSessionUsage)
 	}
@@ -277,7 +275,7 @@ func TestClaudeMalformedTotalsPreservePriorUsage(t *testing.T) {
 		"unrelated": `{"type":"user","modelUsage":[]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, err := ReadClaudeSessionTotals(strings.NewReader(first + entry + "\n"))
+			got, err := ReadClaudeSessionUsage(strings.NewReader(first + entry + "\n"))
 			if err != nil {
 				t.Fatal(err)
 			}
