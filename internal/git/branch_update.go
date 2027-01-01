@@ -21,7 +21,7 @@ func (m *WorktreeManager) VerifyBranchUpdate(ctx context.Context, branch, previo
 	}
 	defer m.mu.Unlock()
 	if err := retryFetch(ctx, m.wait, func() error {
-		_, err := m.git(ctx, "fetch", "origin", "main", "+"+updated+":refs/remotes/origin/"+branch)
+		_, err := m.git(ctx, "fetch", "origin", "main", updated, liveTrackingRefspec(branch))
 		return err
 	}); err != nil {
 		return err
@@ -57,6 +57,10 @@ func (m *WorktreeManager) VerifyBranchUpdate(ctx context.Context, branch, previo
 		return fmt.Errorf("%w: the tree of %s has other changes", ErrNotBranchUpdate, updated)
 	}
 	return nil
+}
+
+func liveTrackingRefspec(branch string) string {
+	return "+refs/heads/" + branch + "*:refs/remotes/origin/" + branch + "*"
 }
 
 func (m *WorktreeManager) FastForward(ctx context.Context, dir, from, to string) error {
