@@ -234,6 +234,10 @@ func (r *ReviewRecords) save(rec ReviewRecord, guardedDispatch bool) (ReviewReco
 		}
 	}
 
+	return r.persist(rec, write)
+}
+
+func (r *ReviewRecords) persist(rec ReviewRecord, write func(string, []byte) error) (ReviewRecord, error) {
 	if rec.Revision == math.MaxUint64 {
 		return ReviewRecord{}, fmt.Errorf("%w: revision counter is exhausted", ErrReviewRecordInvalid)
 	}

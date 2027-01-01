@@ -164,11 +164,13 @@ func TestDrainFixPushStartsNoReview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantPhase(t, "pushed fix", rec, store.ReviewPhasePush, 1, head, fix)
-	wantCoverage(t, "pushed fix", rec, store.ReviewCoverageIntentsV1)
-	wantEffects(t, "pushed fix", rec,
-		commentEffect(t, d.marker(1, head), store.ReviewEffectConfirmed, "IC_1"),
-		pushEffect(1, head, fix, store.ReviewEffectConfirmed))
+	wantPhase(t, "next review", rec, store.ReviewPhaseReview, 2, fix, "")
+	wantCoverage(t, "next review", rec, store.ReviewCoverageIntentsV1)
+	if len(rec.Effects) != 0 || len(rec.ResumeFixes) != 1 ||
+		rec.ResumeFixes[0].Review != commentEffect(t, d.marker(1, head), store.ReviewEffectConfirmed, "IC_1") ||
+		rec.ResumeFixes[0].Push != pushEffect(1, head, fix, store.ReviewEffectConfirmed) {
+		t.Fatalf("next review lost the confirmed fix: %+v", rec)
+	}
 	if dec.Action != ResumeActionReview || dec.Round != 2 || dec.HeadSHA != fix || dec.FixSHA != "" {
 		t.Fatalf("decision = %+v, want the round 2 review of the pushed fix", dec)
 	}
@@ -376,5 +378,85 @@ func TestResumeStepStartsNoTurnDuringShutdown(t *testing.T) {
 	}
 	if f.remoteHead() != before {
 		t.Fatal("a refused step published a commit")
+	}
+}
+
+func drainedSecondFix(t *testing.T) *resumeExecutionFixture {
+	t.Helper()
+	f := newResumeExecutionFixture(t, func(t *testing.T, head string) ResumeInput {
+		in := reviewRow(t, head)
+		in.Record, in.RecordErr = store.ReviewRecord{}, store.ErrReviewRecordMissing
+		return in
+	}, "")
+	f.cfg.Reviewer.MaxRounds = 3
+	f.work.reviewer.onCall = nil
+	rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), requestChanges()}}
+	coder := successCoder()
+	coder.result.Branch = strPtr(rsBranch)
+	stop := shutdown.New(context.Background())
+	coder.onCall = func() {
+		if coder.calls == 2 {
+			stop.Stop()
+		}
+	}
+	gh := &fakeGH{}
+	gh.headFn = func(int) (string, error) {
+		if coder.calls == 2 {
+			return f.work.head, nil
+		}
+		return publishedSHA(coder.calls), nil
+	}
+	l := newTestLoop(t, 3, rev, coder, gh)
+	l.issue.Number, l.prURL, l.branch = 97, rsPR, rsBranch
+	l.snapshot = func(_ context.Context, _, _ string) (github.PRSnapshot, error) {
+		s := draftSnapshot(gh.publishedHead())
+		s.URL, s.Number, s.HeadRefName = rsPR, handoffPR, rsBranch
+		return s, nil
+	}
+	logs := &syncBuffer{}
+	l.logger = slog.New(slog.NewTextHandler(logs, nil))
+	l.checkpoint = newReviewCheckpoint(f.recs, 97, rsPR, rsBranch, l.logger)
+	client := f.gh.client()
+	l.checkpoint.reads = commentReads{evidence: client.FetchPREligibilityEvidence, history: client.FetchPRHistory}
+	l.comment = func(_ context.Context, _, _, body string) error {
+		f.gh.set(func(g *authGH) { g.head = gh.publishedHead() })
+		f.post(body)
+		return nil
+	}
+	if got := l.run(stop.Execution()); got != reviewCanceled || len(gh.pushes) != 2 || gh.publishedHead() != f.work.head {
+		t.Fatalf("drain = %v, pushes = %v, head = %s, log = %s", got, gh.pushes, gh.publishedHead(), logText(logs))
+	}
+	f.gh.set(func(g *authGH) { g.head = f.work.head })
+	reopenLegacyRecords(t, f.authEnv)
+	return f
+}
+
+func TestResumeAfterSecondDrainedFixPublishesOnce(t *testing.T) {
+	f := drainedSecondFix(t)
+	f.interrupt(t, "comment", f.work.head)
+	if rec := f.record(); rec.Round != 3 || len(rec.ResumeFixes) != 2 || len(rec.Effects) != 1 || rec.Effects[0].State != store.ReviewEffectPending {
+		t.Fatalf("interrupted publication = %+v", rec)
+	}
+	result, err := f.run(context.Background(), f.work.head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Target.Head != f.work.head || f.gh.draft || f.work.reviewer.calls != 1 || f.work.coder.calls() != 0 ||
+		!slices.Equal(f.effects, []string{"comment", "comment", "comment", "ready"}) ||
+		!strings.Contains(f.bodies[2], "round 3/3") || !strings.Contains(f.bodies[2], f.work.head) {
+		t.Fatalf("result = %+v, effects = %v, reviews = %d", result, f.effects, f.work.reviewer.calls)
+	}
+	if _, err := f.recs.Load(handoffPR); !errors.Is(err, store.ErrReviewRecordMissing) {
+		t.Fatalf("record after Ready: %v", err)
+	}
+}
+
+func TestResumeAfterDrainedFixRejectsEditedFirstReview(t *testing.T) {
+	f := drainedSecondFix(t)
+	f.gh.set(func(g *authGH) { g.comments[0].Edited = true; g.comments[0].LastEditedAt = g.comments[1].CreatedAt })
+	_, err := f.run(context.Background(), f.work.head)
+	wantAuthRefusal(t, err, ResumeRefusedUnsettled)
+	if f.work.reviewer.calls != 0 || !slices.Equal(f.effects, []string{"comment", "comment"}) {
+		t.Fatalf("edited first review allowed work: %v", f.effects)
 	}
 }
