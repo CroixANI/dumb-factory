@@ -813,6 +813,9 @@ func TestIssueMonitorReportsQuotaStopAfterFailedRead(t *testing.T) {
 		{name: "second signal", failures: alwaysStale, onWait: func(c *shutdown.Controller) { c.Force() }, want: monitorEscalated, waits: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.writes != "" {
+				requireProcessTier(t)
+			}
 			writes := recordReadyReportWrites(t)
 			written := func() string {
 				if !testcmd.Exists(writes) {

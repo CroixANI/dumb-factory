@@ -84,7 +84,7 @@ go run ./scripts/testshard rest -short -race
 | Tier | What it adds | Local command |
 | --- | --- | --- |
 | Short | every test outside the next two tiers | `go test -short -race ./...` |
-| Process | `internal/delivery` tests that start processes, such as `git`, or install fake `gh` or agent executables | the same command with `DUMB_FACTORY_TEST_PROCESSES=1` in the environment |
+| Process | `internal/delivery` tests that start processes, such as `git` or fake `gh` and agent executables | the same command with `DUMB_FACTORY_TEST_PROCESSES=1` in the environment |
 | Full | expensive integration scenarios: the legacy CLI recovery flow, extended restart and intervention cases, and real process delays | `go test -race ./...` |
 
 Each tier includes the tiers above it. Without `-short` every tier runs, and the
@@ -104,8 +104,10 @@ DUMB_FACTORY_TEST_PROCESSES=1 go test -short -race -run '^TestResumeStep' ./inte
 ```
 
 New tests run in the short tier by default. In `internal/delivery`, call
-`requireProcessTier(t)` first in a test that starts a process or installs a fake
-executable. A fixture that always does so makes the call itself. Keep the
+`requireProcessTier(t)` first in a test that starts a process. If only some
+subtests start one, make the call first in those subtests. A test that installs a
+fake executable only to detect forbidden calls starts no process and stays in the
+short tier. A fixture that always starts a process makes the call itself. Keep the
 publication matrix, preserved push checks, recovery smoke tests and CI retry
 budget out of the full tier, so that pull requests run them. Use
 `requireFullSuite(t)` in individual delivery tests only for expensive
