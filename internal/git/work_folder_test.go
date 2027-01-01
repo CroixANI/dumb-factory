@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"dumb-factory/internal/git/gittest"
@@ -68,6 +69,10 @@ func initRepository(t *testing.T, dir string, remotes ...string) {
 	}
 }
 
+func rawPath(parts ...string) string {
+	return strings.Join(parts, string(filepath.Separator))
+}
+
 func noGit(t *testing.T) Runner {
 	return func(context.Context, string, ...string) (string, error) {
 		t.Helper()
@@ -121,10 +126,12 @@ func TestResolveWorkFolderRelativeAndLinkedPaths(t *testing.T) {
 	mkdirs(t, filepath.Join(project, "sub"))
 	link := filepath.Join(base, "link")
 	symlinkOrSkip(t, project, link)
+	subLink := filepath.Join(base, "sub-link")
+	symlinkOrSkip(t, rawPath("project", "sub"), subLink)
 	chdir(t, base)
 
 	want := WorkFolder{Path: project, Exists: true, Repo: "example/project"}
-	for _, dir := range []string{"project", "./project/sub/..", "link", link, filepath.Join("link", "sub", "..")} {
+	for _, dir := range []string{"project", "./project/sub/..", "link", link, rawPath("link", "sub", ".."), rawPath("sub-link", ".."), rawPath(subLink, "..")} {
 		got, err := resolveWorkFolder(context.Background(), dir, []string{factoryRoot}, hostcmd.Git)
 		if err != nil || got != want {
 			t.Errorf("resolveWorkFolder(%q) = %+v, %v; want %+v", dir, got, err, want)
@@ -146,8 +153,19 @@ func TestResolveWorkFolderDeletedFolder(t *testing.T) {
 	}
 	link := filepath.Join(base, "link")
 	symlinkOrSkip(t, parent, link)
+	alias := filepath.Join(base, "alias")
+	symlinkOrSkip(t, removed, alias)
+	relativeAlias := filepath.Join(base, "relative-alias")
+	symlinkOrSkip(t, rawPath("worktrees", "issue-2"), relativeAlias)
 
-	for _, dir := range []string{removed, filepath.Join(link, "issue-2"), filepath.Join(link, "issue-2", "deep", "..")} {
+	for _, dir := range []string{
+		removed,
+		filepath.Join(link, "issue-2"),
+		rawPath(link, "issue-2", "deep", ".."),
+		alias,
+		relativeAlias,
+		rawPath(alias, "deep", ".."),
+	} {
 		got, err := resolveWorkFolder(context.Background(), dir, []string{factoryRoot}, noGit(t))
 		if err != nil || got != (WorkFolder{Path: removed}) {
 			t.Errorf("resolveWorkFolder(%s) = %+v, %v; want missing %s", dir, got, err, removed)
@@ -156,6 +174,9 @@ func TestResolveWorkFolderDeletedFolder(t *testing.T) {
 	nested := filepath.Join(base, "gone", "a", "b")
 	if got, err := resolveWorkFolder(context.Background(), nested, []string{factoryRoot}, noGit(t)); err != nil || got != (WorkFolder{Path: nested}) {
 		t.Errorf("resolveWorkFolder(%s) = %+v, %v", nested, got, err)
+	}
+	if got, err := resolveWorkFolder(context.Background(), rawPath(base, "gone", "..", "worktrees"), []string{factoryRoot}, hostcmd.Git); err != nil || got != (WorkFolder{Path: parent, Exists: true}) {
+		t.Errorf("resolveWorkFolder(gone/../worktrees) = %+v, %v", got, err)
 	}
 }
 
@@ -193,9 +214,12 @@ func TestResolveWorkFolderRejectsFactoryPaths(t *testing.T) {
 func TestResolveWorkFolderRejectsLinksIntoFactory(t *testing.T) {
 	base, factoryRoot := workFolderSandbox(t)
 	worktree := filepath.Join(factoryRoot, "example-project", "20270101-000000-pid-1", "worktrees", "issue-3")
+	deleted := filepath.Join(filepath.Dir(worktree), "issue-4")
 	outside := filepath.Join(base, "outside")
-	mkdirs(t, worktree, outside)
+	mkdirs(t, filepath.Join(worktree, "sub"), outside)
 	symlinkOrSkip(t, worktree, filepath.Join(outside, "into-factory"))
+	symlinkOrSkip(t, filepath.Join(worktree, "sub"), filepath.Join(outside, "into-factory-sub"))
+	symlinkOrSkip(t, deleted, filepath.Join(outside, "into-deleted"))
 	symlinkOrSkip(t, outside, filepath.Join(factoryRoot, "to-outside"))
 	rootLink := filepath.Join(base, "cache-link")
 	symlinkOrSkip(t, filepath.Dir(factoryRoot), rootLink)
@@ -206,6 +230,9 @@ func TestResolveWorkFolderRejectsLinksIntoFactory(t *testing.T) {
 	}{
 		{filepath.Join(outside, "into-factory"), factoryRoot},
 		{filepath.Join(outside, "into-factory", "removed"), factoryRoot},
+		{rawPath(outside, "into-factory-sub", ".."), factoryRoot},
+		{filepath.Join(outside, "into-deleted"), factoryRoot},
+		{filepath.Join(outside, "into-deleted", "sub"), factoryRoot},
 		{filepath.Join(factoryRoot, "to-outside"), factoryRoot},
 		{worktree, filepath.Join(rootLink, appDirName)},
 		{filepath.Join(rootLink, appDirName, "example-project"), factoryRoot},
@@ -246,6 +273,11 @@ func TestResolveWorkFolderErrors(t *testing.T) {
 	gittest.WriteFile(t, base, "file", "x\n")
 	if _, err := resolveWorkFolder(context.Background(), filepath.Join(base, "file"), roots, noGit(t)); err == nil {
 		t.Error("resolveWorkFolder(file) succeeded")
+	}
+	loop := filepath.Join(base, "loop")
+	symlinkOrSkip(t, loop, loop)
+	if _, err := resolveWorkFolder(context.Background(), filepath.Join(loop, "sub"), roots, noGit(t)); err == nil {
+		t.Error("resolveWorkFolder(loop) succeeded")
 	}
 	project := filepath.Join(base, "project")
 	initRepository(t, project, "https://github.com/example/project")

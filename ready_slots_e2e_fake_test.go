@@ -28,7 +28,6 @@ const (
 	slotsE2EStopped   = "automation-stopped"
 	slotsE2EPRBase    = 100
 	slotsE2EAccount   = 7
-	slotsE2EStaleLock = 5 * time.Second
 )
 
 type slotsE2EIssue struct {
@@ -91,10 +90,6 @@ func updateSlotsE2E(t *testing.T, dir string, change func(*slotsE2EGitHub) bool)
 		}
 		if !errors.Is(err, os.ErrExist) || time.Now().After(deadline) {
 			t.Fatalf("lock fake GitHub: %v", err)
-		}
-		if info, statErr := os.Stat(lock); statErr == nil && time.Since(info.ModTime()) > slotsE2EStaleLock {
-			_ = os.Remove(lock)
-			continue
 		}
 		time.Sleep(2 * time.Millisecond)
 	}

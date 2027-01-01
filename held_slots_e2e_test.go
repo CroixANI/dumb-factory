@@ -8,14 +8,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/git/gittest"
 	"dumb-factory/internal/store"
 )
-
-const heldSlotsE2EPlacementWait = 10 * time.Second
 
 func TestRestartUpdatesAReadyPRBesideABusySlotCLIEndToEnd(t *testing.T) {
 	requireOwnerPRsE2E(t)
@@ -166,25 +163,11 @@ func (f *resumeE2E) waitUpdates(issue, want int) {
 
 func (f *resumeE2E) requireWaits(inSlots, inBackground []int) {
 	f.t.Helper()
-	deadline := time.Now().Add(heldSlotsE2EPlacementWait)
-	for {
-		slots, background := f.prPlacement()
-		if slices.Equal(slots, inSlots) && slices.Equal(background, inBackground) {
-			return
-		}
-		if time.Now().After(deadline) {
-			f.t.Fatalf("PRs wait in slots %v and in the background %v, want %v and %v", slots, background, inSlots, inBackground)
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-}
-
-func (f *resumeE2E) prPlacement() (slots, background []int) {
-	f.t.Helper()
 	state, err := f.store.ReadState()
 	if err != nil {
 		f.t.Fatal(err)
 	}
+	var slots, background []int
 	for _, slot := range state.SlotActivity {
 		if slot.Busy && slot.Stage == store.StageWaitingMerge {
 			slots = append(slots, slot.IssueNumber)
@@ -193,5 +176,7 @@ func (f *resumeE2E) prPlacement() (slots, background []int) {
 	for _, wait := range state.Waiting {
 		background = append(background, wait.IssueNumber)
 	}
-	return slots, background
+	if !slices.Equal(slots, inSlots) || !slices.Equal(background, inBackground) {
+		f.t.Fatalf("PRs wait in slots %v and in the background %v, want %v and %v", slots, background, inSlots, inBackground)
+	}
 }
