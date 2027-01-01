@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -133,7 +134,15 @@ func TestListCodexLogsFindsActiveAndArchivedLogs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{archived, active}; !reflect.DeepEqual(logs.Paths, want) || logs.UnreadableDirs != 0 {
+	var want []string
+	for _, path := range []string{archived, active} {
+		resolved, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want = append(want, resolved)
+	}
+	if !reflect.DeepEqual(logs.Paths, want) || logs.UnreadableDirs != 0 {
 		t.Fatalf("logs = %q (%d unreadable), want %q", logs.Paths, logs.UnreadableDirs, want)
 	}
 	empty, err := ListCodexLogs(filepath.Join(home, "missing"))
@@ -334,5 +343,45 @@ func TestReadCodexLogMetaReadsParentAndFork(t *testing.T) {
 		head: `{"type":"session_meta","payload":{"id":"review","cwd":"/work/a","source":{"subagent":"review"}}}`})
 	if meta, err := ReadCodexLogMeta(review); err != nil || meta.ParentID != "" {
 		t.Fatalf("review meta = %+v, %v", meta, err)
+	}
+}
+
+func TestReadCodexSessionUsageRejectsMalformedSpawnParent(t *testing.T) {
+	root := codexTestSession{dir: codexTestActive, started: "09-00-00", id: "root", calls: []codexTestCall{codexTestCallAt("root", "r-root", 1, 100, 100)}}
+	for name, spawn := range map[string]string{
+		"numeric parent":      `{"parent_thread_id":7,"depth":1}`,
+		"null parent":         `{"parent_thread_id":null,"depth":1}`,
+		"missing parent":      `{"depth":1}`,
+		"empty parent":        `{"parent_thread_id":""}`,
+		"invalid parent":      `{"parent_thread_id":"bad.id"}`,
+		"null thread spawn":   `null`,
+		"string thread spawn": `"root"`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			head := `{"type":"session_meta","payload":{"id":"child","cwd":"/work/a","source":{"subagent":{"thread_spawn":` + spawn + `}},"note":"` + privateSessionText + `"}}`
+			home := writeCodexTestHome(t, root, codexTestSession{dir: codexTestArchived, started: "09-05-00", id: "child", head: head, calls: []codexTestCall{
+				codexTestCallAt("child", "r-child", 2, 40, 40),
+			}})
+			_, err := ReadCodexSessionUsage(home, "child", allowCodexTestFolder)
+			if !errors.Is(err, errCodexSpawnParent) {
+				t.Fatalf("child: error %v, want %v", err, errCodexSpawnParent)
+			}
+			if strings.Contains(err.Error(), "PRIVATE") {
+				t.Fatalf("child: error reveals log contents: %v", err)
+			}
+			wantCodexTestUsage(t, readCodexTestUsage(t, home, "root"), "root", 100, true)
+		})
+	}
+}
+
+func TestReadCodexLogMetaAcceptsSourcesWithoutSpawn(t *testing.T) {
+	home := t.TempDir()
+	for i, source := range []string{`"cli"`, `"exec"`, `{"subagent":"review"}`, `{"subagent":{"other":"compact"}}`, `null`} {
+		id := "session" + strconv.Itoa(i)
+		path := writeCodexTestSession(t, home, codexTestSession{dir: codexTestActive, started: "09-0" + strconv.Itoa(i) + "-00", id: id,
+			head: `{"type":"session_meta","payload":{"id":"` + id + `","source":` + source + `}}`})
+		if meta, err := ReadCodexLogMeta(path); err != nil || meta.ID != id || meta.ParentID != "" {
+			t.Errorf("source %s: meta = %+v, %v", source, meta, err)
+		}
 	}
 }

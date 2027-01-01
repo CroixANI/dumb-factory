@@ -26,6 +26,7 @@ const (
 var (
 	ErrRelativeCodexHome = errors.New(codexHomeVariable + " must be an absolute path")
 	errCodexSessionMeta  = errors.New("first entry of the codex log is not a readable session_meta")
+	errCodexSpawnParent  = errors.New("codex subagent log has no valid parent thread")
 )
 
 type CodexLogs struct {
@@ -121,11 +122,15 @@ type codexSessionMeta struct {
 }
 
 type codexSessionSource struct {
-	Subagent struct {
-		ThreadSpawn struct {
-			ParentThreadID string `json:"parent_thread_id"`
-		} `json:"thread_spawn"`
-	} `json:"subagent"`
+	Subagent json.RawMessage `json:"subagent"`
+}
+
+type codexSubagentSource struct {
+	ThreadSpawn json.RawMessage `json:"thread_spawn"`
+}
+
+type codexThreadSpawn struct {
+	ParentThreadID string `json:"parent_thread_id"`
 }
 
 func ReadCodexLogMeta(path string) (SessionLogMeta, error) {
@@ -137,16 +142,32 @@ func ReadCodexLogMeta(path string) (SessionLogMeta, error) {
 	if json.Unmarshal(head, &entry) != nil || entry.Type != codexSessionMetaEntry || entry.Payload.ID == "" {
 		return SessionLogMeta{}, errCodexSessionMeta
 	}
-	var source codexSessionSource
-	if json.Unmarshal(entry.Payload.Source, &source) != nil {
-		source = codexSessionSource{}
+	parent, err := codexSpawnParent(entry.Payload.Source)
+	if err != nil {
+		return SessionLogMeta{}, err
 	}
 	return SessionLogMeta{
 		ID:         entry.Payload.ID,
-		ParentID:   source.Subagent.ThreadSpawn.ParentThreadID,
+		ParentID:   parent,
 		ForkedFrom: entry.Payload.ForkedFromID,
 		Folder:     entry.Payload.Cwd,
 	}, nil
+}
+
+func codexSpawnParent(raw json.RawMessage) (string, error) {
+	var source codexSessionSource
+	if json.Unmarshal(raw, &source) != nil {
+		return "", nil
+	}
+	var subagent codexSubagentSource
+	if json.Unmarshal(source.Subagent, &subagent) != nil || subagent.ThreadSpawn == nil {
+		return "", nil
+	}
+	var spawn codexThreadSpawn
+	if json.Unmarshal(subagent.ThreadSpawn, &spawn) != nil || !ValidSessionID(spawn.ParentThreadID) {
+		return "", errCodexSpawnParent
+	}
+	return spawn.ParentThreadID, nil
 }
 
 func ReadCodexSessionUsage(home, sessionID string, checkFolder func(string) error) (CodexSessionUsage, error) {
