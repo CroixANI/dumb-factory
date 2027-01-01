@@ -234,7 +234,7 @@ func (a *Attempt) read(name string, limit int64) ([]byte, error) {
 		return nil, err
 	}
 	path := filepath.Join(a.dir, name)
-	info, err := privateResumeEntry(path, false)
+	info, err := privateResumeEntry(path)
 	if err != nil {
 		return nil, err
 	}
@@ -356,7 +356,7 @@ func (a *Attempt) Cleanup() error {
 			return err
 		}
 		path := filepath.Join(a.dir, name)
-		info, err := privateResumeEntry(path, false)
+		info, err := privateResumeEntry(path)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}

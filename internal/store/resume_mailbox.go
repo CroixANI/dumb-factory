@@ -111,7 +111,7 @@ func (l *RepoLock) StartResumeMailbox() (*ResumeMailbox, error) {
 		lock: l, dir: dir, owner: resumeOwner{resumeVersion, l.repo, generation},
 		now: time.Now, seen: make(map[string]*resumeReceipt),
 	}
-	if err := m.checkLock(); err != nil {
+	if err := m.lock.checkPath(); err != nil {
 		return nil, err
 	}
 	if err := dir.write(context.Background(), resumeOwnerFile, m.owner, true); err != nil {
@@ -219,35 +219,17 @@ func (m *ResumeMailbox) scan(ctx context.Context) ([]*ResumeAdmission, error) {
 
 func (m *ResumeMailbox) inspect(entry os.DirEntry) (ResumeRequest, bool) {
 	var req ResumeRequest
-	name := entry.Name()
 	if !entry.Type().IsRegular() {
 		return req, false
 	}
-	now := m.clock()
-	kind, id, deadline, ok := resumeFileName(name)
+	id, deadline, ok := m.dir.pendingRequest(entry, m.clock())
 	if !ok {
-		if isResumeArtifact(name) {
-			if info, err := entry.Info(); err == nil && now.Sub(info.ModTime()) >= ResumeRequestTimeout+resumeGrace {
-				_ = m.dir.remove(name)
-			}
-		}
-		return req, false
-	}
-	if !now.Before(deadline.Add(resumeGrace)) {
-		_ = m.dir.remove(name)
-		return req, false
-	}
-	if kind == "request" && deadline.After(now.Add(ResumeRequestTimeout)) {
-		_ = m.dir.remove(name)
-		return req, false
-	}
-	if kind != "request" || !liveResumeDeadline(now, deadline) {
 		return req, false
 	}
 	if _, ok := m.seen[id]; ok {
 		return req, false
 	}
-	if err := m.dir.read(name, &req, resumeRequestFields); err != nil {
+	if err := m.dir.read(entry.Name(), &req, resumeRequestFields); err != nil {
 		return req, false
 	}
 	valid := req.Version == resumeVersion && req.Generation == m.owner.Generation &&
@@ -306,20 +288,8 @@ func (m *ResumeMailbox) clock() time.Time {
 	return m.lastNow
 }
 
-func (m *ResumeMailbox) checkLock() error {
-	info, err := m.lock.f.Stat()
-	if err != nil {
-		return err
-	}
-	pathInfo, err := privateResumeEntry(m.lock.path, false)
-	if err != nil || !os.SameFile(info, pathInfo) {
-		return errUnsafeResumePath
-	}
-	return nil
-}
-
 func (m *ResumeMailbox) checkOwner() error {
-	if err := m.checkLock(); err != nil {
+	if err := m.lock.checkPath(); err != nil {
 		return err
 	}
 	var owner resumeOwner

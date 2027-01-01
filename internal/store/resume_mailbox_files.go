@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"dumb-factory/internal/atomicfile"
@@ -22,15 +23,20 @@ var errInvalidResumeJSON = errors.New("invalid resume mailbox JSON")
 
 type resumeDir struct {
 	path  string
+	limit int64
 	chain []os.FileInfo
 }
 
 func openResumeDir(repo string, create bool) (resumeDir, error) {
+	return openMailboxDir(repo, resumeMailboxDir, maxResumeJSON, create)
+}
+
+func openMailboxDir(repo, name string, limit int64, create bool) (resumeDir, error) {
 	if !filepath.IsAbs(repo) || !filepath.IsLocal(filepath.Base(repo)) ||
 		!filepath.IsLocal(filepath.Base(filepath.Dir(repo))) {
 		return resumeDir{}, errUnsafeResumePath
 	}
-	dir := resumeDir{path: filepath.Join(repo, resumeMailboxDir)}
+	dir := resumeDir{path: filepath.Join(repo, name), limit: limit}
 	paths := dir.paths()
 	for i, path := range paths {
 		if i == len(paths)-1 && create {
@@ -100,7 +106,7 @@ func resumePrivateMode(info os.FileInfo, perm os.FileMode) bool {
 	return runtime.GOOS == "windows" || info.Mode().Perm() == perm
 }
 
-func privateResumeEntry(path string, forJSON bool) (os.FileInfo, error) {
+func privateResumeEntry(path string) (os.FileInfo, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return nil, err
@@ -108,20 +114,20 @@ func privateResumeEntry(path string, forJSON bool) (os.FileInfo, error) {
 	if !info.Mode().IsRegular() || !resumePrivateMode(info, FilePerm) {
 		return nil, errUnsafeResumePath
 	}
-	if forJSON && info.Size() > maxResumeJSON {
-		return nil, errInvalidResumeJSON
-	}
 	return info, nil
 }
 
-func (d resumeDir) read(name string, value any, fields string) error {
+func (d resumeDir) read(name string, value any, fields string, optional ...string) error {
 	if err := d.check(); err != nil {
 		return err
 	}
 	path := filepath.Join(d.path, name)
-	info, err := privateResumeEntry(path, true)
+	info, err := privateResumeEntry(path)
 	if err != nil {
 		return err
+	}
+	if info.Size() > d.limit {
+		return errInvalidResumeJSON
 	}
 	f, err := openResumeFile(path)
 	if err != nil {
@@ -138,27 +144,27 @@ func (d resumeDir) read(name string, value any, fields string) error {
 	if err := d.check(); err != nil {
 		return err
 	}
-	data, err := io.ReadAll(io.LimitReader(f, maxResumeJSON+1))
+	data, err := io.ReadAll(io.LimitReader(f, d.limit+1))
 	if err != nil {
 		return err
 	}
-	if len(data) > maxResumeJSON || !utf8.Valid(data) {
+	if int64(len(data)) > d.limit || !utf8.Valid(data) {
 		return errInvalidResumeJSON
 	}
-	return decodeResumeJSON(data, value, fields)
+	return decodeResumeJSON(data, value, fields, optional...)
 }
 
-func decodeResumeJSON(data []byte, value any, fields string) error {
+func decodeResumeJSON(data []byte, value any, fields string, optional ...string) error {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	if token, err := dec.Token(); err != nil || token != json.Delim('{') {
 		return errInvalidResumeJSON
 	}
 	names := strings.Fields(fields)
-	seen := make(map[string]bool, len(names))
+	seen := make(map[string]bool, len(names)+len(optional))
 	for dec.More() {
 		token, err := dec.Token()
 		key, ok := token.(string)
-		if err != nil || !ok || seen[key] || !slices.Contains(names, key) {
+		if err != nil || !ok || seen[key] || !slices.Contains(names, key) && !slices.Contains(optional, key) {
 			return errInvalidResumeJSON
 		}
 		var raw json.RawMessage
@@ -167,7 +173,10 @@ func decodeResumeJSON(data []byte, value any, fields string) error {
 		}
 		seen[key] = true
 	}
-	if token, err := dec.Token(); err != nil || token != json.Delim('}') || len(seen) != len(names) {
+	if token, err := dec.Token(); err != nil || token != json.Delim('}') {
+		return errInvalidResumeJSON
+	}
+	if slices.ContainsFunc(names, func(name string) bool { return !seen[name] }) {
 		return errInvalidResumeJSON
 	}
 	if err := json.Unmarshal(data, value); err != nil {
@@ -181,7 +190,7 @@ func (d resumeDir) write(ctx context.Context, name string, value any, replace bo
 	if err != nil {
 		return err
 	}
-	if len(data) > maxResumeJSON {
+	if int64(len(data)) > d.limit {
 		return errInvalidResumeJSON
 	}
 	if err := d.check(); err != nil {
@@ -191,7 +200,7 @@ func (d resumeDir) write(ctx context.Context, name string, value any, replace bo
 		if err := d.check(); err != nil {
 			return err
 		}
-		_, err := privateResumeEntry(target, false)
+		_, err := privateResumeEntry(target)
 		switch {
 		case errors.Is(err, os.ErrNotExist), err == nil && replace:
 			if err := ctx.Err(); err != nil {
@@ -211,8 +220,26 @@ func (d resumeDir) remove(name string) error {
 		return err
 	}
 	path := filepath.Join(d.path, name)
-	if _, err := privateResumeEntry(path, false); err != nil {
+	if _, err := privateResumeEntry(path); err != nil {
 		return err
 	}
 	return os.Remove(path)
+}
+
+func (d resumeDir) pendingRequest(entry os.DirEntry, now time.Time) (id string, deadline time.Time, ok bool) {
+	name := entry.Name()
+	kind, id, deadline, ok := resumeFileName(name)
+	if !ok {
+		if isResumeArtifact(name) {
+			if info, err := entry.Info(); err == nil && now.Sub(info.ModTime()) >= ResumeRequestTimeout+resumeGrace {
+				_ = d.remove(name)
+			}
+		}
+		return "", time.Time{}, false
+	}
+	if !now.Before(deadline.Add(resumeGrace)) || kind == "request" && deadline.After(now.Add(ResumeRequestTimeout)) {
+		_ = d.remove(name)
+		return "", time.Time{}, false
+	}
+	return id, deadline, kind == "request" && liveResumeDeadline(now, deadline)
 }

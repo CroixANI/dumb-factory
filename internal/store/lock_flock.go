@@ -8,9 +8,13 @@ import (
 	"syscall"
 )
 
-func lockFile(f *os.File) error {
+func lockFile(f *os.File) error { return flock(f, syscall.LOCK_EX) }
+
+func lockFileShared(f *os.File) error { return flock(f, syscall.LOCK_SH) }
+
+func flock(f *os.File, mode int) error {
 	for {
-		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		err := syscall.Flock(int(f.Fd()), mode|syscall.LOCK_NB)
 		switch {
 		case err == nil:
 			return nil

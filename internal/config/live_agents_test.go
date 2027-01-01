@@ -367,3 +367,15 @@ func TestLiveAgentsConcurrentChangesStayWhole(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestLiveAgentsCloneIsIndependent(t *testing.T) {
+	live := NewLiveAgents(&Config{Repo: "o/r", Coder: AgentConfig{Provider: "claude"}})
+	model := "opus"
+	clone := live.Clone()
+	if update, err := clone.Switch(AgentCoder, AgentChange{Model: &model}); err != nil || !update.Changed() {
+		t.Fatalf("switch of the clone = %+v, %v", update, err)
+	}
+	if snap := live.Snapshot(); snap.Revision != 0 || snap.Coder.Settings.Model != "" {
+		t.Fatalf("the clone changed the original: %+v", snap)
+	}
+}

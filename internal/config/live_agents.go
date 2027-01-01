@@ -87,6 +87,18 @@ func NewLiveAgents(cfg *Config) *LiveAgents {
 	}
 }
 
+func (l *LiveAgents) Clone() *LiveAgents {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return &LiveAgents{
+		repo:            l.repo,
+		reviewerEnabled: l.reviewerEnabled,
+		accepted:        l.accepted,
+		current:         l.current,
+		revision:        l.revision,
+	}
+}
+
 func (l *LiveAgents) Snapshot() AgentSnapshot {
 	l.mu.Lock()
 	defer l.mu.Unlock()

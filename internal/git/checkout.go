@@ -128,7 +128,35 @@ func (c Checker) VerifyRepairCheckout(ctx context.Context, workDir, repo, wantBr
 	return c.verifyOrigin(ctx, workDir, repo)
 }
 
+func OriginRepository(ctx context.Context, dir string) (string, error) {
+	return NewChecker(nil).OriginRepository(ctx, dir)
+}
+
+func (c Checker) OriginRepository(ctx context.Context, dir string) (string, error) {
+	var repo string
+	err := c.eachOriginURL(ctx, dir, func(_, got string) error {
+		if repo != "" && !strings.EqualFold(got, repo) {
+			return fmt.Errorf("origin names both %s and %s", repo, got)
+		}
+		repo = got
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return repo, nil
+}
+
 func (c Checker) verifyOrigin(ctx context.Context, workDir, repo string) error {
+	return c.eachOriginURL(ctx, workDir, func(kind, got string) error {
+		if !strings.EqualFold(got, repo) {
+			return fmt.Errorf("origin %s URL does not match configured repository %s", kind, repo)
+		}
+		return nil
+	})
+}
+
+func (c Checker) eachOriginURL(ctx context.Context, workDir string, visit func(kind, repo string) error) error {
 	for _, push := range []bool{false, true} {
 		kind := "fetch"
 		args := []string{"remote", "get-url"}
@@ -148,8 +176,8 @@ func (c Checker) verifyOrigin(ctx context.Context, workDir, repo string) error {
 			if err != nil {
 				return fmt.Errorf("origin %s URL must identify a repository on github.com", kind)
 			}
-			if !strings.EqualFold(got, repo) {
-				return fmt.Errorf("origin %s URL does not match configured repository %s", kind, repo)
+			if err := visit(kind, got); err != nil {
+				return err
 			}
 		}
 	}

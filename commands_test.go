@@ -176,6 +176,8 @@ func cliGit(c testcmd.Command) int {
 			}
 			testcmd.Must(os.RemoveAll(path))
 			testcmd.Append(events, "cleanup "+path+"\n")
+		case "list":
+			fmt.Println("worktree " + dir)
 		}
 	case "switch":
 		testcmd.Write(filepath.Join(dir, "branch"), c.Arg(3))

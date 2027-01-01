@@ -489,3 +489,35 @@ func TestVerifyRepairCheckout(t *testing.T) {
 		}
 	})
 }
+
+func TestOriginRepository(t *testing.T) {
+	for _, tc := range []struct {
+		name, origin, push, want, wantErr string
+	}{
+		{name: "one repository", origin: "https://github.com/o/r.git", push: "git@github.com:O/R.git", want: "O/R"},
+		{name: "two fetch URLs", origin: "https://github.com/o/r.git\nhttps://github.com/o/other.git", wantErr: "origin names both o/r and o/other"},
+		{name: "other push URL", origin: "https://github.com/o/r.git", push: "https://github.com/fork/r.git", wantErr: "origin names both o/r and fork/r"},
+		{name: "other host", origin: "https://user:token@example.com/o/r.git", wantErr: "must identify a repository on github.com"},
+		{name: "no URL", wantErr: "origin has no fetch URL"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := &scriptedGit{respond: func(command string) (string, error) {
+				if strings.Contains(command, "--push") && tc.push != "" {
+					return tc.push, nil
+				}
+				return tc.origin, nil
+			}}
+			got, err := NewChecker(g.run).OriginRepository(context.Background(), "")
+			if got != tc.want || (err == nil) != (tc.wantErr == "") || err != nil && !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("OriginRepository = %q, %v", got, err)
+			}
+			if err != nil && strings.Contains(err.Error(), "token") {
+				t.Fatalf("leaked a credential: %v", err)
+			}
+		})
+	}
+	gittest.Isolate(t)
+	if _, err := OriginRepository(context.Background(), t.TempDir()); err == nil {
+		t.Fatal("resolved a repository outside a checkout")
+	}
+}

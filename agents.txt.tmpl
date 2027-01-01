@@ -1,0 +1,6 @@
+{{define "role"}}{{if .Enabled}}{{value .Provider}} · {{setting .Model}} · {{setting .Effort}} · binary {{value .Binary}} · transport {{value .Transport}}{{if .Temporary}} (temporary){{end}}{{else}}Disabled{{end}}{{end -}}
+{{range .}}{{.Repository}}
+  Coder     {{template "role" .Coder}}
+  Reviewer  {{template "role" .Reviewer}}
+{{else}}No running continuous factories.
+{{end}}

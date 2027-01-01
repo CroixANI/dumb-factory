@@ -27,6 +27,9 @@ type RepoLock struct {
 
 	resumeMu sync.Mutex
 	resume   *ResumeMailbox
+
+	controlMu sync.Mutex
+	control   *ControlMailbox
 }
 
 func LockPath(stateRoot, owner, repo string) (string, error) {
@@ -81,6 +84,18 @@ func (l *RepoLock) hold() (func(), error) {
 	return l.mu.RUnlock, nil
 }
 
+func (l *RepoLock) checkPath() error {
+	info, err := l.f.Stat()
+	if err != nil {
+		return err
+	}
+	pathInfo, err := privateResumeEntry(l.path)
+	if err != nil || !os.SameFile(info, pathInfo) {
+		return errUnsafeResumePath
+	}
+	return nil
+}
+
 func (l *RepoLock) recordPID() {
 	if err := l.f.Truncate(0); err != nil {
 		return
@@ -104,6 +119,10 @@ func (l *RepoLock) Release() error {
 	defer l.mu.Unlock()
 	if l.f == nil {
 		return nil
+	}
+	if l.control != nil {
+		l.control.releaseLock()
+		l.control = nil
 	}
 	f := l.f
 	l.f = nil
