@@ -246,10 +246,22 @@ func TestConnRoutesNotificationsAndErrors(t *testing.T) {
 		t.Fatalf("later success accepted: %v", err)
 	}
 
-	c, _ = connOver(t, frames(`{"id":1,"result":[]}`))
-	var result struct{}
-	if err := c.call(context.Background(), "initialize", nil, &result, nil); !errors.Is(err, errMalformed) {
-		t.Fatalf("mistyped result = %v", err)
+	for name, line := range map[string]string{
+		"array result":  `{"id":1,"result":[]}`,
+		"null result":   `{"id":1,"result":null}`,
+		"string result": `{"id":1,"result":"t"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, _ := connOver(t, frames(line, `{"id":2,"result":{"thread":{"id":"t"}}}`))
+			result := struct{ Thread struct{ ID string } }{}
+			result.Thread.ID = "stale"
+			if err := c.call(context.Background(), "thread/start", nil, &result, nil); !errors.Is(err, errMalformed) || result.Thread.ID != "stale" {
+				t.Fatalf("mistyped result = %v, %+v", err, result)
+			}
+			if err := c.call(context.Background(), "thread/start", nil, &result, nil); !errors.Is(err, errMalformed) || result.Thread.ID != "stale" {
+				t.Fatalf("later call = %v, %+v", err, result)
+			}
+		})
 	}
 }
 
@@ -280,11 +292,14 @@ func TestConnStopsOnCancellationAndWriteFailure(t *testing.T) {
 	defer c.close()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := c.call(ctx, "initialize", nil, nil, nil); !errors.Is(err, context.Canceled) {
-		t.Fatalf("canceled call = %v", err)
+	if err := c.call(ctx, "initialize", nil, nil, nil); !errors.Is(err, context.Canceled) || input.Len() != 0 || len(c.pending) != 0 {
+		t.Fatalf("canceled call = %v, sent %q, pending %v", err, input.String(), c.pending)
 	}
-	if err := c.notify("initialized", nil); !errors.Is(err, context.Canceled) {
-		t.Fatalf("after cancellation = %v", err)
+	if err := c.call(context.Background(), "turn/start", nil, nil, nil); !errors.Is(err, context.Canceled) || input.Len() != 0 {
+		t.Fatalf("call after cancellation = %v, sent %q", err, input.String())
+	}
+	if err := c.notify("initialized", nil); !errors.Is(err, context.Canceled) || input.Len() != 0 {
+		t.Fatalf("after cancellation = %v, sent %q", err, input.String())
 	}
 
 	broken := errors.New("broken pipe")

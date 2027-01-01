@@ -110,6 +110,9 @@ func (c *conn) receive(ctx context.Context) (message, error) {
 }
 
 func (c *conn) call(ctx context.Context, method string, params, result any, handle func(message) error) error {
+	if err := ctx.Err(); err != nil {
+		return c.fail(err)
+	}
 	id, err := c.request(method, params)
 	if err != nil {
 		return err
@@ -131,7 +134,7 @@ func (c *conn) call(ctx context.Context, method string, params, result any, hand
 		if m.err != nil {
 			return m.err
 		}
-		if result != nil && json.Unmarshal(m.result, result) != nil {
+		if result != nil && (!isObject(m.result) || json.Unmarshal(m.result, result) != nil) {
 			return c.fail(errMalformed)
 		}
 		return nil
