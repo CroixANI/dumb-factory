@@ -17,6 +17,8 @@ const sessionSecret = "sk-synthetic-secret-7f3a"
 
 func sessionCost(v float64) *float64 { return &v }
 
+func sessionCount(v int64) *int64 { return &v }
+
 func sampleSessionRecord() SessionRecord {
 	return SessionRecord{
 		Version:         SessionRecordVersion,
@@ -29,9 +31,9 @@ func sampleSessionRecord() SessionRecord {
 		Partial:         true,
 		ApproximateDays: true,
 		Usage: []SessionUsage{
-			{Day: "2027-01-01", Model: "claude-opus-5-5", SessionTokens: SessionTokens{InputTokens: 240, OutputTokens: 50, CacheReadTokens: 200, CacheWriteTokens: 30}, CostUSD: sessionCost(3)},
-			{Day: "2027-01-01", Model: "claude-sonnet-5-5", SessionTokens: SessionTokens{InputTokens: 10, OutputTokens: 5}, CostUSD: sessionCost(0)},
-			{Day: "2027-01-02", Model: "claude-opus-5-5", SessionTokens: SessionTokens{InputTokens: 120, OutputTokens: 40, CacheReadTokens: 100}, CostUSD: sessionCost(2.5)},
+			{Day: "2027-01-01", Model: "claude-opus-5-5", SessionTokens: claudeSessionTokens(240, 50, 200, 30), CostUSD: sessionCost(3)},
+			{Day: "2027-01-01", Model: "claude-sonnet-5-5", SessionTokens: claudeSessionTokens(10, 5, 0, 0), CostUSD: sessionCost(0)},
+			{Day: "2027-01-02", Model: "claude-opus-5-5", SessionTokens: claudeSessionTokens(120, 40, 100, 0), CostUSD: sessionCost(2.5)},
 		},
 	}
 }
@@ -45,10 +47,18 @@ func sampleCodexSessionRecord() SessionRecord {
 		Tasks:      []string{},
 		RecordedAt: time.Date(2027, 1, 1, 9, 0, 0, 0, time.UTC),
 		Usage: []SessionUsage{
-			{Day: "2027-01-01", Model: "gpt-5.5-codex", SessionTokens: SessionTokens{InputTokens: 240, OutputTokens: 60, CacheReadTokens: 200, ReasoningTokens: 45}},
-			{Day: "2027-01-01", Model: "gpt-5.5-mini", SessionTokens: SessionTokens{InputTokens: 30}},
+			{Day: "2027-01-01", Model: "gpt-5.5-codex", SessionTokens: codexSessionTokens(240, 60, 200, 45)},
+			{Day: "2027-01-01", Model: "gpt-5.5-mini", SessionTokens: codexSessionTokens(30, 0, 0, 0)},
 		},
 	}
+}
+
+func claudeSessionTokens(input, output, cacheRead, cacheWrite int64) SessionTokens {
+	return SessionTokens{InputTokens: &input, OutputTokens: &output, CacheReadTokens: &cacheRead, CacheWriteTokens: &cacheWrite}
+}
+
+func codexSessionTokens(input, output, cacheRead, reasoning int64) SessionTokens {
+	return SessionTokens{InputTokens: &input, OutputTokens: &output, CacheReadTokens: &cacheRead, ReasoningTokens: &reasoning}
 }
 
 func roundTripSessionRecord(t *testing.T, r SessionRecord) SessionRecord {
@@ -134,22 +144,79 @@ func TestSessionRecordNormalizesTimeAndTasksOnEncode(t *testing.T) {
 func TestSessionRecordTokenCategories(t *testing.T) {
 	claude := roundTripSessionRecord(t, sampleSessionRecord()).Usage[0]
 	codex := roundTripSessionRecord(t, sampleCodexSessionRecord()).Usage[0]
-	if claude.InputTokens != 240 || codex.InputTokens != 240 || codex.ReasoningTokens != 45 || codex.OutputTokens != 60 {
+	if *claude.InputTokens != 240 || *claude.CacheWriteTokens != 30 || *codex.InputTokens != 240 || *codex.ReasoningTokens != 45 || *codex.OutputTokens != 60 {
 		t.Fatalf("claude %#v codex %#v", claude.SessionTokens, codex.SessionTokens)
 	}
+	for _, tokens := range []SessionTokens{
+		{CacheReadTokens: sessionCount(11)},
+		{ReasoningTokens: sessionCount(5)},
+		{OutputTokens: sessionCount(0)},
+	} {
+		r := sampleCodexSessionRecord()
+		r.Usage[0].SessionTokens = tokens
+		roundTripSessionRecord(t, r)
+	}
 	for name, tokens := range map[string]SessionTokens{
-		"cache reads above input":       {InputTokens: 10, CacheReadTokens: 11},
-		"cache writes above input":      {InputTokens: 10, CacheWriteTokens: 11},
-		"both caches above input":       {InputTokens: 10, CacheReadTokens: 6, CacheWriteTokens: 5},
-		"reasoning above output":        {OutputTokens: 4, ReasoningTokens: 5},
-		"negative input":                {InputTokens: -1},
-		"negative reasoning":            {OutputTokens: 1, ReasoningTokens: -1},
-		"cache write with maximum read": {InputTokens: 1 << 62, CacheReadTokens: 1 << 62, CacheWriteTokens: 1},
+		"cache reads above input":       {InputTokens: sessionCount(10), CacheReadTokens: sessionCount(11)},
+		"cache writes above input":      {InputTokens: sessionCount(10), CacheWriteTokens: sessionCount(11)},
+		"both caches above input":       {InputTokens: sessionCount(10), CacheReadTokens: sessionCount(6), CacheWriteTokens: sessionCount(5)},
+		"reasoning above output":        {OutputTokens: sessionCount(4), ReasoningTokens: sessionCount(5)},
+		"negative input":                {InputTokens: sessionCount(-1)},
+		"negative unpaired reasoning":   {ReasoningTokens: sessionCount(-1)},
+		"negative reasoning":            {OutputTokens: sessionCount(1), ReasoningTokens: sessionCount(-1)},
+		"cache write with maximum read": {InputTokens: sessionCount(1 << 62), CacheReadTokens: sessionCount(1 << 62), CacheWriteTokens: sessionCount(1)},
+		"no counts and no cost":         {},
 	} {
 		r := sampleCodexSessionRecord()
 		r.Usage[0].SessionTokens = tokens
 		if _, err := EncodeSessionRecord(r); !errors.Is(err, ErrInvalidSessionRecord) {
 			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	costOnly := sampleSessionRecord()
+	costOnly.Usage[0].SessionTokens = SessionTokens{}
+	roundTripSessionRecord(t, costOnly)
+}
+
+func TestSessionRecordKeepsUnreportedAndZeroCountsApart(t *testing.T) {
+	for _, tc := range []struct {
+		record     SessionRecord
+		unreported string
+		zero       string
+		unknown    func(SessionTokens) *int64
+		measured   func(SessionTokens) *int64
+	}{
+		{sampleSessionRecord(), "reasoning_tokens", "cache_read_tokens",
+			func(t SessionTokens) *int64 { return t.ReasoningTokens }, func(t SessionTokens) *int64 { return t.CacheReadTokens }},
+		{sampleCodexSessionRecord(), "cache_write_tokens", "reasoning_tokens",
+			func(t SessionTokens) *int64 { return t.CacheWriteTokens }, func(t SessionTokens) *int64 { return t.ReasoningTokens }},
+	} {
+		data, err := EncodeSessionRecord(tc.record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var encoded struct {
+			Usage []map[string]json.RawMessage `json:"usage"`
+		}
+		if err := json.Unmarshal(data, &encoded); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := encoded.Usage[1][tc.unreported]; ok {
+			t.Errorf("%s: unreported %s is encoded", tc.record.Provider, tc.unreported)
+		}
+		if got := string(encoded.Usage[1][tc.zero]); got != "0" {
+			t.Errorf("%s: measured zero %s = %q", tc.record.Provider, tc.zero, got)
+		}
+		decoded := roundTripSessionRecord(t, tc.record).Usage[1].SessionTokens
+		if tc.unknown(decoded) != nil {
+			t.Errorf("%s: unreported %s decoded as a count", tc.record.Provider, tc.unreported)
+		}
+		if zero := tc.measured(decoded); zero == nil || *zero != 0 {
+			t.Errorf("%s: measured zero %s = %v", tc.record.Provider, tc.zero, zero)
+		}
+		nullCount := mutateSessionJSON(t, tc.record, func(f map[string]any) { firstSessionUsage(f)[tc.unreported] = nil })
+		if _, err := DecodeSessionRecord(nullCount); !errors.Is(err, ErrInvalidSessionRecord) {
+			t.Errorf("%s: null %s: err = %v", tc.record.Provider, tc.unreported, err)
 		}
 	}
 }
@@ -315,8 +382,12 @@ func TestSessionRecordHoldsNoPrivateContent(t *testing.T) {
 	if got := sortedSessionKeys(fields); !slices.Equal(got, wantRecord) {
 		t.Fatalf("record keys = %v", got)
 	}
-	if got := sortedSessionKeys(usage[0]); !slices.Equal(got, wantUsage) {
-		t.Fatalf("usage keys = %v", got)
+	for _, entry := range usage {
+		for _, key := range sortedSessionKeys(entry) {
+			if !slices.Contains(wantUsage, key) {
+				t.Fatalf("usage key %q", key)
+			}
+		}
 	}
 	for name, edit := range map[string]func(map[string]any){
 		"prompt":          func(f map[string]any) { f["prompt"] = sessionSecret },

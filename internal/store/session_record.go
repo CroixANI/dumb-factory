@@ -40,16 +40,16 @@ var (
 var (
 	sessionRecordRequiredKeys = []string{"version", "provider", "session_id", "category", "tasks", "recorded_at", "partial", "approximate_days", "usage"}
 	sessionRecordOptionalKeys = []string{"repository"}
-	sessionUsageRequiredKeys  = []string{"day", "model", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens"}
-	sessionUsageOptionalKeys  = []string{"cost_usd"}
+	sessionUsageRequiredKeys  = []string{"day", "model"}
+	sessionUsageOptionalKeys  = []string{"input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens", "cost_usd"}
 )
 
 type SessionTokens struct {
-	InputTokens      int64 `json:"input_tokens"`
-	OutputTokens     int64 `json:"output_tokens"`
-	CacheReadTokens  int64 `json:"cache_read_tokens"`
-	CacheWriteTokens int64 `json:"cache_write_tokens"`
-	ReasoningTokens  int64 `json:"reasoning_tokens"`
+	InputTokens      *int64 `json:"input_tokens,omitempty"`
+	OutputTokens     *int64 `json:"output_tokens,omitempty"`
+	CacheReadTokens  *int64 `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens *int64 `json:"cache_write_tokens,omitempty"`
+	ReasoningTokens  *int64 `json:"reasoning_tokens,omitempty"`
 }
 
 type SessionUsage struct {
@@ -92,12 +92,32 @@ func SessionDay(t time.Time) string {
 	return t.UTC().Format(sessionDayLayout)
 }
 
+func (t SessionTokens) counts() []*int64 {
+	return []*int64{t.InputTokens, t.OutputTokens, t.CacheReadTokens, t.CacheWriteTokens, t.ReasoningTokens}
+}
+
+func (t SessionTokens) measured() bool {
+	return slices.ContainsFunc(t.counts(), func(count *int64) bool { return count != nil })
+}
+
 func (t SessionTokens) valid() bool {
-	if t.InputTokens < 0 || t.OutputTokens < 0 || t.CacheReadTokens < 0 || t.CacheWriteTokens < 0 || t.ReasoningTokens < 0 {
+	if slices.ContainsFunc(t.counts(), func(count *int64) bool { return count != nil && *count < 0 }) {
 		return false
 	}
-	return t.CacheReadTokens <= t.InputTokens && t.CacheWriteTokens <= t.InputTokens-t.CacheReadTokens &&
-		t.ReasoningTokens <= t.OutputTokens
+	if t.InputTokens != nil {
+		input, cacheRead, cacheWrite := *t.InputTokens, knownCount(t.CacheReadTokens), knownCount(t.CacheWriteTokens)
+		if cacheRead > input || cacheWrite > input-cacheRead {
+			return false
+		}
+	}
+	return t.ReasoningTokens == nil || t.OutputTokens == nil || *t.ReasoningTokens <= *t.OutputTokens
+}
+
+func knownCount(count *int64) int64 {
+	if count == nil {
+		return 0
+	}
+	return *count
 }
 
 func (u SessionUsage) validate() error {
@@ -108,7 +128,7 @@ func (u SessionUsage) validate() error {
 	if !sessionModelPattern.MatchString(u.Model) {
 		return invalidSessionField("model")
 	}
-	if !u.valid() {
+	if !u.valid() || (!u.measured() && u.CostUSD == nil) {
 		return invalidSessionField("tokens")
 	}
 	if u.CostUSD != nil && (math.IsNaN(*u.CostUSD) || math.IsInf(*u.CostUSD, 0) || *u.CostUSD < 0) {
