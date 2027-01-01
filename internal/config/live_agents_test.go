@@ -1,0 +1,327 @@
+package config
+
+import (
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+)
+
+const liveAgentsJSON = `{"repo":"o/r","slots":2,"workflow_skill":"w.md",
+	"coder":{"provider":"claude","model":"opus","effort":"high"},
+	"reviewer":{"provider":"agy","transport":"acp","model":"gemini","effort":"high","skill":"r.md","max_rounds":5},
+	"repository":{"setup_commands":[["npm","ci"]],"checks":[{"name":"test","run":["npm","test"]}]},
+	"coder_label_pairs":[{"model":"opus","effort":"high"}]}`
+
+var (
+	liveCoder    = AgentSettings{Provider: ProviderClaude, Binary: "claude", Transport: "headless", Model: "opus", Effort: "high"}
+	liveReviewer = AgentSettings{Provider: ProviderAntigravity, Binary: "agy", Transport: "acp", Model: "gemini", Effort: "high"}
+)
+
+func set(value string) *string { return &value }
+
+func mustSwitch(t *testing.T, live *LiveAgents, role AgentRole, change AgentChange) AgentUpdate {
+	t.Helper()
+	update, err := live.Switch(role, change)
+	if err != nil {
+		t.Fatalf("Switch(%s): %v", role, err)
+	}
+	return update
+}
+
+func mustReload(t *testing.T, live *LiveAgents, raw string) AgentUpdate {
+	t.Helper()
+	update, err := live.Reload(loadFromString(t, raw))
+	if err != nil {
+		t.Fatalf("Reload: %v", err)
+	}
+	return update
+}
+
+func checkRoles(t *testing.T, got AgentSnapshot, coder, reviewer RoleSnapshot) {
+	t.Helper()
+	if got.Coder != coder {
+		t.Errorf("coder = %+v, want %+v", got.Coder, coder)
+	}
+	if got.Reviewer != reviewer {
+		t.Errorf("reviewer = %+v, want %+v", got.Reviewer, reviewer)
+	}
+}
+
+func baselineRole(settings AgentSettings) RoleSnapshot {
+	return RoleSnapshot{Enabled: true, Settings: settings}
+}
+
+func temporaryRole(settings AgentSettings) RoleSnapshot {
+	return RoleSnapshot{Enabled: true, Settings: settings, Temporary: true}
+}
+
+func TestLiveAgentsSwitchRolesIndependently(t *testing.T) {
+	live := NewLiveAgents(loadFromString(t, liveAgentsJSON))
+	checkRoles(t, live.Snapshot(), baselineRole(liveCoder), baselineRole(liveReviewer))
+
+	reviewer := AgentSettings{Provider: ProviderCodex, Binary: "codex", Transport: "headless", Model: "gpt-6.3-astra", Effort: "high"}
+	update := mustSwitch(t, live, AgentReviewer, AgentChange{Provider: set("codex"), Model: set("gpt-6.3-astra"), Effort: set("high")})
+	if !update.Changed() {
+		t.Error("switch reported no change")
+	}
+	checkRoles(t, update.Before, baselineRole(liveCoder), baselineRole(liveReviewer))
+	checkRoles(t, update.After, baselineRole(liveCoder), temporaryRole(reviewer))
+
+	coder := liveCoder
+	coder.Effort = "low"
+	mustSwitch(t, live, AgentCoder, AgentChange{Effort: set("low")})
+	checkRoles(t, live.Snapshot(), temporaryRole(coder), temporaryRole(reviewer))
+
+	if _, err := live.Reset(AgentReviewer); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+	checkRoles(t, live.Snapshot(), temporaryRole(coder), baselineRole(liveReviewer))
+}
+
+func TestLiveAgentsSwitchTransitions(t *testing.T) {
+	custom := filepath.Join(t.TempDir(), "claude-custom")
+	for _, tc := range []struct {
+		name   string
+		role   AgentRole
+		change AgentChange
+		want   AgentSettings
+	}{
+		{"provider alone drops the old defaults", AgentReviewer, AgentChange{Provider: set("codex")},
+			AgentSettings{Provider: ProviderCodex, Binary: "codex", Transport: "headless"}},
+		{"provider keeps only requested fields", AgentCoder, AgentChange{Provider: set("codex"), Effort: set("medium")},
+			AgentSettings{Provider: ProviderCodex, Binary: "codex", Transport: "headless", Effort: "medium"}},
+		{"provider alias with its transport", AgentCoder, AgentChange{Provider: set(" AGY "), Transport: set("acp")},
+			AgentSettings{Provider: ProviderAntigravity, Binary: "agy", Transport: "acp"}},
+		{"same provider keeps other fields", AgentReviewer, AgentChange{Provider: set("antigravity"), Model: set("gemini-next")},
+			AgentSettings{Provider: ProviderAntigravity, Binary: "agy", Transport: "acp", Model: "gemini-next", Effort: "high"}},
+		{"empty values select defaults", AgentReviewer, AgentChange{Binary: set(""), Transport: set(""), Model: set(""), Effort: set("")},
+			AgentSettings{Provider: ProviderAntigravity, Binary: "agy", Transport: "headless"}},
+		{"program named for the provider in the other role", AgentReviewer, AgentChange{Provider: set("claude"), Binary: set(custom)},
+			AgentSettings{Provider: ProviderClaude, Binary: custom, Transport: "headless"}},
+		{"default program instead of the configured one", AgentCoder, AgentChange{Binary: set("")},
+			AgentSettings{Provider: ProviderClaude, Binary: "claude", Transport: "headless", Model: "opus", Effort: "high"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := loadFromString(t, liveAgentsJSON)
+			cfg.Coder.Binary = custom
+			after := mustSwitch(t, NewLiveAgents(cfg), tc.role, tc.change).After
+			got := after.Coder
+			if tc.role == AgentReviewer {
+				got = after.Reviewer
+			}
+			if want := temporaryRole(tc.want); got != want {
+				t.Errorf("%s = %+v, want %+v", tc.role, got, want)
+			}
+		})
+	}
+}
+
+func TestLiveAgentsRejectedSwitchChangesNothing(t *testing.T) {
+	live := NewLiveAgents(loadFromString(t, liveAgentsJSON))
+	mustSwitch(t, live, AgentCoder, AgentChange{Model: set("sonnet")})
+	before := live.Snapshot()
+	for _, tc := range []struct {
+		name   string
+		role   AgentRole
+		change AgentChange
+		want   string
+	}{
+		{"no settings", AgentCoder, AgentChange{}, "at least one setting"},
+		{"unknown role", "planner", AgentChange{Model: set("m")}, "unknown role"},
+		{"unknown provider", AgentCoder, AgentChange{Provider: set("other"), Model: set("m")}, "unsupported provider"},
+		{"empty provider", AgentCoder, AgentChange{Provider: set("")}, "unsupported provider"},
+		{"transport of another provider", AgentReviewer, AgentChange{Provider: set("codex"), Transport: set("acp")}, "unsupported reviewer transport"},
+		{"unknown transport", AgentCoder, AgentChange{Model: set("m"), Transport: set("socket")}, "unsupported coder transport"},
+		{"program outside the configuration", AgentCoder, AgentChange{Model: set("m"), Binary: set(filepath.Join(t.TempDir(), "claude"))}, "accepted configuration"},
+		{"program of another provider", AgentCoder, AgentChange{Binary: set("agy")}, "accepted configuration"},
+		{"relative program", AgentReviewer, AgentChange{Binary: set("./agy")}, "accepted configuration"},
+		{"model that looks like an option", AgentCoder, AgentChange{Effort: set("low"), Model: set("--settings")}, "not a valid value"},
+		{"control character", AgentCoder, AgentChange{Effort: set("hi\ngh")}, "not a valid value"},
+		{"oversized value", AgentCoder, AgentChange{Model: set(strings.Repeat("m", maxAgentValueLength+1))}, "not a valid value"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := live.Switch(tc.role, tc.change); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("Switch error = %v, want %q", err, tc.want)
+			}
+			if got := live.Snapshot(); got != before {
+				t.Errorf("snapshot = %+v, want %+v", got, before)
+			}
+		})
+	}
+	if _, err := live.Reset("planner"); err == nil {
+		t.Error("Reset accepted an unknown role")
+	}
+}
+
+func TestLiveAgentsNoOpAndReturnToBaseline(t *testing.T) {
+	live := NewLiveAgents(loadFromString(t, liveAgentsJSON))
+	start := live.Snapshot()
+	noop := []func() (AgentUpdate, error){
+		func() (AgentUpdate, error) { return live.Switch(AgentCoder, AgentChange{Model: set("opus")}) },
+		func() (AgentUpdate, error) {
+			return live.Switch(AgentCoder, AgentChange{Provider: set("Claude"), Binary: set("claude"), Transport: set("")})
+		},
+		func() (AgentUpdate, error) { return live.Reset(AgentCoder) },
+		func() (AgentUpdate, error) { return live.Reload(loadFromString(t, liveAgentsJSON)) },
+	}
+	for i, apply := range noop {
+		update, err := apply()
+		if err != nil {
+			t.Fatalf("no-op %d: %v", i, err)
+		}
+		if update.Changed() || update.After != start {
+			t.Errorf("no-op %d = %+v, want the unchanged %+v", i, update, start)
+		}
+	}
+
+	change := AgentChange{Model: set("sonnet")}
+	first := mustSwitch(t, live, AgentCoder, change)
+	if repeated := mustSwitch(t, live, AgentCoder, change); repeated.Changed() || repeated.After != first.After {
+		t.Errorf("repeated switch = %+v, want no change", repeated)
+	}
+	back := mustSwitch(t, live, AgentCoder, AgentChange{Model: set("opus")})
+	if !back.Changed() {
+		t.Error("return to the baseline reported no change")
+	}
+	checkRoles(t, back.After, baselineRole(liveCoder), baselineRole(liveReviewer))
+}
+
+func TestLiveAgentsReload(t *testing.T) {
+	live := NewLiveAgents(loadFromString(t, liveAgentsJSON))
+	mustSwitch(t, live, AgentCoder, AgentChange{Provider: set("codex")})
+	mustSwitch(t, live, AgentReviewer, AgentChange{Model: set("gemini-next")})
+
+	update := mustReload(t, live, `{"repo":"O/R","slots":9,"coder":{"provider":"codex"},
+		"reviewer":{"provider":"claude","model":"sonnet","skill":"other.md","max_rounds":1}}`)
+	coder := AgentSettings{Provider: ProviderCodex, Binary: "codex", Transport: "headless"}
+	reviewer := AgentSettings{Provider: ProviderClaude, Binary: "claude", Transport: "headless", Model: "sonnet"}
+	if !update.Changed() {
+		t.Error("reload reported no change")
+	}
+	checkRoles(t, update.After, baselineRole(coder), baselineRole(reviewer))
+
+	mustSwitch(t, live, AgentCoder, AgentChange{Model: set("gpt")})
+	if _, err := live.Reset(AgentCoder); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+	checkRoles(t, live.Snapshot(), baselineRole(coder), baselineRole(reviewer))
+}
+
+func TestLiveAgentsReloadAcceptsTemporarySettings(t *testing.T) {
+	live := NewLiveAgents(loadFromString(t, liveAgentsJSON))
+	mustSwitch(t, live, AgentCoder, AgentChange{Model: set("sonnet")})
+	update := mustReload(t, live, strings.Replace(liveAgentsJSON, `"model":"opus","effort":"high"},`, `"model":"sonnet","effort":"high"},`, 1))
+	if !update.Changed() || update.After.Coder != baselineRole(update.Before.Coder.Settings) {
+		t.Errorf("reload = %+v, want the same coder settings as the new baseline", update)
+	}
+}
+
+func TestLiveAgentsRejectedReloadChangesNothing(t *testing.T) {
+	live := NewLiveAgents(loadFromString(t, liveAgentsJSON))
+	mustSwitch(t, live, AgentReviewer, AgentChange{Provider: set("codex")})
+	before := live.Snapshot()
+	const validCoder = `{"provider":"claude","model":"sonnet"}`
+	for _, tc := range []struct {
+		name string
+		cfg  *Config
+		want string
+	}{
+		{"missing file", nil, "no configuration"},
+		{"another repository", loadFromString(t, `{"repo":"o/other","coder":`+validCoder+`,"reviewer":"agy"}`), "names repository"},
+		{"reviewer removed", loadFromString(t, `{"repo":"o/r","coder":`+validCoder+`}`), "needs a restart"},
+		{"valid coder with an invalid reviewer", loadFromString(t, `{"repo":"o/r","coder":`+validCoder+`,"reviewer":"other"}`), "reload reviewer: unsupported provider"},
+		{"invalid transport", &Config{Repo: "o/r", Coder: AgentConfig{Provider: "claude", Transport: "acp"}, Reviewer: &ReviewerConfig{AgentConfig: AgentConfig{Provider: "agy"}}}, "unsupported coder transport"},
+		{"relative program", loadFromString(t, `{"repo":"o/r","coder":`+validCoder+`,"reviewer":{"provider":"codex","binary":"tools/codex"}}`), "absolute path"},
+		{"invalid model", loadFromString(t, `{"repo":"o/r","coder":`+validCoder+`,"reviewer":{"provider":"codex","model":"-m"}}`), "not a valid value"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := live.Reload(tc.cfg); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("Reload error = %v, want %q", err, tc.want)
+			}
+			if got := live.Snapshot(); got != before {
+				t.Errorf("snapshot = %+v, want %+v", got, before)
+			}
+		})
+	}
+}
+
+func TestLiveAgentsDisabledReviewerStaysDisabled(t *testing.T) {
+	live := NewLiveAgents(loadFromString(t, `{"repo":"o/r","coder":"claude","reviewer":{"model":"m"}}`))
+	before := live.Snapshot()
+	if before.Reviewer != (RoleSnapshot{}) {
+		t.Errorf("reviewer = %+v, want a disabled role", before.Reviewer)
+	}
+	if _, err := live.Switch(AgentReviewer, AgentChange{Provider: set("codex")}); err == nil {
+		t.Error("Switch enabled the reviewer")
+	}
+	if _, err := live.Reset(AgentReviewer); err == nil {
+		t.Error("Reset accepted a disabled reviewer")
+	}
+	if _, err := live.Reload(loadFromString(t, liveAgentsJSON)); err == nil {
+		t.Error("Reload enabled the reviewer")
+	}
+	if got := live.Snapshot(); got != before {
+		t.Errorf("snapshot = %+v, want %+v", got, before)
+	}
+}
+
+func TestLiveAgentsKeepInputsAndFactoriesApart(t *testing.T) {
+	cfg, other := loadFromString(t, liveAgentsJSON), loadFromString(t, `{"repo":"o/second","coder":"codex"}`)
+	live, second := NewLiveAgents(cfg), NewLiveAgents(other)
+	secondStart := second.Snapshot()
+	mustSwitch(t, live, AgentCoder, AgentChange{Provider: set("codex"), Model: set("gpt")})
+	held := live.Snapshot()
+	heldCopy := held
+
+	candidate := loadFromString(t, strings.Replace(liveAgentsJSON, `"gemini"`, `"gemini-next"`, 1))
+	want := loadFromString(t, strings.Replace(liveAgentsJSON, `"gemini"`, `"gemini-next"`, 1))
+	if _, err := live.Reload(candidate); err != nil {
+		t.Fatalf("Reload: %v", err)
+	}
+	mustSwitch(t, live, AgentReviewer, AgentChange{Provider: set("claude")})
+	if held != heldCopy {
+		t.Errorf("earlier snapshot = %+v, want %+v", held, heldCopy)
+	}
+	if !reflect.DeepEqual(cfg, loadFromString(t, liveAgentsJSON)) || !reflect.DeepEqual(candidate, want) {
+		t.Error("live changes altered an input configuration")
+	}
+
+	candidate.Reviewer.Model = "edited later"
+	if _, err := live.Reset(AgentReviewer); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+	if got := live.Snapshot().Reviewer.Settings.Model; got != "gemini-next" {
+		t.Errorf("accepted reviewer model = %q, want the value at reload", got)
+	}
+	if got := second.Snapshot(); got != secondStart {
+		t.Errorf("second factory = %+v, want %+v", got, secondStart)
+	}
+}
+
+func TestLiveAgentsConcurrentChangesStayWhole(t *testing.T) {
+	live := NewLiveAgents(loadFromString(t, liveAgentsJSON))
+	var wg sync.WaitGroup
+	for _, name := range []string{"a", "b", "c", "d"} {
+		wg.Add(2)
+		go func(name string) {
+			defer wg.Done()
+			for i := 0; i < 50; i++ {
+				if _, err := live.Switch(AgentCoder, AgentChange{Model: &name, Effort: &name}); err != nil {
+					t.Errorf("Switch: %v", err)
+				}
+			}
+		}(name)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 50; i++ {
+				got := live.Snapshot().Coder.Settings
+				if got != liveCoder && got.Model != got.Effort {
+					t.Errorf("snapshot mixes two changes: %+v", got)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+}

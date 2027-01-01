@@ -1,0 +1,31 @@
+# Tasks
+
+Each numbered task is one PR with tests and has its own issue under [#799](https://github.com/CroixANI/dumb-factory/issues/799). The tasks depend on each other in order. They have no release assignment. Use offline tests with `internal/testcmd` and a controlled clock.
+
+Run the [repository checks](../../../AGENTS.md#before-opening-a-pull-request) for every PR: `gofmt -l .`, `golangci-lint run ./...` with 2.16.0, `go vet ./...`, `go test -run '^TestSource(Comments|Assets)' .`, `go test -race ./...`, `go build ./...` and `CGO_ENABLED=0 go build ./...`.
+
+[#798](https://github.com/CroixANI/dumb-factory/issues/798) is independent and blocks none of these tasks.
+
+## 1. Contract and settings
+
+- [x] 1.1 [#800](https://github.com/CroixANI/dumb-factory/issues/800). Define this change and add the settings model of a running factory without a caller. Test independent roles, provider transitions, reset, reload, rejection without partial change, no-op updates, temporary marks, unchanged inputs and earlier snapshots, and two independent factories.
+
+## 2. Local commands
+
+- [ ] 2.1 [#801](https://github.com/CroixANI/dumb-factory/issues/801). Blocked by #800. Add the owner request path, factory selection and `agents`. Validate `switch` and `reload` at the owner and refuse them until their workers honor them. Test two owners with different startup files, missing and ambiguous identity, `--config` refusal, stale generations, duplicates, timeouts, shutdown, full slots and a reload source inside a linked worktree. Keep `resume` and `--once` unchanged.
+
+## 3. Reviewer
+
+- [ ] 3.1 [#802](https://github.com/CroixANI/dumb-factory/issues/802). Blocked by #801. Resolve the reviewer at each attempt and wake waiting reviews. Enable `switch reviewer` and its reset. Test a change before, during and after a review call and during a quota wait, a moved PR head, a closed PR, a pending comment, an unchanged round budget and a disabled reviewer.
+
+## 4. Coder
+
+- [ ] 4.1 [#803](https://github.com/CroixANI/dumb-factory/issues/803). Blocked by #802. Resolve the coder for issue work, fixes, CI and conflict repairs and archives, and update dispatch. Enable `switch coder` and `reload`. Test retained worktrees, a closed ACP session, edits that need inspection, labelled assignments, actual attribution and a reload that fails for one role.
+
+## 5. Quota coordination
+
+- [ ] 5.1 [#804](https://github.com/CroixANI/dumb-factory/issues/804). Blocked by #803. Add the single early attempt and keep results apart by model. Test competing slots and roles, a switch at the deadline, a repeated request, an effort-only change, a failed probe, a late result of the former model, cancellation before launch and lost wake-ups.
+
+## 6. Operator visibility
+
+- [ ] 6.1 [#805](https://github.com/CroixANI/dumb-factory/issues/805). Blocked by #804. Refresh the existing agent row, the status data and `agents` with the `(temporary)` suffix. Document the commands, selection, quota behavior and limits. Run an offline scenario with two continuous factories, one with a custom file and one with the default file, through a switch, a paused review, a running attempt, a failed and a successful reload and a restart.
