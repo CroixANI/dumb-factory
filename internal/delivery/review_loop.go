@@ -243,7 +243,13 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 			return outcome
 		}
 		if shutdown.SchedulingStopped(ctx) {
-			l.resumeHint(rlog, "review fix pushed during shutdown; run resume --pr to start the next review")
+			if !l.repaired && drained(ctx) {
+				if l.checkpoint.prepareNextReview() {
+					rlog.Info("review fix pushed during shutdown; run resume --pr to start the next review")
+				} else {
+					rlog.Warn("review fix pushed during shutdown; the next review lacks a verified history and needs manual handling")
+				}
+			}
 			return reviewCanceled
 		}
 		round++

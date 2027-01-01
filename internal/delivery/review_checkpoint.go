@@ -26,6 +26,7 @@ type reviewCheckpoint struct {
 	confirmTimeout time.Duration
 
 	rec        store.ReviewRecord
+	fixes      []store.ReviewResumeFix
 	ready      *pendingWrite
 	escalating *store.ReviewEscalation
 	disabled   bool
@@ -198,7 +199,23 @@ func (c *reviewCheckpoint) pushed(ctx context.Context, p *pendingPush, head stri
 		c.stop(unconfirmedPush, reasonPushResult)
 	default:
 		c.confirm(p.key)
+		if !c.disabled && len(c.fixes) == c.rec.Round && len(c.rec.Effects) == 2 && c.fixes[c.rec.Round-1].Review == c.rec.Effects[0] {
+			c.fixes[c.rec.Round-1].Push = c.rec.Effects[1]
+		}
 	}
+}
+
+func (c *reviewCheckpoint) prepareNextReview() bool {
+	if c == nil || c.disabled || c.superseded || len(c.fixes) != c.rec.Round {
+		return false
+	}
+	saved, err := c.records.SaveDrainedReview(c.rec, c.fixes)
+	if err != nil {
+		c.warn("could not save the next review after shutdown", err)
+		return false
+	}
+	c.rec = saved
+	return true
 }
 
 func (c *reviewCheckpoint) confirm(key string) {
@@ -495,6 +512,7 @@ const (
 )
 
 type pendingComment struct {
+	viewer github.PRActor
 	marker ReviewMarker
 	key    string
 	body   string
@@ -580,6 +598,13 @@ func (c *reviewCheckpoint) commentPosted(ctx context.Context, p *pendingComment,
 		}
 	}
 	c.save(rec)
+	if !c.disabled && p.marker.Kind == ReviewMarkerReview && len(rec.Effects) == 1 &&
+		rec.Verdict != nil && rec.Verdict.Verdict == store.ReviewVerdictRequestChanges && len(c.fixes) == rec.Round-1 {
+		c.fixes = append(c.fixes, store.ReviewResumeFix{
+			Review: rec.Effects[0], ReviewBodySHA256: reviewBodyDigest(p.body),
+			AuthorLogin: p.viewer.Login, AuthorType: p.viewer.Type,
+		})
+	}
 }
 
 func (c *reviewCheckpoint) unproven(ctx context.Context, p *pendingComment, reason string) {
@@ -636,6 +661,7 @@ func (c *reviewCheckpoint) findComment(ctx context.Context, p *pendingComment, e
 	case err == nil:
 		for _, cm := range h.Comments {
 			if cm.ID == id {
+				p.viewer = ev.Viewer
 				c.noteCommentLink(id, cm.URL)
 			}
 		}
