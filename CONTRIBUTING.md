@@ -89,14 +89,18 @@ go run ./scripts/testshard rest -short -race
 
 Each tier includes the tiers above it. Without `-short` every tier runs, and the
 switch has no effect. Only the value `1` turns the switch on. Other packages
-ignore the switch and run their process-based tests in the short tier.
+ignore the switch. Their tests that `-short` excludes run only in the full tier.
 
 With `-short` and without the value `1`, process tests are skipped outside CI.
 In CI, where the variable `CI` is not empty, they fail instead. A CI job cannot
 lose them by accident. To skip them in CI on purpose, set the switch to `0`.
 
-The factory host runs the short tier. Every `test ...` job in CI sets the switch,
-so a pull request runs the process tier before merge. A test in
+The factory host runs the short tier. Its checks inherit the environment of the
+factory process. If `CI` is not empty there, even with the value `false`, set the
+switch to `0` in the same environment.
+
+Every `test ...` job in CI sets the switch, so a pull request runs the process
+tier before merge. A test in
 `scripts/testshard` reads `.github/workflows/ci.yml` and fails if a step that runs
 short tests does not set the switch to `1`. It reports common mistakes early. It
 does not recognize every way to write a workflow. Nightly, manual and release runs
