@@ -38,14 +38,17 @@ func (l *SessionLock) Record(reading SessionReading) (SessionRecordResult, error
 	if !found && reading.Category == "" {
 		return SessionRecordResult{}, ErrSessionCategoryRequired
 	}
-	result := mergeSessionReading(l.provider, l.sessionID, stored, found, reading)
+	result, err := mergeSessionReading(l.provider, l.sessionID, stored, found, reading)
+	if err != nil {
+		return SessionRecordResult{}, err
+	}
 	if err := l.Replace(result.Record); err != nil {
 		return SessionRecordResult{}, err
 	}
 	return result, nil
 }
 
-func mergeSessionReading(provider, sessionID string, stored SessionRecord, found bool, reading SessionReading) SessionRecordResult {
+func mergeSessionReading(provider, sessionID string, stored SessionRecord, found bool, reading SessionReading) (SessionRecordResult, error) {
 	next := SessionRecord{
 		Version:         SessionRecordVersion,
 		Provider:        provider,
@@ -58,25 +61,27 @@ func mergeSessionReading(provider, sessionID string, stored SessionRecord, found
 		ApproximateDays: reading.ApproximateDays,
 		Usage:           slices.Clone(reading.Usage),
 	}
-	if !found {
-		return SessionRecordResult{Record: next}
+	if found {
+		if next.Category == "" {
+			next.Category = stored.Category
+		}
+		if !reading.SetTasks {
+			next.Tasks = slices.Clone(stored.Tasks)
+		}
+		if next.Repository == "" {
+			next.Repository = stored.Repository
+		}
 	}
-	if next.Category == "" {
-		next.Category = stored.Category
+	if err := next.Validate(); err != nil {
+		return SessionRecordResult{}, err
 	}
-	if !reading.SetTasks {
-		next.Tasks = slices.Clone(stored.Tasks)
-	}
-	if next.Repository == "" {
-		next.Repository = stored.Repository
-	}
-	if sessionUsageTokens(reading.Usage) >= sessionUsageTokens(stored.Usage) {
-		return SessionRecordResult{Record: next}
+	if !found || sessionUsageTokens(reading.Usage) >= sessionUsageTokens(stored.Usage) {
+		return SessionRecordResult{Record: next}, nil
 	}
 	next.Usage = slices.Clone(stored.Usage)
 	next.Partial = true
 	next.ApproximateDays = stored.ApproximateDays
-	return SessionRecordResult{Record: next, KeptEarlierUsage: true}
+	return SessionRecordResult{Record: next, KeptEarlierUsage: true}, nil
 }
 
 func normalizedSessionTasks(tasks []string) []string {

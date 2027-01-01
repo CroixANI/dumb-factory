@@ -190,6 +190,35 @@ func TestSessionRecordWithoutReadableUsageLeavesRecordUnchanged(t *testing.T) {
 	}
 }
 
+func TestSessionRecordInvalidSmallerReadingLeavesRecordUnchanged(t *testing.T) {
+	unmeasured := SessionUsage{Day: "2027-01-03", Model: "claude-opus-5-5"}
+	for _, tc := range []struct {
+		name  string
+		usage []SessionUsage
+	}{
+		{name: "entirely unmeasured", usage: []SessionUsage{unmeasured}},
+		{name: "unmeasured row beside a measured one", usage: append(repeatUsage(70, 30), SessionUsage{Day: "2027-01-04", Model: "claude-opus-5-5"})},
+		{name: "unsorted rows", usage: append([]SessionUsage{{Day: "2027-01-04", Model: "claude-opus-5-5", SessionTokens: claudeSessionTokens(10, 5, 0, 0)}}, repeatUsage(20, 10)...)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := seedRepeatSession(t)
+			before := recordedSessionBytes(t, l)
+			reading := repeatReading("review", 0, 0, time.Hour)
+			reading.SetTasks = true
+			reading.Tasks = []string{"release 0.0.13"}
+			reading.Repository = "example/other"
+			reading.Partial = true
+			reading.Usage = tc.usage
+			if _, err := l.Record(reading); !errors.Is(err, ErrInvalidSessionRecord) {
+				t.Fatalf("Record with invalid usage = %v, want ErrInvalidSessionRecord", err)
+			}
+			if after := recordedSessionBytes(t, l); string(after) != string(before) {
+				t.Fatalf("record changed:\n%s\nwant\n%s", after, before)
+			}
+		})
+	}
+}
+
 func TestSessionRecordRecoversOnLaterCompleteReading(t *testing.T) {
 	l := seedRepeatSession(t)
 	partial := repeatReading("", 70, 30, time.Hour)
