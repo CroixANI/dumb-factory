@@ -32,7 +32,7 @@ func codexCount(n int64) *int64 { return &n }
 
 func fakeCodexRun(ready chan<- struct{}, start <-chan struct{}, script []fakeCodexAttempt) codexRun {
 	next := 0
-	return func(ctx context.Context, a codex.Attempt, prompt string) (codex.Turn, codex.Report, error) {
+	return func(_ context.Context, a codex.Attempt, _ string) (codex.Turn, codex.Report, error) {
 		attempt := script[next]
 		next++
 		ready <- struct{}{}
