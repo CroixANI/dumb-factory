@@ -384,7 +384,7 @@ func TestClaudeForkWithoutTotalsCountsOnlyLocalMessages(t *testing.T) {
 	}})
 }
 
-func TestClaudeRootSessionsInFolderMatchTheInitialFolderExactly(t *testing.T) {
+func TestSelectClaudeFolderSessionsMatchTheInitialFolderExactly(t *testing.T) {
 	home := t.TempDir()
 	summary := `{"type":"summary","summary":"` + privateSessionText + `"}`
 	writeClaudeTestLog(t, home, "-work-a-b/dash.jsonl", claudeTestHead(t, "dash", "", "/work/a-b"), claudeTestTotal(t, 10))
@@ -395,22 +395,27 @@ func TestClaudeRootSessionsInFolderMatchTheInitialFolderExactly(t *testing.T) {
 	writeClaudeTestLog(t, home, "-work-x/elsewhere/subagents/agent-one.jsonl", claudeTestHead(t, "elsewhere", "one", "/work/a/b"))
 	writeClaudeTestLog(t, home, "-work-a-b/mislabeled.jsonl", claudeTestHead(t, "ghost", "", "/work/a/b"))
 	writeClaudeTestLog(t, home, "-work-a-b/headless.jsonl", summary)
-	logs, err := ListClaudeLogs(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ids, unreadable := ClaudeRootSessionsInFolder(logs, filepath.FromSlash("/work/a/b")+string(filepath.Separator))
-	if !reflect.DeepEqual(ids, []string{"nested"}) || unreadable != 1 {
-		t.Fatalf("sessions = %q (%d unreadable), want nested", ids, unreadable)
+	found := selectClaudeTestFolder(t, home, filepath.FromSlash("/work/a/b")+string(filepath.Separator))
+	if want := (FolderSessions{RootIDs: []string{"nested"}, Unidentified: 2}); !reflect.DeepEqual(found, want) {
+		t.Fatalf("sessions = %+v, want %+v", found, want)
 	}
 	wantClaudeTestTree(t, readClaudeTestTree(t, home, "nested"), "nested", 20, false, true)
 	wantClaudeTestTree(t, readClaudeTestTree(t, home, "dash"), "dash", 10, false, true)
-	if ids, _ := ClaudeRootSessionsInFolder(logs, "/work/a-b"); !reflect.DeepEqual(ids, []string{"dash"}) {
-		t.Fatalf("sessions in /work/a-b = %q", ids)
+	if found := selectClaudeTestFolder(t, home, "/work/a-b"); !reflect.DeepEqual(found.RootIDs, []string{"dash"}) {
+		t.Fatalf("sessions in /work/a-b = %q", found.RootIDs)
 	}
 }
 
-func TestClaudeRootSessionsInFolderResolveLinks(t *testing.T) {
+func selectClaudeTestFolder(t *testing.T, home, folder string) FolderSessions {
+	t.Helper()
+	found, err := SelectFolderSessions(SessionProviderClaude, home, folder, allowCodexTestFolder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return found
+}
+
+func TestSelectClaudeFolderSessionsResolveLinks(t *testing.T) {
 	base := t.TempDir()
 	target := filepath.Join(base, "real")
 	if err := os.Mkdir(target, 0o700); err != nil {
@@ -424,17 +429,13 @@ func TestClaudeRootSessionsInFolderResolveLinks(t *testing.T) {
 	writeClaudeTestLog(t, home, "-base-link/via-link.jsonl", claudeTestHead(t, "via-link", "", link), claudeTestTotal(t, 10))
 	writeClaudeTestLog(t, home, "-base-real/via-real.jsonl", claudeTestHead(t, "via-real", "", target), claudeTestTotal(t, 20))
 	writeClaudeTestLog(t, home, "-base-other/other.jsonl", claudeTestHead(t, "other", "", filepath.Join(base, "other")), claudeTestTotal(t, 30))
-	logs, err := ListClaudeLogs(home)
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, folder := range []string{target, link, link + string(filepath.Separator)} {
-		if ids, unreadable := ClaudeRootSessionsInFolder(logs, folder); !reflect.DeepEqual(ids, []string{"via-link", "via-real"}) || unreadable != 0 {
-			t.Errorf("sessions in %s = %q (%d unreadable), want via-link and via-real", folder, ids, unreadable)
+		if found := selectClaudeTestFolder(t, home, folder); !reflect.DeepEqual(found, FolderSessions{RootIDs: []string{"via-link", "via-real"}}) {
+			t.Errorf("sessions in %s = %+v, want via-link and via-real", folder, found)
 		}
 	}
-	if ids, _ := ClaudeRootSessionsInFolder(logs, filepath.Join(link, "..", "other")); !reflect.DeepEqual(ids, []string{"other"}) {
-		t.Errorf("sessions in the deleted folder = %q, want other", ids)
+	if found := selectClaudeTestFolder(t, home, filepath.Join(link, "..", "other")); !reflect.DeepEqual(found.RootIDs, []string{"other"}) {
+		t.Errorf("sessions in the deleted folder = %q, want other", found.RootIDs)
 	}
 }
 

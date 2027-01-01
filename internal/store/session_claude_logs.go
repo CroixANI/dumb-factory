@@ -9,8 +9,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-
-	"dumb-factory/internal/folderpath"
 )
 
 const (
@@ -187,31 +185,18 @@ func readClaudeLogHead(path string) (claudeLogHead, error) {
 	return claudeLogHead{}, errClaudeLogHead
 }
 
-func ClaudeRootSessionsInFolder(logs ClaudeLogs, folder string) ([]string, int) {
-	var ids []string
-	unreadable := 0
-	selected := resolvedSessionFolder(folder)
+func listClaudeRootLogs(home string) (folderSessionLogs, error) {
+	logs, err := ListClaudeLogs(home)
+	if err != nil {
+		return folderSessionLogs{}, err
+	}
+	roots := folderSessionLogs{found: FolderSessions{UnreadableDirs: logs.UnreadableDirs}}
 	for _, path := range logs.Paths {
-		if _, subagent := claudeSubagentOwner(path); subagent {
-			continue
-		}
-		meta, err := ReadClaudeLogMeta(path)
-		switch {
-		case err != nil:
-			unreadable++
-		case meta.ID == claudeLogID(path) && resolvedSessionFolder(meta.Folder) == selected:
-			ids = append(ids, meta.ID)
+		if _, subagent := claudeSubagentOwner(path); !subagent {
+			roots.paths = append(roots.paths, path)
 		}
 	}
-	slices.Sort(ids)
-	return ids, unreadable
-}
-
-func resolvedSessionFolder(folder string) string {
-	if resolved, err := folderpath.Resolve(folder); err == nil {
-		return resolved
-	}
-	return filepath.Clean(folder)
+	return roots, nil
 }
 
 func ReadClaudeSessionTreeUsage(home, sessionID string, checkFolder func(string) error) (ClaudeSessionUsage, error) {
