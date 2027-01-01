@@ -52,6 +52,8 @@ func (a *Attempt) Dir() string { return a.dir }
 
 func (a *Attempt) ID() string { return strings.TrimPrefix(filepath.Base(a.dir), "attempt-") }
 
+func (a *Attempt) Tool() runner.SubmissionTool { return a.tool }
+
 func attemptBinding(scope AttemptScope, id string) ([]byte, runner.SubmissionTool, error) {
 	tool, err := runner.SubmissionToolForRole(scope.Role)
 	if err != nil {

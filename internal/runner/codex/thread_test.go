@@ -10,6 +10,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 
 	"dumb-factory/internal/testcmd"
@@ -17,13 +19,16 @@ import (
 )
 
 const (
-	threadRequestFile = "thread-request.json"
-	laterFramesFile   = "later-frames.jsonl"
-	hangUpAfterReply  = "hang-up"
-	threadStartStep   = 3
-	threadReplyStep   = 4
-	threadNoticeStep  = 5
-	informational     = "fixture/informational"
+	requestsFile       = "requests.jsonl"
+	laterFramesFile    = "later-frames.jsonl"
+	hangUpAfterReply   = "hang-up"
+	threadStartStep    = 3
+	threadReplyStep    = 4
+	threadNoticeStep   = 5
+	inventoryStep      = 6
+	inventoryReplyStep = 7
+	informational      = "fixture/informational"
+	assignedServer     = "attempt-fixture"
 )
 
 func serveThread(c testcmd.Command) int {
@@ -38,28 +43,51 @@ func serveThread(c testcmd.Command) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	if !frames.Scan() {
-		return 1
-	}
-	testcmd.Write(c.File(threadRequestFile), frames.Text())
-	testcmd.Must(writeAll(os.Stdout, []byte(testcmd.Read(c.Data[0]))))
-	if len(c.Data) > 1 {
-		testcmd.Must(os.Stdout.Close())
-	}
-	for frames.Scan() {
-		testcmd.Append(c.File(laterFramesFile), frames.Text()+"\n")
+	script := strings.ReplaceAll(testcmd.Read(c.Data[0]), strconv.Quote(assignedServer), strconv.Quote(registeredServer(c.Args)))
+	batches := strings.Split(strings.TrimSuffix(script, "\n"), "\n")
+	for i := 0; frames.Scan(); i++ {
+		var request struct{ Method string }
+		testcmd.Must(json.Unmarshal(frames.Bytes(), &request))
+		record := requestsFile
+		if i >= len(batches) && request.Method != inventoryMethod {
+			record = laterFramesFile
+		}
+		testcmd.Append(c.File(record), frames.Text()+"\n")
+		if i >= len(batches) {
+			continue
+		}
+		var batch []json.RawMessage
+		testcmd.Must(json.Unmarshal([]byte(batches[i]), &batch))
+		for _, frame := range batch {
+			testcmd.Must(writeAll(os.Stdout, append(frame, '\n')))
+		}
+		if i == len(batches)-1 && len(c.Data) > 1 {
+			testcmd.Must(os.Stdout.Close())
+		}
 	}
 	return 0
 }
 
+func registeredServer(args []string) string {
+	overrides, _ := codexpeer.Overrides(args)
+	for _, override := range overrides {
+		if rest, ok := strings.CutPrefix(override, serversConfig+"={"); ok {
+			name, _, _ := strings.Cut(rest, "=")
+			return name
+		}
+	}
+	return ""
+}
+
 type threadReply struct {
-	response map[string]any
-	result   map[string]any
-	thread   map[string]any
-	notice   map[string]any
-	started  map[string]any
-	frames   []any
-	hangUp   bool
+	response  map[string]any
+	result    map[string]any
+	thread    map[string]any
+	notice    map[string]any
+	started   map[string]any
+	frames    []any
+	inventory [][]any
+	hangUp    bool
 }
 
 func fixtureFrame(t *testing.T, step int) map[string]any {
@@ -85,6 +113,7 @@ func newThreadReply(t *testing.T, dir string) *threadReply {
 	r.started = r.notice["params"].(map[string]any)["thread"].(map[string]any)
 	r.result["cwd"], r.thread["cwd"], r.started["cwd"] = dir, dir, dir
 	r.frames = []any{r.response, r.notice}
+	r.inventory = [][]any{{fixtureFrame(t, inventoryReplyStep)}}
 	return r
 }
 
@@ -98,8 +127,8 @@ func threadAttempt(t *testing.T, settings Settings, edit func(*threadReply)) (At
 		edit(reply)
 	}
 	var script bytes.Buffer
-	for _, frame := range reply.frames {
-		data, err := json.Marshal(frame)
+	for _, batch := range append([][]any{reply.frames}, reply.inventory...) {
+		data, err := json.Marshal(batch)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -117,6 +146,11 @@ func threadAttempt(t *testing.T, settings Settings, edit func(*threadReply)) (At
 
 func peerFile(a Attempt, name string) string {
 	return filepath.Join(filepath.Dir(a.Executable), name)
+}
+
+func peerRequests(t *testing.T, a Attempt) []string {
+	t.Helper()
+	return strings.Split(strings.TrimSuffix(testcmd.Read(peerFile(a, requestsFile)), "\n"), "\n")
 }
 
 func assertNoAssignment(t *testing.T, a Attempt) {
@@ -190,7 +224,7 @@ func TestOpenSessionStartsAVerifiedReadOnlyThread(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := testcmd.Read(peerFile(a, threadRequestFile)); !codexpeer.SameJSON([]byte(got), want) {
+			if got := peerRequests(t, a)[0]; !codexpeer.SameJSON([]byte(got), want) {
 				t.Errorf("thread request = %s, want %s", got, want)
 			}
 			assertNoAssignment(t, a)
@@ -327,7 +361,7 @@ func TestOpenSessionRejectsAnUnverifiedThreadBeforeAssignment(t *testing.T) {
 			want: errMalformed,
 		},
 		"stream ends before the started thread": {
-			edit: func(r *threadReply) { r.frames, r.hangUp = []any{r.response}, true },
+			edit: func(r *threadReply) { r.frames, r.inventory, r.hangUp = []any{r.response}, nil, true },
 			want: io.ErrUnexpectedEOF,
 		},
 	}

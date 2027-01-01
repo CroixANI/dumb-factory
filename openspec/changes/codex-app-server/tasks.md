@@ -13,7 +13,7 @@ Dependencies use task IDs until the release graph assigns issue numbers. Keep th
 - [x] 1.3 Blocked by 1.2. Launch the configured executable under process containment and negotiate initialization. Test the exact arguments, working directory, peer version, blocked streams, stderr flooding, startup cancellation and child cleanup. Estimate 330 lines.
 - [x] 1.4 Blocked by 1.3. Build the private launch configuration with a single attempt-bound MCP child. Test hostile project configuration, ambient servers, concurrent registrations, paths with spaces, rejected isolation and removal on startup failure. Estimate 340 lines.
 - [x] 1.5 Blocked by 1.4. Start and verify the ephemeral read-only thread. Test default and requested model and effort, wrong directory, writable or networked sandbox, interactive policy and failure before any assignment. Estimate 300 lines.
-- [ ] 1.6 Blocked by 1.5. Verify the complete thread-scoped MCP inventory. Test pagination, missing pages, repeated cursors, unready or additional servers, a wrong schema and the other role's tool. Estimate 260 lines.
+- [x] 1.6 Blocked by 1.5. Verify the complete thread-scoped MCP inventory. Test pagination, missing pages, repeated cursors, unready or additional servers, a wrong schema and the other role's tool. Estimate 260 lines.
 
 ## 2. Turn outcome and observations
 

@@ -62,7 +62,7 @@ func startAttempt(ctx context.Context, a Attempt) (*server, *store.Attempt, erro
 	if err != nil {
 		return nil, nil, fmt.Errorf("allocate Codex submission: %w", err)
 	}
-	config, err := attemptConfig(serverPrefix+attempt.ID(), a.Child, attempt.ServerArgs(a.Scope))
+	config, err := attemptConfig(serverName(attempt), a.Child, attempt.ServerArgs(a.Scope))
 	if err == nil {
 		var s *server
 		if s, err = start(ctx, Launch{Executable: a.Executable, Dir: a.Dir, Config: config}); err == nil {
@@ -73,6 +73,10 @@ func startAttempt(ctx context.Context, a Attempt) (*server, *store.Attempt, erro
 		err = errors.Join(err, fmt.Errorf("remove Codex submission: %w", cleanup))
 	}
 	return nil, nil, err
+}
+
+func serverName(attempt *store.Attempt) string {
+	return serverPrefix + attempt.ID()
 }
 
 func checkIsolation(a Attempt) error {

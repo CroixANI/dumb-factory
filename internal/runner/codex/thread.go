@@ -92,6 +92,9 @@ func openSession(ctx context.Context, a Attempt) (*session, error) {
 	}
 	thread, err := s.startThread(ctx, a.Dir, a.Settings)
 	if err == nil {
+		err = s.verifyInventory(ctx, thread.ID, serverName(attempt), attempt.Tool())
+	}
+	if err == nil {
 		return &session{server: s, attempt: attempt, thread: thread}, nil
 	}
 	if closeErr := s.close(); closeErr != nil {
