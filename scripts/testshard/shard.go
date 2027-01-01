@@ -27,6 +27,13 @@ func (p part) String() string {
 	return fmt.Sprintf("test %s (%d/%d)", p.suite, p.index, p.total)
 }
 
+func (p part) output() string {
+	if p.suite == restPackages {
+		return restPackages
+	}
+	return fmt.Sprintf("%s-%d", p.suite, p.index)
+}
+
 func parseShard(value string) (index, total int, err error) {
 	first, second, _ := strings.Cut(value, "/")
 	index, indexErr := strconv.Atoi(first)

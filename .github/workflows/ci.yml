@@ -122,6 +122,15 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7]
     runs-on: ubuntu-latest
+    # test-budget accepts only a record of the attempt in which the shard last ran. The runner skips empty outputs.
+    outputs:
+      delivery-1: ${{ matrix.shard == 1 && github.run_attempt || '' }}
+      delivery-2: ${{ matrix.shard == 2 && github.run_attempt || '' }}
+      delivery-3: ${{ matrix.shard == 3 && github.run_attempt || '' }}
+      delivery-4: ${{ matrix.shard == 4 && github.run_attempt || '' }}
+      delivery-5: ${{ matrix.shard == 5 && github.run_attempt || '' }}
+      delivery-6: ${{ matrix.shard == 6 && github.run_attempt || '' }}
+      delivery-7: ${{ matrix.shard == 7 && github.run_attempt || '' }}
     env:
       GO_CACHE_JOB: go-test-delivery-${{ matrix.shard }}
     steps:
@@ -154,10 +163,8 @@ jobs:
       - &set-content-times
         name: Derive modification times from content
         run: go run ./scripts/contenttimes
-      # Without this GORACE option, a program built with -race waits one second before it exits with code 0.
       - name: Test
         env: &test-env
-          GORACE: atexit_sleep_ms=0
           TEST_FLAGS: ${{ (inputs.full || github.event_name == 'workflow_dispatch') && '-race -count=1' || '-short -race' }}
         run: go run ./scripts/testshard -record "$RUNNER_TEMP/test-time.json" delivery ${{ matrix.shard }}/${{ strategy.job-total }} $TEST_FLAGS
       # A lost record fails test-budget. It must not fail the required test check.
@@ -185,6 +192,11 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4]
     runs-on: ubuntu-latest
+    outputs:
+      root-1: ${{ matrix.shard == 1 && github.run_attempt || '' }}
+      root-2: ${{ matrix.shard == 2 && github.run_attempt || '' }}
+      root-3: ${{ matrix.shard == 3 && github.run_attempt || '' }}
+      root-4: ${{ matrix.shard == 4 && github.run_attempt || '' }}
     env:
       GO_CACHE_JOB: go-test-root-${{ matrix.shard }}
     steps:
@@ -211,6 +223,9 @@ jobs:
       matrix:
         shard: [1, 2]
     runs-on: ubuntu-latest
+    outputs:
+      git-1: ${{ matrix.shard == 1 && github.run_attempt || '' }}
+      git-2: ${{ matrix.shard == 2 && github.run_attempt || '' }}
     env:
       GO_CACHE_JOB: go-test-git-${{ matrix.shard }}
     steps:
@@ -233,6 +248,8 @@ jobs:
   test-rest:
     name: test other packages
     runs-on: ubuntu-latest
+    outputs:
+      rest: ${{ github.run_attempt }}
     env:
       GO_CACHE_JOB: go-test-rest
     steps:
@@ -284,6 +301,7 @@ jobs:
           go-version: '1.27'
           cache: false
       - name: Download the test times
+        id: download
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -293,7 +311,9 @@ jobs:
         env:
           ENFORCE: ${{ github.event_name == 'pull_request' && !inputs.full }}
           RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: go run ./scripts/testshard budget -enforce="$ENFORCE" -records "$RUNNER_TEMP/test-times" -results "$RESULTS" -summary "$GITHUB_STEP_SUMMARY" delivery/7 root/4 git/2 rest
+          ATTEMPTS: ${{ toJSON(needs.*.outputs) }}
+          DOWNLOAD: ${{ steps.download.outcome }}
+        run: go run ./scripts/testshard budget -enforce="$ENFORCE" -records "$RUNNER_TEMP/test-times" -results "$RESULTS" -attempts "$ATTEMPTS" -download "$DOWNLOAD" -summary "$GITHUB_STEP_SUMMARY" delivery/7 root/4 git/2 rest
 
   runtime-path:
     name: restricted runtime PATH (${{ matrix.os }})

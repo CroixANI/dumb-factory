@@ -31,6 +31,7 @@ type record struct {
 	Mode     string  `json:"mode"`
 	Seconds  float64 `json:"seconds"`
 	ExitCode int     `json:"exit_code"`
+	Attempt  int     `json:"attempt"`
 }
 
 type jobTime struct {
@@ -56,29 +57,47 @@ func (r record) write(path string) error {
 }
 
 func readRecord(path string) (record, error) {
-	var r record
+	var fields struct {
+		record
+		ExitCode *int `json:"exit_code"`
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return r, err
+		return record{}, errors.New("the file cannot be read")
 	}
-	if err := json.Unmarshal(data, &r); err != nil {
-		return r, err
+	if json.Unmarshal(data, &fields) != nil {
+		return record{}, errors.New("the file is not a JSON record")
 	}
-	if r.Job == "" || r.Seconds <= 0 {
-		return r, errors.New("the job or the time is missing")
+	r := fields.record
+	switch {
+	case r.Job == "" || r.Seconds <= 0:
+		return record{}, errors.New("the job or the time is missing")
+	case r.Mode != shortMode && r.Mode != fullMode:
+		return record{}, errors.New("the mode is unknown")
+	case fields.ExitCode == nil:
+		return record{}, errors.New("the exit code is missing")
 	}
+	r.ExitCode = *fields.ExitCode
 	return r, nil
 }
 
-func readRecords(dir string) (records map[string]record, problems []string) {
+func readRecords(dir string, jobs []part) (records map[string]record, problems []string) {
 	records = make(map[string]record)
+	expected := make(map[string]bool)
+	for _, job := range jobs {
+		expected[job.String()] = true
+	}
 	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return err
 		}
 		r, err := readRecord(path)
 		if err != nil {
-			problems = append(problems, fmt.Sprintf("the record %s is invalid: %v", filepath.Base(path), err))
+			problems = append(problems, fmt.Sprintf("a record is invalid: %v", err))
+			return nil
+		}
+		if !expected[r.Job] {
+			problems = append(problems, "a record is invalid: it does not name an expected job")
 			return nil
 		}
 		if _, found := records[r.Job]; found {
@@ -88,16 +107,34 @@ func readRecords(dir string) (records map[string]record, problems []string) {
 		return nil
 	})
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		problems = append(problems, fmt.Sprintf("the records cannot be read: %v", err))
+		problems = append(problems, "the records cannot be read")
 	}
 	return records, problems
 }
 
-func expectedJobs(suites []string) ([]string, error) {
-	var jobs []string
+func readAttempts(data string) (map[string]int, error) {
+	var outputs []map[string]string
+	if err := json.Unmarshal([]byte(data), &outputs); err != nil {
+		return nil, err
+	}
+	attempts := make(map[string]int)
+	for _, job := range outputs {
+		for name, value := range job {
+			attempt, err := strconv.Atoi(value)
+			if err != nil {
+				return nil, err
+			}
+			attempts[name] = attempt
+		}
+	}
+	return attempts, nil
+}
+
+func expectedJobs(suites []string) ([]part, error) {
+	var jobs []part
 	for _, value := range suites {
 		if value == restPackages {
-			jobs = append(jobs, part{suite: restPackages}.String())
+			jobs = append(jobs, part{suite: restPackages})
 			continue
 		}
 		name, count, _ := strings.Cut(value, "/")
@@ -106,7 +143,7 @@ func expectedJobs(suites []string) ([]string, error) {
 			return nil, fmt.Errorf("invalid test jobs %q: want <package>/<total> or rest", value)
 		}
 		for index := 1; index <= total; index++ {
-			jobs = append(jobs, part{suite: name, index: index, total: total}.String())
+			jobs = append(jobs, part{suite: name, index: index, total: total})
 		}
 	}
 	if len(jobs) == 0 {
@@ -115,15 +152,21 @@ func expectedJobs(suites []string) ([]string, error) {
 	return jobs, nil
 }
 
-func summarize(jobs []string, records map[string]record, problems []string) summary {
+func summarize(jobs []part, records map[string]record, attempts map[string]int, problems []string) summary {
 	s := summary{Budget: budget.Seconds(), Problems: problems}
-	expected := make(map[string]bool)
-	for _, job := range jobs {
-		expected[job] = true
+	for _, selected := range jobs {
+		job, attempt := selected.String(), attempts[selected.output()]
 		r, found := records[job]
-		if !found {
+		if !found || attempt < 1 || r.Attempt != attempt {
 			s.Jobs = append(s.Jobs, jobTime{record: record{Job: job}})
-			s.Problems = append(s.Problems, job+" has no record: its test command did not finish")
+			switch {
+			case !found:
+				s.Problems = append(s.Problems, job+" has no record")
+			case attempt < 1:
+				s.Problems = append(s.Problems, job+" has a record but did not report its attempt")
+			default:
+				s.Problems = append(s.Problems, fmt.Sprintf("%s has a record of attempt %d but last ran in attempt %d", job, r.Attempt, attempt))
+			}
 			continue
 		}
 		measured := jobTime{record: r, Recorded: true, Over: max(0, r.Seconds-s.Budget)}
@@ -136,11 +179,6 @@ func summarize(jobs []string, records map[string]record, problems []string) summ
 		}
 		if r.ExitCode != 0 {
 			s.Problems = append(s.Problems, fmt.Sprintf("%s exited with code %d, so its time does not confirm the budget", job, r.ExitCode))
-		}
-	}
-	for job := range records {
-		if !expected[job] {
-			s.Problems = append(s.Problems, job+" has a record but is not an expected job")
 		}
 	}
 	return s
@@ -159,6 +197,8 @@ func checkBudget(args []string, out io.Writer) int {
 	enforce := flags.Bool("enforce", false, "fail when the budget is exceeded or not confirmed")
 	dir := flags.String("records", "", "read the records from this `directory`")
 	results := flags.String("results", "", "space-separated `results` of the test jobs")
+	runAttempts := flags.String("attempts", "", "JSON `outputs` of the test jobs with the attempt of each job")
+	download := flags.String("download", "", "`outcome` of the step that downloaded the records")
 	path := flags.String("summary", "", "append the Markdown summary to this `file`")
 	if err := flags.Parse(args); err != nil {
 		return 2
@@ -168,14 +208,21 @@ func checkBudget(args []string, out io.Writer) int {
 		log.Print(err)
 		return 2
 	}
-	records, problems := readRecords(*dir)
+	records, problems := readRecords(*dir, jobs)
+	attempts, err := readAttempts(*runAttempts)
+	if err != nil {
+		problems = append(problems, "the attempts of the test jobs cannot be read")
+	}
+	if *download != "success" {
+		problems = append(problems, "the download of the records failed, so they do not confirm the budget")
+	}
 	for _, result := range strings.Fields(*results) {
 		if result != "success" {
 			problems = append(problems, "the test jobs did not all succeed: "+*results)
 			break
 		}
 	}
-	s := summarize(jobs, records, problems)
+	s := summarize(jobs, records, attempts, problems)
 	s.Enforced = *enforce
 	if err := s.write(out, *path); err != nil {
 		log.Printf("write the summary: %v", err)

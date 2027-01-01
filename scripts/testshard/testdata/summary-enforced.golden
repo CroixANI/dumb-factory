@@ -14,7 +14,7 @@ The budget is exceeded or not confirmed:
 
 - test root (2/2) took 125.50 s, 5.50 s over the budget of 120 s
 - test root (2/2) exited with code 1, so its time does not confirm the budget
-- test other packages has no record: its test command did not finish
+- test other packages has no record
 
 The time is measured for the whole test command of each job: test listing, compilation, linking and execution.
 The jobs run in parallel. The budget applies to the slowest job, and the times are not added up.

@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -33,9 +34,13 @@ func workflowJobs(t *testing.T) map[string]string {
 
 func TestWorkflowRunsEveryShardAndRequiresAllJobs(t *testing.T) {
 	jobs := workflowJobs(t)
+	for name, job := range jobs {
+		if strings.Contains(job, "GORACE") {
+			t.Errorf("CI job %s changes the race detector options of every test binary", name)
+		}
+	}
 	for name, checks := range map[string][]string{
 		"test-delivery": {
-			"          GORACE: atexit_sleep_ms=0\n",
 			"&& '-race -count=1' || '-short -race' }}\n",
 		},
 		"test": {
@@ -57,6 +62,45 @@ func TestWorkflowRunsEveryShardAndRequiresAllJobs(t *testing.T) {
 	}
 }
 
+func checkPackageCoverage(t *testing.T, sharded []string) {
+	t.Helper()
+	var mapped, tested []string
+	for name := range shardedPackages {
+		mapped = append(mapped, name)
+	}
+	slices.Sort(mapped)
+	slices.Sort(sharded)
+	if !slices.Equal(mapped, sharded) {
+		t.Errorf("testshard splits %q, the CI matrices run %q", mapped, sharded)
+	}
+	cmd := exec.Command("go", "list", "./...")
+	cmd.Dir = filepath.Join("..", "..")
+	listing, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := suite{
+		packages: shardedPackages,
+		list:     func(...string) (string, error) { return string(listing), nil },
+		run: func(args ...string) error {
+			tested = append(tested, args[1:]...)
+			return nil
+		},
+	}
+	if err := runSuite(s, restPackages); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range sharded {
+		tested = append(tested, shardedPackages[name])
+	}
+	packages := strings.Fields(string(listing))
+	slices.Sort(packages)
+	slices.Sort(tested)
+	if !slices.Equal(tested, packages) {
+		t.Errorf("the CI jobs test %q, want every package once: %q", tested, packages)
+	}
+}
+
 func TestWorkflowMeasuresEveryTestJob(t *testing.T) {
 	jobs := workflowJobs(t)
 	_, command, found := strings.Cut(jobs["test-budget"], "        run: go run ./scripts/testshard budget ")
@@ -64,7 +108,7 @@ func TestWorkflowMeasuresEveryTestJob(t *testing.T) {
 		t.Fatal("CI job test-budget does not check the budget")
 	}
 	command, _, _ = strings.Cut(command, "\n")
-	const options = `-enforce="$ENFORCE" -records "$RUNNER_TEMP/test-times" -results "$RESULTS" -summary "$GITHUB_STEP_SUMMARY" `
+	const options = `-enforce="$ENFORCE" -records "$RUNNER_TEMP/test-times" -results "$RESULTS" -attempts "$ATTEMPTS" -download "$DOWNLOAD" -summary "$GITHUB_STEP_SUMMARY" `
 	suites, found := strings.CutPrefix(command, options)
 	if !found {
 		t.Errorf("budget command = %q, want the options %q", command, options)
@@ -73,7 +117,7 @@ func TestWorkflowMeasuresEveryTestJob(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var measured []string
+	var measured, sharded []string
 	const run = `        run: go run ./scripts/testshard -record "$RUNNER_TEMP/test-time.json" `
 	for name := range jobs {
 		suite, found := strings.CutPrefix(name, "test-")
@@ -83,9 +127,13 @@ func TestWorkflowMeasuresEveryTestJob(t *testing.T) {
 		label, arguments := part{suite: restPackages}.String(), "rest"
 		if suite == restPackages {
 			measured = append(measured, label)
+			if output := "    outputs:\n      rest: ${{ github.run_attempt }}\n"; !strings.Contains(jobs[name], output) {
+				t.Errorf("CI job %s lost %q", name, output)
+			}
 		} else {
 			label = "test " + suite + " (${{ matrix.shard }}/${{ strategy.job-total }})"
 			arguments = suite + " ${{ matrix.shard }}/${{ strategy.job-total }}"
+			sharded = append(sharded, suite)
 			_, list, _ := strings.Cut(jobs[name], "        shard: [")
 			list, _, _ = strings.Cut(list, "]")
 			shards := strings.Split(list, ", ")
@@ -93,7 +141,11 @@ func TestWorkflowMeasuresEveryTestJob(t *testing.T) {
 				if shard != strconv.Itoa(i+1) {
 					t.Errorf("CI job %s has shards %q", name, list)
 				}
-				measured = append(measured, part{suite: suite, index: i + 1, total: len(shards)}.String())
+				selected := part{suite: suite, index: i + 1, total: len(shards)}
+				measured = append(measured, selected.String())
+				if output := "      " + selected.output() + ": ${{ matrix.shard == " + shard + " && github.run_attempt || '' }}\n"; !strings.Contains(jobs[name], output) {
+					t.Errorf("CI job %s lost %q", name, output)
+				}
 			}
 		}
 		for _, check := range []string{"    name: " + label + "\n", "test-env\n", run + arguments + " $TEST_FLAGS\n", "upload-test-time\n"} {
@@ -105,11 +157,13 @@ func TestWorkflowMeasuresEveryTestJob(t *testing.T) {
 			t.Errorf("CI job %s runs go vet before its tests", name)
 		}
 	}
-	slices.Sort(expected)
+	wanted := labels(expected)
+	slices.Sort(wanted)
 	slices.Sort(measured)
-	if !slices.Equal(expected, measured) {
-		t.Errorf("test-budget expects %q, the test jobs are %q", expected, measured)
+	if !slices.Equal(wanted, measured) {
+		t.Errorf("test-budget expects %q, the test jobs are %q", wanted, measured)
 	}
+	checkPackageCoverage(t, sharded)
 	for _, step := range []string{
 		"        if: always()\n" +
 			"        continue-on-error: true\n" +
@@ -130,12 +184,15 @@ func TestWorkflowEnforcesTheBudgetOnlyInPullRequests(t *testing.T) {
 		"    name: test-budget\n",
 		"    needs: [test-delivery, test-root, test-git, test-rest]\n",
 		"    if: always()\n",
-		"        continue-on-error: true\n" +
+		"        id: download\n" +
+			"        continue-on-error: true\n" +
 			"        uses: actions/download-artifact@",
 		"          pattern: test-time-*\n" +
 			"          path: ${{ runner.temp }}/test-times\n",
 		"          ENFORCE: ${{ github.event_name == 'pull_request' && !inputs.full }}\n",
 		"          RESULTS: ${{ join(needs.*.result, ' ') }}\n",
+		"          ATTEMPTS: ${{ toJSON(needs.*.outputs) }}\n",
+		"          DOWNLOAD: ${{ steps.download.outcome }}\n",
 	} {
 		if !strings.Contains(jobs["test-budget"], check) {
 			t.Errorf("CI job test-budget lost %q", check)

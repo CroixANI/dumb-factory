@@ -8,11 +8,17 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
 
 const usage = "usage: go run ./scripts/testshard [-record <file>] (delivery|git|root <shard>/<total>)|rest [go test flags]"
+
+const (
+	shortMode = "short"
+	fullMode  = "full"
+)
 
 var shardedPackages = map[string]string{
 	"delivery": "dumb-factory/internal/delivery",
@@ -52,7 +58,7 @@ func (s suite) measure(args []string, elapsed func() time.Duration) int {
 	}
 	code := exitCode(err)
 	if *path != "" {
-		entry := record{Job: selected.String(), Mode: testMode(testFlags), Seconds: elapsed().Seconds(), ExitCode: code}
+		entry := record{Job: selected.String(), Mode: testMode(testFlags), Seconds: elapsed().Seconds(), ExitCode: code, Attempt: runAttempt()}
 		if err := entry.write(*path); err != nil {
 			log.Printf("write the test time: %v", err)
 		}
@@ -71,11 +77,19 @@ func exitCode(err error) int {
 	return 1
 }
 
+func runAttempt() int {
+	attempt, err := strconv.Atoi(os.Getenv("GITHUB_RUN_ATTEMPT"))
+	if err != nil {
+		return 0
+	}
+	return attempt
+}
+
 func testMode(flags []string) string {
 	if slices.Contains(flags, "-short") {
-		return "short"
+		return shortMode
 	}
-	return "full"
+	return fullMode
 }
 
 func goOutput(args ...string) (string, error) {

@@ -94,14 +94,15 @@ linking and execution. The wait for a runner, the environment setup and the
 compilation of `scripts/testshard` itself are not included.
 
 In a pull request, `test-budget` fails when a job takes more than 120 seconds,
-has no time record or does not succeed. It is not a required check. It never
+has no valid time record from its latest attempt or does not succeed. It also
+fails when the download of the records fails. It is not a required check. It never
 stops the tests. Pushes to `main`, manual runs and releases have no time limit.
 There `test-budget` only reports the times. The nightly workflow does not
 measure the budget.
 
 If a job exceeds the budget, make its tests faster or split it into more parts.
-Change the `matrix.shard` list of the job and the part counts in the `test-budget`
-job together. A test in `scripts/testshard` compares them.
+Change the `matrix.shard` list and the `outputs` of the job and the part counts in
+the `test-budget` job together. A test in `scripts/testshard` compares them.
 
 ### Go cache in CI
 
