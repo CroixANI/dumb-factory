@@ -16,16 +16,13 @@ import (
 	"dumb-factory/internal/store"
 )
 
-func newTestAgentControl(effective bool) *agentControl {
-	return &agentControl{
-		live: config.NewLiveAgents(&config.Config{
-			Repo:     "o/r",
-			Coder:    config.AgentConfig{Provider: "claude", Binary: "/opt/claude"},
-			Reviewer: &config.ReviewerConfig{AgentConfig: config.AgentConfig{Provider: "antigravity", Transport: "acp"}},
-		}),
-		effective: func(store.ControlCommand) bool { return effective },
-		logger:    discardLogger(),
+func newTestAgentControl() *agentControl {
+	startup := &config.Config{
+		Repo:     "o/r",
+		Coder:    config.AgentConfig{Provider: "claude", Binary: "/opt/claude"},
+		Reviewer: &config.ReviewerConfig{AgentConfig: config.AgentConfig{Provider: "antigravity", Transport: "acp"}},
 	}
+	return &agentControl{startup: startup, live: config.NewLiveAgents(startup), logger: discardLogger()}
 }
 
 func controlValue(value string) *string { return &value }
@@ -58,61 +55,73 @@ func TestAgentControlValidatesAtTheOwner(t *testing.T) {
 		{name: "reviewer removed", command: store.ControlCommand{Name: store.ControlReload}, cfg: &config.Config{Repo: "o/r"}, want: "needs a restart"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			for _, effective := range []bool{false, true} {
-				c := newTestAgentControl(effective)
-				c.load = func(context.Context) (*config.Config, error) { return tc.cfg, tc.loadErr }
-				before := c.live.Snapshot()
-				result := c.handle(context.Background(), pendingControlRequest(tc.command))
-				if effective && tc.want == "" {
-					if result.Outcome != store.ControlApplied || result.Agents == nil || *result.Agents != controlAgents(c.live.Snapshot()) || c.live.Snapshot() == before {
-						t.Fatalf("accepted request = %+v", result)
-					}
-					if again := c.handle(context.Background(), pendingControlRequest(tc.command)); again.Outcome != store.ControlUnchanged {
-						t.Fatalf("repeated request = %+v", again)
-					}
-					continue
+			c := newTestAgentControl()
+			c.load = func(context.Context) (*config.Config, error) { return tc.cfg, tc.loadErr }
+			before := c.live.Snapshot()
+			result := c.handle(context.Background(), pendingControlRequest(tc.command))
+			if tc.want == "" {
+				if result.Outcome != store.ControlApplied || result.Agents == nil || *result.Agents != controlAgents(c.live.Snapshot()) || c.live.Snapshot() == before {
+					t.Fatalf("accepted request = %+v", result)
 				}
-				want := tc.want
-				if want == "" {
-					want = "cannot apply " + strings.TrimSpace(tc.command.Name+" "+tc.command.Role) + " yet; nothing changed"
+				if again := c.handle(context.Background(), pendingControlRequest(tc.command)); again.Outcome != store.ControlUnchanged {
+					t.Fatalf("repeated request = %+v", again)
 				}
-				if result.Outcome != store.ControlRefused || !strings.Contains(result.Detail, want) || result.Agents != nil || c.live.Snapshot() != before {
-					t.Fatalf("effective = %t: refused request = %+v, want %q", effective, result, want)
-				}
+				return
+			}
+			if result.Outcome != store.ControlRefused || !strings.Contains(result.Detail, tc.want) || result.Agents != nil || c.live.Snapshot() != before {
+				t.Fatalf("refused request = %+v, want %q", result, tc.want)
 			}
 		})
 	}
 }
 
-func TestEffectiveControlCoversTheReviewerOnly(t *testing.T) {
-	c := newTestAgentControl(false)
-	c.effective = effectiveControl
-	c.load = func(context.Context) (*config.Config, error) {
-		return &config.Config{Repo: "o/r", Coder: config.AgentConfig{Provider: "codex"},
-			Reviewer: &config.ReviewerConfig{AgentConfig: config.AgentConfig{Provider: "claude"}}}, nil
-	}
-	change := &store.ControlChange{Model: controlValue("m")}
-	for _, tc := range []struct {
-		command store.ControlCommand
-		want    store.ControlOutcome
-	}{
-		{store.ControlCommand{Name: store.ControlSwitch, Role: "reviewer", Change: change}, store.ControlApplied},
-		{store.ControlCommand{Name: store.ControlReset, Role: "reviewer"}, store.ControlApplied},
-		{store.ControlCommand{Name: store.ControlSwitch, Role: "coder", Change: change}, store.ControlRefused},
-		{store.ControlCommand{Name: store.ControlReset, Role: "coder"}, store.ControlRefused},
-		{store.ControlCommand{Name: store.ControlReload}, store.ControlRefused},
-		{store.ControlCommand{Name: store.ControlReload, Role: "reviewer"}, store.ControlRefused},
-	} {
-		before := c.live.Snapshot()
-		got := c.resolve(context.Background(), pendingControlRequest(tc.command))
-		if got.Outcome != tc.want || (tc.want == store.ControlRefused) != (c.live.Snapshot() == before) {
-			t.Errorf("%s %s = %+v, want %s", tc.command.Name, tc.command.Role, got, tc.want)
+func TestAgentControlReloadsBothRolesTogether(t *testing.T) {
+	c := newTestAgentControl()
+	file := config.Config{Repo: "o/r", Slots: 3, Coder: config.AgentConfig{Provider: "codex", Model: "file"},
+		Reviewer: &config.ReviewerConfig{AgentConfig: config.AgentConfig{Provider: "codex", Transport: "acp"}, MaxRounds: 5}}
+	c.load = func(context.Context) (*config.Config, error) { return &file, nil }
+	change := func(role, model string) {
+		t.Helper()
+		command := store.ControlCommand{Name: store.ControlSwitch, Role: role, Change: &store.ControlChange{Model: controlValue(model)}}
+		if got := c.handle(context.Background(), pendingControlRequest(command)); got.Outcome != store.ControlApplied {
+			t.Fatalf("switch %s = %+v", role, got)
 		}
+	}
+	change("coder", "opus")
+	change("reviewer", "gemini")
+	before := c.live.Snapshot()
+	reload := store.ControlCommand{Name: store.ControlReload}
+	if got := c.handle(context.Background(), pendingControlRequest(reload)); got.Outcome != store.ControlRefused || c.live.Snapshot() != before {
+		t.Fatalf("reload with an invalid reviewer = %+v, settings %+v", got, c.live.Snapshot())
+	}
+	reset := store.ControlCommand{Name: store.ControlReset, Role: "coder"}
+	if got := c.handle(context.Background(), pendingControlRequest(reset)); got.Outcome != store.ControlApplied {
+		t.Fatalf("reset coder = %+v", got)
+	}
+	after := c.live.Snapshot()
+	if after.Coder.Temporary || after.Coder.Settings.Binary != "/opt/claude" || after.Reviewer != before.Reviewer {
+		t.Fatalf("a failed reload or the reset of one role changed the wrong settings: %+v", after)
+	}
+
+	change("coder", "opus")
+	file.Reviewer.Transport = "headless"
+	got := c.handle(context.Background(), pendingControlRequest(reload))
+	after = c.live.Snapshot()
+	if got.Outcome != store.ControlApplied || after.Coder.Temporary || after.Reviewer.Temporary ||
+		after.Coder.Settings.Model != "file" || after.Reviewer.Settings.Provider != "codex" {
+		t.Fatalf("reload = %+v, settings %+v", got, after)
+	}
+	if want := "changed settings that need a restart: reviewer.max_rounds, slots"; got.Detail != want {
+		t.Fatalf("detail = %q, want %q", got.Detail, want)
+	}
+	change("coder", "other")
+	if got := c.handle(context.Background(), pendingControlRequest(reset)); got.Outcome != store.ControlApplied || c.live.Snapshot().Coder != after.Coder {
+		t.Fatalf("reset after the reload = %+v, %+v", got, c.live.Snapshot())
 	}
 }
 
 func TestAgentControlRefusesAReloadPastItsDeadline(t *testing.T) {
-	c := newTestAgentControl(true)
+	c := newTestAgentControl()
 	ctx, cancel := context.WithCancel(context.Background())
 	c.load = func(context.Context) (*config.Config, error) {
 		cancel()
@@ -128,6 +137,8 @@ func TestAgentControlChecksTheRequestAfterWaitingForTheSettings(t *testing.T) {
 	commands := []store.ControlCommand{
 		{Name: store.ControlSwitch, Role: "reviewer", Change: &store.ControlChange{Provider: controlValue("codex")}},
 		{Name: store.ControlReset, Role: "reviewer"},
+		{Name: store.ControlSwitch, Role: "coder", Change: &store.ControlChange{Provider: controlValue("codex")}},
+		{Name: store.ControlReload},
 	}
 	for _, tc := range []struct {
 		name            string
@@ -142,13 +153,10 @@ func TestAgentControlChecksTheRequestAfterWaitingForTheSettings(t *testing.T) {
 		{name: "request expired", requestTimeout: shortDeadline, contextTimeout: time.Hour, want: store.ControlRefused},
 	} {
 		for _, command := range commands {
-			t.Run(tc.name+" "+command.Name, func(t *testing.T) {
-				c := newTestAgentControl(true)
+			t.Run(tc.name+" "+command.Name+" "+command.Role, func(t *testing.T) {
+				c := newTestAgentControl()
 				entered := make(chan struct{})
-				c.effective = func(store.ControlCommand) bool {
-					close(entered)
-					return true
-				}
+				c.load = func(context.Context) (*config.Config, error) { return c.startup, nil }
 				if _, err := c.live.Switch(config.AgentReviewer, config.AgentChange{Model: controlValue("gemini")}); err != nil {
 					t.Fatal(err)
 				}
@@ -158,7 +166,10 @@ func TestAgentControlChecksTheRequestAfterWaitingForTheSettings(t *testing.T) {
 					ctx, cancel := context.WithTimeout(context.Background(), tc.contextTimeout)
 					t.Cleanup(cancel)
 					req := store.ControlRequest{Deadline: time.Now().Add(tc.requestTimeout), ControlCommand: command}
-					go func() { results <- c.handle(ctx, req) }()
+					go func() {
+						close(entered)
+						results <- c.handle(ctx, req)
+					}()
 					<-entered
 					if tc.cancelWhileHeld {
 						cancel()
@@ -194,7 +205,7 @@ func TestAgentsShowAnUnconfirmedChange(t *testing.T) {
 	root := t.TempDir()
 	lock := ownRepo(t, root)
 	t.Cleanup(func() { _ = lock.Release() })
-	c := newTestAgentControl(true)
+	c := newTestAgentControl()
 	if _, err := c.live.Switch(config.AgentReviewer, config.AgentChange{Model: controlValue("gemini")}); err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +249,7 @@ func TestAgentControlStopWithdrawsTheOwner(t *testing.T) {
 	root := t.TempDir()
 	lock := ownRepo(t, root)
 	t.Cleanup(func() { _ = lock.Release() })
-	stop := startAgentControl(context.Background(), lock, newTestAgentControl(false))
+	stop := startAgentControl(context.Background(), lock, newTestAgentControl())
 	ticket, err := store.SubmitControl(context.Background(), root, "o", "r", store.ControlCommand{Name: store.ControlReset, Role: "coder"})
 	if err != nil {
 		t.Fatal(err)
@@ -377,7 +388,7 @@ func TestReloadNeedsACheckoutToSelectAFactory(t *testing.T) {
 	gittest.Git(t, bare, false, "remote", "add", "origin", "https://github.com/o/r.git")
 	lock := ownRepo(t, root)
 	t.Cleanup(func() { _ = lock.Release() })
-	control := newTestAgentControl(false)
+	control := newTestAgentControl()
 	control.load = func(context.Context) (*config.Config, error) { return nil, errors.New("reached the owner") }
 	t.Cleanup(startAgentControl(context.Background(), lock, control))
 	changeDir(t, bare)

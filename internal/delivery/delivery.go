@@ -21,6 +21,7 @@ const (
 	ResultFailed
 	ResultCanceled
 	ResultTransferred
+	ResultHeld
 )
 
 func (r Result) String() string {
@@ -37,6 +38,8 @@ func (r Result) String() string {
 		return "canceled"
 	case ResultTransferred:
 		return "ready-transferred"
+	case ResultHeld:
+		return "held"
 	}
 	return "unknown"
 }
@@ -88,6 +91,9 @@ func New(opts Options) *Delivery {
 	registry := newPRRegistry()
 	gate := newConfiguredProviderGate(cfg.Coder, opts.Once, logger, opts.Telemetry.observePause)
 	gate.agents = opts.Agents
+	if gate.agents != nil && gate.pauses != nil {
+		gate.agents.Notify(gate.pauses.Wake)
+	}
 	gate.authorize = func(ctx context.Context, issue github.Issue) error {
 		return github.NewClient(nil).AuthorizeLaunch(ctx, owner, repo, issue)
 	}

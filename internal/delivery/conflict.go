@@ -135,6 +135,7 @@ type conflictRepairer struct {
 	newCoder         func(attempt int) runner.Coder
 
 	provider     string
+	coderTurn    func(ctx context.Context) *agentTurn
 	waitProvider func(ctx context.Context, provider string) error
 	verifyRepair func(ctx context.Context, workDir, repo, branch, head string) error
 	snapshot     func(ctx context.Context, repo, prURL string) (github.PRSnapshot, error)
@@ -500,6 +501,11 @@ func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc
 	initialRepairs := r.repairs
 	attemptPrompt := prompt
 	resumed := false
+	hint := ""
+	var turn *agentTurn
+	if r.coderTurn != nil {
+		turn = r.coderTurn(ctx)
+	}
 	for attempt := 1; ; attempt++ {
 		if ctx.Err() != nil {
 			return nil, nil, gateCanceled
@@ -508,31 +514,37 @@ func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc
 			logger.Info("conflict repair not started: stopped by shutdown", "attempt", attempt)
 			return nil, nil, gateCanceled
 		}
+		if turn.refresh() {
+			logCoderChange(logger, turn.agent, r.workDir)
+		}
+		r.provider = turn.provider(r.provider)
 		var prepareErr error
 		prepare := func(ctx context.Context) (string, error) {
 			preparedPrompt := attemptPrompt
 			if merge == nil {
 				merge, prepareErr = begin(ctx)
 				if prepareErr == nil {
-					var hint string
 					hint, prepareErr = conflictCheckboxHint(ctx, merge)
-					preparedPrompt += hint
 				}
-			} else {
+			} else if prepareErr = useMergeProvider(merge, turn); prepareErr == nil {
 				prepareErr = merge.Validate(ctx)
+			}
+			if !resumed {
+				preparedPrompt += hint
 			}
 			if prepareErr == nil {
 				r.repairs = repairAttempt
 			}
 			return preparedPrompt, prepareErr
 		}
-		resp, err := runPreparedConflictCoder(ctx, r.newCoder(repairAttempt), r.workDir, prepare)
+		resp, err := runPreparedConflictCoder(turn.enter(ctx), r.newCoder(repairAttempt), r.workDir, prepare)
 		if prepareErr != nil {
 			return nil, nil, r.mergeFailure(ctx, merge != nil, prepareErr)
 		}
 		skipped := errors.Is(err, errProviderPaused)
 		refused := shutdown.IsStopped(err) && ctx.Err() == nil
-		if (skipped || refused) && !resumed {
+		changed := errors.Is(err, errCoderChanged)
+		if (skipped || refused || changed) && !resumed {
 			r.repairs = initialRepairs
 		}
 		if refused {
@@ -545,6 +557,14 @@ func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc
 		}
 		if errors.Is(err, context.Canceled) {
 			return nil, nil, gateCanceled
+		}
+		if changed {
+			logger.Info("coder settings changed before launch; rechecking the conflict repair", "attempt", attempt)
+			if res := r.revalidateAfterPause(ctx, logger, mc); res != gateClean {
+				return nil, nil, res
+			}
+			r.deferPush = true
+			continue
 		}
 		if !isQuotaPause(err) {
 			logger.Error("conflict repair coder run failed", "err", err)
@@ -561,7 +581,7 @@ func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc
 		}
 		logger.Warn("conflict repair paused by provider quota; keeping worktree, partial merge and repair budget",
 			"provider", r.provider, "attempt", attempt, "interrupted", interrupted, "worktree", r.workDir)
-		if err := r.waitProvider(ctx, r.provider); err != nil || ctx.Err() != nil {
+		if err := r.waitProvider(turn.enter(ctx), r.provider); err != nil || ctx.Err() != nil {
 			return nil, nil, gateCanceled
 		}
 		if res := r.revalidateAfterPause(ctx, logger, mc); res != gateClean {
@@ -575,6 +595,14 @@ func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc
 		}
 		logger.Info("resuming conflict repair after quota pause", "provider", r.provider, "attempt", attempt+1)
 	}
+}
+
+func useMergeProvider(merge conflictMerge, turn *agentTurn) error {
+	host, ok := merge.(interface{ UseProvider(string) error })
+	if !ok || turn == nil {
+		return nil
+	}
+	return host.UseProvider(turn.provider(""))
 }
 
 func (r *conflictRepairer) revalidateAfterPause(ctx context.Context, logger *slog.Logger, mc git.MergeCheck) gateResult {
@@ -730,6 +758,7 @@ func (r *conflictRepairer) resumeAfterPause(g *providerGate, revalidate func(ctx
 		return r
 	}
 	r.provider = g.provider
+	r.coderTurn = g.coderTurn
 	r.waitProvider = g.waitAvailable
 	r.revalidate = revalidate
 	return r

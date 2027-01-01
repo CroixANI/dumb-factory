@@ -93,6 +93,17 @@ func retainedCoderPeer(c testcmd.Command) int {
 						send(reply)
 						continue
 					}
+				case "planned":
+					if action := nextLiveAction(c, "agy"); action != liveEdit {
+						if action == liveEditQuota {
+							testcmd.Write("partial.txt", "unfinished")
+						}
+						var reply map[string]any
+						testcmd.Must(json.Unmarshal([]byte(acpQuotaErrorJSON), &reply))
+						reply["id"] = f.ID
+						send(reply)
+						continue
+					}
 				case "cancel":
 					continue
 				case "hold":

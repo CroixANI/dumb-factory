@@ -26,7 +26,7 @@ func (w *issueWorker) newReviewFixCoder(runLabel string, logger *slog.Logger) ru
 
 func reviewFixRetryPrompt(ctx context.Context, coder runner.Coder, dir, branch, publishedSHA string) (string, error) {
 	fix, ok := coder.(reviewFixCoder)
-	if !ok {
+	if !ok || fix.edits.Branch() == "" {
 		return reviewFixResume(publishedSHA), nil
 	}
 	snapshot, err := collectEditSnapshot(ctx, dir, func(ctx context.Context, dir string) (git.ImplementationSnapshot, error) {

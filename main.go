@@ -93,6 +93,7 @@ func runWithMonitorInterval(minPRPoll time.Duration) int {
 		_, _ = fmt.Fprintln(flag.CommandLine.Output(), "  "+hubUsage)
 		_, _ = fmt.Fprintln(flag.CommandLine.Output(), "  "+agentsUsage)
 		_, _ = fmt.Fprintln(flag.CommandLine.Output(), "  "+switchUsage)
+		_, _ = fmt.Fprintln(flag.CommandLine.Output(), "  "+reloadUsage)
 	}
 	flag.Parse()
 	if args := flag.Args(); len(args) > 0 {
@@ -334,7 +335,7 @@ func runWithMonitorInterval(minPRPoll time.Duration) int {
 				Repo:          owner + "/" + repo,
 				RequiredLabel: cfg.IssueLabel,
 				Approve:       approve,
-				CoderLabels:   coderLabelCheck(cfg),
+				CoderLabels:   coderLabelCheck(cfg, live),
 				Merged:        merged,
 				Logger:        logger,
 				Exclude:       exclude,
@@ -371,10 +372,10 @@ func runWithMonitorInterval(minPRPoll time.Duration) int {
 	if !*onceFlag {
 		defer tele.collectLimits(sched, cfg, repoRoot, runner.SystemClock{})()
 		defer startAgentControl(sched, ownership, &agentControl{
-			live:      live,
-			load:      startupFile{path: startupPath, repoRoot: repoRoot, slotsFlag: *slotsFlag, slotsSet: slotsSet}.load,
-			effective: effectiveControl,
-			logger:    logger,
+			startup: cfg,
+			live:    live,
+			load:    startupFile{path: startupPath, repoRoot: repoRoot, slotsFlag: *slotsFlag, slotsSet: slotsSet}.load,
+			logger:  logger,
 		})()
 	}
 	stopOwnerPRs := ownerPRs.Start(ctx)

@@ -220,7 +220,7 @@ func (e *matrixEnv) publishIssue() (issuePublication, Result, bool) {
 	coder := w.newCoder("issue-7", logger)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	return w.publishIssue(ctx, logger, e.issue(), testTask("Workflow prompt"), e.dir, coder, e.response(), nil)
+	return w.publishIssue(ctx, logger, e.issue(), testTask("Workflow prompt"), e.dir, coder, e.response(), nil, nil)
 }
 
 func (e *matrixEnv) publishArchive() (github.ArchivePR, string, error) {

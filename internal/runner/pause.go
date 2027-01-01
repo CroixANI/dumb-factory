@@ -139,6 +139,12 @@ func (c *PauseCoordinator) broadcast() {
 	c.changed = make(chan struct{})
 }
 
+func (c *PauseCoordinator) Wake() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.broadcast()
+}
+
 func (c *PauseCoordinator) Changes() <-chan struct{} {
 	c.mu.Lock()
 	defer c.mu.Unlock()

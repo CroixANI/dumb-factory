@@ -396,7 +396,7 @@ func (c *reviewCheckpoint) escalationIntent(round int, reason escalationReason) 
 
 func escalationKind(reason escalationReason) store.ReviewEscalationKind {
 	switch reason {
-	case promptFailed, reviewerFailed, reviewerRejected, readyFailed, fixFailed, fixIncomplete, wrongFixBranch, pushFailed, headUnverified, checksFailed,
+	case promptFailed, reviewerFailed, reviewerRejected, readyFailed, fixFailed, fixIncomplete, wrongFixBranch, pushFailed, headUnverified, checksFailed, coderHandoffRefused,
 		conflictCheckFailed, conflictMergeFailed, conflictRepairFailed, conflictDraftFailed, conflictPushFailed:
 		return store.ReviewEscalationTechnical
 	}

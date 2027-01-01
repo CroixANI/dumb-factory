@@ -260,6 +260,10 @@ func (s *session) shutdown(cause error, expectEOF bool) error {
 }
 
 func (s *session) prompt(ctx context.Context, assignment string, gate turnGate, report *Report) error {
+	return s.promptAdmitted(ctx, assignment, gate, report, func(submit func() error) error { return submit() })
+}
+
+func (s *session) promptAdmitted(ctx context.Context, assignment string, gate turnGate, report *Report, admit func(func() error) error) error {
 	if err := s.client.policy.validateAssignment(assignment); err != nil {
 		return err
 	}
@@ -267,17 +271,23 @@ func (s *session) prompt(ctx context.Context, assignment string, gate turnGate, 
 		return err
 	}
 	turn := turnRequest{ctx: ctx, assignment: assignment, gate: gate, report: report, result: make(chan error)}
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-s.done:
-		if s.err != nil {
-			return s.err
+	err := admit(func() error {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-s.done:
+			if s.err != nil {
+				return s.err
+			}
+			return errSessionClosed
+		case s.turns <- turn:
+			return nil
 		}
-		return errSessionClosed
-	case s.turns <- turn:
-		return <-turn.result
+	})
+	if err != nil {
+		return err
 	}
+	return <-turn.result
 }
 
 func (s *session) close() error {

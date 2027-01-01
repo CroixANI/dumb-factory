@@ -28,6 +28,12 @@ func (s *EditSession) BaseHead() string { return s.checkout.HeadSHA }
 
 func (s *EditSession) CommittedHead() string { return s.committed }
 
+func (s *EditSession) Branch() string { return s.checkout.Branch }
+
+func (s *EditSession) Attempt(provider string, clean bool) {
+	s.provider, s.strict = provider, clean
+}
+
 func (m *WorktreeManager) EditSession(repo, newBranch, provider string) *EditSession {
 	return &EditSession{manager: m, repo: repo, newBranch: newBranch, provider: provider}
 }

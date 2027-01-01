@@ -25,7 +25,7 @@ type readyRepairWorker struct {
 func (w readyRepairWorker) run(ctx context.Context, slot int, p *PendingReadyPR, request readypr.Repair) readypr.Outcome {
 	o := p.observer
 	logger := w.logger.With("slot", slot, "issue", p.issue, "pr_url", o.pr.url)
-	ctx = withTrace(ctx, p.trace)
+	ctx = withPinnedCoder(withTrace(ctx, p.trace), p.coder)
 	outcome, err := w.repairReady(ctx, logger, p, request)
 	if err != nil {
 		logger.Warn("Ready PR repair stopped", "err", err)

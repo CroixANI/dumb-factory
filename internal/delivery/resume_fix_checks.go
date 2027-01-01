@@ -24,9 +24,17 @@ func (s *ResumeStep) checkFix(ctx context.Context, logger *slog.Logger, in Resum
 	if checks == nil {
 		return fixSHA, true
 	}
+	if s.coderTurn != nil && s.coderTurn(ctx) != nil {
+		checks.openSession = func(ctx context.Context, agent config.AgentConfig, branch, head string) *issueCoderSession {
+			opened := s.openSession(ctx, agent, in.Issue.Number, wt.Path())
+			opened.branch, opened.head = branch, head
+			return opened
+		}
+	}
 	head := fixSHA
 	for {
 		repaired, err := checks.checkHead(ctx, head, "")
+		session = checks.session
 		if err != nil {
 			s.checksWithheld(ctx, logger, in, head, errors.Join(err, closeCheckSession(session, checks.repairs)), res)
 			return "", false
@@ -67,6 +75,8 @@ func (s *ResumeStep) checksWithheld(ctx context.Context, logger *slog.Logger, in
 	case shutdown.IsStopped(err), errors.Is(err, context.Canceled), ctx.Err() != nil:
 		logger.Warn("withholding the resumed fix during shutdown: no check repair starts; the commits stay on the local branch", attrs...)
 		res.stop(ResumeStepCanceled, ResumeStepStopRequested, err)
+	case errors.Is(err, errCoderHandoff):
+		res.stop(ResumeStepRefused, ResumeStepCheckout, err)
 	case errors.Is(err, errCheckRepairPaused):
 		logger.Warn("check repair stopped by provider quota; withholding the resumed fix; the commits stay on the local branch", attrs...)
 		res.stop(ResumeStepPaused, ResumeStepQuota, err)

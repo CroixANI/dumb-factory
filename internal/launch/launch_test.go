@@ -119,3 +119,20 @@ func TestGuardsSurroundTheStart(t *testing.T) {
 		}
 	}
 }
+
+func TestAdmitRunsTheStartInsideTheGuard(t *testing.T) {
+	refused := errors.New("settings changed")
+	starts := 0
+	start := func() error { starts++; return nil }
+	if err := Admit(context.Background(), start); err != nil || starts != 1 {
+		t.Fatalf("unguarded start = %v, starts %d", err, starts)
+	}
+	open := Guard(context.Background(), func(start func() error) error { return start() })
+	if err := Admit(open, start); err != nil || starts != 2 {
+		t.Fatalf("admitted start = %v, starts %d", err, starts)
+	}
+	closed := Guard(context.Background(), func(func() error) error { return refused })
+	if err := Admit(closed, start); !errors.Is(err, refused) || starts != 2 {
+		t.Fatalf("refused start = %v, starts %d", err, starts)
+	}
+}

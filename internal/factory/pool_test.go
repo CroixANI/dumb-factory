@@ -900,3 +900,27 @@ func TestHoldFailedIssuesUntilRestart(t *testing.T) {
 		t.Fatalf("paid attempts = %d", calls.Load())
 	}
 }
+
+func TestPoolKeepsHeldWorkUntilRestart(t *testing.T) {
+	gh := &fakeGitHub{issues: []int{1}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var calls, idle atomic.Int32
+	p := newTestPool(gh, 1, false, func(context.Context, int, github.Issue, func(string)) WorkResult {
+		calls.Add(1)
+		return WorkHeld
+	})
+	p.OnIdle = func(context.Context) IdleResult {
+		if idle.Add(1) < 3 {
+			return IdleResult{Changed: true}
+		}
+		cancel()
+		return IdleResult{}
+	}
+	var tick atomic.Int64
+	p.Now = func() time.Time { return time.Unix(tick.Add(3600), 0) }
+	waitDone(t, runPool(ctx, t, p))
+	if calls.Load() != 1 || !WorkHeld.Failed() || WorkHeld.String() != "held" {
+		t.Fatalf("attempts of the held issue = %d", calls.Load())
+	}
+}

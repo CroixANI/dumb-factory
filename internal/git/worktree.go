@@ -34,6 +34,7 @@ type WorktreeManager struct {
 	mu             worktreeMutex
 	leases         map[string]*BranchWorktree
 	editDirs       map[string]*EditSession
+	held           map[string]*HeldError
 	replacedMerges map[string]map[string]bool
 
 	acceptIgnored atomic.Bool
@@ -331,7 +332,14 @@ func (m *WorktreeManager) close(prune bool) error {
 			errs = append(errs, &PreservedError{Path: b.path, Branch: b.branch, Ref: ref})
 		}
 	}
+	for path, held := range m.held {
+		errs = append(errs, held)
+		keep = append(keep, path)
+	}
 	for path := range m.editDirs {
+		if m.held[path] != nil {
+			continue
+		}
 		if err := m.releaseEditsLocked(ctx, path); err != nil {
 			errs = append(errs, err)
 			keep = append(keep, path)

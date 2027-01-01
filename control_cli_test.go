@@ -108,7 +108,6 @@ func TestLiveAgentCommandsEndToEnd(t *testing.T) {
 	}
 	requireCLIText(t, runControl(t, elsewhere, state, exitFailure, "agents", "--repo", "o/missing"), "o/missing: no running continuous factory")
 
-	const pending = "refused: the request is valid, but this version of the factory cannot apply "
 	reviewer := func(want string) {
 		t.Helper()
 		got := runControl(t, elsewhere, state, exitOK, "agents", "--repo", "o/r")
@@ -135,14 +134,30 @@ func TestLiveAgentCommandsEndToEnd(t *testing.T) {
 		}
 		reviewer(step.reviewer)
 	}
-	requireCLIText(t, runControl(t, first.dir, state, exitFailure, "switch", "coder", "--reset"), "o/r: "+pending+"reset coder")
+	if out := runControl(t, first.dir, state, exitOK, "switch", "coder", "--model", "opus"); out != "o/r: applied\n" {
+		t.Fatalf("switch coder = %q", out)
+	}
+	requireCLIText(t, runControl(t, elsewhere, state, exitOK, "agents", "--repo", "o/r"), "  Coder     claude · opus · CLI default · binary claude · transport headless (temporary)\n", "  Reviewer  "+fileReviewer+"\n")
+	if out := runControl(t, elsewhere, state, exitOK, "agents", "--repo", "o/other"); out != controlE2EOther {
+		t.Fatalf("the switch reached another factory:\n%s", out)
+	}
+	if out := runControl(t, first.dir, state, exitOK, "switch", "coder", "--reset"); out != "o/r: applied\n" {
+		t.Fatalf("reset coder = %q", out)
+	}
 	requireCLIText(t, runControl(t, elsewhere, state, exitFailure, "switch", "coder", "--repo", "o/other", "--provider", "codex", "--transport", "acp"), `unsupported coder transport "acp"`)
 	requireCLIText(t, runControl(t, elsewhere, state, exitFailure, "switch", "reviewer", "--repo", "o/other", "--reset"), "the reviewer is disabled")
 	requireCLIText(t, runControl(t, elsewhere, state, exitFailure, "switch", "coder", "--model", "m"), "--repo <owner/repo>", "dumb-factory agents")
 
 	writeCLIFile(t, first.dir, "web.json", strings.Replace(firstConfig, `"coder":"claude"`, `"coder":"tools/claude"`, 1), 0o600)
 	requireCLIText(t, runControl(t, elsewhere, state, exitFailure, "reload", "--repo", "o/r"), `refused: reload coder: binary "tools/claude"`)
-	requireCLIText(t, runControl(t, elsewhere, state, exitFailure, "reload", "--repo", "o/other"), "o/other: "+pending+"reload")
+	if out := runControl(t, elsewhere, state, exitOK, "reload", "--repo", "o/other"); out != "o/other: unchanged\n" {
+		t.Fatalf("reload of the other factory = %q", out)
+	}
+	writeCLIFile(t, first.dir, "web.json", strings.Replace(firstConfig, `"poll_interval":1`, `"poll_interval":1,"slots":2`, 1), 0o600)
+	runControl(t, elsewhere, state, exitOK, "switch", "coder", "--repo", "o/r", "--provider", "codex")
+	if out := runControl(t, elsewhere, state, exitOK, "reload", "--repo", "o/r"); out != "o/r: applied; changed settings that need a restart: slots\n" {
+		t.Fatalf("reload = %q", out)
+	}
 	writeCLIFile(t, first.dir, "web.json", otherConfig, 0o600)
 	requireCLIText(t, runControl(t, elsewhere, state, exitFailure, "reload", "--repo", "o/r"), `configuration names repository "o/other"`)
 	if err := os.Remove(filepath.Join(first.dir, "web.json")); err != nil {
@@ -184,7 +199,7 @@ func TestReloadReadsTheStartedFile(t *testing.T) {
 	launch, spelling := startupPathFixture(t, started, decoy)
 	owner := startControlOwner(t, state, "o/r", "canceled", "unused.json", decoy, "--config", launch+"/"+spelling)
 	owner.await(t, "the running coder", func() bool { return testcmd.Exists(filepath.Join(owner.dir, "ready")) })
-	requireCLIText(t, runControl(t, t.TempDir(), state, exitFailure, "reload", "--repo", "o/r"), "refused: the request is valid")
+	requireCLIText(t, runControl(t, t.TempDir(), state, exitOK, "reload", "--repo", "o/r"), "o/r: unchanged")
 }
 
 func TestBoundedOwnerAcceptsNoLiveChanges(t *testing.T) {
@@ -207,15 +222,10 @@ func TestBoundedOwnerAcceptsNoLiveChanges(t *testing.T) {
 	}
 }
 
-func TestUsageNamesTheAvailableSwitch(t *testing.T) {
+func TestUsageNamesTheLiveCommands(t *testing.T) {
 	dir := t.TempDir()
-	for _, args := range [][]string{{"--help"}, {"switch", "--help"}} {
-		out := runControl(t, dir, dir, exitOK, args...)
-		requireCLIText(t, out, "switch reviewer [--repo <owner/repo>]")
-		if strings.Contains(out, "reload [") || strings.Contains(out, "<coder|reviewer>") {
-			t.Errorf("%q offers a command that the factory refuses:\n%s", args, out)
-		}
-	}
+	requireCLIText(t, runControl(t, dir, dir, exitOK, "--help"), "switch <coder|reviewer> [--repo <owner/repo>]", "reload [--repo <owner/repo>]")
+	requireCLIText(t, runControl(t, dir, dir, exitOK, "switch", "--help"), "switch <coder|reviewer> [--repo <owner/repo>]")
 }
 
 func TestLiveAgentCommandsRejectArguments(t *testing.T) {

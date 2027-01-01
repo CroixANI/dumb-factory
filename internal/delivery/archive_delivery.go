@@ -223,6 +223,9 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 		logger.Info("reusing archive PR opened during quota pause; not resuming the archive coder", "pr_url", res.openPR.URL)
 		return res.openPR, nil
 	}
+	if res.coder != nil {
+		coder = coder.WithAgent(*res.coder)
+	}
 	resp, prompt := res.resp, res.prompt
 	logger.Info("archive coder finished",
 		"status", resp.Status,
@@ -391,6 +394,7 @@ type archiveCoderResult struct {
 	prompt  string
 	openPR  github.ArchivePR
 	attempt archiveAttempt
+	coder   *config.AgentConfig
 }
 
 func (l archiveCoderLoop) bindAttempt(assignment archiveAssignment, resumed bool) archiveAttempt {
@@ -424,22 +428,36 @@ func (l archiveCoderLoop) run(ctx context.Context, changes []string) (archiveCod
 	prompt := render.prompt
 	attemptPrompt := prompt
 	resumed := false
+	turn := l.gate.coderTurn(ctx)
 	for attempt := 1; ; attempt++ {
-		resp, err := l.coder.Run(ctx, attemptPrompt, l.dir)
-		if err == nil {
-			return archiveCoderResult{resp: resp, prompt: prompt, attempt: l.bindAttempt(render.assignment, resumed)}, nil
+		if turn.refresh() {
+			logCoderChange(logger, turn.agent, l.dir)
 		}
-		if !isQuotaPause(err) || l.gate == nil || l.gate.once || l.resume == nil {
+		provider := turn.provider(l.provider)
+		resp, err := l.coder.Run(turn.enter(ctx), attemptPrompt, l.dir)
+		if err == nil {
+			result := archiveCoderResult{resp: resp, prompt: prompt, attempt: l.bindAttempt(render.assignment, resumed)}
+			if turn != nil {
+				result.coder = &turn.agent
+			}
+			return result, nil
+		}
+		changed := errors.Is(err, errCoderChanged)
+		if (!changed && !isQuotaPause(err)) || l.gate == nil || l.gate.once || l.resume == nil {
 			return archiveCoderResult{}, fmt.Errorf("archive coder run: %w", err)
 		}
 		if err := ctx.Err(); err != nil {
 			return archiveCoderResult{}, fmt.Errorf("archive quota pause: %w", err)
 		}
 		_, interrupted := runner.AsQuotaError(err)
-		logger.Warn("archive paused by provider quota; keeping worktree and leaving milestone open",
-			"provider", l.provider, "attempt", attempt, "interrupted", interrupted, "worktree", l.dir)
-		if err := l.gate.waitAvailable(ctx, l.provider); err != nil {
-			return archiveCoderResult{}, fmt.Errorf("archive quota pause: %w", err)
+		if changed {
+			logger.Info("coder settings changed before launch; rechecking the archive", "attempt", attempt, "worktree", l.dir)
+		} else {
+			logger.Warn("archive paused by provider quota; keeping worktree and leaving milestone open",
+				"provider", provider, "attempt", attempt, "interrupted", interrupted, "worktree", l.dir)
+			if err := l.gate.waitAvailable(turn.enter(ctx), provider); err != nil {
+				return archiveCoderResult{}, fmt.Errorf("archive quota pause: %w", err)
+			}
 		}
 		if _, err := os.Stat(l.dir); err != nil {
 			return archiveCoderResult{}, fmt.Errorf("archive worktree lost during quota pause: %w", err)
@@ -468,7 +486,7 @@ func (l archiveCoderLoop) run(ctx context.Context, changes []string) (archiveCod
 			}
 			attemptPrompt += prompts.ResumeArchive(snapshot)
 		}
-		logger.Info("resuming archive after quota pause", "provider", l.provider, "attempt", attempt+1, "changes", plan.Changes)
+		logger.Info("resuming archive after quota pause", "provider", turn.provider(l.provider), "attempt", attempt+1, "changes", plan.Changes)
 	}
 }
 

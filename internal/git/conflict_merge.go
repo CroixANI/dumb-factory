@@ -88,6 +88,15 @@ func (m *WorktreeManager) beginConflictLocked(ctx context.Context, dir, repo, br
 	return s, nil
 }
 
+func (s *ConflictMerge) UseProvider(provider string) error {
+	trailer, err := providerTrailer(provider)
+	if err != nil {
+		return err
+	}
+	s.trailer = trailer
+	return nil
+}
+
 func (s *ConflictMerge) AbortUntouched() error {
 	if err := s.manager.lock(context.Background()); err != nil {
 		return err

@@ -32,6 +32,8 @@ func workResult(r delivery.Result) factory.WorkResult {
 		return factory.WorkEscalated
 	case delivery.ResultCanceled:
 		return factory.WorkCanceled
+	case delivery.ResultHeld:
+		return factory.WorkHeld
 	case delivery.ResultFailed:
 		return factory.WorkFailed
 	}
@@ -42,12 +44,16 @@ func idleResult(r delivery.IdleResult) factory.IdleResult {
 	return factory.IdleResult{Changed: r.Changed, Failed: r.Failed}
 }
 
-func coderLabelCheck(cfg *config.Config) func(github.Issue) error {
+func coderLabelCheck(cfg *config.Config, live *config.LiveAgents) func(github.Issue) error {
 	if !cfg.CoderLabelsEnabled() {
 		return nil
 	}
 	return func(issue github.Issue) error {
-		_, err := cfg.CoderForIssue(issue.Number, issue.LabelNames())
+		coder := cfg.Coder.ResolvedCoder()
+		if live != nil {
+			coder = live.Snapshot().Coder.Settings.AgentConfig()
+		}
+		_, _, err := cfg.AssignCoder(coder, issue.Number, issue.LabelNames())
 		return err
 	}
 }

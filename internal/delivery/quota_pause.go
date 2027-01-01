@@ -164,7 +164,7 @@ func (g *providerGate) invoke(ctx context.Context, provider, role string, call f
 	}
 	err := g.authorizeLaunch(ctx, role)
 	if err == nil {
-		err = reviewerTurnFrom(ctx).verifyLaunch()
+		err = agentTurnFrom(ctx).verifyLaunch()
 	}
 	if err == nil {
 		err = call(ctx)
@@ -190,10 +190,14 @@ func (g *providerGate) DispatchReady() (bool, <-chan struct{}, time.Time) {
 		return true, nil, time.Time{}
 	}
 	changes := g.pauses.Changes()
-	if g.pauses.Available(g.provider) {
+	provider := g.provider
+	if g.agents != nil {
+		provider = g.agents.Snapshot().Coder.Settings.Provider
+	}
+	if g.pauses.Available(provider) {
 		return true, nil, time.Time{}
 	}
-	st := g.pauses.Status(g.provider)
+	st := g.pauses.Status(provider)
 	if st.Probing {
 		return false, changes, time.Time{}
 	}
@@ -212,7 +216,7 @@ func (g *providerGate) waitAvailable(ctx context.Context, provider string) error
 		return nil
 	}
 	tr := traceFrom(ctx)
-	turn := reviewerTurnFrom(ctx)
+	turn := agentTurnFrom(ctx)
 	wait, stop := shutdown.WaitContext(ctx)
 	defer stop()
 	var waitStart time.Time
@@ -292,14 +296,15 @@ func (c gatedCoder) Run(ctx context.Context, prompt, workDir string) (*runner.Co
 
 func (c gatedCoder) run(ctx context.Context, prompt, workDir string, prepare func(context.Context) error) (*runner.CoderResult, error) {
 	var resp *runner.CoderResult
-	err := c.gate.invoke(ctx, c.provider, c.role, func(ctx context.Context) error {
+	provider := agentTurnFrom(ctx).provider(c.provider)
+	err := c.gate.invoke(ctx, provider, c.role, func(ctx context.Context) error {
 		if prepare != nil {
 			if err := prepare(ctx); err != nil {
 				return err
 			}
 		}
 		var err error
-		resp, err = tracedCoderRun(ctx, c.inner, c.role, c.provider, prompt, workDir)
+		resp, err = tracedCoderRun(ctx, c.inner, c.role, provider, prompt, workDir)
 		return err
 	})
 	return resp, err
@@ -355,6 +360,7 @@ func (w *issueWorker) implement(ctx context.Context, logger *slog.Logger, issue 
 		return resp, err
 	}
 	provider = canonicalProvider(provider)
+	turn := agentTurnFrom(ctx)
 	attempt := 1
 	waited := false
 	for {
@@ -368,6 +374,13 @@ func (w *issueWorker) implement(ctx context.Context, logger *slog.Logger, issue 
 			if err := w.revalidateAfterPause(ctx, logger, issue, dir); err != nil {
 				return nil, err
 			}
+			if turn.refresh() {
+				logCoderChange(logger, turn.agent, dir)
+			}
+			if turn.usesACP() {
+				return nil, errCoderTransport
+			}
+			provider = turn.provider(provider)
 		}
 		if err := shutdown.Admit(ctx); err != nil {
 			return nil, err
@@ -396,11 +409,21 @@ func (w *issueWorker) implement(ctx context.Context, logger *slog.Logger, issue 
 			permit.Release()
 			return nil, err
 		}
+		if turn.verifyLaunch() != nil {
+			permit.Release()
+			waited = true
+			continue
+		}
 		if attempt > 1 {
 			logger.Info("resuming implementation after quota pause", "provider", provider, "attempt", attempt, "probe", permit.Probe())
 		}
 		resp, err := tracedCoderRun(ctx, coder, roleImplementation, provider, attemptPrompt, dir)
 		permit.Done(err)
+		if errors.Is(err, errCoderChanged) {
+			logger.Info("coder settings changed before launch; rechecking the implementation", "worktree", dir)
+			waited = true
+			continue
+		}
 		qe, quota := runner.AsQuotaError(err)
 		if !quota {
 			return resp, err

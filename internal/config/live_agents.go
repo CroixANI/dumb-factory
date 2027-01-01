@@ -76,6 +76,7 @@ type LiveAgents struct {
 	current  agentPair
 	revision uint64
 	changed  chan struct{}
+	notify   func()
 }
 
 func NewLiveAgents(cfg *Config) *LiveAgents {
@@ -89,17 +90,10 @@ func NewLiveAgents(cfg *Config) *LiveAgents {
 	}
 }
 
-func (l *LiveAgents) Clone() *LiveAgents {
+func (l *LiveAgents) Notify(wake func()) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return &LiveAgents{
-		repo:            l.repo,
-		reviewerEnabled: l.reviewerEnabled,
-		accepted:        l.accepted,
-		current:         l.current,
-		revision:        l.revision,
-		changed:         make(chan struct{}),
-	}
+	l.notify = wake
 }
 
 func (l *LiveAgents) Changes() <-chan struct{} {
@@ -166,7 +160,7 @@ func (l *LiveAgents) Reset(role AgentRole, preconditions ...func() error) (Agent
 	return l.commit(l.accepted, next), nil
 }
 
-func (l *LiveAgents) Reload(cfg *Config) (AgentUpdate, error) {
+func (l *LiveAgents) Reload(cfg *Config, preconditions ...func() error) (AgentUpdate, error) {
 	if cfg == nil {
 		return AgentUpdate{}, errors.New("reload: no configuration")
 	}
@@ -192,6 +186,9 @@ func (l *LiveAgents) Reload(cfg *Config) (AgentUpdate, error) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if err := checkPreconditions(preconditions); err != nil {
+		return AgentUpdate{}, fmt.Errorf("reload: %w", err)
+	}
 	return l.commit(next, next), nil
 }
 
@@ -211,6 +208,9 @@ func (l *LiveAgents) commit(accepted, current agentPair) AgentUpdate {
 		l.revision++
 		close(l.changed)
 		l.changed = make(chan struct{})
+		if l.notify != nil {
+			l.notify()
+		}
 	}
 	return AgentUpdate{Before: before, After: l.snapshot()}
 }

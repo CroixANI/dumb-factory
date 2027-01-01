@@ -77,6 +77,7 @@ type ResumeStepResult struct {
 	Calls, Waits    int
 
 	writersMayRun bool
+	retainedCoder bool
 }
 
 type ResumeStep struct {
@@ -86,6 +87,8 @@ type ResumeStep struct {
 	Git            git.Runner
 	NewCoder       func(round int) runner.Coder
 	openIssueCoder func(context.Context, int, string) *issueCoderSession
+	openSession    func(ctx context.Context, agent config.AgentConfig, issue int, dir string) *issueCoderSession
+	coderTurn      func(context.Context) *agentTurn
 	reviewACP      acpReviewer
 	snapshot       snapshotReader
 	approve        func(ctx context.Context, role string) error
@@ -156,7 +159,10 @@ func (s *ResumeStep) Run(ctx context.Context, in ResumeStepInput) ResumeStepResu
 	default:
 		s.review(ctx, logger, in, wt, res)
 	}
-	if res.writersMayRun {
+	if errors.Is(res.Err, errCoderHandoff) {
+		res.Retained = wt.Retain("interrupted work cannot pass to the current coder")
+		logger.Warn("worktree retained untouched for inspection", "worktree", wt.Path(), "reason", res.Err)
+	} else if res.writersMayRun {
 		res.Retained = wt.Retain("a harness process may still write in the checkout")
 		logger.Warn("worktree retained untouched: a harness process may still be running", "worktree", wt.Path())
 	} else {
@@ -392,8 +398,8 @@ func (s *ResumeStep) harness(ctx context.Context, logger *slog.Logger, in Resume
 			res.Calls--
 			res.stop(ResumeStepCanceled, ResumeStepStopRequested, err)
 			return false
-		case errors.Is(err, errReviewerChanged):
-			logger.Info("reviewer settings changed before launch; rechecking the resumed step", "err", err)
+		case settingsChanged(err):
+			logger.Info("agent settings changed before launch; rechecking the resumed step", "role", role, "err", err)
 			res.Calls--
 			if !recheck() {
 				return false
@@ -408,7 +414,7 @@ func (s *ResumeStep) harness(ctx context.Context, logger *slog.Logger, in Resume
 			}
 			return false
 		case !writersStopped(err):
-			res.writersMayRun = role != roleFix || s.openIssueCoder == nil || errors.Is(err, errACPCommit)
+			res.writersMayRun = role != roleFix || !res.retainedCoder || errors.Is(err, errACPCommit)
 			if ctx.Err() != nil || errors.Is(err, context.Canceled) {
 				res.stop(ResumeStepCanceled, ResumeStepStopRequested, err)
 			} else {
@@ -458,22 +464,58 @@ func (s *ResumeStep) fix(ctx context.Context, logger *slog.Logger, in ResumeStep
 	var coder runner.Coder
 	var session *issueCoderSession
 	var verifyIntent func(context.Context) error
-	if s.openIssueCoder != nil {
+	var turn *agentTurn
+	if s.coderTurn != nil {
+		turn = s.coderTurn(ctx)
+	}
+	selectCoder := func() error {
+		res.retainedCoder = s.openIssueCoder != nil
+		if turn != nil {
+			res.retainedCoder = turn.usesACP()
+		}
+		if !res.retainedCoder {
+			session = nil
+			if coder == nil {
+				coder = s.NewCoder(d.Round)
+			}
+			return nil
+		}
 		checkpoint, ok := in.Checkpoint.(*ResumeRecordCheckpoint)
 		if !ok {
-			res.stop(ResumeStepRefused, ResumeStepCheckpoint, ErrResumeRecordUnsupported)
-			return
+			return ErrResumeRecordUnsupported
 		}
 		verifyIntent = checkpoint.verifyFixIntent
-		session = s.openIssueCoder(ctx, in.Issue.Number, wt.Path())
+		if turn != nil {
+			session = s.openSession(ctx, turn.agent, in.Issue.Number, wt.Path())
+		} else {
+			session = s.openIssueCoder(ctx, in.Issue.Number, wt.Path())
+		}
 		session.branch, session.head = in.Branch, d.HeadSHA
-	} else {
-		coder = s.NewCoder(d.Round)
+		return nil
+	}
+	if err := selectCoder(); err != nil {
+		res.stop(ResumeStepRefused, ResumeStepCheckpoint, err)
+		return
 	}
 	var retryNote string
 	verify := func(ctx context.Context, interrupted bool) error {
-		if session != nil {
-			return s.strict(ctx, in, wt, d.HeadSHA)
+		former := session
+		if turn.refresh() {
+			logCoderChange(logger, turn.agent, wt.Path())
+			if err := selectCoder(); err != nil {
+				return err
+			}
+		}
+		retryNote = ""
+		if former != nil || session != nil {
+			err := s.strict(ctx, in, wt, d.HeadSHA)
+			if err != nil && turn != nil && interrupted && ctx.Err() == nil {
+				return fmt.Errorf("%w: worktree %s: %w", errCoderHandoff, wt.Path(), err)
+			}
+			if err == nil && interrupted && session == nil {
+				retryNote = reviewFixResume(d.HeadSHA)
+			}
+			return err
 		}
 		if err := s.checker().VerifyRepairCheckout(ctx, wt.Path(), s.Config.Repo, in.Branch, d.HeadSHA); err != nil || !interrupted {
 			return err
@@ -482,7 +524,7 @@ func (s *ResumeStep) fix(ctx context.Context, logger *slog.Logger, in ResumeStep
 		retryNote, err = reviewFixRetryPrompt(ctx, coder, wt.Path(), in.Branch, d.HeadSHA)
 		return err
 	}
-	ok := s.harness(ctx, logger, in, res, func() string { return s.CoderProvider }, roleFix, func(ctx context.Context, interrupted bool) error {
+	ok := s.harness(turn.enter(ctx), logger, in, res, func() string { return turn.provider(s.CoderProvider) }, roleFix, func(ctx context.Context, interrupted bool) error {
 		p := prompt
 		if interrupted && session != nil {
 			p += reviewFixResume(d.HeadSHA)
@@ -562,7 +604,7 @@ func (s *ResumeStep) review(ctx context.Context, logger *slog.Logger, in ResumeS
 	}
 	rc := s.Config.Reviewer
 	turn := newReviewerTurn(rc, s.agents)
-	ctx = withReviewerTurn(ctx, turn)
+	ctx = turn.enter(ctx)
 	assignment := reviewAssignment{repoRoot: s.RepoRoot, skill: rc.ReviewSkill(), logger: logger, workDir: wt.Path(),
 		issue: in.Issue, prURL: in.PRURL, branch: in.Branch, head: d.HeadSHA, round: d.Round, maxRounds: d.MaxRounds}
 	prepared, err := assignment.prepareFor(ctx, turn.agent)
@@ -697,6 +739,7 @@ func (w *issueWorker) resumeStep(logger *slog.Logger) *ResumeStep {
 		s.openIssueCoder = w.openIssueCoder
 	}
 	if w.gate != nil {
+		s.coderTurn, s.openSession = w.gate.coderTurn, w.openSession
 		s.approve = w.gate.authorizeLaunch
 	}
 	if len(w.cfg.Repository.DeclaredChecks()) > 0 {

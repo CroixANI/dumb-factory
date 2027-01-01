@@ -496,30 +496,51 @@ acme/web
 - A factory that is stopping, runs with `--once` or runs a foreground `resume` is not listed. Files that a crashed factory left behind are ignored.
 - The factory publishes its settings in `control-mailbox/owner.json` and holds a lock on `control-mailbox/owner.lock` while it accepts requests. `agents` tests only this second lock, so it never competes for `factory.lock`. Paths, permissions and JSON follow the same rules as the [resume mailbox](#resume-admission-mailbox), with at most 64 KiB per file.
 
-### Change the reviewer
+### Change the agents
 
-`dumb-factory switch reviewer` changes the reviewer of a running continuous factory without a restart. The change lives in memory. It writes no file, and a restart returns to the startup file.
+`dumb-factory switch` changes the coder or the reviewer of a running continuous factory without a restart. `dumb-factory reload` reads the startup file again and applies both roles. Changes live in memory. The commands write no file, and a restart returns to the startup file.
 
 ```text
-$ dumb-factory switch reviewer --repo acme/web --provider codex --model <model> --effort high
+$ dumb-factory switch coder --repo acme/web --provider codex --model <model> --effort high
 acme/web: applied
-$ dumb-factory switch reviewer --repo acme/web --reset
+$ dumb-factory switch coder --repo acme/web --reset
 acme/web: applied
+$ dumb-factory reload --repo acme/web
+acme/web: applied; changed settings that need a restart: slots
 ```
 
+- `switch` takes one role, `coder` or `reviewer`. The other role stays as it is.
 - `--provider`, `--binary`, `--transport`, `--model` and `--effort` name the new values. A field that the command does not name stays as it is. A new provider first sets the other four fields to its defaults.
-- `--reset` restores the settings of the startup file. It cannot be combined with new values.
+- `--reset` restores one role from the accepted file settings. These are the settings of the startup file at the start or at the last successful `reload`. It cannot be combined with new values.
 - `--repo <owner/repo>` selects the factory. Without it the command uses the GitHub origin of the current checkout. `--config` is refused with code `2`.
-- A binary must be the default program of the provider or named for it in the startup file. A path must be absolute.
+- A binary must be the default program of the provider or named for it in the accepted file settings. A path must be absolute.
 - The reply is `applied` or `unchanged` with exit code `0`. A refused request, a factory that does not run and an unconfirmed result exit with code `1`. After `unconfirmed`, compare `dumb-factory agents` before you repeat the command.
-- `agents` marks a reviewer that differs from the startup file with `(temporary)`. The dashboard still shows the settings of the startup file.
-- The command cannot enable a reviewer that the startup file leaves out.
+- `agents` marks a role that differs from the accepted file settings with `(temporary)`. The dashboard still shows the settings of the start.
 
-Each new review attempt uses the current settings, also after a fix or in a resume that the running factory accepted. A review that already runs keeps its settings, and its verdict, comment and history name the reviewer that did the work. The next review starts a fresh session.
+`reload` always reads the file that the factory started with. It checks the whole file and changes both roles together. A success also ends temporary changes. Nothing changes if the file is missing or invalid, names another repository, or enables or disables the reviewer. Other changed settings take effect after a restart, and the reply names them.
 
-A review that waits for a [provider quota](tool-setup.md#provider-quota-pauses) continues in the same round when the reviewer moves to another provider. The factory first checks the PR, its head, the labels, the checkout and the approval again. The former provider stays paused for the other roles. A change that keeps the paused provider waits for its deadline.
+### When a change takes effect
 
-Planned: `switch coder` and `reload` ([#803](https://github.com/CroixANI/dumb-factory/issues/803)). In this version the factory checks these requests and refuses them. Its settings do not change.
+Each new attempt uses the current settings of its role, also in a resume that the running factory accepted. An attempt that already runs keeps its settings. Commits, PR labels, comments and history name the agent that did the work. An idle ACP coder session closes when the coder settings change, and the next step starts a fresh session.
+
+- **Coder.** The settings apply to new issues, review fixes, check, CI and conflict repairs, and Milestone archives. CI and conflict repairs and archives always run headless.
+- **Labelled issues.** An issue whose [coder labels](tool-setup.md#coder-settings-per-issue) selected a pair keeps the coder of its start until its work ends.
+- **Quota wait.** Work that waits for a [provider quota](tool-setup.md#provider-quota-pauses) continues when its role moves to another provider. The factory first repeats the checks of the interrupted step. The review round and the repair budgets stay the same. New issues start again if the new coder provider is available. The former provider stays paused. A change that keeps the paused provider waits for its deadline.
+
+### Interrupted work
+
+A quota can stop a coder after it changed files. What happens next depends on the transport of the stopped coder and of the current one:
+
+| Stopped coder | Current coder | Result |
+|---|---|---|
+| headless | headless | The current coder continues with the verified edits. |
+| headless, in an implementation | ACP | No coder starts once the headless coder ran and created its branch. |
+| headless, in a fix or repair | ACP | The current coder continues only in a clean checkout at the expected commit. |
+| ACP | any | Uncommitted edits stay for inspection, and no coder starts. |
+
+A headless check repair also needs a clean checkout before it continues.
+
+When no coder starts, the log line `the coder did not start` gives the worktree path and the reason. The worktree, its edits, branch and commits stay unchanged, also after the factory stops. The attempt uses no review round or repair. An issue without a PR is not started again until the factory restarts. A Draft gets a comment with the reason and the label `automation-stopped`. A later change of settings does not continue this work. Inspect the worktree and keep what you need before you remove it.
 
 ## Archive a completed Feature
 

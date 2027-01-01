@@ -20,7 +20,7 @@ Run the [repository checks](../../../AGENTS.md#before-opening-a-pull-request) fo
 
 ## 4. Coder
 
-- [ ] 4.1 [#803](https://github.com/CroixANI/dumb-factory/issues/803). Blocked by #802. Resolve the coder for issue work, fixes, CI and conflict repairs and archives, and update dispatch. Enable `switch coder` and `reload`. Test retained worktrees, a closed ACP session, edits that need inspection, labelled assignments, actual attribution and a reload that fails for one role. Test partial edits in both directions:
+- [x] 4.1 [#803](https://github.com/CroixANI/dumb-factory/issues/803). Blocked by #802. Resolve the coder for issue work, fixes, CI and conflict repairs and archives, and update dispatch. Enable `switch coder` and `reload`. Test retained worktrees, a closed ACP session, edits that need inspection, labelled assignments, actual attribution and a reload that fails for one role. Test partial edits in both directions:
   - From headless to headless, a fresh attempt continues with the edits.
   - From headless to Antigravity ACP with pending edits or a created branch, no coder starts. The edits, branch, HEAD and budgets stay unchanged, the path is reported, and the checkout survives cleanup and shutdown.
   - From Antigravity ACP to any transport, uncertain edits stay for inspection.

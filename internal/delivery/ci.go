@@ -211,7 +211,24 @@ func (r *conflictRepairer) runCI(ctx context.Context, s github.PRSnapshot, f *gi
 	}
 	prompt := prompts.CIRepair{Workflow: r.task.implement, PR: s.URL, Branch: r.branch, Head: s.HeadSHA,
 		Attempt: b.Attempts, MaxAttempts: maxCIAttempts, RunID: f.RunID, Evidence: f.Evidence}.Render()
-	resp, runErr := r.newCICoder(b.Attempts).Run(ctx, prompt, r.workDir)
+	var turn *agentTurn
+	if r.coderTurn != nil {
+		turn = r.coderTurn(ctx)
+	}
+	resp, runErr := r.newCICoder(b.Attempts).Run(turn.enter(ctx), prompt, r.workDir)
+	if turn != nil && ctx.Err() == nil {
+		switch {
+		case errors.Is(runErr, errProviderPaused):
+			logger.Info("CI recovery waits for provider quota; keeping its attempt", "provider", turn.agent.Provider, "attempts", unreserved.Attempts)
+			return conflictAction{}, unreserved.save(path)
+		case errors.Is(runErr, errCoderChanged):
+			logger.Info("coder settings changed before launch; rechecking CI recovery", "attempts", unreserved.Attempts)
+			if err := unreserved.save(path); err != nil {
+				return conflictAction{}, err
+			}
+			return r.runCI(ctx, s, f, path, review, draft, newLoop, client)
+		}
+	}
 	if shutdown.IsStopped(runErr) && ctx.Err() == nil {
 		logger.Info("CI recovery not started: stopped by shutdown", "attempts", unreserved.Attempts)
 		return conflictAction{stop: true, outcome: monitorCanceled}, unreserved.save(path)
