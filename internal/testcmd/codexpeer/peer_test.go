@@ -140,6 +140,9 @@ func TestPeerRejectsDeviation(t *testing.T) {
 	}{
 		"writable sandbox": {[][]byte{writable}, "step 4: unexpected client frame"},
 		"malformed frame":  {[][]byte{[]byte("{")}, "step 4: unexpected client frame"},
+		"trailing brace":   {[][]byte{append(slices.Clip(steps[threadStart].Frame), '}')}, "step 4: unexpected client frame"},
+		"trailing bracket": {[][]byte{append(slices.Clip(steps[threadStart].Frame), ' ', ']')}, "step 4: unexpected client frame"},
+		"trailing value":   {[][]byte{append(slices.Clip(steps[threadStart].Frame), " {}"...)}, "step 4: unexpected client frame"},
 		"early end":        {nil, "step 4: client input ended"},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -158,14 +158,7 @@ func TestFixtureMatchesInstalledSchema(t *testing.T) {
 }
 
 func TestSchemaWalker(t *testing.T) {
-	var schema map[string]any
-	if err := json.Unmarshal([]byte(`{"definitions":{"Item":{"oneOf":[
-		{"properties":{"type":{"enum":["text"]},"text":{"type":"string"}},"required":["type","text"]},
-		{"properties":{"type":{"enum":["tool"]},"tool":{"type":"string"}},"required":["type","tool"]}
-	],"properties":{"startedAtMs":{"type":["integer","null"]}}}},
-	"properties":{"item":{"$ref":"#/definitions/Item"},"count":{"type":"integer"}},"required":["item"]}`), &schema); err != nil {
-		t.Fatal(err)
-	}
+	schema := readSchema(t, "testdata", "walker-schema")
 	definitions, _ := schema["definitions"].(map[string]any)
 	for value, want := range map[string]string{
 		`{"item":{"type":"tool","tool":"submit","startedAtMs":1},"count":2}`: `{"":["item"],"/item":["tool","type"]}`,

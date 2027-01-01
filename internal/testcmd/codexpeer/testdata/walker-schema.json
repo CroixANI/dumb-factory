@@ -1,0 +1,30 @@
+{
+  "definitions": {
+    "Item": {
+      "oneOf": [
+        {
+          "properties": {
+            "type": {"enum": ["text"]},
+            "text": {"type": "string"}
+          },
+          "required": ["type", "text"]
+        },
+        {
+          "properties": {
+            "type": {"enum": ["tool"]},
+            "tool": {"type": "string"}
+          },
+          "required": ["type", "tool"]
+        }
+      ],
+      "properties": {
+        "startedAtMs": {"type": ["integer", "null"]}
+      }
+    }
+  },
+  "properties": {
+    "item": {"$ref": "#/definitions/Item"},
+    "count": {"type": "integer"}
+  },
+  "required": ["item"]
+}
