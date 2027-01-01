@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/launch"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/runner/codex"
 	"dumb-factory/internal/store"
@@ -22,10 +23,11 @@ import (
 const codexSentinel = "CODEX-PRIVATE-SENTINEL"
 
 type fakeCodexAttempt struct {
-	label  string
-	report codex.Report
-	turn   codex.Turn
-	err    error
+	label   string
+	interim []codex.Report
+	report  codex.Report
+	turn    codex.Turn
+	err     error
 }
 
 func codexCount(n int64) *int64 { return &n }
@@ -37,6 +39,9 @@ func fakeCodexRun(ready chan<- struct{}, start <-chan struct{}, script []fakeCod
 		next++
 		ready <- struct{}{}
 		<-start
+		for _, r := range attempt.interim {
+			a.OnReport(r)
+		}
 		a.OnProgress(runner.Progress{Provider: runner.ProviderCodex, Label: attempt.label + " started", Turn: 1})
 		a.OnProgress(runner.Progress{Provider: runner.ProviderCodex, Label: attempt.label + " completed", Turn: 1})
 		return attempt.turn, attempt.report, attempt.err
@@ -62,7 +67,8 @@ func TestCodexAttemptsReachTheWriterOncePerAttempt(t *testing.T) {
 	}{
 		{stepReview, []fakeCodexAttempt{
 			{label: "commandExecution", report: codexReport("attempt-1", command, codexCount(40), nil, "turn"), err: errors.New("failed Codex App Server turn")},
-			{label: "commandExecution", report: codexReport("attempt-2", command, codexCount(100), codexCount(60), ""), turn: review},
+			{label: "commandExecution", interim: []codex.Report{codexReport("attempt-2", command, codexCount(40), nil, "turn")},
+				report: codexReport("attempt-2", command, codexCount(100), codexCount(60), ""), turn: review},
 		}},
 		{stepImplement, []fakeCodexAttempt{
 			{label: "fileChange", report: codexReport("attempt-3", edit, nil, nil, "turn"), err: fmt.Errorf("stop Codex App Server turn: %w", context.Canceled)},
@@ -163,5 +169,146 @@ func assertNoCodexSentinel(t *testing.T, env *teleEnv) {
 	}
 	if strings.Contains(strings.Join(env.logs.lines(), "\n"), codexSentinel) {
 		t.Error("logs repeat the prompt or the model summary")
+	}
+}
+
+func launchCodex(t *testing.T, ctx context.Context) {
+	t.Helper()
+	if err := launch.Admit(ctx, func() error { return nil }); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestCodexRetryStartsWithoutThePreviousProgress(t *testing.T) {
+	env := startTeleEnv(t, 1, nil)
+	issue := github.Issue{Number: 41}
+	tr := env.tele.beginIssue(1, &issue)
+	ctx := withRound(withTrace(context.Background(), tr), 1)
+	noted, paused, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	attempts := 0
+	run := func(ctx context.Context, a codex.Attempt, _ string) (codex.Turn, codex.Report, error) {
+		attempts++
+		launchCodex(t, ctx)
+		if attempts == 1 {
+			a.OnProgress(runner.Progress{Provider: runner.ProviderCodex, Label: "commandExecution started", Turn: 1})
+			noted <- struct{}{}
+			<-release
+			return codex.Turn{}, codexReport("attempt-1", store.CodexTool{Kind: "commandExecution", Started: 1}, nil, nil, "turn"), errors.New("failed Codex App Server turn")
+		}
+		retry := codex.Report{Model: "gpt-fixture", Attempt: store.CodexAttempt{AttemptID: "attempt-2", FailurePhase: "turn"}}
+		a.OnReport(retry)
+		paused <- struct{}{}
+		<-release
+		return codex.Turn{}, retry, context.Canceled
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 2; i++ {
+			_, _ = tracedCodexAttempt(ctx, stepReview, codex.Attempt{}, "prompt", run)
+		}
+	}()
+	<-noted
+	activeRun(t, env.w, "first attempt progress", func(r store.RunSummary) bool {
+		return r.ProgressNote == "commandExecution started" && r.CurrentTurn == 1
+	})
+	release <- struct{}{}
+	<-paused
+	retry := activeRun(t, env.w, "paused retry", func(r store.RunSummary) bool {
+		return r.ActiveStep != nil && r.ActiveStep.Attempt == 2 && r.ActiveStep.Codex != nil
+	})
+	if retry.ProgressNote != "" || retry.CurrentTurn != 0 {
+		t.Errorf("retry progress = %q turn %d, want none", retry.ProgressNote, retry.CurrentTurn)
+	}
+	close(release)
+	<-done
+	tr.finishIssue(ResultCanceled)
+	got := runForIssue(t, env.runs(), 41)
+	if len(got.Steps) != 2 || got.Steps[0].Codex.AttemptID != "attempt-1" || got.Steps[1].Codex.AttemptID != "attempt-2" {
+		t.Fatalf("steps = %+v", got.Steps)
+	}
+}
+
+func TestCodexInterimObservationsSurviveRecovery(t *testing.T) {
+	root := t.TempDir()
+	env := startTeleEnvAt(t, root, 1, nil)
+	issue := github.Issue{Number: 42}
+	tr := env.tele.beginIssue(1, &issue)
+	ctx := withRound(withTrace(context.Background(), tr), 1)
+	command := store.CodexTool{Kind: "commandExecution", Started: 2, Completed: 1}
+	observed, release := make(chan struct{}), make(chan struct{})
+	run := func(ctx context.Context, a codex.Attempt, _ string) (codex.Turn, codex.Report, error) {
+		launchCodex(t, ctx)
+		first := codexReport("attempt-1", command, codexCount(100), codexCount(60), "turn")
+		first.Metrics.OutputTokens = codexCount(5)
+		a.OnReport(first)
+		regressed := codexReport("attempt-1", command, nil, nil, "turn")
+		regressed.Metrics.OutputTokens = codexCount(9)
+		regressed.Attempt.TotalTokens = codexCount(109)
+		a.OnReport(regressed)
+		close(observed)
+		<-release
+		return codex.Turn{}, codex.Report{}, context.Canceled
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = tracedCodexAttempt(ctx, stepReview, codex.Attempt{}, codexSentinel, run)
+	}()
+	<-observed
+	activeRun(t, env.w, "regressed interim usage", func(r store.RunSummary) bool {
+		return r.ActiveStep != nil && r.ActiveStep.OutputTokens != nil && *r.ActiveStep.OutputTokens == 9
+	})
+	env.close(5 * time.Second)
+	close(release)
+	<-done
+
+	restarted := startTeleEnvAt(t, root, 1, nil)
+	got := runForIssue(t, restarted.runs(), 42)
+	if got.Status != store.StatusInterrupted || got.ActiveStep != nil || len(got.Steps) != 1 {
+		t.Fatalf("recovered run = %+v", got)
+	}
+	st := got.Steps[0]
+	if st.Status != store.StepStatusInterrupted || st.Transport != transportAppServer || st.Model != "gpt-fixture" {
+		t.Errorf("recovered step = %+v", st)
+	}
+	if st.InputTokens != nil || st.CacheReadTokens != nil || st.OutputTokens == nil || *st.OutputTokens != 9 {
+		t.Errorf("recovered usage = input %v cached %v output %v", st.InputTokens, st.CacheReadTokens, st.OutputTokens)
+	}
+	if st.Codex == nil || st.Codex.AttemptID != "attempt-1" || !reflect.DeepEqual(st.Codex.Tools, []store.CodexTool{command}) || *st.Codex.TotalTokens != 109 {
+		t.Errorf("recovered Codex attempt = %+v", st.Codex)
+	}
+	assertNoCodexSentinel(t, env)
+}
+
+func TestCodexRunEndingDuringTurnKeepsObservations(t *testing.T) {
+	env := startTeleEnv(t, 1, nil)
+	issue := github.Issue{Number: 43}
+	tr := env.tele.beginIssue(1, &issue)
+	ctx := withRound(withTrace(context.Background(), tr), 1)
+	observed, release := make(chan struct{}), make(chan struct{})
+	run := func(ctx context.Context, a codex.Attempt, _ string) (codex.Turn, codex.Report, error) {
+		launchCodex(t, ctx)
+		a.OnReport(codexReport("attempt-1", store.CodexTool{Kind: "fileChange", Started: 1}, codexCount(30), nil, "turn"))
+		close(observed)
+		<-release
+		return codex.Turn{}, codexReport("attempt-1", store.CodexTool{Kind: "fileChange", Started: 1}, codexCount(70), nil, "turn"), context.Canceled
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = tracedCodexAttempt(ctx, stepImplement, codex.Attempt{}, "prompt", run)
+	}()
+	<-observed
+	tr.finishIssue(ResultCanceled)
+	close(release)
+	<-done
+	got := runForIssue(t, env.runs(), 43)
+	if len(got.Steps) != 1 {
+		t.Fatalf("steps = %+v", got.Steps)
+	}
+	st := got.Steps[0]
+	if st.Status != store.StepStatusInterrupted || st.InputTokens == nil || *st.InputTokens != 30 || st.Codex == nil || st.Codex.AttemptID != "attempt-1" || st.Model != "gpt-fixture" {
+		t.Errorf("interrupted step = %+v", st)
 	}
 }

@@ -192,6 +192,31 @@ func (t *commandTracker) claudeBlock(at time.Time, kind string, raw json.RawMess
 	}
 }
 
+type CommandTimer struct {
+	tracker *commandTracker
+}
+
+func NewCommandTimer(now func() time.Time) *CommandTimer {
+	return &CommandTimer{tracker: newCommandTracker(now)}
+}
+
+func (c *CommandTimer) Start(id, command string) {
+	at := c.tracker.arrival()
+	if command == "" {
+		c.tracker.reject(id)
+		return
+	}
+	c.tracker.start(id, at, classifyCommand(command, 0))
+}
+
+func (c *CommandTimer) End(id string) {
+	c.tracker.end(id, c.tracker.arrival())
+}
+
+func (c *CommandTimer) Measured() *CommandTime {
+	return c.tracker.measured()
+}
+
 type codexItem struct {
 	Type    string          `json:"type"`
 	ID      json.RawMessage `json:"id"`

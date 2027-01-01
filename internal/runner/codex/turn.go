@@ -82,6 +82,7 @@ type itemInfo struct {
 	Server    string          `json:"server"`
 	Tool      string          `json:"tool"`
 	Status    string          `json:"status"`
+	Command   json.RawMessage `json:"command"`
 	Arguments json.RawMessage `json:"arguments"`
 	Result    json.RawMessage `json:"result"`
 	Error     json.RawMessage `json:"error"`
@@ -235,6 +236,7 @@ func (t *turnState) handle(m message) error {
 		}
 		if m.method == tokenUsageMethod {
 			t.usage.observe(m.params, t.thread, t.id)
+			t.rec.publish()
 		}
 		return nil
 	}

@@ -32,10 +32,11 @@ func toolDone(id, kind, status string) map[string]any {
 }
 
 type observedRun struct {
-	turn   Turn
-	report Report
-	labels []string
-	err    error
+	turn    Turn
+	report  Report
+	interim []Report
+	labels  []string
+	err     error
 }
 
 func observe(ctx context.Context, t *testing.T, a Attempt) observedRun {
@@ -47,13 +48,14 @@ func observe(ctx context.Context, t *testing.T, a Attempt) observedRun {
 		}
 		got.labels = append(got.labels, p.Label)
 	}
+	a.OnReport = func(r Report) { got.interim = append(got.interim, r) }
 	got.turn, got.report, got.err = Run(ctx, a, fixturePrompt(t))
 	return got
 }
 
 func assertPrivate(t *testing.T, got observedRun) {
 	t.Helper()
-	data, err := json.Marshal(got.report)
+	data, err := json.Marshal(append([]Report{got.report}, got.interim...))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,5 +322,135 @@ func TestConcurrentRunsKeepTheirOwnObservations(t *testing.T) {
 	}
 	if len(ids) != len(kinds) {
 		t.Errorf("attempt IDs = %v, want %d distinct", ids, len(kinds))
+	}
+}
+
+func TestRunPublishesInterimReportsBeforeTheFinalOne(t *testing.T) {
+	a, root := turnAttempt(t, func(_ *threadReply, f *turnFrames) {
+		f.frames = []any{
+			f.response, f.started, toolStart("item-1", "commandExecution"),
+			usageFrame(t, f, `{"inputTokens":40,"outputTokens":5}`),
+			usageFrame(t, f, `{"inputTokens":100,"outputTokens":7}`),
+			usageFrame(t, f, `{"inputTokens":90,"outputTokens":9}`),
+			toolDone("item-1", "commandExecution", completedStatus),
+			f.itemStarted, f.itemCompleted, f.completed,
+		}
+	})
+	got := observe(context.Background(), t, a)
+	if got.err != nil {
+		t.Fatalf("Run = %v", got.err)
+	}
+	if len(got.interim) != 5 {
+		t.Fatalf("interim reports = %d, want thread, turn and three usage updates", len(got.interim))
+	}
+	thread, turn := got.interim[0], got.interim[1]
+	if thread.Model != "gpt-fixture" || thread.Attempt.ThreadID == "" || thread.Attempt.TurnID != "" || thread.Attempt.FailurePhase != phaseThread {
+		t.Errorf("thread report = %+v", thread)
+	}
+	if turn.Attempt.TurnID == "" || turn.Attempt.FailurePhase != phaseTurn || turn.Metrics.InputTokens != nil {
+		t.Errorf("turn report = %+v", turn)
+	}
+	for i, want := range []struct{ input, output *int64 }{{tokens(40), tokens(5)}, {tokens(100), tokens(7)}, {nil, tokens(9)}} {
+		r := got.interim[i+2]
+		if !reflect.DeepEqual(r.Metrics.InputTokens, want.input) || !reflect.DeepEqual(r.Metrics.OutputTokens, want.output) || r.Metrics.CommandTime != nil {
+			t.Errorf("usage report %d = %+v", i, r.Metrics)
+		}
+		if tools := r.Attempt.Tools; len(tools) != 1 || tools[0] != (store.CodexTool{Kind: "commandExecution", Started: 1}) {
+			t.Errorf("usage report %d tools = %+v", i, tools)
+		}
+	}
+	got.interim[2].Attempt.Tools[0].Started = 99
+	m := got.report.Metrics
+	if m.InputTokens != nil || m.OutputTokens == nil || *m.OutputTokens != 9 || got.report.Attempt.Tools[0].Started != 1 {
+		t.Errorf("final report = %+v, tools %+v", m, got.report.Attempt.Tools)
+	}
+	if ct := m.CommandTime; ct == nil || ct.Partial || ct.TestCommands != 0 {
+		t.Errorf("command time = %+v", ct)
+	}
+	assertPrivate(t, got)
+	assertEmpty(t, root)
+}
+
+type stepClock struct{ at time.Time }
+
+func (c *stepClock) now() time.Time { return c.at }
+
+func (c *stepClock) set(seconds int) {
+	c.at = time.Unix(1_800_000_000, 0).Add(time.Duration(seconds) * time.Second)
+}
+
+func commandItem(id string, command any, status string) itemInfo {
+	raw, _ := json.Marshal(command)
+	return itemInfo{ID: id, Type: commandExecutionItem, Status: status, Command: raw}
+}
+
+func TestRecorderMeasuresCommandTime(t *testing.T) {
+	type event struct {
+		at    int
+		start bool
+		item  itemInfo
+	}
+	start := func(at int, id string, command any) event {
+		return event{at: at, start: true, item: commandItem(id, command, inProgressStatus)}
+	}
+	done := func(at int, id, status string) event { return event{at: at, item: commandItem(id, nil, status)} }
+	for name, tc := range map[string]struct {
+		noTurn bool
+		events []event
+		want   *runner.CommandTime
+	}{
+		"no turn":       {noTurn: true, want: nil},
+		"measured zero": {want: &runner.CommandTime{}},
+		"overlapping commands": {
+			events: []event{
+				start(0, "test", "go test ./... # "+agentMarker), start(5, "lint", "gofmt -l ."), start(12, "list", "ls"),
+				done(10, "test", failedStatus), done(15, "lint", completedStatus), done(20, "list", declinedStatus),
+			},
+			want: &runner.CommandTime{TestsMS: 10_000, ChecksMS: 5_000, OtherMS: 5_000, TestCommands: 1},
+		},
+		"incomplete pair": {
+			events: []event{start(0, "test", "go test ./..."), start(1, "vet", "go vet ./..."), done(4, "vet", completedStatus)},
+			want:   &runner.CommandTime{ChecksMS: 3_000, Partial: true},
+		},
+		"unreadable command": {
+			events: []event{start(0, "argv", []string{"go", "test"}), done(3, "argv", completedStatus)},
+			want:   &runner.CommandTime{Partial: true},
+		},
+		"other tools": {
+			events: []event{
+				{at: 0, start: true, item: itemInfo{ID: "edit", Type: "fileChange", Status: inProgressStatus}},
+				{at: 9, item: itemInfo{ID: "edit", Type: "fileChange", Status: completedStatus}},
+			},
+			want: &runner.CommandTime{},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			clock := &stepClock{}
+			var interim []Report
+			rec := newRecorder(Attempt{OnReport: func(r Report) { interim = append(interim, r) }}, "")
+			rec.now = clock.now
+			if !tc.noTurn {
+				rec.turnStarted(fixtureTurn)
+			}
+			for _, e := range tc.events {
+				clock.set(e.at)
+				if e.start {
+					rec.itemStarted(e.item)
+				} else {
+					rec.itemCompleted(e.item)
+				}
+			}
+			report := rec.finish(errors.New(agentMarker))
+			if !reflect.DeepEqual(report.Metrics.CommandTime, tc.want) {
+				t.Errorf("command time = %+v, want %+v", report.Metrics.CommandTime, tc.want)
+			}
+			data, err := json.Marshal(append([]Report{report}, interim...))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(data), agentMarker) || strings.Contains(string(data), "go test") {
+				t.Errorf("report %s repeats the command", data)
+			}
+		})
 	}
 }

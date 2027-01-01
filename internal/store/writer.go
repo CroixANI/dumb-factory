@@ -128,9 +128,18 @@ type settleUpdate struct {
 }
 
 type progressUpdate struct {
-	note string
-	turn int
-	at   time.Time
+	note    string
+	turn    int
+	at      time.Time
+	stageID string
+	attempt int
+}
+
+func (p progressUpdate) appliesTo(active *Step) bool {
+	if p.attempt == 0 {
+		return true
+	}
+	return active != nil && active.StageID == p.stageID && active.Attempt == p.attempt
 }
 
 type runState struct {
@@ -639,7 +648,18 @@ func (w *Writer) isClosed() bool {
 }
 
 func (w *Writer) Progress(runID, note string, turn int) {
-	p := progressUpdate{note: truncateUTF8(note, MaxProgressNoteBytes), turn: turn, at: w.opts.Now().UTC()}
+	w.queueProgress(runID, progressUpdate{note: note, turn: turn})
+}
+
+func (w *Writer) StepProgress(runID, stageID string, attempt int, note string, turn int) {
+	if attempt <= 0 {
+		return
+	}
+	w.queueProgress(runID, progressUpdate{note: note, turn: turn, stageID: stageID, attempt: attempt})
+}
+
+func (w *Writer) queueProgress(runID string, p progressUpdate) {
+	p.note, p.at = truncateUTF8(p.note, MaxProgressNoteBytes), w.opts.Now().UTC()
 	w.mu.RLock()
 	defer w.mu.RUnlock()
 	if w.closed {
@@ -906,15 +926,16 @@ func (w *Writer) apply(u update) {
 	}
 	assignmentChanged := u.sum.CurrentSlot() != rs.sum.CurrentSlot()
 	slotsChanged := w.opts.Continuous && (assignmentChanged || u.sum.Status != rs.sum.Status || u.sum.Stage != rs.sum.Stage)
-	if !assignmentChanged && u.sum.ProgressNote == "" && u.sum.CurrentTurn == 0 &&
-		u.sum.Status == StatusRunning && u.sum.Stage == rs.sum.Stage {
-		u.sum.ProgressNote = rs.sum.ProgressNote
-		u.sum.CurrentTurn = rs.sum.CurrentTurn
-	}
+	keepProgress := !assignmentChanged && u.sum.ProgressNote == "" && u.sum.CurrentTurn == 0 &&
+		u.sum.Status == StatusRunning && u.sum.Stage == rs.sum.Stage
 	if assignmentChanged || u.sum.Stage != rs.sum.Stage {
 		rs.stageSince = u.sum.UpdatedAt
 	}
 	w.identify(&rs.sum, &u.sum, u.ev)
+	if keepProgress && !startsExecution(rs.sum.ActiveStep, u.sum.ActiveStep) {
+		u.sum.ProgressNote = rs.sum.ProgressNote
+		u.sum.CurrentTurn = rs.sum.CurrentTurn
+	}
 	if u.sum.Finished() {
 		w.taskRecords.dirty = true
 	}
@@ -1161,7 +1182,7 @@ func (w *Writer) applyProgress(pending map[string]progressUpdate) {
 			continue
 		}
 		p := pending[id]
-		if p.at.Before(rs.stageSince) {
+		if p.at.Before(rs.stageSince) || !p.appliesTo(rs.sum.ActiveStep) {
 			continue
 		}
 		rs.sum.ProgressNote = p.note

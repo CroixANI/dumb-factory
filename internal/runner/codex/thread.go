@@ -106,7 +106,8 @@ func openRecordedSession(ctx context.Context, a Attempt, rec *recorder) (*sessio
 	}
 	if err == nil {
 		rec.phase(phaseTurn)
-		return &session{server: s, attempt: attempt, thread: thread, usage: newUsageMeter(true), rec: rec}, nil
+		rec.usage = newUsageMeter(true)
+		return &session{server: s, attempt: attempt, thread: thread, usage: rec.usage, rec: rec}, nil
 	}
 	if closeErr := s.close(); closeErr != nil {
 		err = errors.Join(err, closeErr)

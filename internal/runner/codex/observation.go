@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"regexp"
 	"slices"
 	"time"
@@ -20,16 +21,17 @@ const (
 	phaseShutdown   = "shutdown"
 	phaseSubmission = "submission"
 
-	otherTool      = "other"
-	declinedStatus = "declined"
-	startedState   = "started"
-	finishedState  = "finished"
-	progressTurn   = 1
+	otherTool            = "other"
+	commandExecutionItem = "commandExecution"
+	declinedStatus       = "declined"
+	startedState         = "started"
+	finishedState        = "finished"
+	progressTurn         = 1
 )
 
 var (
 	toolKinds = map[string]bool{
-		"commandExecution": true, "fileChange": true, mcpToolCallItem: true, "dynamicToolCall": true,
+		commandExecutionItem: true, "fileChange": true, mcpToolCallItem: true, "dynamicToolCall": true,
 		"collabAgentToolCall": true, "webSearch": true, "imageView": true,
 	}
 	nonToolItems = map[string]bool{
@@ -54,7 +56,11 @@ type recorder struct {
 	report   Report
 	role     string
 	progress runner.ProgressFunc
+	observer func(Report)
 	items    map[string]*toolItemState
+	usage    *usageMeter
+	now      func() time.Time
+	commands *runner.CommandTimer
 }
 
 func newRecorder(a Attempt, prompt string) *recorder {
@@ -62,7 +68,9 @@ func newRecorder(a Attempt, prompt string) *recorder {
 		report:   Report{Attempt: store.CodexAttempt{FailurePhase: phaseLaunch, PromptBytes: len(prompt)}},
 		role:     a.Scope.Role,
 		progress: a.OnProgress,
+		observer: a.OnReport,
 		items:    make(map[string]*toolItemState),
+		now:      time.Now,
 	}
 }
 
@@ -70,10 +78,10 @@ func Run(ctx context.Context, a Attempt, prompt string) (Turn, Report, error) {
 	rec := newRecorder(a, prompt)
 	s, err := openRecordedSession(ctx, a, rec)
 	if err != nil {
-		return Turn{}, rec.finish(nil, err), err
+		return Turn{}, rec.finish(err), err
 	}
 	turn, err := s.runTurn(ctx, prompt)
-	return turn, rec.finish(s.usage, err), err
+	return turn, rec.finish(err), err
 }
 
 func (r *recorder) phase(phase string) {
@@ -89,10 +97,13 @@ func (r *recorder) threadStarted(t Thread) {
 	r.report.Attempt.ThreadID = correlationID(t.ID)
 	r.report.Attempt.Effort = label(t.Effort)
 	r.report.Model = label(t.Model)
+	r.publish()
 }
 
 func (r *recorder) turnStarted(id string) {
 	r.report.Attempt.TurnID = correlationID(id)
+	r.commands = runner.NewCommandTimer(r.now)
+	r.publish()
 }
 
 func (r *recorder) itemStarted(item itemInfo) {
@@ -104,6 +115,9 @@ func (r *recorder) itemStarted(item itemInfo) {
 		return
 	}
 	r.items[item.ID] = &toolItemState{kind: kind}
+	if kind == commandExecutionItem && r.commands != nil {
+		r.commands.Start(item.ID, jsonString(item.Command))
+	}
 	r.tool(kind).Started++
 	r.emit(kind, startedState)
 }
@@ -114,6 +128,9 @@ func (r *recorder) itemCompleted(item itemInfo) {
 		return
 	}
 	state.done = true
+	if state.kind == commandExecutionItem && r.commands != nil {
+		r.commands.End(item.ID)
+	}
 	tool, outcome := r.tool(state.kind), finishedState
 	switch item.Status {
 	case completedStatus:
@@ -145,17 +162,39 @@ func (r *recorder) emit(kind, state string) {
 	}
 }
 
-func (r *recorder) finish(usage *usageMeter, err error) Report {
-	if usage != nil {
-		r.report.Metrics = usage.metrics()
-		r.report.Attempt.TotalTokens = usage.totalTokens()
+func (r *recorder) publish() {
+	if r.observer != nil {
+		r.observer(r.snapshot())
 	}
+}
+
+func (r *recorder) snapshot() Report {
+	report := r.report
+	if r.usage != nil {
+		report.Metrics = r.usage.metrics()
+		report.Attempt.TotalTokens = r.usage.totalTokens()
+	}
+	report.Attempt = *report.Attempt.Clone()
+	return report
+}
+
+func (r *recorder) finish(err error) Report {
 	if err == nil {
 		r.report.Attempt.FailurePhase = ""
 	}
-	report := r.report
-	report.Attempt = *r.report.Attempt.Clone()
+	report := r.snapshot()
+	if r.commands != nil {
+		report.Metrics.CommandTime = r.commands.Measured()
+	}
 	return report
+}
+
+func jsonString(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		return ""
+	}
+	return s
 }
 
 func toolKind(itemType string) (string, bool) {

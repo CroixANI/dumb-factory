@@ -55,6 +55,7 @@ type Attempt struct {
 	Scope      store.AttemptScope
 	Settings   Settings
 	OnProgress runner.ProgressFunc
+	OnReport   func(Report)
 }
 
 func startAttempt(ctx context.Context, a Attempt) (*server, *store.Attempt, error) {
