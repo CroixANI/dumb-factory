@@ -39,6 +39,51 @@ jobs:
             exit 1
           fi
 
+  # Measures macOS and Windows without a required check or an incident report.
+  platform-suite:
+    name: full suite (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: '1.27'
+          cache-dependency-path: |
+            go.mod
+            .github/workflows/nightly.yml
+      - name: Full suite
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/full-suite.log"
+          if go test -count=1 ./... 2>&1 | tee "$log"; then
+            echo "No tests failed on $RUNNER_OS." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          tests=$(sed -nE 's/^[[:space:]]*--- FAIL: ([^[:space:]]+).*/\1/p' "$log" | sort -u | sed -n '1,200p')
+          packages=$(sed -nE 's/^FAIL[[:space:]]+([^[:space:]]+)[[:space:]].*/\1/p' "$log" | sort -u | sed -n '1,200p')
+          {
+            echo "### Failing tests on $RUNNER_OS"
+            echo
+            if [[ -n "$tests" ]]; then
+              sed 's/.*/- `&`/' <<< "$tests"
+            else
+              echo "No failing test names found. See the run log."
+            fi
+            if [[ -n "$packages" ]]; then
+              echo
+              echo "#### Failing packages"
+              echo
+              sed 's/.*/- `&`/' <<< "$packages"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+
   report:
     needs: integration
     if: failure() && github.event_name == 'schedule' && needs.integration.outputs.test_outcome == 'failure'
