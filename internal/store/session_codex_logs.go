@@ -19,19 +19,22 @@ const (
 	codexArchivedLogsDir  = "archived_sessions"
 	codexLogPrefix        = "rollout-"
 	codexLogSuffix        = ".jsonl"
+	codexCompressedSuffix = ".zst"
 	codexLogTimeLayout    = "2006-01-02T15-04-05"
 	codexSessionMetaEntry = "session_meta"
 )
 
 var (
-	ErrRelativeCodexHome = errors.New(codexHomeVariable + " must be an absolute path")
-	errCodexSessionMeta  = errors.New("first entry of the codex log is not a readable session_meta")
-	errCodexSpawnParent  = errors.New("codex subagent log has no valid parent thread")
-	errCodexForkOrigin   = errors.New("codex forked log has no valid original thread")
+	ErrRelativeCodexHome  = errors.New(codexHomeVariable + " must be an absolute path")
+	ErrCompressedCodexLog = errors.New("codex log is compressed and cannot be read")
+	errCodexSessionMeta   = errors.New("first entry of the codex log is not a readable session_meta")
+	errCodexSpawnParent   = errors.New("codex subagent log has no valid parent thread")
+	errCodexForkOrigin    = errors.New("codex forked log has no valid original thread")
 )
 
 type CodexLogs struct {
 	Paths          []string
+	Compressed     []string
 	UnreadableDirs int
 }
 
@@ -61,8 +64,33 @@ func ListCodexLogs(home string) (CodexLogs, error) {
 			return CodexLogs{}, err
 		}
 	}
-	slices.Sort(logs.Paths)
+	logs.preferPlainCopies()
 	return logs, nil
+}
+
+func (l *CodexLogs) preferPlainCopies() {
+	plain := map[string]bool{}
+	for _, path := range l.Paths {
+		if !compressedCodexLog(path) {
+			plain[codexLogID(path)] = true
+		}
+	}
+	var paths, compressed []string
+	for _, path := range l.Paths {
+		switch {
+		case !compressedCodexLog(path):
+			paths = append(paths, path)
+		case !plain[codexLogID(path)]:
+			compressed = append(compressed, path)
+		}
+	}
+	slices.Sort(paths)
+	slices.Sort(compressed)
+	l.Paths, l.Compressed = paths, compressed
+}
+
+func compressedCodexLog(path string) bool {
+	return strings.HasSuffix(filepath.Base(path), codexLogSuffix+codexCompressedSuffix)
 }
 
 func (l *CodexLogs) collect(dir string) error {
@@ -95,6 +123,7 @@ func codexLogName(path string) (time.Time, string, bool) {
 	if !ok {
 		return time.Time{}, "", false
 	}
+	name = strings.TrimSuffix(name, codexCompressedSuffix)
 	if name, ok = strings.CutSuffix(name, codexLogSuffix); !ok || len(name) < len(codexLogTimeLayout)+2 {
 		return time.Time{}, "", false
 	}
@@ -135,6 +164,9 @@ type codexThreadSpawn struct {
 }
 
 func ReadCodexLogMeta(path string) (SessionLogMeta, error) {
+	if compressedCodexLog(path) {
+		return SessionLogMeta{}, ErrCompressedCodexLog
+	}
 	head, err := ReadSessionLogHead(path)
 	if err != nil {
 		return SessionLogMeta{}, err
@@ -181,7 +213,7 @@ func ReadCodexSessionUsage(home, sessionID string, checkFolder func(string) erro
 	}
 	unreadable := map[string]bool{}
 	index := SessionLogIndex{
-		Paths:   logs.Paths,
+		Paths:   append(slices.Clip(logs.Paths), logs.Compressed...),
 		NamedID: codexLogID,
 		ReadMeta: func(path string) (SessionLogMeta, error) {
 			meta, err := ReadCodexLogMeta(path)

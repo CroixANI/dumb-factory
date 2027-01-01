@@ -26,7 +26,7 @@ Dependencies use task IDs until the release graph assigns issue numbers. The rec
 - [ ] 3.1 Maintainer only. Check that `CODEX_THREAD_ID` identifies the correct log in both a root and a subagent. Verify that copied calls keep their original thread ID. Record the version and findings for the reader tasks. If either check fails, revise the design before implementation.
 - [x] 3.2 Blocked by 1.1 and 3.1. Count `token_usage_record` calls by UTC day and model. Test included cache and reasoning tokens, two models, compaction missing from `token_count`, duplicate responses, gaps in totals, a nonzero starting total with and without a parent or fork, unknown cost and missing call records. Estimate 320 lines.
 - [x] 3.3 Blocked by 1.5 and 3.2. Locate current and archived Codex logs on all supported systems and deduplicate responses across the root and its descendants. Test repeated calls and compaction, nested subagents, a fork with and without an original record and a child that repeats its parent's 100 tokens then uses 40. Estimate 320 lines.
-- [ ] 3.4 Blocked by 3.3. Handle compressed logs without an external decoder. Test a plain copy alongside a compressed copy, compression after a previous recording, compressed logs older and newer than the root, partial coverage and a warning for unidentifiable sessions in folder mode. Estimate 210 lines.
+- [x] 3.4 Blocked by 3.3. Handle compressed logs without an external decoder. Test a plain copy alongside a compressed copy, compression after a previous recording, compressed logs older and newer than the root, partial coverage and a warning for unidentifiable sessions in folder mode. Estimate 210 lines.
 
 ## 4. Command and skill
 
