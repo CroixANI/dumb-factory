@@ -313,23 +313,23 @@ func TestClaudeRootSessionsInFolderMatchTheInitialFolderExactly(t *testing.T) {
 
 func TestClaudeRootSessionsInFolderResolveLinks(t *testing.T) {
 	base := t.TempDir()
-	real := filepath.Join(base, "real")
-	if err := os.Mkdir(real, 0o700); err != nil {
+	target := filepath.Join(base, "real")
+	if err := os.Mkdir(target, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	link := filepath.Join(base, "link")
-	if err := os.Symlink(real, link); err != nil {
+	if err := os.Symlink(target, link); err != nil {
 		t.Skipf("cannot create a link: %v", err)
 	}
 	home := t.TempDir()
 	writeClaudeTestLog(t, home, "-base-link/via-link.jsonl", claudeTestHead(t, "via-link", "", link), claudeTestTotal(t, 10))
-	writeClaudeTestLog(t, home, "-base-real/via-real.jsonl", claudeTestHead(t, "via-real", "", real), claudeTestTotal(t, 20))
+	writeClaudeTestLog(t, home, "-base-real/via-real.jsonl", claudeTestHead(t, "via-real", "", target), claudeTestTotal(t, 20))
 	writeClaudeTestLog(t, home, "-base-other/other.jsonl", claudeTestHead(t, "other", "", filepath.Join(base, "other")), claudeTestTotal(t, 30))
 	logs, err := ListClaudeLogs(home)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, folder := range []string{real, link, link + string(filepath.Separator)} {
+	for _, folder := range []string{target, link, link + string(filepath.Separator)} {
 		if ids, unreadable := ClaudeRootSessionsInFolder(logs, folder); !reflect.DeepEqual(ids, []string{"via-link", "via-real"}) || unreadable != 0 {
 			t.Errorf("sessions in %s = %q (%d unreadable), want via-link and via-real", folder, ids, unreadable)
 		}
