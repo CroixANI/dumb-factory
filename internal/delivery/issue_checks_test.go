@@ -285,6 +285,26 @@ func (c *checkEnv) busyLint(mode string) config.Check {
 	return config.Check{Name: "lint", Run: []string{binary, "run", "./..."}}
 }
 
+func TestTransientCheckDefaultWaitStopsOnShutdown(t *testing.T) {
+	c := newCheckEnv(t, "subprocess")
+	c.checks(c.busyLint("lint-busy-once"))
+	head := gitFixture(t, c.repo, "rev-parse", "HEAD")
+	verifications := 0
+	host := c.w.newHostChecks(c.w.logger, c.repo, func(context.Context, string) error {
+		verifications++
+		return nil
+	})
+	controller := shutdown.New(context.Background())
+	controller.Stop()
+	if _, err := host.run(controller.Execution(), head); !errors.Is(err, errCheckCanceled) || !shutdown.IsStopped(err) {
+		t.Fatalf("check error = %v, want retry canceled by shutdown", err)
+	}
+	c.requireRuns([]string{head}, "lint")
+	if verifications != 1 {
+		t.Fatalf("checkout verifications = %d, want only the initial verification", verifications)
+	}
+}
+
 func TestTransientCheckRetriesOnlyBlockedCommand(t *testing.T) {
 	c := newCheckEnv(t, "subprocess")
 	c.w.checkSleep = noWait

@@ -95,7 +95,9 @@ func TestOnceCLIFinalLine(t *testing.T) {
 	} {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
+			if tc.name != "mixed" && tc.name != "merged" {
+				t.Parallel()
+			}
 			dir := t.TempDir()
 			slots := 1
 			if tc.name == "mixed" {

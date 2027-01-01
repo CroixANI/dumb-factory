@@ -179,10 +179,6 @@ func (d *Delivery) RunArchive(ctx context.Context, ms github.MilestoneInfo, chan
 	return d.archive.run(ctx, ms, changes, resume)
 }
 
-func (d *Delivery) WaitArchiveMerge(ctx context.Context, pr github.ArchivePR) PROutcome {
-	return waitForArchiveMerge(ctx, d.cfg.Repo, pr, d.worker.poll, d.worker.minRetry, d.logger, d.registry, d.repair)
-}
-
 func (d *Delivery) DispatchReady() (bool, <-chan struct{}, time.Time) {
 	return d.gate.DispatchReady()
 }

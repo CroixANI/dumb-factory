@@ -28,9 +28,8 @@ type ArchiveResumeFunc func(ctx context.Context) (ArchiveResumePlan, error)
 
 var ErrArchiveNotNeeded = errors.New("no active OpenSpec changes remain to archive")
 
-func waitForArchiveMerge(ctx context.Context, repo string, pr github.ArchivePR, poll, minRetry time.Duration, logger *slog.Logger,
-	registry *prRegistry, repair *publishedRepair,
-) PROutcome {
+func (d *Delivery) WaitArchiveMerge(ctx context.Context, pr github.ArchivePR) PROutcome {
+	repo, logger, registry := d.cfg.Repo, d.logger, d.registry
 	prRepo, number, err := github.ParsePRURL(pr.URL)
 	if err != nil || !strings.EqualFold(prRepo, repo) || number != pr.Number ||
 		pr.MilestoneNumber <= 0 || pr.Branch != github.ArchiveBranchName(pr.MilestoneNumber) || pr.HeadSHA == "" {
@@ -53,9 +52,14 @@ func waitForArchiveMerge(ctx context.Context, repo string, pr github.ArchivePR, 
 	if state.externalHead == "" && !updating {
 		state.expectedHead = pr.HeadSHA
 	}
+	return d.archiveMonitor(pr, state, ownsPR).run(ctx).toPROutcome()
+}
+
+func (d *Delivery) archiveMonitor(pr github.ArchivePR, state *prRepairState, ownsPR bool) *mergeMonitor {
+	repo, logger, repair := d.cfg.Repo, d.logger, d.repair
 	mon := &mergeMonitor{
 		mergeObserver: mergeObserver{
-			repo: repo, prURL: pr.URL, branch: pr.Branch, poll: poll, minRetry: minRetry,
+			repo: repo, prURL: pr.URL, branch: pr.Branch, poll: d.worker.poll, minRetry: d.worker.minRetry,
 			state: state, snapshot: github.FetchPRSnapshot,
 			validateSnapshot: func(snap github.PRSnapshot) error {
 				head := state.expectedHead
@@ -113,7 +117,7 @@ func waitForArchiveMerge(ctx context.Context, repo string, pr github.ArchivePR, 
 			return reportArchiveConflict(ctx, logger, repo, pr, head, recoveredLabels, reason)
 		}
 	}
-	return mon.run(ctx).toPROutcome()
+	return mon
 }
 
 func archiveRepairEligible(pr github.ArchivePR, snap github.PRSnapshot) bool {

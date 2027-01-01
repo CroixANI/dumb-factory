@@ -22,6 +22,16 @@ import (
 	"dumb-factory/internal/testcmd"
 )
 
+func waitForArchiveMerge(ctx context.Context, repo string, pr github.ArchivePR, poll, minRetry time.Duration, logger *slog.Logger,
+	registry *prRegistry, repair *publishedRepair,
+) PROutcome {
+	d := &Delivery{
+		cfg: &config.Config{Repo: repo}, logger: logger, registry: registry, repair: repair,
+		worker: &issueWorker{poll: poll, minRetry: minRetry},
+	}
+	return d.WaitArchiveMerge(ctx, pr)
+}
+
 func TestArchiveRepairEligibility(t *testing.T) {
 	for _, tt := range []struct {
 		name        string
