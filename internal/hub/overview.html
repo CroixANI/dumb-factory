@@ -44,10 +44,12 @@
 {{end}}</li>{{end}}
 {{define "repositories"}}<section id="repositories" aria-labelledby="repositories-title">
 <h2 class="sr-only" id="repositories-title">Repositories</h2>
-{{if .Rows}}<div class="repo-head" aria-hidden="true"><span class="label">Repository</span><span class="label">Factory</span><span class="label">Slots</span><span class="label">Today</span><span class="label">Cost today</span><span class="label">Cost all time</span></div>
+{{if .Rows}}<div class="repo-grid">
+<div class="repo-head" aria-hidden="true"><span class="label">Repository</span><span class="label">Factory</span><span class="label">Slots</span><span class="label">Today</span><span class="label">Cost today</span><span class="label">Cost all time</span></div>
 <ul class="repos">
 {{range .Rows}}{{template "row" .}}
 {{end}}</ul>
+</div>
 <p class="empty" id="no-match" hidden>No repository matches this filter.</p>
 {{else}}<p class="empty">No factory of this user has stored its state on this machine yet.</p>
 {{end}}</section>{{end}}

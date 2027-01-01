@@ -479,12 +479,16 @@ func TestRowLayoutRules(t *testing.T) {
 	}
 	css := string(data)
 	requireAll(t, "hub.css", css,
-		".repo{position:relative;", ".repo:hover{background:var(--surface)}",
+		".repo-grid{border:1px solid var(--line);background:var(--surface)}",
+		".repo-head{border-bottom:1px solid var(--line)}",
+		".repo:not([hidden])~.repo{border-top:1px solid var(--line-faint)}",
+		".repo{position:relative;", ".repo:hover{background:var(--hover)}",
 		`.repo-name>a::after{content:"";position:absolute;inset:0}`,
 		".repo-name>a:focus-visible::after{outline:2px solid var(--info);",
 		".repo-cost{align-items:flex-end;", ".repo-head>:nth-last-child(-n+2){text-align:right}")
 	requireAll(t, "phone rules", block(t, css, "@media (max-width:700px){", "\n}"),
 		".sections{position:fixed;", ".section-glyph{display:block;",
+		".repo-grid{border-width:1px 0 0;background:transparent}",
 		".repo{grid-template-columns:minmax(0,1fr) fit-content(48%);",
 		".repo-name{grid-column:1}", ".repo-state{grid-column:2;",
 		".repo-runs,.repo-cost{display:none}")

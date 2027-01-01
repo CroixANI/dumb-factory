@@ -33,15 +33,17 @@
 .is-last-known{opacity:.55}
 .hidden-squares,.released{font:11px var(--font-mono);color:var(--muted);white-space:nowrap}
 .hidden-squares{margin-left:var(--s-1)}
+.repo-grid{border:1px solid var(--line);background:var(--surface)}
 .repos{list-style:none;margin:0;padding:0}
-.repo,.repo-head{display:grid;grid-template-columns:minmax(220px,2fr) 170px minmax(200px,2fr) 120px repeat(2,110px);gap:6px var(--s-4);padding:var(--s-3)}
-.repo-head{padding-block:var(--s-2);border-block:1px solid var(--line)}
-.repo{position:relative;align-items:center;border-bottom:1px solid var(--line-faint);font:12px/1.5 var(--font-mono)}
+.repo,.repo-head{display:grid;grid-template-columns:minmax(220px,2fr) 170px minmax(200px,2fr) 120px repeat(2,110px);gap:var(--s-2) var(--s-3);padding:var(--s-2) var(--s-3)}
+.repo-head{border-bottom:1px solid var(--line)}
+.repo{position:relative;align-items:baseline;font:var(--fs-data)/1.5 var(--font-mono)}
+.repo:not([hidden])~.repo{border-top:1px solid var(--line-faint)}
 .repo>*{min-width:0;overflow-wrap:anywhere}
 .repo-name,.repo-state,.repo-slots,.repo-cost{display:flex;flex-direction:column;gap:3px;align-items:flex-start}
 .repo-slots{gap:5px}
 .slot-counts{color:var(--text-2)}
-.repo:hover{background:var(--surface)}
+.repo:hover{background:var(--hover)}
 .repo-name>a{display:flex;flex-direction:column;gap:3px;max-width:100%;color:var(--text);text-decoration:none}
 .fp .repo-name>a{color:var(--text)}
 .repo-name>a>strong{font-size:var(--fs-body);font-weight:600}
@@ -57,8 +59,7 @@
 @media (width > 1100px){.field{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}}
 @media (max-width:1100px){
 .repo-head{display:none}
-.repos{border-top:1px solid var(--line)}
-.repo{grid-template-columns:repeat(3,minmax(0,1fr));padding:var(--s-3) 0}
+.repo{grid-template-columns:repeat(3,minmax(0,1fr));align-items:center}
 .repo-name,.repo-state,.repo-slots{grid-column:1/-1}
 .repo-state,.repo-cost{flex-flow:row wrap;gap:var(--s-1) var(--s-2);align-items:baseline;text-align:left}
 .field{display:inline;color:var(--muted)}
@@ -78,7 +79,8 @@
 .fp .sections a[aria-current]{background:transparent;border-top-color:var(--text);color:var(--text)}
 .fp .sections a:focus-visible{outline-offset:-4px}
 .section-glyph{display:block;font-size:16px;line-height:1}
-.repo{grid-template-columns:minmax(0,1fr) fit-content(48%);gap:var(--s-2) var(--s-3)}
+.repo-grid{border-width:1px 0 0;background:transparent}
+.repo{grid-template-columns:minmax(0,1fr) fit-content(48%);padding:var(--s-3) 0;font-size:12px}
 .repo-name{grid-column:1}
 .repo-state{grid-column:2;flex-flow:column;align-items:flex-end;text-align:right}
 .repo-runs,.repo-cost{display:none}
