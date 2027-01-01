@@ -56,17 +56,18 @@ type filterView struct {
 }
 
 type rowView struct {
-	Name    string
-	Folder  string
-	Path    string
-	Filters []string
-	State   stateView
-	Slots   slotsView
-	Runs    *runsView
-	Cost    costView
-	Owner   string
-	Pauses  []pauseView
-	Limits  []limitAlertView
+	Name        string
+	Folder      string
+	Path        string
+	Filters     []string
+	State       stateView
+	Slots       slotsView
+	Runs        *runsView
+	CostToday   costView
+	CostAllTime costView
+	Owner       string
+	Pauses      []pauseView
+	Limits      []limitAlertView
 }
 
 type runsView struct {
@@ -173,20 +174,20 @@ func newTotalCost(cost fleet.CostSummary) costView {
 	return v
 }
 
-func newCost(day *store.DaySummary) costView {
+func newCost(cost *store.Metric[float64]) costView {
 	switch {
-	case day == nil:
+	case cost == nil:
 		return costView{Text: "unknown", State: "unknown"}
-	case day.CostUSD.Known():
-		v := costView{Text: panel.CompactCost(*day.CostUSD.Total), State: "complete"}
-		if day.CostUSD.Partial() {
-			v.State, v.Note = "partial", stepCoverage(day.CostUSD)
+	case cost.Known():
+		v := costView{Text: panel.CompactCost(*cost.Total), State: "complete"}
+		if cost.Partial() {
+			v.State, v.Note = "partial", stepCoverage(*cost)
 		}
 		return v
-	case day.CostUSD.Eligible == 0:
+	case cost.Eligible == 0:
 		return costView{Text: "no data", State: "nodata"}
 	default:
-		return costView{Text: "unknown", State: "unknown", Note: stepCoverage(day.CostUSD)}
+		return costView{Text: "unknown", State: "unknown", Note: stepCoverage(*cost)}
 	}
 }
 
@@ -196,15 +197,18 @@ func stepCoverage(cost store.Metric[float64]) string {
 
 func newRow(repo fleet.Repository, labels panel.GroupLabels, home string, at time.Time) rowView {
 	row := rowView{
-		Name:    repo.Name,
-		Folder:  panel.ShortenHome(repo.Folder, home),
-		Path:    repo.Folder,
-		Filters: rowFilters(repo),
-		State:   newState(repo, at),
-		Slots:   newSlots(repo),
-		Cost:    newCost(repo.Today),
+		Name:        repo.Name,
+		Folder:      panel.ShortenHome(repo.Folder, home),
+		Path:        repo.Folder,
+		Filters:     rowFilters(repo),
+		State:       newState(repo, at),
+		Slots:       newSlots(repo),
+		CostAllTime: newCost(repo.AllTimeCostUSD),
 	}
-	if repo.Today != nil {
+	if repo.Today == nil {
+		row.CostToday = newCost(nil)
+	} else {
+		row.CostToday = newCost(&repo.Today.CostUSD)
 		row.Runs = &runsView{Text: "no runs"}
 		if runs := repo.Today.Runs; runs.Total > 0 {
 			row.Runs = &runsView{Text: count(runs.Total, "run", "runs"), Any: true, Succeeded: runs.Succeeded}

@@ -371,6 +371,7 @@ The writer replaces a damaged file, including a file larger than 4 MiB, and rebu
 | `today.day` | UTC date of the summary, for example `2026-12-27`. |
 | `today.runs` | Runs started that day: `total` and the counts `running`, `succeeded`, `failed`, `escalated`, `interrupted` and `other`. |
 | `today.cost_usd` | Cost of that day's steps: `total`, with the number of `measured` steps out of the `eligible` ones. `total` is `null` when no step reports a cost. |
+| `all_time_cost_usd` | Cost across all recorded runs, with the same `total`, `measured` and `eligible` fields as `today.cost_usd`. |
 
 Each write selects the day again, so an idle factory publishes a summary without runs on the first heartbeat after midnight UTC. A stopped factory keeps the day of its last write. Compare `today.day` with the current UTC date before you use the values.
 

@@ -49,24 +49,25 @@ type WaitingPR struct {
 }
 
 type FactoryState struct {
-	SchemaVersion int                    `json:"schema_version"`
-	Repository    string                 `json:"repository"`
-	Folder        string                 `json:"folder,omitempty"`
-	PID           int                    `json:"pid"`
-	StartedAt     time.Time              `json:"started_at"`
-	HeartbeatAt   time.Time              `json:"heartbeat_at"`
-	UpdatedAt     *time.Time             `json:"updated_at,omitempty"`
-	Status        ProcessStatus          `json:"status"`
-	DrainingSince *time.Time             `json:"draining_since,omitempty"`
-	Slots         int                    `json:"slots"`
-	BusySlots     int                    `json:"busy_slots"`
-	SlotActivity  []SlotState            `json:"slot_activity"`
-	Waiting       []WaitingPR            `json:"waiting,omitempty"`
-	OwnerPRs      *OwnerPRs              `json:"owner_prs,omitempty"`
-	Providers     []ProviderAvailability `json:"providers,omitempty"`
-	DashboardAddr string                 `json:"dashboard_addr,omitempty"`
-	ToolVersions  []ToolVersion          `json:"tool_versions,omitempty"`
-	Today         *DaySummary            `json:"today,omitempty"`
+	SchemaVersion  int                    `json:"schema_version"`
+	Repository     string                 `json:"repository"`
+	Folder         string                 `json:"folder,omitempty"`
+	PID            int                    `json:"pid"`
+	StartedAt      time.Time              `json:"started_at"`
+	HeartbeatAt    time.Time              `json:"heartbeat_at"`
+	UpdatedAt      *time.Time             `json:"updated_at,omitempty"`
+	Status         ProcessStatus          `json:"status"`
+	DrainingSince  *time.Time             `json:"draining_since,omitempty"`
+	Slots          int                    `json:"slots"`
+	BusySlots      int                    `json:"busy_slots"`
+	SlotActivity   []SlotState            `json:"slot_activity"`
+	Waiting        []WaitingPR            `json:"waiting,omitempty"`
+	OwnerPRs       *OwnerPRs              `json:"owner_prs,omitempty"`
+	Providers      []ProviderAvailability `json:"providers,omitempty"`
+	DashboardAddr  string                 `json:"dashboard_addr,omitempty"`
+	ToolVersions   []ToolVersion          `json:"tool_versions,omitempty"`
+	Today          *DaySummary            `json:"today,omitempty"`
+	AllTimeCostUSD *Metric[float64]       `json:"all_time_cost_usd,omitempty"`
 }
 
 type ToolVersion struct {

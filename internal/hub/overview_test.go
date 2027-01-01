@@ -112,7 +112,7 @@ func TestRowsShowTheFactoryState(t *testing.T) {
 
 func TestUnreadableRepositoryShowsUnknownValues(t *testing.T) {
 	text := plainText(row(t, render(t, snapshot(fleet.Repository{Name: "o/r", State: fleet.StateUnknown})), "o/r"))
-	requireAll(t, "row", text, "folder unknown", "? unknown state file not readable", "Slots unknown", "Today unknown", "Cost unknown")
+	requireAll(t, "row", text, "folder unknown", "? unknown state file not readable", "Slots unknown", "Today unknown", "Cost today unknown")
 	if regexp.MustCompile(`\d`).MatchString(text) {
 		t.Errorf("an unreadable repository shows a number: %s", text)
 	}
@@ -161,18 +161,19 @@ func TestDayRunsAndCost(t *testing.T) {
 		today *store.DaySummary
 		want  string
 	}{
-		"measured":      {day(14, ptr(3.421), 18, 18), "Today 14 runs · 12 ✓ succeeded Cost $3.42"},
-		"measured zero": {day(1, ptr(0.0), 1, 1), "Today 1 run · 1 ✓ succeeded Cost $0.00"},
-		"partial":       {day(14, ptr(3.42), 12, 18), "Today 14 runs · 12 ✓ succeeded Cost $3.42 12 of 18 steps"},
-		"unknown cost":  {day(2, nil, 0, 3), "Today 2 runs · 1 ✓ succeeded Cost unknown 0 of 3 steps"},
-		"no runs":       {day(0, nil, 0, 0), "Today no runs Cost no data"},
-		"older version": {nil, "Today unknown Cost unknown"},
+		"measured":      {day(14, ptr(3.421), 18, 18), "Today 14 runs · 12 ✓ succeeded Cost today $3.42"},
+		"measured zero": {day(1, ptr(0.0), 1, 1), "Today 1 run · 1 ✓ succeeded Cost today $0.00"},
+		"partial":       {day(14, ptr(3.42), 12, 18), "Today 14 runs · 12 ✓ succeeded Cost today $3.42 12 of 18 steps"},
+		"unknown cost":  {day(2, nil, 0, 3), "Today 2 runs · 1 ✓ succeeded Cost today unknown 0 of 3 steps"},
+		"no runs":       {day(0, nil, 0, 0), "Today no runs Cost today no data"},
+		"older version": {nil, "Today unknown Cost today unknown"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			repo := activeRepository("o/r")
 			repo.Today = tc.today
-			if text := plainText(row(t, render(t, snapshot(repo)), "o/r")); !strings.HasSuffix(text, tc.want) {
-				t.Errorf("row = %q, want the suffix %q", text, tc.want)
+			want := tc.want + " Cost all time unknown"
+			if text := plainText(row(t, render(t, snapshot(repo)), "o/r")); !strings.HasSuffix(text, want) {
+				t.Errorf("row = %q, want the suffix %q", text, want)
 			}
 		})
 	}
@@ -183,6 +184,27 @@ func TestDayRunsAndCost(t *testing.T) {
 	requireAll(t, "repositories", page, `<h2 class="sr-only" id="repositories-title">Repositories</h2>`, `<span class="label">Today</span>`)
 	if strings.Contains(page, "Today is") {
 		t.Error("the page still names the day above the rows")
+	}
+}
+
+func TestAllTimeCostWithoutRunsToday(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cost store.Metric[float64]
+		want string
+	}{
+		"no steps": {store.Metric[float64]{}, "no data"},
+		"unknown":  {store.Metric[float64]{Eligible: 2}, "unknown 0 of 2 steps"},
+		"zero":     {store.Metric[float64]{Total: ptr(0.0), Measured: 1, Eligible: 1}, "$0.00"},
+		"partial":  {store.Metric[float64]{Total: ptr(12.3456), Measured: 3, Eligible: 7}, "$12.35 3 of 7 steps"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := activeRepository("o/r")
+			repo.Today = day(0, nil, 0, 0)
+			repo.AllTimeCostUSD = &tc.cost
+			page := render(t, snapshot(repo))
+			requireAll(t, "headers", page, `<span class="label">Cost today</span><span class="label">Cost all time</span>`)
+			requireAll(t, "idle row", plainText(row(t, page, "o/r")), "Today no runs Cost today no data Cost all time "+tc.want)
+		})
 	}
 }
 
@@ -460,7 +482,7 @@ func TestRowLayoutRules(t *testing.T) {
 		".repo{position:relative;", ".repo:hover{background:var(--surface)}",
 		`.repo-name>a::after{content:"";position:absolute;inset:0}`,
 		".repo-name>a:focus-visible::after{outline:2px solid var(--info);",
-		".repo-cost{align-items:flex-end;", ".repo-head>:last-child{text-align:right}")
+		".repo-cost{align-items:flex-end;", ".repo-head>:nth-last-child(-n+2){text-align:right}")
 	requireAll(t, "phone rules", block(t, css, "@media (max-width:700px){", "\n}"),
 		".sections{position:fixed;", ".section-glyph{display:block;",
 		".repo{grid-template-columns:minmax(0,1fr) fit-content(48%);",

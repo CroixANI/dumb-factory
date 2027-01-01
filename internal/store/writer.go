@@ -815,17 +815,18 @@ func (w *Writer) writeState(now time.Time, forceDaily bool) {
 		}
 	}
 	st := buildState(FactoryState{
-		Repository:    w.opts.Repository,
-		Folder:        w.opts.Folder,
-		PID:           w.opts.PID,
-		StartedAt:     w.startedAt,
-		HeartbeatAt:   now.UTC(),
-		Status:        w.process,
-		DrainingSince: w.drainingSince(),
-		Slots:         w.opts.Slots,
-		DashboardAddr: w.opts.DashboardAddr,
-		ToolVersions:  w.opts.ToolVersions,
-		Today:         summarizeDay(snap.Aggregates.ByDay, now),
+		Repository:     w.opts.Repository,
+		Folder:         w.opts.Folder,
+		PID:            w.opts.PID,
+		StartedAt:      w.startedAt,
+		HeartbeatAt:    now.UTC(),
+		Status:         w.process,
+		DrainingSince:  w.drainingSince(),
+		Slots:          w.opts.Slots,
+		DashboardAddr:  w.opts.DashboardAddr,
+		ToolVersions:   w.opts.ToolVersions,
+		Today:          summarizeDay(snap.Aggregates.ByDay, now),
+		AllTimeCostUSD: snap.Aggregates.Usage.CostUSD.Clone(),
 	}, snap, since)
 	w.stateDirty = false
 	w.state.Store(&st)
@@ -1379,6 +1380,7 @@ func cloneState(st FactoryState) FactoryState {
 	st.UpdatedAt = clonePtr(st.UpdatedAt)
 	st.DrainingSince = clonePtr(st.DrainingSince)
 	st.Today = cloneDaySummary(st.Today)
+	st.AllTimeCostUSD = st.AllTimeCostUSD.Clone()
 	if st.Providers != nil {
 		st.Providers = cloneAvailability(st.Providers)
 	}

@@ -73,6 +73,7 @@ type Repository struct {
 	Pauses         []Pause
 	LimitAlerts    []LimitAlert
 	Today          *store.DaySummary
+	AllTimeCostUSD *store.Metric[float64]
 	NeedsAttention bool
 }
 
@@ -163,6 +164,7 @@ func buildRepository(name string, rec *record, now time.Time) Repository {
 		repo.LimitAlerts = limitAlerts(rec.limits, repo.Pauses, now)
 	}
 	repo.Today = currentDay(st.Today, repo.State, now)
+	repo.AllTimeCostUSD = st.AllTimeCostUSD.Clone()
 	repo.NeedsAttention = repo.State == StateNoSignal || repo.Slots.Waiting > 0 || repo.WaitingPRs > 0 || repo.OwnerPRs > 0 || len(repo.Pauses) > 0 || len(repo.LimitAlerts) > 0
 	return repo
 }

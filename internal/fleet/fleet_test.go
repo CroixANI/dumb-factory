@@ -270,6 +270,18 @@ func TestDaySummary(t *testing.T) {
 	}
 }
 
+func TestStoppedRepositoryKeepsAllTimeCost(t *testing.T) {
+	st := runningState("o/r")
+	st.Status = store.ProcessStopped
+	st.HeartbeatAt = now.Add(-24 * time.Hour)
+	st.Today.Day = st.HeartbeatAt.Format(store.DayLayout)
+	st.AllTimeCostUSD = &store.Metric[float64]{Total: ptr(3.0), Measured: 1, Eligible: 2}
+	snap := build(t, st)
+	if !reflect.DeepEqual(snap.Repositories[0].AllTimeCostUSD, st.AllTimeCostUSD) || snap.Summary.Cost != (CostSummary{}) {
+		t.Errorf("historical cost missing or included in today's total: %+v", snap)
+	}
+}
+
 func TestSummaryAndOrder(t *testing.T) {
 	cost := func(total *float64, measured, eligible int) *store.DaySummary {
 		return &store.DaySummary{Day: today, CostUSD: store.Metric[float64]{Total: total, Measured: measured, Eligible: eligible}}
@@ -363,6 +375,7 @@ func TestSnapshotsShareNoMemory(t *testing.T) {
 	newRecords := func() map[string]*record {
 		st := runningState("o/r")
 		st.Today.CostUSD = store.Metric[float64]{Total: ptr(1.0), Measured: 1, Eligible: 1}
+		st.AllTimeCostUSD = st.Today.CostUSD.Clone()
 		st.Providers = []store.ProviderAvailability{{Provider: "claude", Status: store.ProviderPaused, Groups: []string{"g"}, NextAttempt: ptr(now.Add(time.Hour))}}
 		return map[string]*record{"o/r": {readable: true, state: st, limits: []store.ProviderLimits{
 			{Provider: "claude", ObservedAt: now, Windows: []store.LimitWindow{{Kind: store.LimitWindow5h, UsedPercent: ptr(1.0), ResetsAt: ptr(now)}}},
@@ -372,6 +385,7 @@ func TestSnapshotsShareNoMemory(t *testing.T) {
 	records := newRecords()
 	first, second := buildSnapshot(records, now), buildSnapshot(records, now)
 	repo, window := &first.Repositories[0], &first.Limits[0].Windows[0]
+	*repo.AllTimeCostUSD.Total = 8
 	*repo.Today.CostUSD.Total, *repo.Pauses[0].NextAttempt = 9, now
 	repo.Pauses[0].Groups[0], repo.Slots.Statuses[0] = "changed", SlotWaiting
 	*window.UsedPercent, *window.ResetsAt = 99, now.Add(time.Hour)
