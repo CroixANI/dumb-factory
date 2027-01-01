@@ -22,9 +22,9 @@ type SessionLogUsage struct {
 }
 
 type claudeLogEntry struct {
-	Type       string                     `json:"type"`
-	Timestamp  string                     `json:"timestamp"`
-	ModelUsage map[string]json.RawMessage `json:"modelUsage"`
+	Type       string          `json:"type"`
+	Timestamp  json.RawMessage `json:"timestamp"`
+	ModelUsage json.RawMessage `json:"modelUsage"`
 }
 
 type claudeModelTotal struct {
@@ -91,12 +91,11 @@ func earlierDay(a, b string) string {
 }
 
 type claudeContribution struct {
-	model        string
-	counts       claudeCounts
-	cost         float64
-	costReported bool
-	closesGap    bool
-	since        string
+	model     string
+	counts    claudeCounts
+	cost      float64
+	closesGap bool
+	since     string
 }
 
 func (c claudeContribution) zero() bool {
@@ -157,11 +156,16 @@ func (r *claudeTotalsReader) observe(line []byte) {
 		return
 	}
 	if entry.Type == claudeTotalsEntryType {
-		r.total(entry.ModelUsage)
+		var models map[string]json.RawMessage
+		if json.Unmarshal(entry.ModelUsage, &models) != nil || models == nil {
+			r.result.Partial = true
+			return
+		}
+		r.total(models)
 		return
 	}
-	at, err := time.Parse(time.RFC3339Nano, entry.Timestamp)
-	if err != nil {
+	var at time.Time
+	if json.Unmarshal(entry.Timestamp, &at) != nil || at.IsZero() {
 		return
 	}
 	r.lastTime = at
@@ -169,10 +173,6 @@ func (r *claudeTotalsReader) observe(line []byte) {
 }
 
 func (r *claudeTotalsReader) total(models map[string]json.RawMessage) {
-	if models == nil {
-		r.result.Partial = true
-		return
-	}
 	r.totals++
 	intervalDay := r.earliestDay
 	r.earliestDay = ""
@@ -238,7 +238,6 @@ func advanceClaudeMark(mark *claudeModelMark, model string, total claudeModelTot
 		mark.costMissing = true
 		return contribution, fell
 	}
-	contribution.costReported = true
 	contribution.closesGap = mark.costMissing
 	if cost := *total.CostUSD; cost < mark.cost {
 		fell = true

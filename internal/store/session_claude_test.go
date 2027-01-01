@@ -264,3 +264,38 @@ func TestClaudeTotalsWithoutAnyTimeHaveNoUsage(t *testing.T) {
 		t.Fatalf("err = %v, want %v naming Claude Code", err, ErrNoSessionUsage)
 	}
 }
+
+func TestClaudeMalformedTotalsPreservePriorUsage(t *testing.T) {
+	const first = `{"type":"user","timestamp":"2027-01-01T09:00:00Z"}
+{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":10,"outputTokens":1,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":1}}}
+`
+	for name, entry := range map[string]string{
+		"array":     `{"type":"cost-state","modelUsage":[]}`,
+		"string":    `{"type":"cost-state","modelUsage":"invalid"}`,
+		"null":      `{"type":"cost-state","modelUsage":null}`,
+		"missing":   `{"type":"cost-state"}`,
+		"unrelated": `{"type":"user","modelUsage":[]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := ReadClaudeSessionTotals(strings.NewReader(first + entry + "\n"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertClaudeUsage(t, got, SessionLogUsage{
+				Partial: name != "unrelated",
+				Usage:   []SessionUsage{{Day: "2027-01-01", Model: "claude-opus-5-5", SessionTokens: claudeSessionTokens(10, 1, 0, 0), CostUSD: sessionCost(1)}},
+			})
+		})
+	}
+}
+
+func TestClaudeMalformedTotalKeepsUnresolvedDay(t *testing.T) {
+	got := mustReadClaudeTotalsFixture(t, "malformed-total.jsonl")
+	assertClaudeUsage(t, got, SessionLogUsage{
+		Partial: true, ApproximateDays: true,
+		Usage: []SessionUsage{
+			{Day: "2027-01-01", Model: "claude-opus-5-5", SessionTokens: claudeSessionTokens(10, 1, 0, 0), CostUSD: sessionCost(1)},
+			{Day: "2027-01-02", Model: "claude-opus-5-5", SessionTokens: claudeSessionTokens(5, 2, 0, 0), CostUSD: sessionCost(0.5)},
+		},
+	})
+}

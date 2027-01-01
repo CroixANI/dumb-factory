@@ -15,6 +15,7 @@ import (
 )
 
 func TestACPReviewLoopAfterFix(t *testing.T) {
+	requireProcessTier(t)
 	for name, stale := range map[string]bool{"base moves before Ready": true, "verified approval": false} {
 		t.Run(name, func(t *testing.T) {
 			gh := &fakeGH{}
@@ -111,6 +112,7 @@ func TestResumeACPReview(t *testing.T) {
 }
 
 func TestWorkerACPUsesConfiguredHarness(t *testing.T) {
+	requireProcessTier(t)
 	ctx := context.Background()
 	dir := t.TempDir()
 	reviewFixture(t, dir)
@@ -171,6 +173,7 @@ func TestIndependentDeliveryTransports(t *testing.T) {
 }
 
 func TestArchiveUsesHeadlessWithACPCoder(t *testing.T) {
+	requireProcessTier(t)
 	dir := t.TempDir()
 	binary := testcmd.Install(t, filepath.Join(dir, "archive-agy"), "agy")
 	cfg := &config.Config{Coder: config.AgentConfig{Provider: "agy", Binary: binary, Transport: "acp"}}

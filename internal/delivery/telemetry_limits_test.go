@@ -20,6 +20,7 @@ import (
 var claudeRateLimitEvent string
 
 func TestTelemetryRecordsClaudeLimitsDuringTheRun(t *testing.T) {
+	requireProcessTier(t)
 	const result = `{"type":"result","subtype":"success","is_error":false,"structured_output":{"status":"success","prUrl":null,"summary":"s","verdict":"approve","comments":[]}}`
 	for _, role := range []string{workerCoder, workerReviewer} {
 		t.Run(role, func(t *testing.T) {

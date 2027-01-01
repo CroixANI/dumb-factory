@@ -216,6 +216,7 @@ func TestMergeMonitoringWithoutEvidenceInventsNothing(t *testing.T) {
 }
 
 func TestReadyObservationRecordsFailedRunFromGitHub(t *testing.T) {
+	requireProcessTier(t)
 	dir := t.TempDir()
 	testcmd.Install(t, filepath.Join(dir, "gh"), "ready-observation-gh")
 	t.Setenv("PATH", dir)

@@ -83,6 +83,7 @@ type resumeStepFixture struct {
 
 func newResumeStepFixture(t *testing.T) *resumeStepFixture {
 	t.Helper()
+	requireProcessTier(t)
 	gittest.Isolate(t)
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	root := t.TempDir()

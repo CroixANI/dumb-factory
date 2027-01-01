@@ -13,6 +13,7 @@ import (
 )
 
 func TestTelemetryKeepsUsageOfFailedAgentRuns(t *testing.T) {
+	requireProcessTier(t)
 	rejected := fmt.Sprintf(`{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":%d}}`, time.Now().Add(time.Hour).Unix())
 	for _, tc := range []struct {
 		name, output, status string
