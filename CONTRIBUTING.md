@@ -118,8 +118,10 @@ no test results.
 Go compares the modification times of the files that a test opens, and a
 checkout sets new times. Before the tests, `go run ./scripts/contenttimes` sets
 the time of every tracked file and directory to a value derived from its
-content. It skips symlinks. The root package lists the whole repository,
-including `.git`, so its tests always run. Go does not record a file that only a
+content. It skips symlinks. Some root package tests list the repository root,
+which contains `.git`. Each checkout sets a new time for `.git`, so the
+`test root` jobs that run these tests never reuse their results. The other
+`test root` jobs can report `(cached)`. Go does not record a file that only a
 child process reads. Avoid tests that depend on such a file.
 
 ### Full suite and other platforms
