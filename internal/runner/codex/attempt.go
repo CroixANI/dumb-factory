@@ -32,7 +32,7 @@ const (
 var (
 	errIsolation    = errors.New("cannot isolate the Codex App Server attempt")
 	errRelativeHome = errors.New("relative " + codexHomeEnv)
-	errUnsafeConfig = errors.New("configuration is not a regular file of at most 1 MiB")
+	errUnsafeConfig = errors.New("configuration must be a regular file of at most 1 MiB without project symlinks")
 
 	isolationConfig = []string{
 		`notify=[]`,
@@ -179,7 +179,8 @@ func configSources(checkout string) ([]string, error) {
 		}
 		home = filepath.Join(user, configDir)
 	}
-	sources := []string{filepath.Join(home, configFile)}
+	userConfig := filepath.Join(home, configFile)
+	sources := []string{userConfig}
 	if runtime.GOOS != "windows" {
 		sources = append(sources, filepath.Join(systemDir, configFile), filepath.Join(systemDir, managedFile))
 	}
@@ -187,15 +188,37 @@ func configSources(checkout string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, dir := range []string{checkout, resolved} {
-		for ; ; dir = filepath.Dir(dir) {
-			sources = append(sources, filepath.Join(dir, configDir, configFile))
+	for _, root := range []string{checkout, resolved} {
+		for dir := root; ; dir = filepath.Dir(dir) {
+			path := filepath.Join(dir, configDir, configFile)
+			if dir == root || path != userConfig {
+				if err := checkProjectConfigPath(path); err != nil {
+					return nil, err
+				}
+				sources = append(sources, path)
+			}
 			if filepath.Dir(dir) == dir {
 				break
 			}
 		}
 	}
 	return sources, nil
+}
+
+func checkProjectConfigPath(path string) error {
+	for _, part := range []string{filepath.Dir(path), path} {
+		info, err := os.Lstat(part)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%s: %w", part, errUnsafeConfig)
+		}
+	}
+	return nil
 }
 
 func mayRegisterServers(config string) bool {

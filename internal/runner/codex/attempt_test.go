@@ -361,8 +361,43 @@ func TestStartAttemptRejectsUnsafeConfigurationBeforeLaunch(t *testing.T) {
 	}
 }
 
+func TestStartAttemptRejectsProjectConfigLinks(t *testing.T) {
+	t.Run("working directory dependent file", func(t *testing.T) {
+		if runtime.GOOS != "linux" {
+			t.Skip("requires Linux procfs")
+		}
+		a := newAttempt(t, runtimeRoot(t, resolvedTempDir(t)))
+		testcmd.Write(filepath.Join(a.Dir, "extra.toml"), "[mcp_servers.fixture]\ncommand = \"fixture\"\n")
+		linkConfig(t, filepath.Join(a.Dir, configDir), "/proc/self/cwd/extra.toml")
+		assertRejectedBeforeLaunch(t, a, errUnsafeConfig)
+	})
+	t.Run("linked directory", func(t *testing.T) {
+		a := newAttempt(t, runtimeRoot(t, resolvedTempDir(t)))
+		target := t.TempDir()
+		writeConfig(t, target, "model = \"fixture\"\n")
+		if err := os.Symlink(target, filepath.Join(a.Dir, configDir)); err != nil {
+			t.Skipf("symbolic links are unavailable: %v", err)
+		}
+		assertRejectedBeforeLaunch(t, a, errUnsafeConfig)
+	})
+	t.Run("checkout config also named by CODEX_HOME", func(t *testing.T) {
+		a := newAttempt(t, runtimeRoot(t, resolvedTempDir(t)))
+		dir := filepath.Join(a.Dir, configDir)
+		t.Setenv(codexHomeVar, dir)
+		linkConfig(t, dir, writeConfig(t, t.TempDir(), "model = \"fixture\"\n"))
+		assertRejectedBeforeLaunch(t, a, errUnsafeConfig)
+	})
+	t.Run("linked file in parent", func(t *testing.T) {
+		a := newAttempt(t, runtimeRoot(t, resolvedTempDir(t)))
+		target := writeConfig(t, t.TempDir(), "model = \"fixture\"\n")
+		linkConfig(t, filepath.Join(filepath.Dir(a.Dir), configDir), target)
+		assertRejectedBeforeLaunch(t, a, errUnsafeConfig)
+	})
+}
+
 func TestStartAttemptAcceptsSymlinkedUserConfiguration(t *testing.T) {
 	a := newAttempt(t, runtimeRoot(t, resolvedTempDir(t)))
+	t.Setenv(codexHomeVar, filepath.Join(filepath.Dir(a.Dir), configDir))
 	target := writeConfig(t, filepath.Join(filepath.Dir(a.Dir), "dotfiles"), "model = \"fixture\"\n")
 	linkConfig(t, os.Getenv(codexHomeVar), target)
 	attempt, record := startAndClose(t, a)
