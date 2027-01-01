@@ -34,12 +34,13 @@ func runPreparedConflictCoder(ctx context.Context, coder runner.Coder, dir strin
 		return coder.Run(ctx, prompt, dir)
 	}
 	var resp *runner.CoderResult
-	err := gated.gate.invoke(ctx, gated.provider, gated.role, func(ctx context.Context) error {
+	provider := agentTurnFrom(ctx).provider(gated.provider)
+	err := gated.gate.invoke(ctx, provider, gated.role, func(ctx context.Context) error {
 		prompt, err := prepare(ctx)
 		if err != nil {
 			return err
 		}
-		resp, err = tracedCoderRun(ctx, gated.inner, gated.role, gated.provider, prompt, dir)
+		resp, err = tracedCoderRun(ctx, gated.inner, gated.role, provider, prompt, dir)
 		return err
 	})
 	return resp, err

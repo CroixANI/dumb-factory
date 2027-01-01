@@ -15,11 +15,14 @@ import (
 	"dumb-factory/internal/config"
 )
 
+var ErrCheckoutMoved = errors.New("checkout differs from the expected one")
+
 type EditSession struct {
 	manager                   *WorktreeManager
 	repo, newBranch, provider string
 	dir, private              string
 	checkout                  VerifiedCheckout
+	expected                  VerifiedCheckout
 	committed                 string
 	strict                    bool
 }
@@ -27,6 +30,16 @@ type EditSession struct {
 func (s *EditSession) BaseHead() string { return s.checkout.HeadSHA }
 
 func (s *EditSession) CommittedHead() string { return s.committed }
+
+func (s *EditSession) Branch() string { return s.checkout.Branch }
+
+func (s *EditSession) Expect(branch, head string) {
+	s.expected = VerifiedCheckout{Branch: branch, HeadSHA: head}
+}
+
+func (s *EditSession) Attempt(provider string, clean bool) {
+	s.provider, s.strict = provider, clean
+}
 
 func (m *WorktreeManager) EditSession(repo, newBranch, provider string) *EditSession {
 	return &EditSession{manager: m, repo: repo, newBranch: newBranch, provider: provider}
@@ -62,6 +75,9 @@ func (s *EditSession) Begin(ctx context.Context, dir string) (string, func(conte
 	if err = checkEditHooks(ctx, m, dir); err != nil {
 		return "", nil, err
 	}
+	if err = refuseUnfinished(private); err != nil {
+		return "", nil, err
+	}
 	if s.strict {
 		reason, err := s.pendingEdits(ctx, dir)
 		if err != nil {
@@ -76,9 +92,12 @@ func (s *EditSession) Begin(ctx context.Context, dir string) (string, func(conte
 			return "", nil, errors.New("edit session worktree changed")
 		}
 		if err := s.verifyBase(ctx); err != nil {
-			return "", nil, err
+			return "", nil, fmt.Errorf("%w: %w", ErrCheckoutMoved, err)
 		}
 		return s.checkout.Branch, s.commit, nil
+	}
+	if err := s.verifyExpected(ctx, dir); err != nil {
+		return "", nil, err
 	}
 	if newBranch != "" {
 		if strings.HasSuffix(newBranch, "-") {
@@ -118,6 +137,44 @@ func (s *EditSession) Begin(ctx context.Context, dir string) (string, func(conte
 	return checkout.Branch, s.commit, nil
 }
 
+func (s *EditSession) verifyExpected(ctx context.Context, dir string) error {
+	want := s.expected
+	if want.HeadSHA == "" {
+		return nil
+	}
+	query := []string{"rev-parse", "--abbrev-ref", "HEAD"}
+	if want.Branch != "" {
+		query = []string{"rev-parse", "--symbolic-full-name", "HEAD"}
+	}
+	ref, err := s.manager.runGit(ctx, dir, query...)
+	if err != nil {
+		return err
+	}
+	head, err := NewChecker(s.manager.runGit).ResolveCommit(ctx, dir, "HEAD")
+	if err != nil {
+		return err
+	}
+	wantRef := "HEAD"
+	if want.Branch != "" {
+		wantRef = BranchRef(want.Branch)
+	}
+	if ref != wantRef || !strings.EqualFold(head, want.HeadSHA) {
+		return fmt.Errorf("%w: %s at %s, want %s at %s", ErrCheckoutMoved, ref, head, wantRef, want.HeadSHA)
+	}
+	return nil
+}
+
+func refuseUnfinished(private string) error {
+	op, err := unfinishedOperation(private)
+	if err != nil {
+		return fmt.Errorf("rule out an unfinished Git operation: %w", err)
+	}
+	if op != "" {
+		return fmt.Errorf("%w: a %s is in progress", ErrCheckoutMoved, op)
+	}
+	return nil
+}
+
 func (s *EditSession) verifyBase(ctx context.Context) error {
 	return s.verifyBaseWith(ctx, s.manager.runGit)
 }
@@ -125,6 +182,9 @@ func (s *EditSession) verifyBase(ctx context.Context) error {
 func (s *EditSession) verifyBaseWith(ctx context.Context, git Runner) error {
 	run := func(args ...string) (string, error) { return git(ctx, s.dir, args...) }
 	before := s.checkout
+	if err := refuseUnfinished(s.private); err != nil {
+		return err
+	}
 	branch, err := run("symbolic-ref", "--quiet", "HEAD")
 	if err != nil || branch != BranchRef(before.Branch) {
 		return errors.New("edit branch changed")

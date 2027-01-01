@@ -34,7 +34,7 @@ func (e *matrixEnv) publishIssueLogged(gate *providerGate) (issuePublication, Re
 	coder := w.newCoder("issue-7", logger)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	pub, res, stop := w.publishIssue(ctx, logger, e.issue(), testTask("Workflow prompt"), e.dir, coder, e.response(), nil)
+	pub, res, stop := w.publishIssue(ctx, logger, e.issue(), testTask("Workflow prompt"), e.dir, coder, e.response(), nil, nil)
 	return pub, res, stop, logs
 }
 

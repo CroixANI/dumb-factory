@@ -47,8 +47,11 @@ type issueChecks struct {
 	workflow    string
 	branch      string
 	session     *issueCoderSession
+	openSession sessionOpener
 	reviewRound int
 	ciAttempt   int
+
+	recheckPublished func(ctx context.Context) error
 }
 
 type checkFailure struct {
@@ -125,7 +128,10 @@ func (c *issueChecks) checkHead(ctx context.Context, head, noRepair string) (boo
 		return false, fmt.Errorf("%w: check %q failed on %s and no check repair starts: %w", errChecksFailed, name, head, err)
 	}
 	c.repairs++
-	if err := c.repair(ctx, head, *failure); err != nil {
+	if err := c.repair(ctx, head, *failure); errors.Is(err, errCoderHandoff) || errors.Is(err, errPublishedStale) {
+		c.repairs--
+		return false, err
+	} else if err != nil {
 		return false, fmt.Errorf("%w: check repair %d of %d for check %q: %w", errChecksFailed, c.repairs, maxCheckRepairs, name, err)
 	}
 	return true, nil
@@ -264,8 +270,23 @@ func (c *issueChecks) repair(ctx context.Context, head string, failure checkFail
 }
 
 func (c *issueChecks) runRepairCoder(ctx context.Context, head, prompt string) (*runner.CoderResult, error) {
+	turn := c.w.gate.coderTurn(ctx)
+	interrupted := false
 	for attempt := 1; ; attempt++ {
-		resp, provider, err := c.runRepairTurn(ctx, head, prompt)
+		resp, provider, err := c.runRepairTurn(ctx, turn, head, prompt, attempt > 1)
+		if writersMayRun(err) {
+			return nil, errors.Join(refuseRunningWriters(c.w, c.logger, c.dir), ctx.Err())
+		}
+		if errors.Is(err, errCoderChanged) {
+			c.logger.Info("coder settings changed before launch; rechecking the check repair", "check_repair", c.repairs)
+			if err := c.recheckRepair(ctx, turn, head, interrupted); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if turn != nil && errors.Is(err, git.ErrCheckoutMoved) && ctx.Err() == nil {
+			return nil, c.w.refuseHandoff(c.logger, c.dir, err)
+		}
 		if err == nil || !isQuotaPause(err) || ctx.Err() != nil {
 			return resp, err
 		}
@@ -275,28 +296,86 @@ func (c *issueChecks) runRepairCoder(ctx context.Context, head, prompt string) (
 		}
 		c.logger.Warn("check repair paused by provider quota; keeping worktree and check repair budget",
 			"provider", provider, "check_repair", c.repairs, "max_check_repairs", maxCheckRepairs, "attempt", attempt, "worktree", c.dir)
-		if err := g.waitAvailable(ctx, provider); err != nil {
+		if !errors.Is(err, errProviderPaused) {
+			interrupted = true
+			if turn != nil && c.session != nil {
+				if err := c.w.admitHandoff(ctx, c.logger, c.dir, c.branch, head); err != nil {
+					return nil, err
+				}
+			}
+		}
+		if err := g.waitAvailable(turn.enter(ctx), provider); err != nil {
 			return nil, err
 		}
-		if err := c.w.revalidateAfterPause(ctx, c.logger, c.issue, c.dir); err != nil {
+		if err := c.recheckRepair(ctx, turn, head, interrupted); err != nil {
 			return nil, err
 		}
-		if err := c.verifyWorktree(ctx, head); err != nil {
-			return nil, fmt.Errorf("after a quota pause: %w", err)
-		}
+		provider = turn.provider(provider)
 		c.logger.Info("resuming check repair after quota pause", "provider", provider, "check_repair", c.repairs, "attempt", attempt+1)
 	}
 }
 
-func (c *issueChecks) runRepairTurn(ctx context.Context, head, prompt string) (*runner.CoderResult, string, error) {
+func (c *issueChecks) recheckRepair(ctx context.Context, turn *agentTurn, head string, interrupted bool) error {
+	if err := c.revalidate(ctx); err != nil {
+		if turn != nil && interrupted && ctx.Err() == nil {
+			if cause := c.verifyWorktree(ctx, head); cause != nil {
+				err = errors.Join(err, c.w.wm.Hold(c.dir, cause.Error()))
+			}
+		}
+		return err
+	}
+	if turn.refresh() {
+		logCoderChange(c.logger, turn.agent, c.dir)
+	}
+	if interrupted && c.openSession != nil && (c.session != nil || turn.usesACP()) {
+		if err := c.w.admitHandoff(ctx, c.logger, c.dir, c.branch, head); err != nil {
+			return err
+		}
+	}
+	if err := c.verifyContinued(ctx, turn, head); err != nil {
+		return fmt.Errorf("after a pause: %w", err)
+	}
+	return nil
+}
+
+func (c *issueChecks) revalidate(ctx context.Context) error {
+	if !c.published() {
+		return c.w.revalidateAfterPause(ctx, c.logger, c.issue, c.dir)
+	}
+	if c.recheckPublished == nil {
+		return errors.New("the check repair cannot revalidate its published pull request")
+	}
+	return c.recheckPublished(ctx)
+}
+
+func (c *issueChecks) verifyContinued(ctx context.Context, turn *agentTurn, head string) error {
+	err := c.verifyWorktree(ctx, head)
+	if err == nil || turn == nil || ctx.Err() != nil {
+		return err
+	}
+	return c.w.refuseHandoff(c.logger, c.dir, err)
+}
+
+func (c *issueChecks) runRepairTurn(ctx context.Context, turn *agentTurn, head, prompt string, continued bool) (*runner.CoderResult, string, error) {
+	if turn != nil {
+		session, err := selectSession(ctx, c.session, turn, c.openSession, c.branch, head)
+		c.session = session
+		if err != nil {
+			return nil, turn.provider(""), err
+		}
+		ctx = turn.enter(ctx)
+	}
 	verify := func(ctx context.Context) error { return c.verifyWorktree(ctx, head) }
+	if continued {
+		verify = func(ctx context.Context) error { return c.verifyContinued(ctx, turn, head) }
+	}
 	if c.session != nil {
 		resp, err := c.session.run(ctx, stepCheckRepair, c.issue.Number, c.dir, c.branch, head, prompt, verify)
 		return resp, c.session.agent.Provider, err
 	}
 	coder := c.w.newCoder(c.runLabel(), c.logger)
 	configureEdits(coder, c.w.cfg, c.w.wm, "")
-	provider := canonicalProvider(coder.EffectiveProvider())
+	provider := turn.provider(canonicalProvider(coder.EffectiveProvider()))
 	var resp *runner.CoderResult
 	err := c.w.gate.invoke(ctx, provider, roleCheckRepair, func(ctx context.Context) error {
 		if err := verify(ctx); err != nil {

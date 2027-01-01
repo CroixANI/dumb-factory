@@ -29,6 +29,13 @@ func NewSubprocessCoder(agent config.AgentConfig, opts SubprocessOptions) *Subpr
 	}
 }
 
+func (s *SubprocessCoder) WithAgent(agent config.AgentConfig) *SubprocessCoder {
+	agent = agent.ResolvedCoder()
+	c := *s
+	c.Provider, c.Binary, c.Model, c.Effort = agent.Provider, agent.Binary, agent.Model, agent.Effort
+	return &c
+}
+
 func NewSubprocessReviewer(agent config.AgentConfig, opts SubprocessOptions) *SubprocessReviewer {
 	settings := agent.ResolvedReviewer()
 	return &SubprocessReviewer{

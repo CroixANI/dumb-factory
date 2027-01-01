@@ -80,7 +80,7 @@ func TestReviewFixQuotaSnapshotUsesPublishedHead(t *testing.T) {
 			}
 
 			const initial = "Fix the findings.\n"
-			resp, outcome, ok := l.runFix(ctx, discardLogger(), 1, 2, initial, "", head, "")
+			resp, outcome, ok := l.runFix(ctx, discardLogger(), 2, initial, &reviewFixEvidence{round: 1, head: head})
 			if first := testcmd.Read(filepath.Join(binDir, "prompt-1")); first != prompts.HostCommit(branch, initial, false) {
 				t.Fatalf("first fix prompt = %q", first)
 			}

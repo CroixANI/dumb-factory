@@ -626,3 +626,18 @@ func equalStrings(a, b []string) bool {
 	}
 	return true
 }
+
+func TestPauseWakeKeepsTheDeadline(t *testing.T) {
+	c, _, _ := newTestCoordinator(t)
+	pause(t, c, time.Time{})
+	before, changes := c.Status(ProviderClaude), c.Changes()
+	c.Wake()
+	select {
+	case <-changes:
+	default:
+		t.Fatal("the wake-up did not reach a waiter")
+	}
+	if after := c.Status(ProviderClaude); after != before || c.Available(ProviderClaude) {
+		t.Fatalf("status after the wake-up = %+v, want %+v", after, before)
+	}
+}

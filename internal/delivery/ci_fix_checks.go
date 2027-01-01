@@ -14,7 +14,7 @@ func ciChecksFailed(check string) escalationReason {
 	return escalationReason(fmt.Sprintf("the CI fix did not pass the host check %q", check))
 }
 
-func (r *conflictRepairer) checkCIFix(ctx context.Context, logger *slog.Logger, attempt int, head string) (string, string, error) {
+func (r *conflictRepairer) checkCIFix(ctx context.Context, logger *slog.Logger, attempt int, s github.PRSnapshot, head string, client *github.Client, f *github.CIFailure) (string, string, error) {
 	if r.newCIChecks == nil {
 		return head, "", nil
 	}
@@ -24,6 +24,10 @@ func (r *conflictRepairer) checkCIFix(ctx context.Context, logger *slog.Logger, 
 	}
 	if r.approve != nil {
 		checks.approve = r.approve
+	}
+	checks.recheckPublished = func(ctx context.Context) error {
+		_, err := r.ciStep(client, s, f, checks.approve).await(ctx, logger)
+		return err
 	}
 	for {
 		repaired, err := checks.checkHead(ctx, head, "")
@@ -64,6 +68,9 @@ func (r *conflictRepairer) ciChecksWithheld(ctx context.Context, logger *slog.Lo
 	case errors.Is(err, errCheckApproval), errors.Is(err, github.ErrApprovalRefused):
 		logger.Error("withholding the CI fix push: the issue approval is not confirmed; the commits stay on the local branch", attrs...)
 		return conflictAction{stop: true, outcome: monitorEscalated}, nil
+	case errors.Is(err, errCoderHandoff), errors.Is(err, errPublishedStale):
+		logger.Error("withholding the CI fix push: the interrupted check repair could not safely continue", attrs...)
+		return handoff(ciUnsafe)
 	case errors.Is(err, errCheckStateUnconfirmed):
 		logger.Error("withholding the CI fix push: the state before the host checks could not be confirmed", attrs...)
 		return handoff(ciUnsafe)

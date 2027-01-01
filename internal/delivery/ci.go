@@ -38,8 +38,7 @@ func (w *issueWorker) ciCoder(logger *slog.Logger, task taskPrompts) func(int) r
 	return func(n int) runner.Coder {
 		coder := w.newCoder(fmt.Sprintf("ci-fix-%d", n), logger)
 		coder.HostChecks = coder.HostChecks && !task.archive
-		configureEdits(coder, w.cfg, w.wm, "")
-		return w.gate.gateCoder(coder, roleFix)
+		return w.continuableFixCoder(coder)
 	}
 }
 
@@ -153,18 +152,15 @@ func (r *conflictRepairer) runCI(ctx context.Context, s github.PRSnapshot, f *gi
 			return conflictAction{}, err
 		}
 	}
-	pr := r.publication()
-	fresh, err := readPRSnapshot(ctx, pr, r.snapshot)
+	fresh, err := r.publishedStep(s.HeadSHA, nil).read(ctx)
 	if err != nil {
-		return conflictAction{}, err
-	}
-	if err := pr.admit(fresh, s.HeadSHA); err != nil {
 		if outcome, ok := endedPR(err); ok {
 			return conflictAction{stop: true, outcome: outcome}, nil
 		}
 		return conflictAction{}, err
 	}
-	if !fresh.MergeableKnown() || fresh.Conflicting() {
+	if err := ciMergeable(fresh); err != nil {
+		logger.Info("CI recovery waits for a pull request that can merge", "attempts", b.Attempts, "err", err)
 		return conflictAction{}, nil
 	}
 	b.Head, b.Run, b.Attempt, b.Rerun = s.HeadSHA, f.RunID, f.Attempt, f.Infrastructure
@@ -211,7 +207,35 @@ func (r *conflictRepairer) runCI(ctx context.Context, s github.PRSnapshot, f *gi
 	}
 	prompt := prompts.CIRepair{Workflow: r.task.implement, PR: s.URL, Branch: r.branch, Head: s.HeadSHA,
 		Attempt: b.Attempts, MaxAttempts: maxCIAttempts, RunID: f.RunID, Evidence: f.Evidence}.Render()
-	resp, runErr := r.newCICoder(b.Attempts).Run(ctx, prompt, r.workDir)
+	var turn *agentTurn
+	if r.coderTurn != nil {
+		turn = r.coderTurn(ctx)
+	}
+	attempt := ciAttempt{r: r, logger: logger, turn: turn, snap: s, failed: f, client: client, number: b.Attempts}
+	resp, runErr := attempt.run(ctx, prompt)
+	if ctx.Err() == nil && errors.Is(runErr, errCoderHandoff) {
+		b = unreserved
+		return handoff(ciUnsafe)
+	}
+	if turn != nil && ctx.Err() == nil {
+		outcome, ended := endedPR(runErr)
+		switch {
+		case ended:
+			return conflictAction{stop: true, outcome: outcome}, unreserved.save(path)
+		case errors.Is(runErr, errCIObsolete):
+			logger.Info("interrupted CI recovery is no longer needed; its attempt is not spent", "attempts", unreserved.Attempts, "err", runErr)
+			return conflictAction{}, unreserved.save(path)
+		case errors.Is(runErr, errProviderPaused):
+			logger.Info("CI recovery waits for provider quota; keeping its attempt", "provider", turn.agent.Provider, "attempts", unreserved.Attempts)
+			return conflictAction{}, unreserved.save(path)
+		case errors.Is(runErr, errCoderChanged):
+			logger.Info("coder settings changed before launch; rechecking CI recovery", "attempts", unreserved.Attempts)
+			if err := unreserved.save(path); err != nil {
+				return conflictAction{}, err
+			}
+			return r.runCI(ctx, s, f, path, review, draft, newLoop, client)
+		}
+	}
 	if shutdown.IsStopped(runErr) && ctx.Err() == nil {
 		logger.Info("CI recovery not started: stopped by shutdown", "attempts", unreserved.Attempts)
 		return conflictAction{stop: true, outcome: monitorCanceled}, unreserved.save(path)
@@ -242,8 +266,13 @@ func (r *conflictRepairer) runCI(ctx context.Context, s github.PRSnapshot, f *gi
 	if runErr != nil || resp == nil || resp.Status != "success" || (deref(resp.Branch) != "" && deref(resp.Branch) != r.branch) {
 		return handoff(ciUnsafe)
 	}
-	checked, failedCheck, err := r.checkCIFix(ctx, logger, b.Attempts, co.HeadSHA)
+	checked, failedCheck, err := r.checkCIFix(ctx, logger, b.Attempts, s, co.HeadSHA, client, f)
 	if err != nil {
+		if errors.Is(err, errCIObsolete) && !errors.Is(err, errCoderHandoff) && ctx.Err() == nil {
+			logger.Info("the CI repair is no longer needed; withholding the CI fix, whose commits stay on the local branch, and not spending its attempt",
+				"branch", r.branch, "local_head", co.HeadSHA, "attempts", unreserved.Attempts, "err", err)
+			return conflictAction{}, unreserved.save(path)
+		}
 		return r.ciChecksWithheld(ctx, logger, failedCheck, err, handoff)
 	}
 	if client != nil {

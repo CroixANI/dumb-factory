@@ -144,6 +144,9 @@ func (a *archiveRunner) runFeature(ctx context.Context, assignment FeatureArchiv
 	}
 	pub, tracked, err := run.run(ctx, assignment, changes)
 	watched = tracked
+	if writersMayRun(err) {
+		err = errors.Join(refuseCheckout(a.wm, logger, dir, errWritersMayRun), err)
+	}
 	return pub, err
 }
 

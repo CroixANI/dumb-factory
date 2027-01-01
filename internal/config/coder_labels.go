@@ -99,9 +99,13 @@ func validateCanonicalNames(pairs []CoderPair, field string) error {
 }
 
 func (c *Config) CoderForIssue(issue int, labels []string) (AgentConfig, error) {
-	coder := c.Coder.ResolvedCoder()
+	coder, _, err := c.AssignCoder(c.Coder.ResolvedCoder(), issue, labels)
+	return coder, err
+}
+
+func (c *Config) AssignCoder(coder AgentConfig, issue int, labels []string) (assigned AgentConfig, labelled bool, err error) {
 	if !c.CoderLabelsEnabled() {
-		return coder, nil
+		return coder, false, nil
 	}
 	requested := make(map[string]string, 2)
 	for _, label := range labels {
@@ -115,16 +119,20 @@ func (c *Config) CoderForIssue(issue int, labels []string) (AgentConfig, error) 
 		}
 		value, err := c.canonicalCoderValue(field, strings.TrimSpace(raw))
 		if err != nil {
-			return AgentConfig{}, &CoderLabelError{Issue: issue, Field: field, Reason: err.Error()}
+			return AgentConfig{}, false, &CoderLabelError{Issue: issue, Field: field, Reason: err.Error()}
 		}
 		if earlier, ok := requested[field]; ok && earlier != value {
-			return AgentConfig{}, &CoderLabelError{Issue: issue, Field: field,
+			return AgentConfig{}, false, &CoderLabelError{Issue: issue, Field: field,
 				Reason: fmt.Sprintf("conflicting values %q and %q", earlier, value)}
 		}
 		requested[field] = value
 	}
 	if len(requested) == 0 {
-		return coder, nil
+		return coder, false, nil
+	}
+	if startup := c.Coder.ResolvedCoder().Provider; coder.Provider != startup {
+		return AgentConfig{}, false, &CoderLabelError{Issue: issue, Field: requestedFields(requested),
+			Reason: fmt.Sprintf("the current coder provider %q is not %q, the startup provider that coder_label_pairs covers", coder.Provider, startup)}
 	}
 	pair := CoderPair{Model: coder.Model, Effort: coder.Effort}
 	if model, ok := requested[CoderLabelModel]; ok {
@@ -134,12 +142,12 @@ func (c *Config) CoderForIssue(issue int, labels []string) (AgentConfig, error) 
 		pair.Effort = effort
 	}
 	if !c.coderPairAllowed(pair) {
-		return AgentConfig{}, &CoderLabelError{Issue: issue, Field: requestedFields(requested),
+		return AgentConfig{}, false, &CoderLabelError{Issue: issue, Field: requestedFields(requested),
 			Reason: fmt.Sprintf("pair model %q and effort %q is not in coder_label_pairs", pair.Model, pair.Effort)}
 	}
 	coder.Model = pair.Model
 	coder.Effort = pair.Effort
-	return coder, nil
+	return coder, true, nil
 }
 
 func (c *Config) canonicalCoderValue(field, value string) (string, error) {

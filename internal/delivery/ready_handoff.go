@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"sync"
 
+	"dumb-factory/internal/config"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/readypr"
 	"dumb-factory/internal/store"
@@ -18,6 +19,7 @@ type PendingReadyPR struct {
 	issue    int
 	registry *prRegistry
 	trace    *runTrace
+	coder    *config.AgentConfig
 	repair   ReadyRepairFunc
 	lastCI   github.FailedRunAttempt
 	slot     int
@@ -140,7 +142,7 @@ func (w *issueWorker) watchReady(ctx context.Context, handoff *readypr.Handoff, 
 	handoff.Monitor = &PendingReadyPR{
 		repair:   w.repairReady,
 		observer: w.readyObserver(pr, state, client, issue),
-		issue:    issue, registry: w.registry, trace: tr,
+		issue:    issue, registry: w.registry, trace: tr, coder: pinnedCoder(ctx),
 	}
 }
 

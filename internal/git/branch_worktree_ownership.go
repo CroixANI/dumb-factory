@@ -168,6 +168,9 @@ func (m *WorktreeManager) protectedLocked(path string) error {
 		}
 		return fmt.Errorf("%w: %q holds branch %s", ErrWorktreeLeased, b.path, b.branch)
 	}
+	if held := m.held[path]; held != nil {
+		return held
+	}
 	return nil
 }
 

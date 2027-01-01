@@ -43,12 +43,15 @@ type Process interface {
 	Start() error
 }
 
-func Start(ctx context.Context, process Process) error {
-	start := process.Start
+func Admit(ctx context.Context, start func() error) error {
 	if guard := guardFrom(ctx); guard != nil {
-		start = func() error { return guard(process.Start) }
+		return guard(start)
 	}
-	err := start()
+	return start()
+}
+
+func Start(ctx context.Context, process Process) error {
+	err := Admit(ctx, process.Start)
 	if process.Command().Process != nil {
 		Started(ctx)
 	}

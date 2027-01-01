@@ -42,5 +42,5 @@ func (m *WorktreeManager) VerifyDetachedWorktree(ctx context.Context, path, repo
 	if !IsCommitID(commit) {
 		return fmt.Errorf("invalid expected commit %q", commit)
 	}
-	return m.verifyWorktree(ctx, path, repo, "", commit, "exact commit")
+	return m.verifyWorktree(ctx, path, repo, "", commit, "exact commit", m.acceptIgnored.Load())
 }
