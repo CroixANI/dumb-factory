@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -377,5 +378,99 @@ func TestLiveAgentsCloneIsIndependent(t *testing.T) {
 	}
 	if snap := live.Snapshot(); snap.Revision != 0 || snap.Coder.Settings.Model != "" {
 		t.Fatalf("the clone changed the original: %+v", snap)
+	}
+}
+
+func TestLiveAgentsSignalAcceptedChanges(t *testing.T) {
+	live := NewLiveAgents(loadFromString(t, liveAgentsJSON))
+	signaled := func(changes <-chan struct{}) bool {
+		select {
+		case <-changes:
+			return true
+		default:
+			return false
+		}
+	}
+	first := live.Changes()
+	mustSwitch(t, live, AgentReviewer, AgentChange{Provider: set("agy")})
+	if _, err := live.Switch(AgentReviewer, AgentChange{Provider: set("unknown")}); err == nil {
+		t.Fatal("an unknown provider was accepted")
+	}
+	mustSwitch(t, live.Clone(), AgentReviewer, AgentChange{Provider: set("codex")})
+	if signaled(first) {
+		t.Fatal("a request without effect signaled a change")
+	}
+	mustSwitch(t, live, AgentReviewer, AgentChange{Provider: set("codex")})
+	second := live.Changes()
+	if !signaled(first) || signaled(second) {
+		t.Fatal("a switch must signal earlier readers only")
+	}
+	if _, err := live.Reset(AgentReviewer); err != nil || !signaled(second) {
+		t.Fatalf("reset = %v without a signal", err)
+	}
+	third := live.Changes()
+	mustReload(t, live, strings.Replace(liveAgentsJSON, "gemini", "other", 1))
+	if !signaled(third) {
+		t.Fatal("a reload gave no signal")
+	}
+}
+
+func TestLiveAgentsHoldExcludesChanges(t *testing.T) {
+	live := NewLiveAgents(loadFromString(t, liveAgentsJSON))
+	mustSwitch(t, live, AgentReviewer, AgentChange{Effort: set("low")})
+	want := live.Snapshot()
+	cause := errors.New("not started")
+	err := live.Hold(func(got AgentSnapshot) error {
+		if got != want {
+			t.Errorf("held settings = %+v, want %+v", got, want)
+		}
+		if live.mu.TryLock() {
+			live.mu.Unlock()
+			t.Error("the settings can change while they are held")
+		}
+		return cause
+	})
+	if !errors.Is(err, cause) {
+		t.Fatalf("Hold = %v, want %v", err, cause)
+	}
+	mustSwitch(t, live, AgentReviewer, AgentChange{Effort: set("high")})
+}
+
+func TestLiveAgentsCheckPreconditionsUnderTheLock(t *testing.T) {
+	for name, mutate := range map[string]func(*LiveAgents, func() error) (AgentUpdate, error){
+		"switch": func(live *LiveAgents, check func() error) (AgentUpdate, error) {
+			return live.Switch(AgentReviewer, AgentChange{Provider: set("codex")}, check)
+		},
+		"reset": func(live *LiveAgents, check func() error) (AgentUpdate, error) {
+			return live.Reset(AgentReviewer, check)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			live := NewLiveAgents(loadFromString(t, liveAgentsJSON))
+			mustSwitch(t, live, AgentReviewer, AgentChange{Effort: set("low")})
+			before, accepted, current, changes := live.Snapshot(), live.accepted, live.current, live.Changes()
+			expired := errors.New("expired")
+			var result error
+			calls := 0
+			check := func() error {
+				calls++
+				if live.mu.TryLock() {
+					live.mu.Unlock()
+					t.Error("the precondition ran without the settings lock")
+				}
+				return result
+			}
+			result = expired
+			if update, err := mutate(live, check); !errors.Is(err, expired) || update != (AgentUpdate{}) || calls != 1 {
+				t.Fatalf("refused change = %+v, %v after %d checks", update, err, calls)
+			}
+			if live.Snapshot() != before || live.accepted != accepted || live.current != current || live.Changes() != changes {
+				t.Fatalf("a refused change left %+v, want %+v", live.Snapshot(), before)
+			}
+			result = nil
+			if update, err := mutate(live, check); err != nil || !update.Changed() || live.Changes() == changes {
+				t.Fatalf("timely change = %+v, %v", update, err)
+			}
+		})
 	}
 }

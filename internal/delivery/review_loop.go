@@ -60,6 +60,7 @@ type reviewLoop struct {
 	repo           string
 	repoRoot       string
 	reviewerCfg    *config.ReviewerConfig
+	agents         *config.LiveAgents
 	issue          *github.Issue
 	prURL          string
 	branch         string
@@ -68,7 +69,7 @@ type reviewLoop struct {
 	logger         *slog.Logger
 
 	reviewACP    acpReviewer
-	newReviewer  func(round int) runner.Reviewer
+	newReviewer  headlessReviewer
 	newCoder     func(round int) runner.Coder
 	comment      func(ctx context.Context, repo, prURL, body string) error
 	ready        func(ctx context.Context, repo, prURL string) error
@@ -113,8 +114,6 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 	}
 	var previousSHA string
 	maxRounds := l.reviewerCfg.EffectiveMaxRounds()
-	provider := l.reviewerCfg.ResolvedReviewer().Provider
-	model := strings.TrimSpace(l.reviewerCfg.Model)
 
 	for round := 1; round <= maxRounds; {
 		rlog := logger.With("review_round", round, "max_rounds", maxRounds, "pr_url", l.prURL)
@@ -146,7 +145,8 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 
 		assignment := reviewAssignment{repoRoot: l.repoRoot, skill: l.reviewerCfg.ReviewSkill(), logger: rlog, workDir: l.workDir,
 			issue: l.issue, prURL: l.prURL, branch: l.branch, head: headSHA, round: round, maxRounds: maxRounds}
-		prepared, err := l.prepareAssignment(ctx, assignment, provider)
+		turn := newReviewerTurn(l.reviewerCfg, l.agents)
+		prepared, err := l.prepareAssignment(ctx, assignment, turn.agent)
 		if ctx.Err() != nil {
 			return reviewCanceled
 		}
@@ -156,12 +156,13 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 		}
 
 		l.checkpoint.roundStarted(round, maxRounds, headSHA)
-		rlog.Info("starting PR review", "reviewer_provider", provider, "reviewer_model", model)
-		res, outcome, ok := l.review(ctx, rlog, round, maxRounds, provider, prepared, assignment)
+		rlog.Info("starting PR review", "reviewer_provider", turn.agent.Provider, "reviewer_model", strings.TrimSpace(turn.agent.Model))
+		res, outcome, ok := l.review(ctx, rlog, round, maxRounds, turn, prepared, assignment)
 		if !ok {
 			return outcome
 		}
 		l.reviewed = true
+		provider, model := turn.agent.Provider, strings.TrimSpace(turn.agent.Model)
 		rlog.Info("review finished",
 			"verdict", res.Verdict,
 			"comments", len(res.Comments),
@@ -428,9 +429,17 @@ func reviewEnded(err error) (reviewOutcome, bool) {
 	return reviewClosed, true
 }
 
-func (l *reviewLoop) review(ctx context.Context, logger *slog.Logger, round, maxRounds int, provider string, prepared preparedReview, a reviewAssignment) (*runner.ReviewResult, reviewOutcome, bool) {
+func (l *reviewLoop) review(ctx context.Context, logger *slog.Logger, round, maxRounds int, turn *reviewerTurn, prepared preparedReview, a reviewAssignment) (*runner.ReviewResult, reviewOutcome, bool) {
+	ctx = withReviewerTurn(ctx, turn)
 	rejected := false
 	for attempt := 1; ; attempt++ {
+		if turn.refresh() {
+			var outcome reviewOutcome
+			var ok bool
+			if prepared, outcome, ok = l.prepareSwitched(ctx, logger, turn.agent, a); !ok {
+				return nil, outcome, false
+			}
+		}
 		res, err := prepared.run(ctx, a, l.snapshot, l.reviewACP, l.newReviewer)
 		if err == nil {
 			err = res.ValidateVerdict()
@@ -440,6 +449,13 @@ func (l *reviewLoop) review(ctx context.Context, logger *slog.Logger, round, max
 		}
 		if errors.Is(err, context.Canceled) {
 			return nil, reviewCanceled, false
+		}
+		if errors.Is(err, errReviewerChanged) {
+			logger.Info("reviewer settings changed before launch; rechecking the pull request", "err", err)
+			if outcome, ok := l.revalidatePR(ctx, logger, round, maxRounds, a.head, headChanged); !ok {
+				return nil, outcome, false
+			}
+			continue
 		}
 		if runner.IsRejectedAnswer(err) {
 			if outcome, ok := l.retryRejected(ctx, logger, round, maxRounds, a.head, rejected, err); !ok {
@@ -452,11 +468,35 @@ func (l *reviewLoop) review(ctx context.Context, logger *slog.Logger, round, max
 			logger.Error("reviewer failed", "err", err)
 			return nil, l.escalate(ctx, logger, round, maxRounds, reviewerFailed), false
 		}
-		if outcome, ok := l.awaitResume(ctx, logger, round, maxRounds, provider, roleReview, a.head, err); !ok {
+		if outcome, ok := l.awaitResume(ctx, logger, round, maxRounds, turn.agent.Provider, roleReview, a.head, err); !ok {
 			return nil, outcome, false
 		}
-		logger.Info("resuming interrupted review after provider quota pause", "reviewer_provider", provider, "attempt", attempt+1)
+		logger.Info("resuming interrupted review after provider quota pause", "reviewer_provider", turn.current().Provider, "attempt", attempt+1)
 	}
+}
+
+func (l *reviewLoop) prepareSwitched(ctx context.Context, logger *slog.Logger, agent config.AgentConfig, a reviewAssignment) (preparedReview, reviewOutcome, bool) {
+	logger.Info("reviewer settings changed; starting a fresh attempt in the same round",
+		"reviewer_provider", agent.Provider, "reviewer_model", agent.Model)
+	local, err := l.checkoutHead(ctx, l.repo, l.workDir, l.branch)
+	switch {
+	case ctx.Err() != nil:
+		return preparedReview{}, reviewCanceled, false
+	case err != nil:
+		return preparedReview{}, l.rejectWrite(ctx, logger, a.round, a.maxRounds, headUnverified, err), false
+	case !strings.EqualFold(local, a.head):
+		logger.Error("local head changed before the next review attempt", "reviewed_sha", a.head, "current_sha", local)
+		return preparedReview{}, l.escalate(ctx, logger, a.round, a.maxRounds, headChanged), false
+	}
+	prepared, err := l.prepareAssignment(ctx, a, agent)
+	if ctx.Err() != nil {
+		return preparedReview{}, reviewCanceled, false
+	}
+	if err != nil {
+		logger.Error("failed to build review prompt", "err", err)
+		return preparedReview{}, l.escalate(ctx, logger, a.round, a.maxRounds, promptFailed), false
+	}
+	return prepared, 0, true
 }
 
 func (l *reviewLoop) retryRejected(ctx context.Context, logger *slog.Logger, round, maxRounds int, head string, again bool, err error) (reviewOutcome, bool) {

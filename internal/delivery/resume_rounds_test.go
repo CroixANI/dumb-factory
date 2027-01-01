@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"dumb-factory/internal/config"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
@@ -32,7 +33,9 @@ func newResumeRoundsFixture(t *testing.T, row func(*testing.T, string) ResumeInp
 	f.work.reviewer.results = results
 	coder, reviewer := f.work.step.NewCoder, f.work.step.NewReviewer
 	f.work.step.NewCoder = func(round int) runner.Coder { return tracedTestCoder{coder(round)} }
-	f.work.step.NewReviewer = func(round int) runner.Reviewer { return tracedTestReviewer{reviewer(round)} }
+	f.work.step.NewReviewer = func(agent config.AgentConfig, round int) runner.Reviewer {
+		return tracedTestReviewer{reviewer(agent, round)}
+	}
 	var seconds atomic.Int64
 	clock := func() time.Time { return handoffAt.Add(time.Duration(seconds.Add(1)) * time.Second) }
 	return &resumeRoundsFixture{resumeExecutionFixture: f, root: t.TempDir(), clock: clock}

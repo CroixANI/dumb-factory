@@ -257,3 +257,17 @@ func TestSessionCancellation(t *testing.T) {
 		})
 	}
 }
+
+func TestRefusedStartClosesEveryPipe(t *testing.T) {
+	refused := errors.New("refused")
+	ctx := agentlaunch.Guard(context.Background(), func(func() error) error { return refused })
+	s, cmd, err := openTestSession(ctx, t, "reuse", &Report{})
+	if s != nil || !errors.Is(err, refused) || cmd.Process != nil {
+		t.Fatalf("session = %v, process = %v, error = %v", s, cmd.Process, err)
+	}
+	for name, end := range map[string]any{"input": cmd.Stdin, "output": cmd.Stdout} {
+		if err := end.(io.Closer).Close(); !errors.Is(err, os.ErrClosed) {
+			t.Errorf("child %s pipe was left open: %v", name, err)
+		}
+	}
+}

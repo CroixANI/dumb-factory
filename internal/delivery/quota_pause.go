@@ -33,6 +33,7 @@ type providerGate struct {
 	authorize        func(context.Context, github.Issue) error
 	authorizeArchive func(context.Context, github.MilestoneInfo) error
 	pauses           *runner.PauseCoordinator
+	agents           *config.LiveAgents
 	once             bool
 	provider         string
 	logger           *slog.Logger
@@ -163,6 +164,9 @@ func (g *providerGate) invoke(ctx context.Context, provider, role string, call f
 	}
 	err := g.authorizeLaunch(ctx, role)
 	if err == nil {
+		err = reviewerTurnFrom(ctx).verifyLaunch()
+	}
+	if err == nil {
 		err = call(ctx)
 	}
 	permit.Done(err)
@@ -208,6 +212,7 @@ func (g *providerGate) waitAvailable(ctx context.Context, provider string) error
 		return nil
 	}
 	tr := traceFrom(ctx)
+	turn := reviewerTurnFrom(ctx)
 	wait, stop := shutdown.WaitContext(ctx)
 	defer stop()
 	var waitStart time.Time
@@ -216,7 +221,8 @@ func (g *providerGate) waitAvailable(ctx context.Context, provider string) error
 			return shutdown.WaitErr(ctx)
 		}
 		changes := g.pauses.Changes()
-		if g.pauses.Available(provider) {
+		left, switched := turn.leftProvider(provider)
+		if left || g.pauses.Available(provider) {
 			if !waitStart.IsZero() {
 				tr.noteWait(g.clock.Now().Sub(waitStart))
 			}
@@ -238,6 +244,7 @@ func (g *providerGate) waitAvailable(ctx context.Context, provider string) error
 		select {
 		case <-wait.Done():
 		case <-changes:
+		case <-switched:
 		case <-timerC:
 		}
 		if timer != nil {

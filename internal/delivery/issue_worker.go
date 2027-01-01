@@ -511,6 +511,13 @@ func reviewEnabled(cfg *config.Config) bool {
 	return cfg != nil && cfg.Reviewer.Enabled()
 }
 
+func (w *issueWorker) liveAgents() *config.LiveAgents {
+	if w.gate == nil {
+		return nil
+	}
+	return w.gate.agents
+}
+
 func (w *issueWorker) newCoder(runLabel string, logger *slog.Logger) *runner.SubprocessCoder {
 	coder := runner.NewSubprocessCoder(w.cfg.Coder, runner.SubprocessOptions{
 		LogDir:         w.logDir,
@@ -533,6 +540,7 @@ func (w *issueWorker) newReviewLoop(issue *github.Issue, task taskPrompts, dir, 
 		repo:           w.cfg.Repo,
 		repoRoot:       w.repoRoot,
 		reviewerCfg:    rc,
+		agents:         w.liveAgents(),
 		reviewACP:      w.reviewACP,
 		issue:          issue,
 		prURL:          prURL,
@@ -540,8 +548,8 @@ func (w *issueWorker) newReviewLoop(issue *github.Issue, task taskPrompts, dir, 
 		workDir:        dir,
 		workflowPrompt: task.fix,
 		logger:         logger,
-		newReviewer: func(round int) runner.Reviewer {
-			reviewer := runner.NewSubprocessReviewer(rc.AgentConfig, runner.SubprocessOptions{
+		newReviewer: func(agent config.AgentConfig, round int) runner.Reviewer {
+			reviewer := runner.NewSubprocessReviewer(agent, runner.SubprocessOptions{
 				LogDir:         w.logDir,
 				RunLabel:       fmt.Sprintf("review-issue-%d-round-%d", issue.Number, round),
 				Logger:         logger,

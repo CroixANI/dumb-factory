@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	"dumb-factory/internal/config"
@@ -22,6 +23,10 @@ type agentControl struct {
 	load      func(context.Context) (*config.Config, error)
 	effective func(store.ControlCommand) bool
 	logger    *slog.Logger
+}
+
+func effectiveControl(command store.ControlCommand) bool {
+	return command.Role == string(config.AgentReviewer)
 }
 
 func startAgentControl(ctx context.Context, lock *store.RepoLock, control *agentControl) (stop func()) {
@@ -66,25 +71,26 @@ func (c *agentControl) serve(ctx context.Context, mailbox *store.ControlMailbox,
 }
 
 func (c *agentControl) handle(ctx context.Context, req store.ControlRequest) store.ControlResult {
-	result := c.resolve(ctx, req.ControlCommand)
+	result := c.resolve(ctx, req)
 	c.logger.Info("live agent request", "request_id", req.ID, "command", req.Name, "role", req.Role,
 		"outcome", string(result.Outcome), "detail", result.Detail)
 	return result
 }
 
-func (c *agentControl) resolve(ctx context.Context, command store.ControlCommand) store.ControlResult {
+func (c *agentControl) resolve(ctx context.Context, req store.ControlRequest) store.ControlResult {
+	command := req.ControlCommand
 	effective := c.effective(command)
 	target := c.live
 	if !effective {
 		target = c.live.Clone()
 	}
-	update, err := c.apply(ctx, target, command)
+	update, err := c.apply(ctx, target, req)
 	switch {
 	case err != nil:
 		return store.ControlResult{Outcome: store.ControlRefused, Detail: err.Error()}
 	case !effective:
 		return store.ControlResult{Outcome: store.ControlRefused,
-			Detail: "the request is valid, but this version of the factory cannot apply " + command.Name + " yet; nothing changed"}
+			Detail: "the request is valid, but this version of the factory cannot apply " + strings.TrimSpace(command.Name+" "+command.Role) + " yet; nothing changed"}
 	case !update.Changed():
 		return store.ControlResult{Outcome: store.ControlUnchanged}
 	}
@@ -92,13 +98,15 @@ func (c *agentControl) resolve(ctx context.Context, command store.ControlCommand
 	return store.ControlResult{Outcome: store.ControlApplied, Agents: &agents}
 }
 
-func (c *agentControl) apply(ctx context.Context, target *config.LiveAgents, command store.ControlCommand) (config.AgentUpdate, error) {
+func (c *agentControl) apply(ctx context.Context, target *config.LiveAgents, req store.ControlRequest) (config.AgentUpdate, error) {
+	command := req.ControlCommand
+	stillPending := func() error { return controlRequestPending(ctx, req.Deadline) }
 	role := config.AgentRole(command.Role)
 	switch {
 	case command.Name == store.ControlSwitch && command.Change != nil:
-		return target.Switch(role, config.AgentChange(*command.Change))
+		return target.Switch(role, config.AgentChange(*command.Change), stillPending)
 	case command.Name == store.ControlReset && command.Change == nil:
-		return target.Reset(role)
+		return target.Reset(role, stillPending)
 	case command.Name == store.ControlReload && command.Role == "" && command.Change == nil:
 		cfg, err := c.load(ctx)
 		if err == nil {
@@ -110,6 +118,16 @@ func (c *agentControl) apply(ctx context.Context, target *config.LiveAgents, com
 		return target.Reload(cfg)
 	}
 	return config.AgentUpdate{}, fmt.Errorf("unsupported request %q", command.Name)
+}
+
+func controlRequestPending(ctx context.Context, deadline time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("the request ended before it could be applied; nothing changed: %w", err)
+	}
+	if !time.Now().Before(deadline) {
+		return errors.New("the request expired before it could be applied; nothing changed")
+	}
+	return nil
 }
 
 func controlAgents(snap config.AgentSnapshot) store.ControlAgents {

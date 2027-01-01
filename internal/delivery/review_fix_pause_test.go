@@ -204,7 +204,7 @@ func TestReviewLoopWiringFollowsPauseMode(t *testing.T) {
 			if l.coderProvider != "claude" {
 				t.Errorf("coderProvider = %q, want claude", l.coderProvider)
 			}
-			rev, coder := l.newReviewer(1), l.newCoder(1)
+			rev, coder := l.newReviewer(l.reviewerCfg.ResolvedReviewer(), 1), l.newCoder(1)
 			if tc.gate == nil {
 				if _, ok := rev.(*runner.SubprocessReviewer); !ok {
 					t.Errorf("reviewer %T gated without a gate", rev)

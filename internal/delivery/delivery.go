@@ -60,6 +60,7 @@ type Options struct {
 	Telemetry     *Telemetry
 	ReviewRecords *store.ReviewRecords
 	RepairReady   ReadyRepairFunc
+	Agents        *config.LiveAgents
 }
 
 type Delivery struct {
@@ -86,6 +87,7 @@ func New(opts Options) *Delivery {
 	}
 	registry := newPRRegistry()
 	gate := newConfiguredProviderGate(cfg.Coder, opts.Once, logger, opts.Telemetry.observePause)
+	gate.agents = opts.Agents
 	gate.authorize = func(ctx context.Context, issue github.Issue) error {
 		return github.NewClient(nil).AuthorizeLaunch(ctx, owner, repo, issue)
 	}

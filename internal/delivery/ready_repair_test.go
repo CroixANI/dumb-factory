@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"dumb-factory/internal/config"
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/readypr"
@@ -221,7 +222,9 @@ func TestReadyConflictReviewsRepairedHead(t *testing.T) {
 	newLoop := f.worker.newReviewLoop
 	f.worker.newReviewLoop = func(issue *github.Issue, prompt taskPrompts, dir, branch, url string, l *slog.Logger) *reviewLoop {
 		loop := newLoop(issue, prompt, dir, branch, url, l)
-		loop.newReviewer = func(int) runner.Reviewer { return &fakeReviewer{results: []*runner.ReviewResult{approve()}} }
+		loop.newReviewer = func(config.AgentConfig, int) runner.Reviewer {
+			return &fakeReviewer{results: []*runner.ReviewResult{approve()}}
+		}
 		loop.comment = func(_ context.Context, _, _, body string) error {
 			head := f.remoteHead()
 			if !strings.Contains(body, head) || head == f.head {
@@ -253,7 +256,7 @@ func TestReadyConflictHandsOffAfterReviewExhaustion(t *testing.T) {
 	newLoop := f.worker.newReviewLoop
 	f.worker.newReviewLoop = func(issue *github.Issue, prompt taskPrompts, dir, branch, url string, l *slog.Logger) *reviewLoop {
 		loop := newLoop(issue, prompt, dir, branch, url, l)
-		loop.newReviewer = func(int) runner.Reviewer { return reviewer }
+		loop.newReviewer = func(config.AgentConfig, int) runner.Reviewer { return reviewer }
 		loop.comment = gh.comment
 		return loop
 	}

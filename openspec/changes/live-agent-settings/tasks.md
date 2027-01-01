@@ -16,7 +16,7 @@ Run the [repository checks](../../../AGENTS.md#before-opening-a-pull-request) fo
 
 ## 3. Reviewer
 
-- [ ] 3.1 [#802](https://github.com/CroixANI/dumb-factory/issues/802). Blocked by #801. Resolve the reviewer at each attempt and wake waiting reviews. Enable `switch reviewer` and its reset. Test a change before, during and after a review call and during a quota wait, a moved PR head, a closed PR, a pending comment, an unchanged round budget and a disabled reviewer.
+- [x] 3.1 [#802](https://github.com/CroixANI/dumb-factory/issues/802). Blocked by #801. Resolve the reviewer at each attempt and wake waiting reviews. Enable `switch reviewer` and its reset. Test a change before, during and after a review call and during a quota wait, a moved PR head, a closed PR, a pending comment, an unchanged round budget and a disabled reviewer.
 
 ## 4. Coder
 

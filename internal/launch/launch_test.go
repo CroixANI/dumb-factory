@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -85,5 +86,36 @@ func TestStartReportsEverySpawnedProcess(t *testing.T) {
 				t.Fatalf("starts = %d, err = %v, before start = %v", starts, err, early)
 			}
 		})
+	}
+}
+
+func TestGuardsSurroundTheStart(t *testing.T) {
+	refused := errors.New("refused")
+	for _, refuse := range []bool{false, true} {
+		var order []string
+		starts := 0
+		ctx, _ := Track(context.Background(), func() { starts++ })
+		ctx = Guard(ctx, func(start func() error) error {
+			order = append(order, "outer")
+			if refuse {
+				return refused
+			}
+			return start()
+		})
+		ctx = Guard(ctx, func(start func() error) error {
+			order = append(order, "inner")
+			return start()
+		})
+		process := fakeProcess{cmd: exec.Command(os.Args[0], "-test.run=^$")}
+		err := Start(ctx, process)
+		if refuse {
+			if !errors.Is(err, refused) || starts != 0 || process.cmd.Process != nil || !slices.Equal(order, []string{"outer"}) {
+				t.Errorf("refused start: err = %v, starts = %d, guards = %v", err, starts, order)
+			}
+			continue
+		}
+		if err != nil || starts != 1 || !slices.Equal(order, []string{"outer", "inner"}) {
+			t.Errorf("admitted start: err = %v, starts = %d, guards = %v", err, starts, order)
+		}
 	}
 }

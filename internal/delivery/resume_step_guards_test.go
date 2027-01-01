@@ -182,7 +182,7 @@ func TestResumeStepProvenStartFailureReleasesTheCleanCheckout(t *testing.T) {
 	t.Run("review", func(t *testing.T) {
 		f := newResumeStepFixture(t)
 		f.in.Decision = f.reviewDecision(f.head)
-		f.step.NewReviewer = func(int) runner.Reviewer {
+		f.step.NewReviewer = func(config.AgentConfig, int) runner.Reviewer {
 			return runner.NewSubprocessReviewer(config.AgentConfig{Provider: "claude", Binary: filepath.Join(t.TempDir(), "missing-harness")},
 				runner.SubprocessOptions{Logger: discardLogger(), SuppressStderr: true})
 		}

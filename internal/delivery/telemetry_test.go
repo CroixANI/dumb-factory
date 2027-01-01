@@ -690,7 +690,7 @@ func TestReviewHarnessFailureAtShutdownKeepsTelemetryOutcome(t *testing.T) {
 			gh := &fakeGH{}
 			loop := newTestLoop(t, 3, rev, coder, gh)
 			gate := newProviderGate(nil, nil, true, "claude", discardLogger())
-			loop.newReviewer = func(int) runner.Reviewer {
+			loop.newReviewer = func(config.AgentConfig, int) runner.Reviewer {
 				return gatedReviewer{gate: gate, inner: rev, provider: "codex"}
 			}
 			loop.newCoder = func(int) runner.Coder {

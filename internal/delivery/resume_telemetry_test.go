@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"dumb-factory/internal/config"
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/readypr"
@@ -108,8 +109,8 @@ func TestContinuousResumeSharesTraceThroughReviewAndMergeConflict(t *testing.T) 
 	step.NewCoder = func(round int) runner.Coder {
 		return gatedCoder{gate: gate, inner: coder(round), role: roleFix, provider: "claude"}
 	}
-	step.NewReviewer = func(round int) runner.Reviewer {
-		return gatedReviewer{gate: gate, inner: reviewer(round), provider: f.cfg.Reviewer.ResolvedReviewer().Provider}
+	step.NewReviewer = func(agent config.AgentConfig, round int) runner.Reviewer {
+		return gatedReviewer{gate: gate, inner: reviewer(agent, round), provider: f.cfg.Reviewer.ResolvedReviewer().Provider}
 	}
 
 	merged, repairs := false, 0
