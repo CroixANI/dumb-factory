@@ -86,7 +86,9 @@ type codexLogScan struct {
 	records   int
 	partial   bool
 	checked   bool
-	total     *int64
+
+	highTotal          *int64
+	previousTotalKnown bool
 }
 
 type codexLogEntry struct {
@@ -145,25 +147,29 @@ func (s *codexLogScan) line(line []byte, terminated bool) {
 func (s *codexLogScan) checkThreadTotal(raw json.RawMessage, call int64, callKnown bool) {
 	_, total, totalKnown := codexCallTokens(raw)
 	switch {
-	case !totalKnown || !callKnown:
+	case !totalKnown:
+	case s.highTotal != nil && total < *s.highTotal:
+		s.partial = true
+	case !callKnown:
 	case !s.checked:
 		if total > call && s.log.ParentID == "" && s.log.ForkedFrom == "" {
 			s.partial = true
 		}
-	case s.total != nil && total-*s.total > call:
+	case s.previousTotalKnown && total-*s.highTotal > call:
 		s.partial = true
 	}
 	s.checked = true
-	s.total = nil
-	if totalKnown {
-		s.total = &total
+	s.previousTotalKnown = totalKnown
+	if totalKnown && (s.highTotal == nil || total > *s.highTotal) {
+		s.highTotal = &total
 	}
 }
 
 func (s *codexLogScan) raiseThreadTotal(raw json.RawMessage) {
 	s.checked = true
-	if _, total, known := codexCallTokens(raw); known && (s.total == nil || total > *s.total) {
-		s.total = &total
+	if _, total, known := codexCallTokens(raw); known && (s.highTotal == nil || total >= *s.highTotal) {
+		s.highTotal = &total
+		s.previousTotalKnown = true
 	}
 }
 

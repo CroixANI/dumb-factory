@@ -123,6 +123,8 @@ func TestCodexUsageChecksThreadTotals(t *testing.T) {
 		{"missing total", []codexTestCall{codexTestCallAt("t", "r1", 1, 100, 100), codexTestCallAt("t", "r2", 2, 40, 0), codexTestCallAt("t", "r3", 3, 10, 190)}, 150, false},
 		{"repeated earlier response", []codexTestCall{codexTestCallAt("t", "r1", 1, 100, 100), codexTestCallAt("t", "r2", 2, 40, 140), codexTestCallAt("t", "r1", 1, 100, 100), codexTestCallAt("t", "r3", 3, 10, 150)}, 150, false},
 		{"first total above zero", []codexTestCall{codexTestCallAt("t", "r1", 1, 40, 140)}, 40, true},
+		{"falling total", []codexTestCall{codexTestCallAt("t", "r1", 1, 100, 100), codexTestCallAt("t", "r2", 2, 10, 80), codexTestCallAt("t", "r3", 3, 30, 130)}, 140, true},
+		{"falling total after missing total", []codexTestCall{codexTestCallAt("t", "r1", 1, 100, 100), codexTestCallAt("t", "r2", 2, 40, 0), codexTestCallAt("t", "r3", 3, 10, 90)}, 150, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			counter := NewCodexUsageCounter()
@@ -134,6 +136,38 @@ func TestCodexUsageChecksThreadTotals(t *testing.T) {
 				t.Errorf("partial = %t, want %t", counter.Partial(), tc.partial)
 			}
 		})
+	}
+}
+
+func TestCodexUsageKeepsHighestTotalAfterFall(t *testing.T) {
+	scan := &codexLogScan{
+		counter:   NewCodexUsageCounter(),
+		log:       SessionLogMeta{ID: "t"},
+		responses: map[string]bool{},
+		usage:     map[codexUsageKey]SessionTokens{},
+	}
+	for _, call := range []codexTestCall{
+		codexTestCallAt("t", "r1", 1, 100, 100),
+		codexTestCallAt("t", "r2", 2, 10, 80),
+	} {
+		scan.line([]byte(codexTestLine(t, call)), true)
+	}
+	if !scan.partial {
+		t.Fatal("falling total is not partial")
+	}
+	if scan.highTotal == nil || *scan.highTotal != 100 {
+		t.Fatalf("highest total = %v, want 100", scan.highTotal)
+	}
+	scan.line([]byte(codexTestLine(t, codexTestCallAt("t", "r3", 3, 30, 130))), true)
+	if *scan.highTotal != 130 {
+		t.Fatalf("highest total after recovery = %d, want 130", *scan.highTotal)
+	}
+	var input int64
+	for _, tokens := range scan.usage {
+		input += knownCount(tokens.InputTokens)
+	}
+	if input != 140 {
+		t.Fatalf("input = %d, want 140", input)
 	}
 }
 
