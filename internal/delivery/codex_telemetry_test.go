@@ -172,7 +172,7 @@ func assertNoCodexSentinel(t *testing.T, env *teleEnv) {
 	}
 }
 
-func launchCodex(t *testing.T, ctx context.Context) {
+func launchCodex(ctx context.Context, t *testing.T) {
 	t.Helper()
 	if err := launch.Admit(ctx, func() error { return nil }); err != nil {
 		t.Error(err)
@@ -188,7 +188,7 @@ func TestCodexRetryStartsWithoutThePreviousProgress(t *testing.T) {
 	attempts := 0
 	run := func(ctx context.Context, a codex.Attempt, _ string) (codex.Turn, codex.Report, error) {
 		attempts++
-		launchCodex(t, ctx)
+		launchCodex(ctx, t)
 		if attempts == 1 {
 			a.OnProgress(runner.Progress{Provider: runner.ProviderCodex, Label: "commandExecution started", Turn: 1})
 			noted <- struct{}{}
@@ -238,7 +238,7 @@ func TestCodexInterimObservationsSurviveRecovery(t *testing.T) {
 	command := store.CodexTool{Kind: "commandExecution", Started: 2, Completed: 1}
 	observed, release := make(chan struct{}), make(chan struct{})
 	run := func(ctx context.Context, a codex.Attempt, _ string) (codex.Turn, codex.Report, error) {
-		launchCodex(t, ctx)
+		launchCodex(ctx, t)
 		first := codexReport("attempt-1", command, codexCount(100), codexCount(60), "turn")
 		first.Metrics.OutputTokens = codexCount(5)
 		a.OnReport(first)
@@ -288,7 +288,7 @@ func TestCodexRunEndingDuringTurnKeepsObservations(t *testing.T) {
 	ctx := withRound(withTrace(context.Background(), tr), 1)
 	observed, release := make(chan struct{}), make(chan struct{})
 	run := func(ctx context.Context, a codex.Attempt, _ string) (codex.Turn, codex.Report, error) {
-		launchCodex(t, ctx)
+		launchCodex(ctx, t)
 		a.OnReport(codexReport("attempt-1", store.CodexTool{Kind: "fileChange", Started: 1}, codexCount(30), nil, "turn"))
 		close(observed)
 		<-release
