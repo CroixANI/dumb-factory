@@ -86,7 +86,7 @@ func Serve(version string, args []string, in io.Reader, out io.Writer) error {
 		_, err = fmt.Fprintf(out, "codex-cli %s\n", version)
 		return err
 	}
-	if !slices.Equal(args, []string{"app-server"}) {
+	if _, ok := Overrides(args); !ok {
 		return fmt.Errorf("unsupported arguments %q", args)
 	}
 	frames := bufio.NewScanner(in)
@@ -109,6 +109,20 @@ func Serve(version string, args []string, in io.Reader, out io.Writer) error {
 		return errors.New("unexpected client frame after the exchange")
 	}
 	return frames.Err()
+}
+
+func Overrides(args []string) ([]string, bool) {
+	if len(args) == 0 || args[len(args)-1] != "app-server" || len(args)%2 == 0 {
+		return nil, false
+	}
+	var overrides []string
+	for i := 0; i < len(args)-1; i += 2 {
+		if args[i] != "-c" || args[i+1] == "" {
+			return nil, false
+		}
+		overrides = append(overrides, args[i+1])
+	}
+	return overrides, true
 }
 
 func SameJSON(a, b []byte) bool {

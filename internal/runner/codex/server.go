@@ -38,6 +38,15 @@ var (
 type Launch struct {
 	Executable string
 	Dir        string
+	Config     []string
+}
+
+func (l Launch) args() []string {
+	args := make([]string, 0, 2*len(l.Config)+1)
+	for _, override := range l.Config {
+		args = append(args, configFlag, override)
+	}
+	return append(args, appServerArg)
 }
 
 type clientInfo struct {
@@ -77,7 +86,7 @@ func start(ctx context.Context, l Launch) (*server, error) {
 	if err := validateLaunch(l); err != nil {
 		return nil, err
 	}
-	cmd := exec.Command(l.Executable, appServerArg)
+	cmd := exec.Command(l.Executable, l.args()...)
 	cmd.Dir = l.Dir
 	input, err := cmd.StdinPipe()
 	if err != nil {

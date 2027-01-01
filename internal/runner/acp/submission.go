@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"strconv"
 
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
@@ -44,23 +43,14 @@ func newSubmissionServer(runtimeRoot string, scope store.AttemptScope) (*store.A
 	if err != nil {
 		return nil, MCPServer{}, fmt.Errorf("allocate ACP submission: %w", err)
 	}
-	args := submissionArgs(scope)
 	name := "review-"
 	if scope.Edit {
 		name = "coder-"
 	}
 	return attempt, MCPServer{
 		Name: name + attempt.ID(), Command: executable, Env: []EnvVar{},
-		Args: append(args, "--attempt", attempt.ID(), "--attempt-dir", attempt.Dir()),
+		Args: attempt.ServerArgs(scope),
 	}, nil
-}
-
-func submissionArgs(scope store.AttemptScope) []string {
-	args := []string{"mcp", "--repo", scope.Repository, "--issue", strconv.Itoa(scope.Issue), "--run", scope.Run, "--role", scope.Role}
-	if scope.Edit {
-		return append(args, "--edit")
-	}
-	return append(args, "--round", strconv.Itoa(scope.Round), "--base", scope.Base, "--head", scope.Head)
 }
 
 type submissionGate struct {

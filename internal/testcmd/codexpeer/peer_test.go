@@ -183,6 +183,16 @@ func TestPeerRejectsExtraFrame(t *testing.T) {
 	}
 }
 
+func TestOverridesPrecedeTheAppServerCommand(t *testing.T) {
+	overrides, ok := Overrides([]string{"-c", "notify=[]", "-c", `web_search="disabled"`, "app-server"})
+	if !ok || !slices.Equal(overrides, []string{"notify=[]", `web_search="disabled"`}) {
+		t.Errorf("Overrides = %q, %v", overrides, ok)
+	}
+	if overrides, ok := Overrides([]string{"app-server"}); !ok || overrides != nil {
+		t.Errorf("Overrides without configuration = %q, %v", overrides, ok)
+	}
+}
+
 func TestPeerRejectsUnsupportedInvocation(t *testing.T) {
 	for name, tc := range map[string]struct {
 		version string
@@ -192,6 +202,10 @@ func TestPeerRejectsUnsupportedInvocation(t *testing.T) {
 		"unknown version":  {"0.0.0", []string{"app-server"}, `no Codex fixture for CLI "0.0.0"`},
 		"headless command": {Version, []string{"exec", "--json"}, "unsupported arguments"},
 		"extra argument":   {Version, []string{"app-server", "--listen"}, "unsupported arguments"},
+		"trailing config":  {Version, []string{"app-server", "-c", "notify=[]"}, "unsupported arguments"},
+		"dangling config":  {Version, []string{"-c", "app-server"}, "unsupported arguments"},
+		"empty config":     {Version, []string{"-c", "", "app-server"}, "unsupported arguments"},
+		"other flag":       {Version, []string{"--profile", "evil", "app-server"}, "unsupported arguments"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var out bytes.Buffer
