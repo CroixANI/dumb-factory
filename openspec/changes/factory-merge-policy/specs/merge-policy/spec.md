@@ -271,6 +271,21 @@ Before a merge the factory SHALL read fresh from GitHub and require all of these
 - **WHEN** the tier is `medium` or `high`, or the assessment has no tier
 - **THEN** the factory does not merge, and the pull request waits for a human as it does today
 
+### Requirement: Base branch moved
+Before a merge the factory SHALL read the head of the base branch. If it differs from the merge base of the assessment, the factory SHALL compute the result of merging the assessed head into that base head, read the changed files between the base head and the result, and apply the tier rules to them. It SHALL merge only if the tier is still `low`. If it cannot compute the result or read its files, it SHALL NOT merge.
+
+#### Scenario: File renamed into a protected folder on the base branch
+- **WHEN** a `low` head changes two lines in `tools/check.yml`, and the base branch then moves that file to `.github/workflows/check.yml`
+- **THEN** the merge result touches a protected path and the factory does not merge
+
+#### Scenario: Unrelated change on the base branch
+- **WHEN** the base branch gains a commit that touches none of the files of a `low` head
+- **THEN** the merge result gives the same tier and the factory may merge
+
+#### Scenario: Result cannot be computed
+- **WHEN** the base branch moved and the factory cannot compute the merge result
+- **THEN** the factory does not merge
+
 ### Requirement: Merge state
 The factory SHALL merge only when the fresh read reports the merge state `CLEAN` for the pull request. Every other state, and a state that GitHub has not computed yet, SHALL prevent the merge.
 
@@ -293,7 +308,7 @@ The factory SHALL merge with one direct request that names the assessed head and
 A confirmed response SHALL mark the merge as made by the factory. If the response does not arrive, the factory SHALL send no second request for that head, and a pull request later found merged at that head SHALL have an unknown merging party. After three rejected requests for the same head the factory SHALL post the last reason once and leave that head to a human.
 
 #### Scenario: Lost response
-- **WHEN** the factory sends a merge, the response does not arrive, and the next read shows the pull request as merged
+- **WHEN** the factory sends a merge, the response does not arrive, and the next read shows the pull request as merged at the requested head
 - **THEN** the record holds an unknown merging party and the factory continues as after any merge
 
 #### Scenario: Lost response and another head merged

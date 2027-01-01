@@ -97,13 +97,15 @@ The worker reads fresh before every merge: the required status checks and the me
 
 Rulesets are readable with the documented token permissions. Classic branch protection needs Administration read access, which the documented permissions do not include, so a repository with classic protection counts as not ready unless the account has that access. The merge queue setting is read from the pull request's base branch in the same GraphQL read; a read that fails counts as unmet, not as "no queue". The tests cover a ruleset, classic protection and both together.
 
+The assessment reads the diff from the merge base, so it says nothing about what the base branch did since. A clean merge can carry a small edit into a file that the base branch moved into a protected folder. When the base head differs from the assessed merge base, the worker therefore computes the merge result locally, as the conflict check in `internal/git/merge.go` already does, reads the changed files between the base head and that result, and applies the tier rules again. The snapshot of the pull request already holds the base head (`internal/github/pr_snapshot.go`). A merge only for an up-to-date branch was considered and rejected: with several slots most pull requests fall behind `main` as soon as the first one merges, and a branch update makes a second head.
+
 The merge is `PUT /repos/{owner}/{repo}/pulls/{number}/merge` with `sha` and `merge_method`, sent through `gh api`. GitHub completes it or rejects it. `gh pr merge` is not used, because it can enable auto-merge or enqueue the pull request when the branch requires a merge queue.
 
-A label or a base change between the last read and the request cannot be excluded. The head is guarded by `sha`. The window is one request long, and the hold label still stops every later attempt. This residual race is documented in the operations guide.
+A label change, a base change or a new commit on the base branch between the last read and the request cannot be excluded. The head is guarded by `sha`. The window is one request long, and the hold label still stops every later attempt. This residual race is documented in the operations guide.
 
 ### Attempts and attribution
 
-A 2xx response marks a factory merge in telemetry. A rejection with a reason counts toward the limit of three for the head. After an uncertain result, such as a timeout, the worker sends no further request for that head: the next read decides, and a pull request found merged has an unknown merging party. The worker records the uncertain request in telemetry. The outcome reconciliation after a restart (`internal/delivery/outcome_reconcile.go`) keeps a recorded factory merge, records an unknown party if telemetry holds an uncertain request for the merged head, and records another party otherwise.
+A 2xx response marks a factory merge in telemetry. A rejection with a reason counts toward the limit of three for the head. After an uncertain result, such as a timeout, the worker sends no further request for that head: the next read decides, and a pull request found merged at the requested head has an unknown merging party. A merge of another head is a merge by another party. The worker records the uncertain request in telemetry. The outcome reconciliation after a restart (`internal/delivery/outcome_reconcile.go`) keeps a recorded factory merge, records an unknown party if telemetry holds an uncertain request for the merged head, and records another party otherwise.
 
 ### Assessment comment
 
