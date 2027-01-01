@@ -71,9 +71,16 @@ The data of a repository SHALL be outdated if its daily records are more than 5 
 - **THEN** the repository counts again, and the coverage of slot use shows the incomplete days
 
 ### Requirement: Figures per delivered task
-Cost, tokens, delivery time and phases SHALL be computed per task over all its runs. A task SHALL count in the period of its merge. Cost and time per task SHALL show the median, the 90th percentile and the number of tasks. Tasks that ended without a merge SHALL be shown separately with their cost and tokens, in the period in which they ended.
+The page SHALL aggregate cost, tokens, delivery time and phases across all runs of a task and count it in the period of its merge. Cost and time per task SHALL show the median, 90th percentile and task count. The page SHALL show tasks that ended without a merge separately with cost and tokens in the period they ended. It SHALL NOT estimate missing costs.
 
-A task has a complete cost when every eligible step reported a cost, and a partial cost when only some did. When no delivered task has a complete cost, cost per task SHALL show the median reported cost of the tasks with a partial cost, marked as a lower bound with `≥` and `partial`, with the number of those tasks. It SHALL have no 90th percentile, no comparison and no signal. A sum of the reported cost of finished tasks without any complete cost SHALL be marked the same way. A missing cost SHALL NOT be estimated.
+#### Scenario: Only partial costs available
+- **WHEN** no delivered task reports cost for every eligible step but some report cost for part of their steps
+- **THEN** cost per task SHALL show the median reported cost of those partial tasks, their count and the lower-bound marks `≥` and `partial`
+- **AND** it SHALL omit the 90th percentile, comparison and signal
+
+#### Scenario: Total without complete cost coverage
+- **WHEN** a sum of reported costs for finished tasks includes no task with cost for every eligible step
+- **THEN** the page SHALL mark the sum as a lower bound with `≥` and `partial`
 
 #### Scenario: Interrupted and resumed
 - **WHEN** a run is interrupted and a later run of the same task delivers the merged pull request
@@ -139,9 +146,7 @@ The hub SHALL subtract only human wait during quiet hours from delivery time. If
 - **THEN** adjusted delivery time is unknown
 
 ### Requirement: Quiet hours on the page
-The page SHALL say that quiet hours are off, or show the range with the configured zone name, or `server time` for the default zone, and the current UTC offset. With a range set, it SHALL show elapsed and adjusted human wait and delivery time, including measured zeros.
-
-With the time by phase, the page SHALL offer a fixed list of possible reasons including `no CI result recorded`, merge without a recorded pass, restart before the first pass, Draft outside repair and escalation without a later run.
+The page SHALL show quiet hours as off or give their range, configured zone name (`server time` by default) and current UTC offset. With a range set, it SHALL show elapsed and adjusted human wait and delivery time, including measured zeros. Phase times SHALL offer a fixed list of possible reasons including `no CI result recorded`, merge without a recorded pass, restart before the first pass, Draft outside repair and escalation without a later run.
 
 #### Scenario: Missing CI coverage
 - **WHEN** all ten tasks have unsplit waits across quiet hours because no `pull_request` workflow ran

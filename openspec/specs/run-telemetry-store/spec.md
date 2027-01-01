@@ -311,7 +311,12 @@ The writer SHALL publish an in-progress execution at start with cycle, run, stag
 - **THEN** the previous execution remains interrupted with its observed usage and the new execution continues the same cycle
 
 ### Requirement: Retain observed workflow and review history
-The store SHALL record ordered stage transitions with timestamps, occurrence identity, outcome and known reason. It SHALL preserve verified Ready evidence and observed CI results by PR head independently of merge monitoring. For each review round it SHALL retain the reviewed head, verdict, fix commit, reviewer, timing, measured usage, published review link and counts of findings by severity and distinct affected files where available. A resumed run SHALL record its rounds like an ordinary run, and SHALL record a verdict only after the resume accepts it. Records of the same round and head in several runs of a task SHALL count as one round.
+The store SHALL record ordered stage transitions with timestamps, occurrence identity, outcome and known reason. It SHALL preserve verified Ready evidence and observed CI results by PR head independently of merge monitoring. It SHALL count the same round and head once across runs of a task.
+
+#### Scenario: Review evidence in ordinary and resumed runs
+- **WHEN** the store records a review round in an ordinary or resumed run
+- **THEN** it SHALL retain the reviewed head, verdict, fix commit, reviewer, timing, measured usage, published review link and counts of findings by severity and distinct affected files where available
+- **AND** a resumed run SHALL record a verdict only after accepting it
 
 #### Scenario: Interrupted review is resumed
 - **WHEN** a run stops during a review and two resumed runs continue it on the same head

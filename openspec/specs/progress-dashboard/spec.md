@@ -111,7 +111,21 @@ Both dashboard modes and the status API SHALL show task and PR usage, confirmed 
 ### Requirement: Release outcomes and attempt details
 The status API and both dashboard modes SHALL present published and failed version counts separately from task outcomes, and distinguish in-progress and unresolved versions. The status API SHALL expose per-tag attempts with known status, timestamps and GitHub links. Recovered versions SHALL be a subset of published versions with a confirmed earlier failure.
 
-Both dashboard modes SHALL show one card per version that does not expand. A card SHALL show the tag, linked to its GitHub Release when the address is known, and the state chip, with `released` for a published version, and SHALL keep the recovered, prerelease and draft marks. It SHALL show the number of merged pull requests with the first five numbers in data order as plain text, the escalation reason of an escalated version or a statement that there is none, and the milestone, publication date and time from the first merge. It SHALL count attempts only when one failed, as a link to the latest run, and SHALL say when attempts are unknown. Unassigned attempts SHALL be one line with their number and a link to the latest run, only when there are any. While the attempts are read only partly, for any reason, or are stored but are not read now and were never read completely, one muted line above the cards SHALL say that publication attempts are incomplete and earlier failures may be missing, whether or not any card counts a failure.
+#### Scenario: Release cards in live and offline views
+- **WHEN** either dashboard lists versions
+- **THEN** it SHALL show one non-expanding card per version with its tag linked to the GitHub Release when known, a state chip with `released` for published versions and any recovered, prerelease and draft marks
+- **AND** each card SHALL show the milestone, publication date, time from the first merge, merged PR count and first five PR numbers in data order as plain text
+- **AND** an escalated version SHALL show the reason or state that none is available
+
+#### Scenario: Attempt counts and links
+- **WHEN** either dashboard shows publication attempts
+- **THEN** a version card SHALL show the attempt count as a link to the latest run if an attempt failed and omit the count otherwise
+- **AND** the card SHALL state when attempts are unknown
+- **AND** only when unassigned attempts exist, the dashboard SHALL show their count and a link to their latest run on one line
+
+#### Scenario: Warning independent of failure counts
+- **WHEN** a read is partial for any reason or stored attempts are not being read and have never been read completely
+- **THEN** both dashboards SHALL show one muted line above the cards warning that publication attempts are incomplete and earlier failures may be missing, even if no card counts a failure
 
 #### Scenario: Many pull requests
 - **WHEN** a version has 36 merged pull requests
@@ -134,7 +148,18 @@ Both dashboard modes SHALL show one card per version that does not expand. A car
 - **THEN** the last observed release data remains visible with a stale notice and the time of the last complete read, offline rendering makes no requests and missing data never appears as a measured zero
 
 ### Requirement: Detailed slots and fixed workflow progress
-Factory Panel SHALL show occupied and free slots, distinguish running and paused work and link occupied cards to their task cycles. Cards SHALL show the task link, a short pull request link once there is one, the status, title, elapsed time, the name of a review fix or conflict repair and a single non-wrapping stage rail. A card of an issue task SHALL state that there is no pull request yet only while the task is being prepared or coded and has none. Workflow, effective worker and model, start time, branch and log path SHALL be on the task page. Pages SHALL NOT show the progress message, which the status API reports. Work that occupies no configured slot, such as a release archive or the repair of a published pull request, SHALL have a card that names the work and states that it is outside the slots, SHALL NOT count as a busy slot and SHALL be counted beside the slot count. The rail SHALL distinguish observed completion, active work, waits, errors, skipped and pending stages and show logical review rounds separately from retries.
+Factory Panel SHALL show occupied and free slots, distinguish running and paused work and link occupied cards to their task cycles. Cards SHALL show the task link, a short pull request link once there is one, the status, title, elapsed time, the name of a review fix or conflict repair and a single non-wrapping stage rail. An issue card SHALL mention the absence of a PR only during preparation or coding and only if it has no PR.
+
+#### Scenario: Stage and task details
+- **WHEN** the panel shows a task's progress
+- **THEN** the rail SHALL distinguish observed completion, active work, waits, errors, skipped and pending stages and separate logical review rounds from retries
+- **AND** the task page SHALL show the workflow, effective worker and model, start time, branch and log path
+- **AND** the status API SHALL report the progress message and the pages SHALL omit it
+
+#### Scenario: Work outside configured slots
+- **WHEN** work such as a release archive or a published PR repair occupies no configured slot
+- **THEN** its card SHALL name the work and state that it runs outside the slots
+- **AND** the panel SHALL count it beside the slot count and exclude it from busy slots
 
 #### Scenario: Initial coding
 - **WHEN** implementation starts on a reviewed issue
@@ -222,7 +247,11 @@ Factory Panel SHALL label every status with a word and a glyph so that colour is
 - **THEN** the page has no horizontal scrollbar and every block remains usable
 
 ### Requirement: History and usage controls
-Both views SHALL offer a task history status filter with the choices All, Succeeded, Failed and Other, applied to the task outcome, with All selected by default. Other SHALL list every finished task that is neither succeeded nor failed, such as escalated, interrupted and unknown ones. History SHALL list finished tasks by latest effective update, newest first, and let the user sort them by start time in either direction. Screens up to 700 CSS pixels wide SHALL have no sort control and SHALL still apply the order from the address. The name of the current order SHALL be available to assistive technology only.
+Both views SHALL filter task history by outcome with All (default), Succeeded, Failed and Other. Other SHALL include all remaining finished outcomes, including escalated, interrupted and unknown. History SHALL list finished tasks by latest effective update, newest first, and allow sorting by start time in either direction. The current order's name SHALL be available only to assistive technology.
+
+#### Scenario: History order on a narrow screen
+- **WHEN** the viewport is at most 700 CSS pixels wide
+- **THEN** History SHALL hide the sort control and apply the order from the address
 
 #### Scenario: Filter history
 - **WHEN** the user selects Failed in a history with succeeded, failed and escalated tasks
@@ -260,7 +289,30 @@ The live dashboard SHALL preserve page scroll position, keyboard focus, the open
 - **THEN** the last content stays visible with a lost connection badge and the last successful check time
 
 ### Requirement: Task page survives slot reuse
-The dashboard SHALL expose a read-only task page keyed by cycle through occupied slots, waiting PRs and retained history in live and self-contained offline views. Its title SHALL leave out the issue template prefixes that History leaves out. It SHALL link the issue number whenever the repository and the number are known. It SHALL include PR and branch links where available, start and elapsed time, logical step and review counts, change requests, usage coverage, workflow transitions, round details and an execution timeline. Workflow transitions with identifiers and the start and verdict time of each review round, and full usage with pull requests, retry causes, elapsed, worker and host time to the second and runs, SHALL be in blocks that are closed by default. A completely measured token count, and the completely measured cost of a review round or an execution, MAY show their coverage only in a tooltip and in these blocks. The cost coverage of a round SHALL count only executions that reported a cost, separately for reviews and fixes. A round SHALL show its number, with the round limit in a tooltip. A round with a recorded verdict SHALL show the verdict time, or state that it is unknown. A round without a verdict SHALL show no verdict time. A log path in the timeline SHALL show `~` for the user's home folder and the full path in a tooltip. A home folder that is a filesystem root, `/` or a drive root, SHALL NOT be shortened. The page SHALL show one number of review rounds everywhere and state when only some rounds have details. That number SHALL cover rounds known only from an execution and rounds known only from their details. A round without a verdict SHALL read as in review only while the task is running and the round is current. The executions, failures, duration and cost of a round and its fixes SHALL cover every execution matched to that round, including executions of resumed runs. The outcome of a round SHALL come only from its round details. When the details hold no verdict and an execution returned one, the round SHALL show no outcome from that execution and state that the verdict is not confirmed.
+Live and self-contained offline dashboards SHALL link occupied slots, waiting PRs and retained history to a read-only task page keyed by cycle. The title SHALL omit the same template prefixes as History. The page SHALL link the issue when repository and number are known and include available PR and branch links, start and elapsed time, logical step and review counts, change requests, usage coverage, round details and an execution timeline.
+
+#### Scenario: Task detail blocks
+- **WHEN** the task page opens
+- **THEN** blocks closed by default SHALL contain workflow transitions with identifiers, each review round's start and verdict times, full usage with pull requests, retry causes, elapsed, worker and host time to the second and runs
+- **AND** a fully measured token count or fully measured round or execution cost MAY show coverage only in a tooltip and in these blocks
+
+#### Scenario: Review round numbering and coverage
+- **WHEN** the page counts rounds for a task
+- **THEN** all counts SHALL include rounds known only from executions and those known only from details, with a notice when details cover only some rounds
+- **AND** each round SHALL show its number with the round limit in a tooltip
+- **AND** executions, failures, duration and cost for a round and its fixes SHALL include every matching execution across ordinary and resumed runs
+- **AND** cost coverage SHALL count only executions reporting cost, separately for reviews and fixes
+
+#### Scenario: Source of a round verdict
+- **WHEN** the page displays a round
+- **THEN** only round details SHALL determine its outcome, with a verdict time or an explicit unknown time for a recorded verdict
+- **AND** a round without a verdict SHALL omit the verdict time and show review in progress only for the current round of a running task
+- **AND** if only an execution returned a verdict, the page SHALL show no outcome from it and state that the verdict is unconfirmed
+
+#### Scenario: Log paths in the execution timeline
+- **WHEN** an execution has a log path
+- **THEN** the timeline SHALL abbreviate the user's home folder as `~` and show the full path in a tooltip
+- **AND** it SHALL NOT abbreviate a home folder that is a filesystem root, including `/` or a drive root
 
 #### Scenario: Inspect an execution
 - **WHEN** a user opens the timeline
@@ -337,7 +389,7 @@ Both views SHALL offer one navigation element with links to Now, History and Usa
 - **THEN** the bar stays visible at the bottom, the last entry is fully readable above it and each item is at least 44 CSS pixels high
 
 ### Requirement: Needs attention
-Now SHALL start with a needs-attention block when at least one PR needs the owner, at least one slot waits for a provider or at least one provider limit window is ahead of pace. The first entry SHALL state how many PRs need the owner and link to each of them. Each other entry SHALL name the slot's task or the provider and its model group, the reason, and the time work resumes or the projected limit time when known. Without a reason the block SHALL be absent. Uncollected values and windows that are out of date SHALL never cause an entry.
+Now SHALL start with a needs-attention block when a PR needs its owner, a slot waits for a provider or a provider limit window is ahead of pace. Otherwise the block SHALL be absent. Uncollected values and outdated windows SHALL never trigger it. The first entry SHALL count and link all PRs needing the owner. Other entries SHALL name the slot's task or the provider and model group, give the reason and show the known resume or projected limit time.
 
 #### Scenario: Waiting slot
 - **WHEN** a slot waits for a paused provider with a known next attempt
@@ -352,7 +404,25 @@ Now SHALL start with a needs-attention block when at least one PR needs the owne
 - **THEN** the block is not rendered
 
 ### Requirement: PRs that need the owner
-Waiting PRs on Now SHALL show every open factory PR with the `automation-stopped` or `needs-human-review` label and every Draft that the factory left for `resume`, before the PRs that wait for merge and visibly distinct from them. PRs of other authors or from forks and PRs without an agent label or review record SHALL be left out. A PR SHALL NOT appear twice, also when it waits for its merge. A labelled PR that waits for its merge in a slot SHALL count in the needs-attention block and show its status, reason and next step on the slot card only. Each card SHALL show a status, the reason in words, the links to the issue, when known, and to the PR, and the next step. It SHALL name `dumb-factory resume --pr N` only when the read-only checks of `resume` passed with the current settings in the last 5 minutes. A change of the PR, its review record or the competing claims on its issue SHALL end the command until a new check passes. Without that proof the PR SHALL stay listed without the command, also when no reviewer is enabled. The reason SHALL belong to the current label. A reason that the factory did not record SHALL read as unknown. The list SHALL be read again after a run or a foreground resume ends, also during a single batch. The list SHALL survive a restart. A failed GitHub read SHALL keep the last list and mark it as not current, also when the list is empty. A second stop signal SHALL cancel the read at the end of the process and SHALL NOT change the result of a foreground resume that reached verified Ready. The live dashboard, the offline report and the status API SHALL show the same list, with every setting of `max_open_issue_prs`.
+Waiting PRs on Now SHALL list open factory PRs labelled `automation-stopped` or `needs-human-review` and Drafts left for `resume` ahead of and visibly distinct from PRs awaiting merge. It SHALL exclude other authors' PRs, forks and PRs lacking both an agent label and a review record. The live dashboard, offline report and status API SHALL show the same list for every `max_open_issue_prs` setting.
+
+#### Scenario: One place for owner action
+- **WHEN** a PR needs the owner
+- **THEN** it SHALL appear only once, with its status, reason in words, next step and links to the PR and any known issue
+- **AND** the reason SHALL match the current label or read as unknown if the factory recorded none
+- **AND** a labelled PR awaiting merge in a slot SHALL count toward needs attention and show its status, reason and next step only on the slot card
+
+#### Scenario: Eligibility for a resume command
+- **WHEN** the dashboard lists a PR for the owner
+- **THEN** it SHALL offer `dumb-factory resume --pr N` only if the read-only resume checks passed with the current settings in the last five minutes
+- **AND** a change to the PR, its review record or competing issue claims SHALL remove the command until a new check passes
+- **AND** without that proof the PR SHALL remain listed without the command, even when review is disabled
+
+#### Scenario: Owner list across runs
+- **WHEN** a run or foreground resume ends, including during a single batch
+- **THEN** the factory SHALL refresh the list and preserve it across restarts
+- **AND** a failed GitHub read SHALL keep the last list and mark it as stale even if empty
+- **AND** a second stop signal SHALL cancel the final read without changing the result of a foreground resume that reached verified Ready
 
 #### Scenario: Review limit reached
 - **WHEN** the reviewer still requests changes in round 3 of 3 and the factory stops with a labelled Draft
@@ -395,7 +465,17 @@ Waiting PRs on Now SHALL show every open factory PR with the `automation-stopped
 - **THEN** the last list stays with the time of its read and a note about the failure
 
 ### Requirement: Provider limits
-Now SHALL show one row per configured provider, or one row per model group when a provider reports separate quotas. On screens wider than 700 CSS pixels a row SHALL show the used percentages of the five-hour and weekly windows that its reading contains, a bar with a mark for the elapsed time of the five-hour window, or of the weekly window when the reading has no five-hour window, and one line with the reset times and the projected limit time of a window ahead of pace. The observation time SHALL be in the tooltip of the row. A row without a reading of a known window SHALL show both windows. On screens up to 700 CSS pixels wide a row SHALL keep its name, percentages, bar and one short line with the reset time of the five-hour window, or of the weekly window when the reading has no five-hour window or its reset time is unknown. A window ahead of pace SHALL replace it with its own reset and projected limit time. Stale, out-of-date, ended-window and `no data yet` marks SHALL stay visible there, and the other facts of the row SHALL be hidden.
+Now SHALL show one row per configured provider, or one per model group for separate quotas. Each row SHALL show the reported five-hour and weekly usage percentages and a bar marking elapsed time in the five-hour window, falling back to the weekly window if the five-hour window is absent. A row without a reading for a known window SHALL show both windows.
+
+#### Scenario: Wide limit row
+- **WHEN** the screen is wider than 700 CSS pixels
+- **THEN** the row SHALL show reset times and the projected limit time for a window ahead of pace on one line, with the observation time in a tooltip
+
+#### Scenario: Compact limit row
+- **WHEN** the screen is at most 700 CSS pixels wide
+- **THEN** the row SHALL keep its name, percentages, bar and one short reset line for the five-hour window or, if that window or its reset time is missing, the weekly window
+- **AND** a window ahead of pace SHALL replace that line with its own reset and projected limit time
+- **AND** the row SHALL keep stale, out-of-date, ended-window and `no data yet` marks visible and hide other limit details
 
 #### Scenario: Row on a phone
 - **WHEN** the dashboard is 390 CSS pixels wide and a row has a five-hour window on pace with a known reset time
@@ -414,7 +494,16 @@ Now SHALL show one row per configured provider, or one row per model group when 
 - **THEN** the row marks the value as out of date and shows no projection
 
 ### Requirement: Provider status on limit rows
-On screens wider than 700 CSS pixels a paused or probing provider limit row SHALL show the provider status with a glyph and a word, the reason, the absolute time of the next attempt, the provider reset time, the observation time and the affected slots and cycles. On screens up to 700 CSS pixels wide a row SHALL show the status only when it is paused or probing, with its glyph and word, the next attempt and, in the live view, the countdown, and the other facts of the status SHALL be hidden. Only the live view SHALL count down. A pause without a model group SHALL apply to the whole provider.
+A pause without a model group SHALL apply to the whole provider. Only the live view SHALL count down to the next attempt.
+
+#### Scenario: Provider status on a wide screen
+- **WHEN** a provider is paused or probing on a screen wider than 700 CSS pixels
+- **THEN** its row SHALL show the status glyph and word, reason, absolute time of the next attempt, provider reset time, observation time and affected slots and cycles
+
+#### Scenario: Provider status on a narrow screen
+- **WHEN** the screen is at most 700 CSS pixels wide
+- **THEN** a paused or probing row SHALL limit status details to the glyph, word, next attempt and live countdown
+- **AND** other rows SHALL omit provider status
 
 #### Scenario: One group paused
 - **WHEN** one provider reports quotas for two model groups and only one of them is paused
@@ -451,7 +540,12 @@ Now SHALL summarize the current UTC day at snapshot time with runs by outcome, c
 - **THEN** the summary shows no runs and states that cost, tokens and duration have no data
 
 ### Requirement: History tabs
-History SHALL offer two tabs, Tasks and Release outcomes, with Tasks selected by default. The task and release outcome distributions SHALL stay visible above both tabs. The History title and the tabs SHALL share one row below the distributions, and the tabs SHALL wrap under the title when both do not fit. Open tasks SHALL appear above the finished tasks in the Tasks tab, and the tab SHALL leave that section out when there are none. The Release outcomes tab SHALL keep the stale or unavailable notices, the versions and the unassigned attempts, without count tiles or source coverage beyond the line about partly read attempts. It SHALL caption the cards with the number of releases published in the last 7 days when that number is exact, and SHALL say when it does not show all versions.
+History SHALL offer Tasks (default) and Release outcomes tabs. Both outcome distributions SHALL stay visible above the row shared by the History title and tabs. The tabs SHALL wrap below the title when space runs out. The Tasks tab SHALL show open tasks above finished tasks and omit the open section when empty.
+
+#### Scenario: Release outcomes tab content
+- **WHEN** the operator selects Release outcomes
+- **THEN** the tab SHALL keep stale or unavailable notices, versions and unassigned attempts, with no count tiles or source coverage beyond the partial-read notice
+- **AND** the caption SHALL show the published release count for the last seven days when exact and indicate when some versions are omitted
 
 #### Scenario: Open release outcomes
 - **WHEN** the user selects Release outcomes
@@ -462,7 +556,7 @@ History SHALL offer two tabs, Tasks and Release outcomes, with Tasks selected by
 - **THEN** both appear above the finished tasks and are not affected by the status filter
 
 ### Requirement: History outcome distributions
-The distributions SHALL be bordered cards with a heading, its explanation, a bar and a legend, and SHALL list every outcome with its exact count, including zeros. The total line of a card SHALL be available to assistive technology only. Narrow screens of 360 CSS pixels and wider SHALL keep the explanation. A task SHALL count once regardless of retries, and a release SHALL count once regardless of publication attempts. Task counts SHALL include waiting and running tasks. Unresolved releases SHALL be counted separately when present.
+Each distribution SHALL use a bordered card with a heading, explanation, bar and legend listing exact counts for every outcome, including zeros. The total line SHALL be available only to assistive technology. Screens at least 360 CSS pixels wide SHALL keep the explanation. Counts SHALL include running and waiting tasks, count each task or release once across retries or publication attempts and separate unresolved releases when present.
 
 #### Scenario: Retries do not add entries
 - **WHEN** a task failed twice before it succeeded and a release was published on its second attempt
@@ -492,7 +586,20 @@ Both views SHALL show the finished tasks in the History Tasks tab, 10 per page, 
 - **THEN** the last page is shown, and an empty history shows its empty state without page controls
 
 ### Requirement: Usage trend and breakdown
-Usage SHALL show a daily trend of the last seven UTC days, ending on the snapshot day, for cost or for input and output tokens, with a control that switches the metric. Partly measured days SHALL carry a visible mark, and the trend SHALL show the seven-day total with its coverage. Usage SHALL also show the breakdown of the same seven days by provider, provider and model, and role. Each breakdown row SHALL show a short cost, the number of steps, their average duration, input and output tokens and the coverage, and SHALL name the metric that a coverage counts when cost and tokens differ. Steps of the factory itself, such as merge waits, SHALL appear only in the breakdown by role, with their number and average duration, while agent steps without a reported provider SHALL stay visible as unknown. One details block, closed by default, SHALL hold every usage metric per key including cache and reasoning tokens, the all-time totals and the split into attributed and unattributed task usage, all with coverage. Every block SHALL name the period it covers.
+Usage SHALL show a daily trend for seven UTC days ending on the snapshot day, with a switch between cost and input and output tokens. It SHALL mark partly measured days, show the seven-day total with coverage and break down the same period by provider, provider and model, and role. Every block SHALL name its period.
+
+#### Scenario: Breakdown row metrics
+- **WHEN** Usage groups agent steps
+- **THEN** each row SHALL show short cost, step count, average duration, input and output tokens and coverage, naming the metric when cost and token coverage differ
+- **AND** agent steps with no reported provider SHALL remain visible as unknown
+
+#### Scenario: Factory steps in the breakdown
+- **WHEN** the factory performs a step such as waiting for a merge
+- **THEN** only the role breakdown SHALL include it, with step count and average duration
+
+#### Scenario: Full usage details
+- **WHEN** the operator opens Usage
+- **THEN** one block closed by default SHALL hold every metric per key including cache and reasoning tokens, all-time totals and the split between attributed and unattributed task usage, all with coverage
 
 #### Scenario: Switch the metric
 - **WHEN** the user selects tokens in a saved offline report
@@ -678,7 +785,12 @@ The page SHALL draw a value that the factory does not collect yet, and an escala
 - **THEN** the cost reads as unknown and never as zero or `no data yet`
 
 ### Requirement: Slots on a narrow screen
-On screens up to 700 CSS pixels wide a busy slot SHALL be reduced to its task link, title, status and elapsed time, with a short `PR #<number>` link directly after the task link once it has a pull request and the reason and next attempt while it waits. The link SHALL open the pull request, show no pull request status and have a tap area at least 44 CSS pixels high. Waiting PR cards SHALL place their link the same way. A waiting PR card with a name instead of an issue number SHALL keep its status at the right end of the first line and place the link below the name. Each free slot SHALL keep its own entry with its number, status and a sentence. A coding task without a pull request SHALL state so here as well. The card facts, including the wait and the time since which a pull request waits for its merge, SHALL be available on the task page.
+On screens up to 700 CSS pixels wide, a busy slot SHALL show only the task link, title, status, elapsed time, PR link when available and reason and next attempt while waiting. Coding tasks without a PR SHALL say so. Each free slot SHALL retain its own number, status and sentence. The task page SHALL include the card facts, the wait and when the PR started waiting for merge.
+
+#### Scenario: Pull request links on narrow cards
+- **WHEN** a busy slot or waiting PR card has a pull request on a screen up to 700 CSS pixels wide
+- **THEN** a short `PR #<number>` link immediately after the task link SHALL open the PR, omit its status and offer a tap area at least 44 CSS pixels high
+- **AND** a waiting PR card with a name in place of an issue number SHALL put the link below the name and keep its status at the right end of the first line
 
 #### Scenario: Slot on a phone
 - **WHEN** the dashboard is 390 CSS pixels wide with one waiting slot that has a pull request and two free slots
@@ -696,7 +808,22 @@ Both views SHALL stay read-only, limiting controls to local filtering, sorting, 
 - **THEN** only the view in that browser changes and no request is sent
 
 ### Requirement: Compact History task rows
-A finished or open task row in History SHALL NOT expand. It SHALL link the task number and title to the task page as one keyboard stop and keep an inferred outcome visible; a row without a cycle SHALL have no link. The list SHALL drop the `[Task]: `, `[Feature]: ` and `[Bug]: ` title prefixes of the issue templates without changing Now or the status API, and SHALL keep a title that consists of such a prefix only. Status SHALL be the chip alone, and the row SHALL NOT show a run count. Desktop rows SHALL have the columns Task, Stage, Status, Provider, PR, Started, Duration and Cost. Narrow screens SHALL show the number with the status, the title and one line of facts that ends with the pull request when there is one, without page scroll sideways, with links at least 44 CSS pixels high. A row SHALL show a short cost with the full amount in a tooltip and the coverage of a completely measured cost only in that tooltip and on the task page. It SHALL show a short start time and offer the full time in a tooltip.
+Open and finished task rows in History SHALL NOT expand. Each row SHALL link the task number and title to the task page as one keyboard stop and omit that link when there is no cycle. It SHALL keep inferred outcomes visible, show status as a chip alone and omit run counts.
+
+#### Scenario: Task titles in History
+- **WHEN** a task has a `[Task]: `, `[Feature]: ` or `[Bug]: ` issue template prefix
+- **THEN** History SHALL omit the prefix unless it is the entire title
+- **AND** Now and the status API SHALL keep the original title
+
+#### Scenario: Task row layout
+- **WHEN** History lists tasks
+- **THEN** desktop rows SHALL use the columns Task, Stage, Status, Provider, PR, Started, Duration and Cost
+- **AND** narrow rows SHALL show the number with the status, the title and one line of facts ending with the PR when available, without horizontal page scrolling and with links at least 44 CSS pixels high
+
+#### Scenario: Time and cost precision
+- **WHEN** a task row presents a start time or cost
+- **THEN** it SHALL show short values with the full time and amount in tooltips
+- **AND** only the cost tooltip and task page SHALL show coverage for a completely measured cost
 
 #### Scenario: Open a task from its row
 - **WHEN** a user follows the number or title of a row and goes back
