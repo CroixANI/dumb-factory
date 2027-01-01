@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
+	"dumb-factory/internal/github"
 )
 
 var errFixCommentStale = errors.New("the recorded review comment does not authorize the coder fix")
@@ -21,7 +23,7 @@ func (l *reviewLoop) publishedFix(evidence reviewFixEvidence, approve func(ctx c
 	pr.reviewedBase = evidence.base
 	return publishedStep{
 		pr: pr, head: evidence.head, snapshot: l.snapshot, verifyClaim: l.verifyClaim, approve: approve, retryDelay: l.retryDelay,
-		confirm: func(ctx context.Context) error { return l.confirmFixEvidence(ctx, evidence) },
+		confirm: func(ctx context.Context, _ github.PRSnapshot) error { return l.confirmFixEvidence(ctx, evidence) },
 	}
 }
 

@@ -546,7 +546,9 @@ An implementation with a headless coder makes this comparison before it waits fo
 
 A process that a headless coder started can still run after the coder reports a quota. That process could change files later. No coder continues in that checkout, even if the settings did not change or the factory is stopping.
 
-A CI repair keeps its attempt and its edits during a quota pause. The factory rechecks the failed run, the PR and the edits before the current coder continues. If the repair is no longer needed, the factory ends it and gives the attempt back. The same applies to a check repair of a CI fix when the failed run is no longer current. The fix then stays local and is not pushed.
+A CI repair keeps its attempt and its edits during a quota pause. The factory rechecks the failed run, the PR and the edits before the current coder continues. While GitHub has not reported whether the PR can merge, the factory waits and repeats all these checks. If the repair is no longer needed or the PR has a merge conflict, the factory ends the repair and gives the attempt back. The same rules apply to a check repair of a CI fix. The fix then stays local and is not pushed.
+
+A CI repair of an issue PR, its first start included, also needs a PR that still claims the issue.
 
 After the PR exists, a check repair, a review fix or a conflict repair continues only if the PR keeps its head, issue and approval and no label holds it. If the factory recorded the review comment that requested a fix, that comment must also still exist unchanged. If the review recorded its base commit, `main` must still be at that commit in the checkout and on GitHub. These two rules also apply to a check repair of that fix. If GitHub cannot be read, the factory repeats all these checks until they succeed or refuse.
 

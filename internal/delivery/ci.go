@@ -152,18 +152,15 @@ func (r *conflictRepairer) runCI(ctx context.Context, s github.PRSnapshot, f *gi
 			return conflictAction{}, err
 		}
 	}
-	pr := r.publication()
-	fresh, err := readPRSnapshot(ctx, pr, r.snapshot)
+	fresh, err := r.publishedStep(s.HeadSHA, nil).read(ctx)
 	if err != nil {
-		return conflictAction{}, err
-	}
-	if err := pr.admit(fresh, s.HeadSHA); err != nil {
 		if outcome, ok := endedPR(err); ok {
 			return conflictAction{stop: true, outcome: outcome}, nil
 		}
 		return conflictAction{}, err
 	}
-	if !fresh.MergeableKnown() || fresh.Conflicting() {
+	if err := ciMergeable(fresh); err != nil {
+		logger.Info("CI recovery waits for a pull request that can merge", "attempts", b.Attempts, "err", err)
 		return conflictAction{}, nil
 	}
 	b.Head, b.Run, b.Attempt, b.Rerun = s.HeadSHA, f.RunID, f.Attempt, f.Infrastructure
@@ -269,10 +266,10 @@ func (r *conflictRepairer) runCI(ctx context.Context, s github.PRSnapshot, f *gi
 	if runErr != nil || resp == nil || resp.Status != "success" || (deref(resp.Branch) != "" && deref(resp.Branch) != r.branch) {
 		return handoff(ciUnsafe)
 	}
-	checked, failedCheck, err := r.checkCIFix(ctx, logger, b.Attempts, s, co.HeadSHA, r.confirmFailedRun(client, s, f))
+	checked, failedCheck, err := r.checkCIFix(ctx, logger, b.Attempts, s, co.HeadSHA, client, f)
 	if err != nil {
 		if errors.Is(err, errCIObsolete) && !errors.Is(err, errCoderHandoff) && ctx.Err() == nil {
-			logger.Info("the failed CI run is no longer current; withholding the CI fix, whose commits stay on the local branch, and not spending its attempt",
+			logger.Info("the CI repair is no longer needed; withholding the CI fix, whose commits stay on the local branch, and not spending its attempt",
 				"branch", r.branch, "local_head", co.HeadSHA, "attempts", unreserved.Attempts, "err", err)
 			return conflictAction{}, unreserved.save(path)
 		}

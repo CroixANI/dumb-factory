@@ -14,8 +14,10 @@ import (
 )
 
 var (
-	errCIObsolete   = errors.New("the interrupted CI repair is no longer needed")
-	errCINotCurrent = errors.New("the failed CI run is not current any more")
+	errCIObsolete     = errors.New("the interrupted CI repair is no longer needed")
+	errCINotCurrent   = errors.New("the failed CI run is not current any more")
+	errCIConflict     = errors.New("the pull request conflicts with its base branch")
+	errCIMergeUnknown = errors.New("GitHub has not reported whether the pull request can merge")
 )
 
 type ciAttempt struct {
@@ -93,33 +95,37 @@ func (a ciAttempt) recheck(ctx context.Context, fix reviewFixCoder, prompt strin
 }
 
 func (a ciAttempt) confirm(ctx context.Context) error {
-	for {
-		snap, err := a.r.publishedStep(a.snap.HeadSHA, a.r.authorizeRepair).await(ctx, a.logger)
-		if err != nil {
-			return err
-		}
-		if snap.Conflicting() {
-			return errors.New("the pull request conflicts with main")
-		}
-		if a.client == nil {
-			return nil
-		}
-		current, err := a.client.StillFailed(ctx, a.r.repo, a.snap, a.failed)
-		switch {
-		case ctx.Err() != nil:
-			return ctx.Err()
-		case err == nil && !current:
-			return errCINotCurrent
-		case err == nil:
-			return nil
-		}
-		delay := a.r.retryDelay
-		if delay <= 0 {
-			delay = mergeCheckRetryDelay
-		}
-		a.logger.Warn("could not recheck the failed CI run; retrying", "err", err, "wait", delay.String())
-		if err := shutdown.Sleep(ctx, delay); err != nil {
-			return err
-		}
+	_, err := a.r.ciStep(a.client, a.snap, a.failed, a.r.authorizeRepair).await(ctx, a.logger)
+	return err
+}
+
+func (r *conflictRepairer) ciStep(client *github.Client, s github.PRSnapshot, f *github.CIFailure, approve func(context.Context) error) publishedStep {
+	step := r.publishedStep(s.HeadSHA, approve)
+	if step.retryDelay <= 0 {
+		step.retryDelay = mergeCheckRetryDelay
 	}
+	step.confirm = func(ctx context.Context, snap github.PRSnapshot) error {
+		if err := ciMergeable(snap); err != nil {
+			return err
+		}
+		if client == nil {
+			return nil
+		}
+		current, err := client.StillFailed(ctx, r.repo, s, f)
+		if err == nil && !current {
+			return fmt.Errorf("%w: %w: %w", errPublishedStale, errCIObsolete, errCINotCurrent)
+		}
+		return err
+	}
+	return step
+}
+
+func ciMergeable(snap github.PRSnapshot) error {
+	switch {
+	case snap.Conflicting():
+		return fmt.Errorf("%w: %w: %w", errPublishedStale, errCIObsolete, errCIConflict)
+	case !snap.MergeableKnown():
+		return errCIMergeUnknown
+	}
+	return nil
 }

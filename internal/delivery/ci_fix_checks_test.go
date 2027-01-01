@@ -392,6 +392,11 @@ func useIdleCI(t *testing.T, e *ciCheckFixture, branch string) (*publishedRepair
 	t.Setenv("CI_RUNS", runs)
 	p := idleRepairOf(e.readyRepairFixture)
 	p.ci = &github.CIFailure{RunID: 7, Attempt: 2, Evidence: "TestBroken"}
+	p.claimCheck = func(issue *github.Issue) claimCheck {
+		return func(ctx context.Context, snap github.PRSnapshot) error {
+			return verifyRepairClaim(ctx, e.worker.claim, "o/r", issue.Number, snap)
+		}
+	}
 	build := p.newRepairer
 	p.newRepairer = func(dir, branch, url, subject string, task taskPrompts, l *slog.Logger) *conflictRepairer {
 		r := build(dir, branch, url, subject, task, l)

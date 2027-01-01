@@ -378,8 +378,10 @@ func newLiveCI(t *testing.T, checks ...[2]string) *liveCI {
 	return c
 }
 
-func (c *liveCI) start() {
-	ctx := readypr.WithHandoff(context.Background(), &readypr.Handoff{Quarantine: func(err error) { c.quarantined = append(c.quarantined, err) }})
+func (c *liveCI) start() { c.startWith(context.Background()) }
+
+func (c *liveCI) startWith(ctx context.Context) {
+	ctx = readypr.WithHandoff(ctx, &readypr.Handoff{Quarantine: func(err error) { c.quarantined = append(c.quarantined, err) }})
 	c.pending.repair = c.worker.run
 	go func() { c.done <- c.pending.Repair(ctx, 2, c.request()) }()
 }
