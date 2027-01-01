@@ -40,6 +40,13 @@ type jobTime struct {
 	Over     float64
 }
 
+func (j jobTime) Excess() string {
+	if excess := fmt.Sprintf("%.2f", j.Over); excess != "0.00" {
+		return excess
+	}
+	return "<0.01"
+}
+
 type summary struct {
 	Enforced bool
 	Budget   float64
@@ -175,7 +182,7 @@ func summarize(jobs []part, records map[string]record, attempts map[string]int, 
 			s.Slowest = measured
 		}
 		if measured.Over > 0 {
-			s.Problems = append(s.Problems, fmt.Sprintf("%s took %.2f s, %.2f s over the budget of %g s", job, r.Seconds, measured.Over, s.Budget))
+			s.Problems = append(s.Problems, fmt.Sprintf("%s took %.2f s, %s s over the budget of %g s", job, r.Seconds, measured.Excess(), s.Budget))
 		}
 		if r.ExitCode != 0 {
 			s.Problems = append(s.Problems, fmt.Sprintf("%s exited with code %d, so its time does not confirm the budget", job, r.ExitCode))

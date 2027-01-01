@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -75,9 +76,11 @@ func checkPackageCoverage(t *testing.T, sharded []string) {
 	}
 	cmd := exec.Command("go", "list", "./...")
 	cmd.Dir = filepath.Join("..", "..")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
 	listing, err := cmd.Output()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("go list ./...: %v\n%s", err, &stderr)
 	}
 	s := suite{
 		packages: shardedPackages,
@@ -183,7 +186,9 @@ func TestWorkflowEnforcesTheBudgetOnlyInPullRequests(t *testing.T) {
 	for _, check := range []string{
 		"    name: test-budget\n",
 		"    needs: [test-delivery, test-root, test-git, test-rest]\n",
-		"    if: always()\n",
+		"    if: always()\n" +
+			"    continue-on-error: ${{ !(github.event_name == 'pull_request' && !inputs.full) }}\n" +
+			"    runs-on: ubuntu-latest\n",
 		"        id: download\n" +
 			"        continue-on-error: true\n" +
 			"        uses: actions/download-artifact@",

@@ -120,7 +120,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9]
     runs-on: ubuntu-latest
     # test-budget accepts only a record of the attempt in which the shard last ran. The runner skips empty outputs.
     outputs:
@@ -131,6 +131,8 @@ jobs:
       delivery-5: ${{ matrix.shard == 5 && github.run_attempt || '' }}
       delivery-6: ${{ matrix.shard == 6 && github.run_attempt || '' }}
       delivery-7: ${{ matrix.shard == 7 && github.run_attempt || '' }}
+      delivery-8: ${{ matrix.shard == 8 && github.run_attempt || '' }}
+      delivery-9: ${{ matrix.shard == 9 && github.run_attempt || '' }}
     env:
       GO_CACHE_JOB: go-test-delivery-${{ matrix.shard }}
     steps:
@@ -291,6 +293,7 @@ jobs:
     name: test-budget
     needs: [test-delivery, test-root, test-git, test-rest]
     if: always()
+    continue-on-error: ${{ !(github.event_name == 'pull_request' && !inputs.full) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -313,7 +316,7 @@ jobs:
           RESULTS: ${{ join(needs.*.result, ' ') }}
           ATTEMPTS: ${{ toJSON(needs.*.outputs) }}
           DOWNLOAD: ${{ steps.download.outcome }}
-        run: go run ./scripts/testshard budget -enforce="$ENFORCE" -records "$RUNNER_TEMP/test-times" -results "$RESULTS" -attempts "$ATTEMPTS" -download "$DOWNLOAD" -summary "$GITHUB_STEP_SUMMARY" delivery/7 root/4 git/2 rest
+        run: go run ./scripts/testshard budget -enforce="$ENFORCE" -records "$RUNNER_TEMP/test-times" -results "$RESULTS" -attempts "$ATTEMPTS" -download "$DOWNLOAD" -summary "$GITHUB_STEP_SUMMARY" delivery/9 root/4 git/2 rest
 
   runtime-path:
     name: restricted runtime PATH (${{ matrix.os }})

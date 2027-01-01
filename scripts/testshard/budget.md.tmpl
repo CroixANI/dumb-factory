@@ -10,7 +10,7 @@ Report only. The budget of {{.Budget}} seconds for each test job applies only to
 | --- | --- | ---: | ---: | ---: | ---: |
 {{range .Jobs -}}
 {{if .Recorded -}}
-| {{.Job}} | {{.Mode}} | {{printf "%.2f" .Seconds}} | {{$.Budget}} | {{if .Over}}**{{printf "%.2f" .Over}}**{{else}}0{{end}} | {{.ExitCode}} |
+| {{.Job}} | {{.Mode}} | {{printf "%.2f" .Seconds}} | {{$.Budget}} | {{if .Over}}**{{.Excess}}**{{else}}0{{end}} | {{.ExitCode}} |
 {{else -}}
 | {{.Job}} | no record | - | {{$.Budget}} | - | - |
 {{end -}}

@@ -68,7 +68,7 @@ The `test` job passes only when all these parallel jobs succeed:
 
 | Jobs | Tests |
 | --- | --- |
-| `test delivery (1/7)` to `(7/7)` | `internal/delivery` |
+| `test delivery (1/9)` to `(9/9)` | `internal/delivery` |
 | `test root (1/4)` to `(4/4)` | the root package |
 | `test git (1/2)` to `(2/2)` | `internal/git` |
 | `test other packages` | every other package |
@@ -97,8 +97,8 @@ In a pull request, `test-budget` fails when a job takes more than 120 seconds,
 has no valid time record from its latest attempt or does not succeed. It also
 fails when the download of the records fails. It is not a required check. It never
 stops the tests. Pushes to `main`, manual runs and releases have no time limit.
-There `test-budget` only reports the times. The nightly workflow does not
-measure the budget.
+There `test-budget` only reports the times, and a failure of the job itself does
+not fail the workflow. The nightly workflow does not measure the budget.
 
 If a job exceeds the budget, make its tests faster or split it into more parts.
 Change the `matrix.shard` list and the `outputs` of the job and the part counts in

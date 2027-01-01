@@ -218,6 +218,38 @@ func TestBudget(t *testing.T) {
 	}
 }
 
+func TestBudgetShowsEveryExcess(t *testing.T) {
+	for _, tt := range []struct {
+		seconds      float64
+		time, excess string
+	}{
+		{120.001, "120.00", "<0.01"},
+		{120.004, "120.00", "<0.01"},
+		{120.006, "120.01", "0.01"},
+		{120.01, "120.01", "0.01"},
+	} {
+		dir := t.TempDir()
+		if err := (record{"test other packages", "short", tt.seconds, 0, 1}).write(filepath.Join(dir, "time.json")); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(t.TempDir(), "summary.md")
+		var out bytes.Buffer
+		code := checkBudget([]string{"-enforce", "-records", dir, "-attempts", firstAttempt, "-download", "success", "-summary", path, "rest"}, &out)
+		problem := "test other packages took " + tt.time + " s, " + tt.excess + " s over the budget of 120 s"
+		if got, want := annotations(out.String()), []string{"::error title=Test budget::" + problem}; code != 1 || !slices.Equal(got, want) {
+			t.Errorf("%g s: exit code = %d, annotations = %q, want %q", tt.seconds, code, got, want)
+		}
+		row := "| test other packages | short | " + tt.time + " | 120 | **" + tt.excess + "** | 0 |"
+		for name, text := range map[string]string{"log": out.String(), "summary": testcmd.Read(path)} {
+			for _, want := range []string{row, "- " + problem} {
+				if !strings.Contains(text, want) {
+					t.Errorf("%g s: the %s lacks %q:\n%s", tt.seconds, name, want, text)
+				}
+			}
+		}
+	}
+}
+
 func TestBudgetRejectsMalformedRecords(t *testing.T) {
 	for _, tt := range []struct{ name, data, problem string }{
 		{"only the job and the time", `{"job": "test other packages", "seconds": 30}`, "the mode is unknown"},
