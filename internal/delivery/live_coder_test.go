@@ -25,6 +25,7 @@ const (
 	liveEdit      = "edit"
 	liveQuota     = "quota"
 	liveEditQuota = "edit then quota"
+	liveEditMerge = "edit then merge"
 )
 
 func nextLiveAction(c testcmd.Command, name string) string {
@@ -60,10 +61,18 @@ func runLiveCoder(c testcmd.Command) int {
 	if events := os.Getenv("FIXTURE_EVENTS"); events != "" {
 		testcmd.Write(events+".branch", branch)
 	}
-	if action == liveEdit || action == liveEditQuota {
+	if action == liveEditMerge {
+		git := func(args ...string) string {
+			out, err := exec.Command("git", append([]string{"-c", "user.name=x", "-c", "user.email=x@example.com"}, args...)...).Output()
+			testcmd.Must(err)
+			return strings.TrimSpace(string(out))
+		}
+		git("merge", "-q", "--no-ff", "--no-commit", git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "someone else"))
+	}
+	if action != liveQuota {
 		testcmd.Append(name+".txt", name+"\n")
 	}
-	if action != liveEdit {
+	if action == liveQuota || action == liveEditQuota {
 		fmt.Println(limitEnvelope)
 		return 1
 	}

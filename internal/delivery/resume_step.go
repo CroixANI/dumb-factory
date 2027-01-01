@@ -324,6 +324,12 @@ func (s *ResumeStep) verifyClean(ctx context.Context, in ResumeStepInput, wt *gi
 	if err != nil {
 		return co, err
 	}
+	switch op, err := s.checker().UnfinishedOperation(ctx, wt.Path()); {
+	case err != nil:
+		return co, fmt.Errorf("rule out an unfinished Git operation: %w", err)
+	case op != "":
+		return co, fmt.Errorf("the checkout has an unfinished %s", op)
+	}
 	switch reason, err := s.checker().UncommittedWork(ctx, wt.Path()); {
 	case err != nil:
 		return co, fmt.Errorf("read the checkout status: %w", err)
@@ -405,6 +411,9 @@ func (s *ResumeStep) harness(ctx context.Context, logger *slog.Logger, in Resume
 				return false
 			}
 			continue
+		case errors.Is(err, git.ErrCheckoutMoved) && ctx.Err() == nil:
+			res.stop(ResumeStepRefused, ResumeStepCheckout, fmt.Errorf("%w: %w", errCoderHandoff, err))
+			return false
 		case runner.IsNotStarted(err):
 			if ctx.Err() != nil {
 				res.stop(ResumeStepCanceled, ResumeStepStopRequested, err)
@@ -477,6 +486,9 @@ func (s *ResumeStep) fix(ctx context.Context, logger *slog.Logger, in ResumeStep
 			session = nil
 			if coder == nil {
 				coder = s.NewCoder(d.Round)
+				if fix, ok := coder.(reviewFixCoder); ok {
+					fix.edits.Expect(in.Branch, d.HeadSHA)
+				}
 			}
 			return nil
 		}
@@ -498,6 +510,13 @@ func (s *ResumeStep) fix(ctx context.Context, logger *slog.Logger, in ResumeStep
 		return
 	}
 	var retryNote string
+	edited := false
+	refuse := func(ctx context.Context, err error) error {
+		if err == nil || turn == nil || ctx.Err() != nil || shutdown.IsStopped(err) {
+			return err
+		}
+		return fmt.Errorf("%w: worktree %s: %w", errCoderHandoff, wt.Path(), err)
+	}
 	verify := func(ctx context.Context, interrupted bool) error {
 		former := session
 		if turn.refresh() {
@@ -507,22 +526,21 @@ func (s *ResumeStep) fix(ctx context.Context, logger *slog.Logger, in ResumeStep
 			}
 		}
 		retryNote = ""
-		if former != nil || session != nil {
-			err := s.strict(ctx, in, wt, d.HeadSHA)
-			if err != nil && turn != nil && interrupted && ctx.Err() == nil {
-				return fmt.Errorf("%w: worktree %s: %w", errCoderHandoff, wt.Path(), err)
+		if !edited || former != nil || session != nil {
+			if err := s.strict(ctx, in, wt, d.HeadSHA); err != nil {
+				return refuse(ctx, err)
 			}
-			if err == nil && interrupted && session == nil {
+			edited = false
+			if interrupted && session == nil {
 				retryNote = reviewFixResume(d.HeadSHA)
 			}
-			return err
+			return nil
 		}
-		if err := s.checker().VerifyRepairCheckout(ctx, wt.Path(), s.Config.Repo, in.Branch, d.HeadSHA); err != nil || !interrupted {
-			return err
+		err := s.checker().VerifyRepairCheckout(ctx, wt.Path(), s.Config.Repo, in.Branch, d.HeadSHA)
+		if err == nil {
+			retryNote, err = reviewFixRetryPrompt(ctx, coder, wt.Path(), in.Branch, d.HeadSHA)
 		}
-		var err error
-		retryNote, err = reviewFixRetryPrompt(ctx, coder, wt.Path(), in.Branch, d.HeadSHA)
-		return err
+		return refuse(ctx, err)
 	}
 	ok := s.harness(turn.enter(ctx), logger, in, res, func() string { return turn.provider(s.CoderProvider) }, roleFix, func(ctx context.Context, interrupted bool) error {
 		p := prompt
@@ -535,6 +553,8 @@ func (s *ResumeStep) fix(ctx context.Context, logger *slog.Logger, in ResumeStep
 			return errors.Join(err, session.close())
 		}
 		resp, err = coder.Run(ctx, p+retryNote, wt.Path())
+		_, stopped := runner.AsQuotaError(err)
+		edited = edited || (stopped && !errors.Is(err, errProviderPaused))
 		return err
 	}, verify)
 	if !ok {

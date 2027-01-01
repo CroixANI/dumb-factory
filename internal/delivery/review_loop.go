@@ -472,7 +472,10 @@ func (l *reviewLoop) review(ctx context.Context, logger *slog.Logger, round, max
 			logger.Error("reviewer failed", "err", err)
 			return nil, l.escalate(ctx, logger, round, maxRounds, reviewerFailed), false
 		}
-		if outcome, ok := l.awaitResume(ctx, logger, round, maxRounds, turn.agent.Provider, roleReview, a.head, err); !ok {
+		if outcome, ok := l.awaitResume(ctx, logger, turn.agent.Provider, roleReview, a.head, err); !ok {
+			return nil, outcome, false
+		}
+		if outcome, ok := l.revalidatePR(ctx, logger, round, maxRounds, a.head, pauseHeadMoved); !ok {
 			return nil, outcome, false
 		}
 		logger.Info("resuming interrupted review after provider quota pause", "reviewer_provider", turn.current().Provider, "attempt", attempt+1)
@@ -594,12 +597,21 @@ func (l *reviewLoop) runFix(ctx context.Context, logger *slog.Logger, round, max
 	prompt := fixPrompt
 	turn := newCoderTurn(ctx, l.agents)
 	var resp *runner.CoderResult
-	resumed := false
+	resumed, edited := false, false
+	evidenced := l.checkpoint.authorizesFix(round, publishedSHA)
+	revalidate := func(moved escalationReason) (reviewOutcome, bool) {
+		outcome, ok := l.revalidateFix(ctx, logger, round, maxRounds, publishedSHA, comment, evidenced, moved)
+		if !ok && turn != nil && ctx.Err() == nil {
+			_ = l.handoff.admitHeadless(ctx, logger, l.workDir, l.branch, publishedSHA)
+		}
+		return outcome, ok
+	}
 	for attempt := 1; ; attempt++ {
 		err := l.selectFixTransport(ctx, turn, publishedSHA)
 		if err != nil {
 			return nil, l.rejectWrite(ctx, logger, round, maxRounds, fixFailed, err), false
 		}
+		evidenced, edited = evidenced || l.session != nil, edited && l.session == nil
 		if l.session == nil {
 			if coder == nil {
 				coder = l.newCoder(round)
@@ -624,17 +636,22 @@ func (l *reviewLoop) runFix(ctx context.Context, logger *slog.Logger, round, max
 		}
 		if errors.Is(err, acp.ErrCoderDisconnected) && ctx.Err() == nil {
 			logger.Info("revalidating review fix after retained coder disconnected")
-			if outcome, ok := l.refreshFixCoder(ctx, logger, round, maxRounds, turn, coder, publishedSHA, true); !ok {
+			if turn != nil {
+				if outcome, ok := revalidate(headChanged); !ok {
+					return nil, outcome, false
+				}
+			}
+			if outcome, ok := l.refreshFixCoder(ctx, logger, round, maxRounds, turn, coder, publishedSHA, true, false); !ok {
 				return nil, outcome, false
 			}
 			continue
 		}
 		if errors.Is(err, errCoderChanged) {
 			logger.Info("coder settings changed before launch; rechecking the review fix")
-			if outcome, ok := l.revalidatePR(ctx, logger, round, maxRounds, publishedSHA, headChanged); !ok {
+			if outcome, ok := revalidate(headChanged); !ok {
 				return nil, outcome, false
 			}
-			if outcome, ok := l.refreshFixCoder(ctx, logger, round, maxRounds, turn, coder, publishedSHA, resumed); !ok {
+			if outcome, ok := l.refreshFixCoder(ctx, logger, round, maxRounds, turn, coder, publishedSHA, resumed, edited); !ok {
 				return nil, outcome, false
 			}
 			continue
@@ -653,11 +670,14 @@ func (l *reviewLoop) runFix(ctx context.Context, logger *slog.Logger, round, max
 			}
 		}
 		provider := turn.provider(l.coderProvider)
-		if outcome, ok := l.awaitResume(turn.enter(ctx), logger, round, maxRounds, provider, roleFix, publishedSHA, err); !ok {
+		if outcome, ok := l.awaitResume(turn.enter(ctx), logger, provider, roleFix, publishedSHA, err); !ok {
 			return nil, outcome, false
 		}
-		resumed = resumed || !skipped
-		if outcome, ok := l.refreshFixCoder(ctx, logger, round, maxRounds, turn, coder, publishedSHA, resumed); !ok {
+		if outcome, ok := revalidate(pauseHeadMoved); !ok {
+			return nil, outcome, false
+		}
+		resumed, edited = resumed || !skipped, l.session == nil && (edited || !skipped)
+		if outcome, ok := l.refreshFixCoder(ctx, logger, round, maxRounds, turn, coder, publishedSHA, resumed, edited); !ok {
 			return nil, outcome, false
 		}
 		prompt = fixPrompt
@@ -689,7 +709,7 @@ func (l *reviewLoop) selectFixTransport(ctx context.Context, turn *agentTurn, he
 	return err
 }
 
-func (l *reviewLoop) refreshFixCoder(ctx context.Context, logger *slog.Logger, round, maxRounds int, turn *agentTurn, coder runner.Coder, head string, interrupted bool) (reviewOutcome, bool) {
+func (l *reviewLoop) refreshFixCoder(ctx context.Context, logger *slog.Logger, round, maxRounds int, turn *agentTurn, coder runner.Coder, head string, interrupted, edited bool) (reviewOutcome, bool) {
 	if turn == nil {
 		return 0, true
 	}
@@ -700,12 +720,12 @@ func (l *reviewLoop) refreshFixCoder(ctx context.Context, logger *slog.Logger, r
 	if retained || (interrupted && l.session != nil) {
 		return l.admitFixHandoff(ctx, logger, round, maxRounds, head)
 	}
-	return l.admitHeadlessFix(ctx, logger, round, maxRounds, coder, head, interrupted)
+	return l.admitHeadlessFix(ctx, logger, round, maxRounds, coder, head, edited)
 }
 
-func (l *reviewLoop) admitHeadlessFix(ctx context.Context, logger *slog.Logger, round, maxRounds int, coder runner.Coder, head string, interrupted bool) (reviewOutcome, bool) {
+func (l *reviewLoop) admitHeadlessFix(ctx context.Context, logger *slog.Logger, round, maxRounds int, coder runner.Coder, head string, edited bool) (reviewOutcome, bool) {
 	var err error
-	if fix, ok := coder.(reviewFixCoder); ok && interrupted && fix.begun() {
+	if fix, ok := coder.(reviewFixCoder); ok && edited && fix.begun() {
 		if _, err = reviewFixRetryPrompt(ctx, coder, l.workDir, l.branch, head); err != nil && ctx.Err() == nil && !shutdown.IsStopped(err) {
 			err = l.handoff.refuseHandoff(logger, l.workDir, err)
 		}
@@ -782,7 +802,7 @@ func isQuotaPause(err error) bool {
 	return errors.Is(err, errProviderPaused)
 }
 
-func (l *reviewLoop) awaitResume(ctx context.Context, logger *slog.Logger, round, maxRounds int, provider, role, publishedSHA string, cause error) (reviewOutcome, bool) {
+func (l *reviewLoop) awaitResume(ctx context.Context, logger *slog.Logger, provider, role, publishedSHA string, cause error) (reviewOutcome, bool) {
 	qe, _ := runner.AsQuotaError(cause)
 	attrs := []any{"provider", provider, "role", role, "head_sha", publishedSHA}
 	if qe != nil {
@@ -800,7 +820,37 @@ func (l *reviewLoop) awaitResume(ctx context.Context, logger *slog.Logger, round
 	if err := l.waitProvider(ctx, provider); err != nil || ctx.Err() != nil {
 		return reviewCanceled, false
 	}
-	return l.revalidatePR(ctx, logger, round, maxRounds, publishedSHA, pauseHeadMoved)
+	return 0, true
+}
+
+func (l *reviewLoop) revalidateFix(ctx context.Context, logger *slog.Logger, round, maxRounds int, publishedSHA, comment string, evidenced bool, moved escalationReason) (reviewOutcome, bool) {
+	step := publishedStep{pr: l.publication(), head: publishedSHA, snapshot: l.snapshot, verifyClaim: l.verifyClaim, retryDelay: l.retryDelay}
+	if _, err := step.await(ctx, logger); err != nil {
+		if shutdown.IsStopped(err) {
+			return reviewCanceled, false
+		}
+		return l.rejectWrite(ctx, logger, round, maxRounds, moved, err), false
+	}
+	delay := l.retryDelay
+	if delay <= 0 {
+		delay = time.Second
+	}
+	for evidenced {
+		err := l.checkpoint.verifyFixComment(ctx, round, publishedSHA, comment)
+		switch {
+		case ctx.Err() != nil:
+			return reviewCanceled, false
+		case err == nil:
+			return 0, true
+		case !errors.Is(err, errFixCommentUnread):
+			return l.rejectWrite(ctx, logger, round, maxRounds, fixFailed, errors.Join(errPRWriteBlocked, err)), false
+		}
+		logger.Warn("could not revalidate the review comment before the next fix attempt; retrying", "err", err, "wait", delay.String())
+		if shutdown.Sleep(ctx, delay) != nil {
+			return reviewCanceled, false
+		}
+	}
+	return 0, true
 }
 
 func (l *reviewLoop) revalidatePR(ctx context.Context, logger *slog.Logger, round, maxRounds int, publishedSHA string, moved escalationReason) (reviewOutcome, bool) {

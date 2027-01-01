@@ -46,7 +46,7 @@ func (a ciAttempt) run(ctx context.Context, prompt string) (*runner.CoderResult,
 		case stopped && !skipped:
 			interrupted = true
 		case interrupted && (skipped || changed):
-		case interrupted && errors.Is(err, git.ErrCheckoutMoved):
+		case errors.Is(err, git.ErrCheckoutMoved):
 			return nil, a.r.handoff.refuseHandoff(a.logger, a.r.workDir, err)
 		default:
 			return resp, err

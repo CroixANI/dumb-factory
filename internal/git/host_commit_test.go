@@ -254,3 +254,72 @@ func TestEditSessionRefusesAnUnexpectedCheckout(t *testing.T) {
 		t.Fatalf("continued edits on a moved head = %v", err)
 	}
 }
+
+func TestUnfinishedMergeWithAnUnchangedTreeIsRefusedAndHeld(t *testing.T) {
+	clone, _ := gittest.NewOriginClone(t)
+	m, err := newWorktreeManager(clone, t.TempDir(), "o", "r", time.Now(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	dir, err := m.Prepare(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	git := func(args ...string) string { return gittest.Git(t, dir, false, args...) }
+	git("remote", "set-url", "origin", "https://github.com/o/r.git")
+	base := git("rev-parse", "HEAD")
+	merge := func() {
+		git("merge", "-q", "--no-ff", "--no-commit", git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "someone else"))
+		if status := git("status", "--porcelain"); status != "" {
+			t.Fatalf("status = %q", status)
+		}
+	}
+
+	merge()
+	if err := m.VerifyIssueWorktree(ctx, 1, "o/r", base); err == nil || !strings.Contains(err.Error(), "unfinished merge") {
+		t.Fatalf("detached checkout = %v", err)
+	}
+	if _, _, err := m.EditSession("o/r", "work/issue-1-", "claude").Begin(ctx, dir); !errors.Is(err, ErrCheckoutMoved) || git("branch", "--show-current") != "" {
+		t.Fatalf("fresh edits = %v", err)
+	}
+	git("merge", "--abort")
+
+	session := m.EditSession("o/r", "work/issue-1-", "claude")
+	branch, commit, err := session.Begin(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	merge()
+	for name, check := range map[string]func() error{
+		"headless checkout": func() error { return m.VerifyHeadlessWorktree(ctx, dir, "o/r", branch, base) },
+		"branch checkout":   func() error { return m.VerifyBranchWorktree(ctx, dir, "o/r", branch, base) },
+		"issue branch": func() error {
+			_, err := m.VerifyIssueBranch(ctx, 1, "o/r", branch, base)
+			return err
+		},
+	} {
+		if err := check(); err == nil || !strings.Contains(err.Error(), "unfinished merge") {
+			t.Errorf("%s = %v", name, err)
+		}
+	}
+	if _, err := session.ImplementationSnapshot(ctx, dir); !errors.Is(err, ErrCheckoutMoved) {
+		t.Errorf("snapshot = %v", err)
+	}
+	gittest.WriteFile(t, dir, "new.txt", "edit\n")
+	if err := commit(ctx, []string{"new.txt"}, "edit"); !errors.Is(err, ErrCheckoutMoved) {
+		t.Errorf("commit = %v", err)
+	}
+	if err := os.Remove(filepath.Join(dir, "new.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Cleanup(1); !errors.Is(err, ErrWorktreeRetained) {
+		t.Errorf("cleanup = %v", err)
+	}
+	if err := m.Close(); err == nil || !strings.Contains(err.Error(), dir) {
+		t.Errorf("close = %v", err)
+	}
+	if git("rev-parse", "HEAD") != base || git("rev-parse", "-q", "--verify", "MERGE_HEAD") == "" {
+		t.Error("the held merge changed")
+	}
+}

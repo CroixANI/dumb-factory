@@ -75,6 +75,9 @@ func (s *EditSession) Begin(ctx context.Context, dir string) (string, func(conte
 	if err = checkEditHooks(ctx, m, dir); err != nil {
 		return "", nil, err
 	}
+	if err = refuseUnfinished(private); err != nil {
+		return "", nil, err
+	}
 	if s.strict {
 		reason, err := s.pendingEdits(ctx, dir)
 		if err != nil {
@@ -161,6 +164,17 @@ func (s *EditSession) verifyExpected(ctx context.Context, dir string) error {
 	return nil
 }
 
+func refuseUnfinished(private string) error {
+	op, err := unfinishedOperation(private)
+	if err != nil {
+		return fmt.Errorf("rule out an unfinished Git operation: %w", err)
+	}
+	if op != "" {
+		return fmt.Errorf("%w: a %s is in progress", ErrCheckoutMoved, op)
+	}
+	return nil
+}
+
 func (s *EditSession) verifyBase(ctx context.Context) error {
 	return s.verifyBaseWith(ctx, s.manager.runGit)
 }
@@ -168,6 +182,9 @@ func (s *EditSession) verifyBase(ctx context.Context) error {
 func (s *EditSession) verifyBaseWith(ctx context.Context, git Runner) error {
 	run := func(args ...string) (string, error) { return git(ctx, s.dir, args...) }
 	before := s.checkout
+	if err := refuseUnfinished(s.private); err != nil {
+		return err
+	}
 	branch, err := run("symbolic-ref", "--quiet", "HEAD")
 	if err != nil || branch != BranchRef(before.Branch) {
 		return errors.New("edit branch changed")

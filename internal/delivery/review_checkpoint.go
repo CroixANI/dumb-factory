@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -115,8 +116,24 @@ func (c *reviewCheckpoint) recordsFix() bool {
 	return c != nil && !c.disabled && !c.superseded && c.rec.Revision > 0 && c.rec.Phase == store.ReviewPhaseFix
 }
 
+var errFixCommentUnread = errors.New("could not read the review comment that authorizes the coder fix")
+
+func (c *reviewCheckpoint) canVerifyFix(round int, head string) bool {
+	return c.recordsFix() && c.reads.usable() && c.rec.Round == round && c.rec.HeadSHA == head
+}
+
+func confirmedComment(e store.ReviewEffect) bool {
+	return e.Kind == store.ReviewEffectComment && e.State == store.ReviewEffectConfirmed && e.CommentID != ""
+}
+
+func (c *reviewCheckpoint) authorizesFix(round int, head string) bool {
+	return c.canVerifyFix(round, head) && slices.ContainsFunc(c.rec.Effects, func(e store.ReviewEffect) bool {
+		return confirmedComment(e) && e.Round == round && e.HeadSHA == head
+	})
+}
+
 func (c *reviewCheckpoint) verifyFixComment(ctx context.Context, round int, head, visible string) error {
-	if !c.recordsFix() || !c.reads.usable() || c.rec.Round != round || c.rec.HeadSHA != head {
+	if !c.canVerifyFix(round, head) {
 		return errors.New("missing verified review fix checkpoint")
 	}
 	rec, err := c.records.Load(c.pr)
@@ -136,12 +153,15 @@ func (c *reviewCheckpoint) verifyFixComment(ctx context.Context, round int, head
 		return err
 	}
 	for _, e := range c.rec.Effects {
-		if e.Key == key && e.State == store.ReviewEffectConfirmed && e.CommentID != "" {
+		if e.Key == key && confirmedComment(e) {
 			readCtx, cancel := context.WithTimeout(ctx, hostcmd.DefaultTimeout)
 			defer cancel()
 			id, reason := c.findComment(readCtx, &pendingComment{marker: marker, key: key, body: body}, head)
 			if reason == "" && id == e.CommentID {
 				return nil
+			}
+			if reason == reasonReadFailed {
+				return errFixCommentUnread
 			}
 			break
 		}

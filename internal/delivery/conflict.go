@@ -631,19 +631,27 @@ func (r *conflictRepairer) revalidateAfterPause(ctx context.Context, logger *slo
 		}
 		if r.prURL != "" {
 			pr := r.publication()
+			head := r.remoteHead(mc)
 			snap, err := readPRSnapshot(ctx, pr, r.snapshot)
+			if err == nil {
+				if res := r.publishedCheckResult(ctx, head, pr.admit(snap, head)); res != gateClean {
+					return res
+				}
+				if r.verifyClaim != nil {
+					err = r.verifyClaim(ctx, snap)
+				}
+			}
+			refusal := refusedStep(err)
 			switch {
 			case ctx.Err() != nil:
 				return gateCanceled
+			case errors.Is(refusal, errPublishedStale):
+				return r.publishedCheckResult(ctx, head, refusal)
 			case err != nil:
 				if retry(err) == gateCanceled {
 					return gateCanceled
 				}
 				continue
-			}
-			head := r.remoteHead(mc)
-			if res := r.publishedCheckResult(ctx, head, pr.admit(snap, head)); res != gateClean {
-				return res
 			}
 		}
 		if r.verifyRepair != nil {

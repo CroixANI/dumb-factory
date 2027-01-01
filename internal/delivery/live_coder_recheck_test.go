@@ -37,13 +37,25 @@ func checkoutChanges() map[string]func(*testing.T, string) {
 		"moved HEAD": func(t *testing.T, dir string) {
 			gitFixture(t, dir, "commit", "-q", "--allow-empty", "-m", "someone else")
 		},
-		"new file": func(t *testing.T, dir string) { writeFixture(t, dir, "foreign.txt", "keep\n") },
+		"pending merge": startMerge,
+		"new file":      func(t *testing.T, dir string) { writeFixture(t, dir, "foreign.txt", "keep\n") },
+	}
+}
+
+func startMerge(t *testing.T, dir string) {
+	t.Helper()
+	before := gitFixture(t, dir, "status", "--porcelain")
+	other := gitFixture(t, dir, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "someone else")
+	gitFixture(t, dir, "merge", "-q", "--no-ff", "--no-commit", other)
+	if status := gitFixture(t, dir, "status", "--porcelain"); status != before {
+		t.Fatalf("the merge changed the tree: %s", status)
 	}
 }
 
 func checkoutState(t *testing.T, dir string) string {
 	t.Helper()
-	return gitFixture(t, dir, "rev-parse", "--symbolic-full-name", "HEAD") + " " + gitFixture(t, dir, "rev-parse", "HEAD") + "\n" +
+	merge, _ := gitFixtureErr(dir, "rev-parse", "-q", "--verify", "MERGE_HEAD")
+	return merge + "\n" + gitFixture(t, dir, "rev-parse", "--symbolic-full-name", "HEAD") + " " + gitFixture(t, dir, "rev-parse", "HEAD") + "\n" +
 		gitFixture(t, dir, "status", "--porcelain", "--untracked-files=all")
 }
 
@@ -85,7 +97,7 @@ func TestFreshHeadlessFixVerifiesTheCheckoutAfterAnACPPause(t *testing.T) {
 }
 
 func TestInterruptedHeadlessFixVerifiesItsRetainedEdits(t *testing.T) {
-	for _, name := range []string{"other branch", "moved HEAD"} {
+	for _, name := range []string{"other branch", "moved HEAD", "pending merge"} {
 		t.Run(name, func(t *testing.T) {
 			f := newLiveFix(t, config.AgentConfig{Provider: "claude"})
 			f.plan("claude", liveEditQuota)
@@ -479,8 +491,9 @@ func TestInterruptedCIRepairStopsWhenItIsObsolete(t *testing.T) {
 func TestInterruptedCIRepairKeepsUncertainWork(t *testing.T) {
 	changes := checkoutChanges()
 	for name, change := range map[string]func(*testing.T, *liveCI){
-		"other branch": func(t *testing.T, c *liveCI) { changes["other branch"](t, c.dir) },
-		"moved HEAD":   func(t *testing.T, c *liveCI) { changes["moved HEAD"](t, c.dir) },
+		"other branch":  func(t *testing.T, c *liveCI) { changes["other branch"](t, c.dir) },
+		"moved HEAD":    func(t *testing.T, c *liveCI) { changes["moved HEAD"](t, c.dir) },
+		"pending merge": func(t *testing.T, c *liveCI) { changes["pending merge"](t, c.dir) },
 		"edits of an obsolete repair": func(_ *testing.T, c *liveCI) {
 			c.current.Store(strings.ReplaceAll(c.failedRuns, `"failure"`, `"success"`))
 		},

@@ -281,6 +281,9 @@ func (c *issueChecks) runRepairCoder(ctx context.Context, head, prompt string) (
 			}
 			continue
 		}
+		if turn != nil && errors.Is(err, git.ErrCheckoutMoved) && ctx.Err() == nil {
+			return nil, c.w.refuseHandoff(c.logger, c.dir, err)
+		}
 		if err == nil || !isQuotaPause(err) || ctx.Err() != nil {
 			return resp, err
 		}

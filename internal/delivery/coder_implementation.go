@@ -27,7 +27,7 @@ type implementationRun struct {
 
 func (w *issueWorker) runImplementation(ctx context.Context, logger *slog.Logger, issue *github.Issue, prompt, dir, base string,
 	coder *runner.SubprocessCoder, turn *agentTurn, open sessionOpener,
-) (*runner.CoderResult, *issueCoderSession, error) {
+) (_ *runner.CoderResult, _ *issueCoderSession, err error) {
 	edits := w.wm.EditSession(w.cfg.Repo, fmt.Sprintf("work/issue-%d-", issue.Number), turn.provider(""))
 	edits.Expect("", base)
 	beginEditsAs(coder, edits)
@@ -38,6 +38,11 @@ func (w *issueWorker) runImplementation(ctx context.Context, logger *slog.Logger
 		run.headlessStarted = run.headlessStarted || err == nil
 		return branch, commit, err
 	}
+	defer func() {
+		if err != nil && !errors.Is(err, errCoderHandoff) && edits.Branch() == "" {
+			_ = keepMovedCheckout(w.wm, logger, w.cfg.Repo, dir, "", base)
+		}
+	}()
 	var session *issueCoderSession
 	for {
 		if !turn.usesACP() {
@@ -60,6 +65,9 @@ func (w *issueWorker) runImplementation(ctx context.Context, logger *slog.Logger
 		resp, err := session.run(turn.enter(ctx), stepImplement, issue.Number, dir, "", "", prompt, nil)
 		retry, err := run.afterACP(ctx, err)
 		if !retry {
+			if ctx.Err() == nil && errors.Is(err, git.ErrCheckoutMoved) && !errors.Is(err, errCoderHandoff) {
+				err = w.refuseHandoff(logger, dir, err)
+			}
 			return resp, session, err
 		}
 	}

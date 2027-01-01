@@ -16,6 +16,7 @@ import (
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/prompts"
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/shutdown"
 	"dumb-factory/internal/store"
 )
 
@@ -204,10 +205,15 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 	if err != nil {
 		return github.ArchivePR{}, fmt.Errorf("prepare worktree %s: %w", name, err)
 	}
-	logger.Info("prepared archive worktree", "worktree", dir)
+	base, err := git.NewChecker(nil).ResolveCommit(ctx, dir, "HEAD")
+	if err != nil {
+		return github.ArchivePR{}, fmt.Errorf("read the base of worktree %s: %w", name, err)
+	}
+	logger.Info("prepared archive worktree", "worktree", dir, "base", base)
 
 	coder := a.newCoder(name, logger)
 	edits := configureEdits(coder, a.cfg, a.wm, branch)
+	edits.Expect("", base)
 	loop := archiveCoderLoop{
 		gate:     a.gate,
 		coder:    a.gate.gateCoder(coder, roleArchive),
@@ -218,8 +224,14 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 		resume:   resume,
 		collect:  edits.ImplementationSnapshot,
 		evidence: edits,
+		verifyFresh: func() error {
+			return keepMovedCheckout(a.wm, logger, a.cfg.Repo, dir, edits.Branch(), base)
+		},
 	}
 	res, err := loop.run(context.WithValue(ctx, launchArchiveKey{}, ms), changes)
+	if errors.Is(err, git.ErrCheckoutMoved) || errors.Is(err, errCheckoutUnsafe) {
+		err = refuseCheckout(a.wm, logger, dir, err)
+	}
 	if err != nil {
 		return github.ArchivePR{}, err
 	}
@@ -365,6 +377,8 @@ type archiveCoderLoop struct {
 	resume   ArchiveResumeFunc
 	collect  implementationSnapshot
 	evidence archiveCommitEvidence
+
+	verifyFresh func() error
 }
 
 type archiveAssignment struct {
@@ -431,7 +445,12 @@ func (l archiveCoderLoop) run(ctx context.Context, changes []string) (archiveCod
 	}
 	prompt := render.prompt
 	attemptPrompt := prompt
-	resumed := false
+	resumed, waitedFresh := false, false
+	defer func() {
+		if waitedFresh && l.verifyFresh != nil {
+			_ = l.verifyFresh()
+		}
+	}()
 	turn := l.gate.coderTurn(ctx)
 	for attempt := 1; ; attempt++ {
 		if turn.refresh() {
@@ -439,6 +458,7 @@ func (l archiveCoderLoop) run(ctx context.Context, changes []string) (archiveCod
 		}
 		provider := turn.provider(l.provider)
 		resp, err := l.coder.Run(turn.enter(ctx), attemptPrompt, l.dir)
+		waitedFresh = false
 		if err == nil {
 			result := archiveCoderResult{resp: resp, prompt: prompt, attempt: l.bindAttempt(render.assignment, resumed)}
 			if turn != nil {
@@ -450,10 +470,12 @@ func (l archiveCoderLoop) run(ctx context.Context, changes []string) (archiveCod
 		if (!changed && !isQuotaPause(err)) || l.gate == nil || l.gate.once || l.resume == nil {
 			return archiveCoderResult{}, fmt.Errorf("archive coder run: %w", err)
 		}
+		_, interrupted := runner.AsQuotaError(err)
+		resumed = resumed || interrupted
+		waitedFresh = !resumed
 		if err := ctx.Err(); err != nil {
 			return archiveCoderResult{}, fmt.Errorf("archive quota pause: %w", err)
 		}
-		_, interrupted := runner.AsQuotaError(err)
 		if changed {
 			logger.Info("coder settings changed before launch; rechecking the archive", "attempt", attempt, "worktree", l.dir)
 		} else {
@@ -481,12 +503,20 @@ func (l archiveCoderLoop) run(ctx context.Context, changes []string) (archiveCod
 		}
 		prompt = render.prompt
 		traceFrom(ctx).archiveChanges(plan.Changes)
-		resumed = resumed || interrupted
+		if waitedFresh && l.verifyFresh != nil {
+			if err := l.verifyFresh(); err != nil {
+				waitedFresh = false
+				return archiveCoderResult{}, err
+			}
+		}
 		attemptPrompt = prompt
 		if resumed {
 			snapshot, err := collectEditSnapshot(ctx, l.dir, l.collect, "archive")
+			if shutdown.IsStopped(err) || ctx.Err() != nil {
+				return archiveCoderResult{}, errors.Join(err, ctx.Err())
+			}
 			if err != nil {
-				return archiveCoderResult{}, err
+				return archiveCoderResult{}, fmt.Errorf("%w: %w", errCheckoutUnsafe, err)
 			}
 			attemptPrompt += prompts.ResumeArchive(snapshot)
 		}

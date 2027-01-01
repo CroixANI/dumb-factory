@@ -382,6 +382,9 @@ func (m *WorktreeManager) removeLocked(ctx context.Context, path string) error {
 	if err := m.protectedLocked(path); err != nil {
 		return err
 	}
+	if err := m.holdUnfinishedLocked(ctx, path); err != nil {
+		return err
+	}
 	if err := m.releaseEditsLocked(ctx, path); err != nil {
 		return err
 	}

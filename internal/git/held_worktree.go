@@ -2,7 +2,9 @@ package git
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 )
 
 type HeldError struct {
@@ -27,11 +29,34 @@ func (m *WorktreeManager) Hold(path, reason string) error {
 		}
 		return nil
 	}
+	_ = m.holdLocked(path, reason)
+	return nil
+}
+
+func (m *WorktreeManager) holdLocked(path, reason string) *HeldError {
 	if m.held == nil {
 		m.held = make(map[string]*HeldError)
 	}
 	if m.held[path] == nil {
 		m.held[path] = &HeldError{Path: path, Reason: reason}
 	}
-	return nil
+	return m.held[path]
+}
+
+func (m *WorktreeManager) holdUnfinishedLocked(ctx context.Context, path string) error {
+	if _, err := os.Lstat(path); err != nil {
+		return nil
+	}
+	private, err := m.privateGitDirLocked(ctx, path)
+	if errors.Is(err, errNoPrivateGitDir) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	op, err := unfinishedOperation(private)
+	if err != nil || op == "" {
+		return err
+	}
+	return m.holdLocked(path, "a "+op+" is in progress")
 }

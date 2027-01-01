@@ -86,6 +86,11 @@ func (m *WorktreeManager) verifyWorktree(ctx context.Context, path, repo, branch
 	if head != want {
 		return fmt.Errorf("worktree %s is at %s, want %s %s", path, head, wantName, want)
 	}
+	if op, err := m.operationInProgress(ctx, path); err != nil {
+		return fmt.Errorf("rule out an unfinished Git operation in %s: %w", path, err)
+	} else if op != "" {
+		return fmt.Errorf("worktree %s has an unfinished %s", path, op)
+	}
 	dirty, err := uncleanReason(ctx, m.runGit, path, acceptIgnored)
 	if err != nil {
 		return fmt.Errorf("read the status of %s: %w", path, err)
@@ -140,6 +145,11 @@ func (m *WorktreeManager) VerifyIssueBranch(ctx context.Context, issueNumber int
 	}
 	if co.HeadSHA != head {
 		return VerifiedCheckout{}, fmt.Errorf("worktree %s is at %s, want head %s", path, co.HeadSHA, head)
+	}
+	if op, err := m.operationInProgress(ctx, path); err != nil {
+		return VerifiedCheckout{}, fmt.Errorf("rule out an unfinished Git operation in %s: %w", path, err)
+	} else if op != "" {
+		return VerifiedCheckout{}, fmt.Errorf("worktree %s has an unfinished %s", path, op)
 	}
 	return co, nil
 }
