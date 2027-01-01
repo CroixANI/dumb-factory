@@ -19,7 +19,7 @@ The repository SHALL provide a skill `record-session` for Claude Code and Codex.
 
 #### Scenario: Other sessions of the repository
 - **WHEN** the skill runs without a named folder and the repository has sessions without a record
-- **THEN** only the current session is recorded, and the others are neither counted nor offered
+- **THEN** only the current session's root and its subagents count in one record, and unrelated sessions are neither counted nor offered
 
 ### Requirement: Skill in an orchestrating session
 The skill SHALL describe how an orchestrator records itself and the sessions in the worktrees of the threads it started. It SHALL tell the agent to pass the labels of all tasks that the orchestrator served, and to name only folders made for one task.
@@ -29,7 +29,7 @@ The skill SHALL describe how an orchestrator records itself and the sessions in 
 - **THEN** the orchestrator is recorded as `orchestration`, the author as `coding` and the reviewer as `review`, all with the same label
 
 ### Requirement: Record command
-Without `--cwd`, `dumb-factory session record --provider <name> --category <name>` SHALL record only the session that runs it. It SHALL take the session ID only from the variable that the named harness sets for its commands. Without this variable it SHALL store nothing and say that it must run inside a session. The command SHALL exit with code `2` for a missing or unknown provider or an unknown category. It SHALL offer no option for a session ID. It SHALL make no network or model call.
+Without `--cwd`, `dumb-factory session record --provider <name> [--category <name>]` SHALL select the current session only through the named harness's session variable and record its root. If the variable is absent, it SHALL store nothing and explain how to run it inside a session. The command SHALL exit with code `2` for a missing or unknown provider or an unknown category. It SHALL offer no session ID flag and make no network or model call.
 
 #### Scenario: Two sessions at the same time
 - **WHEN** two sessions of one project are open and one of them runs the command
@@ -40,8 +40,12 @@ Without `--cwd`, `dumb-factory session record --provider <name> --category <name
 - **THEN** only the Codex session is recorded
 
 #### Scenario: Normal terminal
-- **WHEN** the command runs outside a session
+- **WHEN** the named provider's session variable is missing and the caller omits `--cwd`
 - **THEN** it stores nothing and says that it must run inside a session
+
+#### Scenario: Unverified session identity
+- **WHEN** the ID contains path components, the log identifies a different session or the parent chain is incomplete or cyclic
+- **THEN** the command fails without changing a record or guessing another session
 
 #### Scenario: State directory is not writable
 - **WHEN** a sandbox denies the write
@@ -66,6 +70,10 @@ With `--cwd <folder>` the command SHALL record every root session of the provide
 - **WHEN** the folder is inside the runtime directory of a factory, directly or through a link
 - **THEN** the command refuses it and stores nothing
 
+#### Scenario: Missing category for a folder
+- **WHEN** a caller names a folder without a category
+- **THEN** the command exits with code `2` and keeps every record unchanged
+
 #### Scenario: One of three sessions is unreadable
 - **WHEN** the folder has three sessions and one has no readable usage
 - **THEN** two records are stored, and the command says that one session failed and exits with code `1`
@@ -84,6 +92,11 @@ The command SHALL accept an optional label `--task <text>`, which can be repeate
 #### Scenario: Orchestrator with several pull requests
 - **WHEN** an orchestrator is recorded with the labels of two pull requests
 - **THEN** its record holds both labels and its usage once, undivided
+
+#### Scenario: Preserve or clear labels across a folder
+- **WHEN** the operator records a folder again without `--task`
+- **THEN** each root keeps its own labels even when the category changes
+- **AND** a later call with a single empty label clears the labels of each recorded root
 
 #### Scenario: Recorded again without a label
 - **WHEN** a session with a label continues and is recorded again without `--task`
@@ -138,8 +151,21 @@ Recording a session again SHALL replace its record, but never its usage with a s
 - **WHEN** a session is recorded, continues and is recorded again
 - **THEN** one record holds the usage of the whole session
 
+#### Scenario: Category on a repeat
+- **WHEN** a caller omits the category without naming a folder
+- **THEN** an existing record keeps its category and a first recording fails with code `2`
+
+#### Scenario: Smaller reading
+- **WHEN** a session recorded with 140 tokens now reports only 100 and the operator changes the category and task labels
+- **THEN** the record retains the previous usage of 140 tokens, becomes partial and receives the new category and labels
+- **AND** the command warns the operator
+
+#### Scenario: No readable usage on a repeat
+- **WHEN** a repeated recording cannot read any usage
+- **THEN** the command fails and the earlier record stays unchanged, including its category and labels
+
 #### Scenario: Two commands for one session
-- **WHEN** a second command starts while the first one still reads
+- **WHEN** a second command for the same root starts in a subagent while the first one still reads
 - **THEN** the second one fails, and the record holds the result of the first
 
 ### Requirement: No double counting
