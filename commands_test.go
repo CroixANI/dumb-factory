@@ -91,6 +91,12 @@ func runCLICommand(c testcmd.Command) int {
 		default:
 			return 99
 		}
+	case "session-git":
+		testcmd.Append(c.Data[0], "git "+strings.Join(c.Args, " ")+"\n")
+		if len(c.Args) != 6 || c.Arg(0) != "-C" || strings.Join(c.Args[2:], " ") != "remote get-url --all origin" {
+			return 1
+		}
+		fmt.Println(c.Data[1])
 	default:
 		return 99
 	}

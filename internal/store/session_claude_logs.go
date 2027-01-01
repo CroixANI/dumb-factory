@@ -215,19 +215,27 @@ func resolvedSessionFolder(folder string) string {
 }
 
 func ReadClaudeSessionTreeUsage(home, sessionID string, checkFolder func(string) error) (ClaudeSessionUsage, error) {
-	logs, err := ListClaudeLogs(home)
+	tree, err := ResolveClaudeSessionTree(home, sessionID, checkFolder)
 	if err != nil {
 		return ClaudeSessionUsage{}, err
 	}
-	tree, err := ResolveSessionTree(SessionLogIndex{
+	return ReadClaudeTreeUsage(tree)
+}
+
+func ResolveClaudeSessionTree(home, sessionID string, checkFolder func(string) error) (SessionTree, error) {
+	logs, err := ListClaudeLogs(home)
+	if err != nil {
+		return SessionTree{}, err
+	}
+	return ResolveSessionTree(SessionLogIndex{
 		Paths:       logs.Paths,
 		NamedID:     claudeLogID,
 		ReadMeta:    ReadClaudeLogMeta,
 		CheckFolder: checkFolder,
 	}, sessionID)
-	if err != nil {
-		return ClaudeSessionUsage{}, err
-	}
+}
+
+func ReadClaudeTreeUsage(tree SessionTree) (ClaudeSessionUsage, error) {
 	reader := newClaudeTotalsReader()
 	if err := readClaudeLogFile(reader, tree.Root); err != nil {
 		return ClaudeSessionUsage{}, err
