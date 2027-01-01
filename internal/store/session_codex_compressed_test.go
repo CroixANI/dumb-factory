@@ -173,3 +173,28 @@ func TestListCodexFolderSessionsWarnsAboutUnidentifiableLogs(t *testing.T) {
 		t.Fatal("an unreadable directory did not warn about missing sessions")
 	}
 }
+
+func TestListCodexFolderSessionsWarnsAboutRootsWithoutFolder(t *testing.T) {
+	for name, meta := range map[string]string{
+		"missing": `{"id":"b-nowhere","source":"cli"}`,
+		"null":    `{"id":"b-nowhere","cwd":null,"source":"cli"}`,
+		"empty":   `{"id":"b-nowhere","cwd":"","source":"cli"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := writeCodexTestHome(t,
+				codexTestSession{dir: codexTestActive, started: "09-00-00", id: "a-root", cwd: "/work/a"},
+				codexTestSession{dir: codexTestActive, started: "09-01-00", id: "c-child", parent: "a-root"},
+				codexTestSession{dir: codexTestArchived, started: "09-02-00", id: "b-nowhere",
+					head: `{"type":"session_meta","payload":` + meta + `}`},
+			)
+			found, err := ListCodexFolderSessions(home, func(folder string) bool { return folder == "/work/a" })
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := CodexFolderSessions{RootIDs: []string{"a-root"}, Unidentified: 1}
+			if !reflect.DeepEqual(found, want) || !found.MayMissSessions() {
+				t.Fatalf("folder sessions = %+v, want %+v with a warning", found, want)
+			}
+		})
+	}
+}

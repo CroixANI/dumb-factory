@@ -23,7 +23,10 @@ func ListCodexFolderSessions(home string, inFolder func(folder string) bool) (Co
 		switch {
 		case err != nil || meta.ID != codexLogID(path):
 			found.Unidentified++
-		case meta.ParentID == "" && inFolder(meta.Folder):
+		case meta.ParentID != "":
+		case meta.Folder == "":
+			found.Unidentified++
+		case inFolder(meta.Folder):
 			found.RootIDs = append(found.RootIDs, meta.ID)
 		}
 	}
