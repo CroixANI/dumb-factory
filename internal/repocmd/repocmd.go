@@ -51,6 +51,7 @@ type Result struct {
 	Timeout      time.Duration
 	Changed      []string
 	Cause        error
+	startFailed  bool
 }
 
 func (r Runner) Run(ctx context.Context, args []string) (res Result) {
@@ -139,6 +140,7 @@ func (r Runner) execute(ctx context.Context, res *Result) bool {
 	case interrupted:
 		res.cancel(ctx)
 	case !started:
+		res.startFailed = true
 		res.Outcome, res.Cause = Failed, fmt.Errorf("start %s: %w", res.Args[0], err)
 	case err == nil:
 		res.Outcome = Passed
