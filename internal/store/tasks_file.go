@@ -31,7 +31,7 @@ type TasksFile struct {
 func (s *Store) TasksPath() string { return filepath.Join(s.dir, TasksFileName) }
 
 func (s *Store) writeTaskData(data []byte) error {
-	return writeDailyAtomic(s.TasksPath(), data)
+	return writeSharedFileAtomic(s.TasksPath(), data)
 }
 
 func ReadTasks(path string) (TasksFile, error) {
