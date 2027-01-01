@@ -24,6 +24,7 @@ const DefaultRefreshInterval = 5 * time.Second
 const readHeaderTimeout = 10 * time.Second
 
 type ServerOptions struct {
+	Agents          AgentRoles
 	Repository      string
 	Slots           int
 	HistoryLimit    int
@@ -139,6 +140,7 @@ func (s *Server) render(version uint64) (*liveState, error) {
 	in := Input{
 		Repository:   s.opts.Repository,
 		Slots:        s.opts.Slots,
+		Agents:       s.opts.Agents,
 		Snapshot:     s.snap,
 		Providers:    s.providers,
 		HistoryLimit: s.opts.HistoryLimit,

@@ -83,6 +83,9 @@ details>.detail{padding:0 var(--s-3) var(--s-3)}
 .owner-note>strong,.owner-stale{color:var(--warn-text)}
 .owner-pr>p{margin:0;font-size:var(--fs-data);overflow-wrap:anywhere}
 .slot-hold{display:flex;flex-direction:column;gap:var(--s-2)}
+.agent-roles{display:flex;flex-wrap:wrap;gap:var(--s-2) var(--s-6);margin-bottom:var(--s-3)}
+.agent-role{display:flex;align-items:baseline;gap:var(--s-2);margin:0;min-width:0;font:var(--fs-data)/1.5 var(--font-mono);color:var(--text-2)}
+.agent-role>strong{flex:none;color:var(--text)}
 .limit-paused{background:var(--warn-bg)}
 .limit-foot{display:flex;flex-direction:column;gap:var(--s-2)}
 .limit-status,.limit-next{margin:0;font-size:12px;color:var(--muted)}

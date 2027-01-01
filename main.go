@@ -217,7 +217,7 @@ func run() int {
 	}
 
 	versions := readToolVersions(sched, cfg, toolversion.DefaultTimeout)
-	tele := startTelemetry(logger, store.StateRoot, owner, repo, repoRoot, slots, !*onceFlag, cfg.RoleProviders(), versions, *uiFlag, time.Now, nil)
+	tele := startTelemetry(logger, store.StateRoot, owner, repo, repoRoot, slots, !*onceFlag, cfg, versions, *uiFlag, time.Now, nil)
 	defer func() { pending = tele.close(telemetryCloseTimeout) }()
 	defer tele.drainOnShutdown(ctx)()
 	if tele == nil && *uiFlag != "" {
@@ -505,7 +505,7 @@ const (
 	telemetryCutShortMessage = "telemetry was cut short: the process exits before the writer stored every update and the stopped state"
 )
 
-func startTelemetry(logger *slog.Logger, stateRoot func() (string, error), owner, repo, folder string, slots int, continuous bool, providers []string, tools []store.ToolVersion, uiAddr string, now func() time.Time, newTicker func(time.Duration) store.Ticker) *telemetry {
+func startTelemetry(logger *slog.Logger, stateRoot func() (string, error), owner, repo, folder string, slots int, continuous bool, cfg *config.Config, tools []store.ToolVersion, uiAddr string, now func() time.Time, newTicker func(time.Duration) store.Ticker) *telemetry {
 	root, err := stateRoot()
 	if err != nil {
 		logger.Warn("telemetry disabled: cannot resolve state directory", "err", err)
@@ -528,7 +528,7 @@ func startTelemetry(logger *slog.Logger, stateRoot func() (string, error), owner
 		logger.Info("recovered interrupted runs from a previous process", "count", len(rec.Interrupted), "runs", rec.Interrupted)
 	}
 	displayName := owner + "/" + repo
-	dash := newDashboardFeed(logger, dashboard.Path(st.Dir()), displayName, slots)
+	dash := newDashboardFeed(logger, dashboard.Path(st.Dir()), displayName, slots, dashboardAgents(cfg))
 	boundAddr := ""
 	if uiAddr != "" {
 		boundAddr = dash.listen(uiAddr, displayName, slots)
@@ -538,7 +538,7 @@ func startTelemetry(logger *slog.Logger, stateRoot func() (string, error), owner
 		Folder:        folder,
 		Slots:         slots,
 		Continuous:    continuous,
-		Providers:     providers,
+		Providers:     cfg.RoleProviders(),
 		DashboardAddr: boundAddr,
 		ToolVersions:  tools,
 		Now:           now,

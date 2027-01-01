@@ -39,7 +39,11 @@ func TestConfiguredProvidersListsCoderAndReviewerOnce(t *testing.T) {
 
 func TestStartTelemetryReportsConfiguredProvidersAsUnknown(t *testing.T) {
 	root := t.TempDir()
-	tele := startTelemetry(slog.New(slog.NewTextHandler(io.Discard, nil)), stateRootFunc(root), "o", "r", testFolder, 1, false, []string{"claude", "codex"}, nil, "", time.Now, nil)
+	cfg := &config.Config{
+		Coder:    config.AgentConfig{Provider: "claude"},
+		Reviewer: &config.ReviewerConfig{AgentConfig: config.AgentConfig{Provider: "codex"}},
+	}
+	tele := startTelemetry(slog.New(slog.NewTextHandler(io.Discard, nil)), stateRootFunc(root), "o", "r", testFolder, 1, false, cfg, nil, "", time.Now, nil)
 	if tele == nil {
 		t.Fatal("telemetry did not start")
 	}
