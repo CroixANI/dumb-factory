@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 
+	"dumb-factory/internal/mcp"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
 )
@@ -17,8 +18,14 @@ var (
 	errUnassignedTool = errors.New("tool call outside the Codex App Server attempt")
 )
 
+type toolCallContent struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
 type toolCallResult struct {
-	IsError *bool `json:"isError"`
+	Content []toolCallContent `json:"content"`
+	IsError *bool             `json:"isError"`
 }
 
 type submissionGate struct {
@@ -62,11 +69,8 @@ func (g *submissionGate) complete(item itemInfo) error {
 		}
 		return nil
 	}
-	if item.Type != g.item.Type || item.Server != g.item.Server || item.Tool != g.item.Tool || !sameJSON(item.Arguments, g.item.Arguments) {
-		return fmt.Errorf("%w: changed tool call", errSubmission)
-	}
-	if item.Status != completedStatus || !isNull(item.Error) || !successfulResult(item.Result) {
-		return fmt.Errorf("%w: failed tool call", errSubmission)
+	if err := g.verify(item); err != nil {
+		return err
 	}
 	published, err := g.attempt.CheckPublished()
 	if err != nil {
@@ -79,12 +83,47 @@ func (g *submissionGate) complete(item itemInfo) error {
 	return nil
 }
 
-func (g *submissionGate) finish() error {
+func (g *submissionGate) verify(item itemInfo) error {
+	if item.Type != g.item.Type || item.Server != g.item.Server || item.Tool != g.item.Tool || !sameJSON(item.Arguments, g.item.Arguments) {
+		return fmt.Errorf("%w: changed tool call", errSubmission)
+	}
+	if item.Status != completedStatus || !isNull(item.Error) || !successfulResult(item.Result) {
+		return fmt.Errorf("%w: failed tool call", errSubmission)
+	}
+	return nil
+}
+
+func (g *submissionGate) finish(terminalItems json.RawMessage) error {
 	switch {
 	case g.item == nil:
 		return fmt.Errorf("%w: missing submission", errSubmission)
 	case !g.confirmed:
 		return fmt.Errorf("%w: unfinished submission", errSubmission)
+	}
+	return g.reconcile(terminalItems)
+}
+
+func (g *submissionGate) reconcile(terminalItems json.RawMessage) error {
+	var items []itemInfo
+	if json.Unmarshal(terminalItems, &items) != nil {
+		return errMalformed
+	}
+	reported := false
+	for _, item := range items {
+		switch {
+		case item.ID == g.item.ID && reported:
+			return fmt.Errorf("%w: repeated submission in the completed turn", errSubmission)
+		case item.ID == g.item.ID:
+			if err := g.verify(item); err != nil {
+				return err
+			}
+			reported = true
+		case item.Type == mcpToolCallItem:
+			return fmt.Errorf("%w: additional tool call in the completed turn", errSubmission)
+		}
+	}
+	if len(items) > 0 && !reported {
+		return fmt.Errorf("%w: completed turn omits the submission", errSubmission)
 	}
 	return nil
 }
@@ -102,7 +141,11 @@ func (g *submissionGate) consume() (runner.Submission, error) {
 
 func successfulResult(raw json.RawMessage) bool {
 	var result toolCallResult
-	return isObject(raw) && json.Unmarshal(raw, &result) == nil && (result.IsError == nil || !*result.IsError)
+	if !isObject(raw) || json.Unmarshal(raw, &result) != nil || (result.IsError != nil && *result.IsError) {
+		return false
+	}
+	accepted := toolCallContent{Type: mcp.TextContent, Text: mcp.SubmissionAccepted}
+	return len(result.Content) == 1 && result.Content[0] == accepted
 }
 
 func isNull(raw json.RawMessage) bool {

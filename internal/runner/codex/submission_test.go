@@ -213,6 +213,29 @@ func submissionFailureCases() map[string]rejectedTurn {
 			edit: func(f *turnFrames) { toolItem(f.itemCompleted)["result"].(map[string]any)["isError"] = true },
 			want: errSubmission,
 		},
+		"empty acknowledgement": {
+			edit: func(f *turnFrames) { toolItem(f.itemCompleted)["result"] = map[string]any{} },
+			want: errSubmission,
+		},
+		"malformed acknowledgement content": {
+			edit: func(f *turnFrames) {
+				toolItem(f.itemCompleted)["result"] = map[string]any{"content": mcp.SubmissionAccepted}
+			},
+			want: errSubmission,
+		},
+		"extra acknowledgement content": {
+			edit: func(f *turnFrames) {
+				result := toolItem(f.itemCompleted)["result"].(map[string]any)
+				result["content"] = append(result["content"].([]any), map[string]any{"type": "text", "text": agentMarker})
+			},
+			want: errSubmission,
+		},
+		"negative acknowledgement without an error flag": {
+			edit: func(f *turnFrames) {
+				toolItem(f.itemCompleted)["result"] = map[string]any{"content": []any{map[string]any{"type": "text", "text": "Submission rejected"}}}
+			},
+			want: errSubmission,
+		},
 		"missing tool result": {
 			edit: func(f *turnFrames) { toolItem(f.itemCompleted)["result"] = nil },
 			want: errSubmission,
@@ -279,13 +302,50 @@ func submissionIdentityCases(t *testing.T) map[string]rejectedTurn {
 	}
 }
 
+func terminalItemCases(t *testing.T) map[string]rejectedTurn {
+	reported := func(f *turnFrames) map[string]any {
+		return toolItem(copyFrame(t, f.itemCompleted))
+	}
+	return map[string]rejectedTurn{
+		"completed turn reports the submission as failed": {
+			edit: func(f *turnFrames) {
+				item := reported(f)
+				item["status"], item["result"], item["error"] = "failed", nil, map[string]any{"message": agentMarker}
+				turnOf(f.completed)["items"] = []any{item}
+			},
+			want: errSubmission,
+		},
+		"completed turn reports a second submission": {
+			edit: func(f *turnFrames) {
+				second := reported(f)
+				second["id"] = "item-fixture-3"
+				turnOf(f.completed)["items"] = []any{reported(f), second}
+			},
+			want: errSubmission,
+		},
+		"completed turn repeats the submission": {
+			edit: func(f *turnFrames) { turnOf(f.completed)["items"] = []any{reported(f), reported(f)} },
+			want: errSubmission,
+		},
+		"completed turn omits the submission": {
+			edit: func(f *turnFrames) {
+				turnOf(f.completed)["items"] = []any{map[string]any{"type": "agentMessage", "id": "item-fixture-2", "text": agentMarker}}
+			},
+			want: errSubmission,
+		},
+		"completed turn with a malformed item": {
+			edit: func(f *turnFrames) { turnOf(f.completed)["items"] = []any{agentMarker} },
+			want: errMalformed,
+		},
+	}
+}
+
 func TestRunTurnRejectsAnUnverifiedSubmission(t *testing.T) {
 	cases := submissionCases(t)
-	for name, tc := range submissionFailureCases() {
-		cases[name] = tc
-	}
-	for name, tc := range submissionIdentityCases(t) {
-		cases[name] = tc
+	for _, group := range []map[string]rejectedTurn{submissionFailureCases(), submissionIdentityCases(t), terminalItemCases(t)} {
+		for name, tc := range group {
+			cases[name] = tc
+		}
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

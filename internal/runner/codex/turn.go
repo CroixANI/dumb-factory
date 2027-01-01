@@ -299,7 +299,7 @@ func (t *turnState) complete(turn *turnInfo) error {
 	failed := turn.Error != nil && string(turn.Error) != "null"
 	switch {
 	case turn.Status == completedStatus && !failed:
-		t.outcome = t.gate.finish()
+		t.outcome = t.gate.finish(turn.Items)
 	case turn.Status == completedStatus || turn.Status == failedStatus:
 		t.outcome = errTurnFailed
 	case turn.Status == interruptedStatus:
