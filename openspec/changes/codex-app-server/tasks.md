@@ -8,7 +8,7 @@ Dependencies use task IDs until the release graph assigns issue numbers. Keep th
 
 ## 1. Protocol and isolation
 
-- [ ] 1.1 Add a versioned offline Codex peer and sanitized fixtures from the candidate CLI schema. Exercise the peer with a scripted initialization, thread, tool and terminal exchange. Document how to regenerate and check the fixture without a model call. Estimate 240 lines.
+- [x] 1.1 Add a versioned offline Codex peer and sanitized fixtures from the candidate CLI schema. Exercise the peer with a scripted initialization, thread, tool and terminal exchange. Document how to regenerate and check the fixture without a model call. Estimate 240 lines.
 - [ ] 1.2 Blocked by 1.1. Implement bounded stdio framing and request correlation. Test fragmented frames, duplicate keys, overflow in both directions, conflicting IDs, notifications and early EOF. Estimate 340 lines.
 - [ ] 1.3 Blocked by 1.2. Launch the configured executable under process containment and negotiate initialization. Test the exact arguments, working directory, peer version, blocked streams, stderr flooding, startup cancellation and child cleanup. Estimate 330 lines.
 - [ ] 1.4 Blocked by 1.3. Build the private launch configuration with a single attempt-bound MCP child. Test hostile project configuration, ambient servers, concurrent registrations, paths with spaces, rejected isolation and removal on startup failure. Estimate 340 lines.

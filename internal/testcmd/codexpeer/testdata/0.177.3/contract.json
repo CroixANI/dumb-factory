@@ -1,0 +1,250 @@
+[
+  {
+    "step": 1,
+    "schema": "v1/InitializeParams",
+    "required": {
+      "": [
+        "clientInfo"
+      ],
+      "/clientInfo": [
+        "name",
+        "version"
+      ]
+    }
+  },
+  {
+    "step": 2,
+    "schema": "v1/InitializeResponse",
+    "required": {
+      "": [
+        "codexHome",
+        "platformFamily",
+        "platformOs",
+        "userAgent"
+      ]
+    }
+  },
+  {
+    "step": 4,
+    "schema": "v2/ThreadStartParams",
+    "required": {}
+  },
+  {
+    "step": 5,
+    "schema": "v2/ThreadStartResponse",
+    "required": {
+      "": [
+        "approvalPolicy",
+        "approvalsReviewer",
+        "cwd",
+        "model",
+        "modelProvider",
+        "sandbox",
+        "thread"
+      ],
+      "/sandbox": [
+        "type"
+      ],
+      "/thread": [
+        "cliVersion",
+        "createdAt",
+        "cwd",
+        "ephemeral",
+        "id",
+        "modelProvider",
+        "preview",
+        "projectId",
+        "sessionId",
+        "source",
+        "status",
+        "turns",
+        "updatedAt"
+      ],
+      "/thread/status": [
+        "type"
+      ]
+    }
+  },
+  {
+    "step": 6,
+    "schema": "v2/ThreadStartedNotification",
+    "required": {
+      "": [
+        "thread"
+      ],
+      "/thread": [
+        "cliVersion",
+        "createdAt",
+        "cwd",
+        "ephemeral",
+        "id",
+        "modelProvider",
+        "preview",
+        "projectId",
+        "sessionId",
+        "source",
+        "status",
+        "turns",
+        "updatedAt"
+      ],
+      "/thread/status": [
+        "type"
+      ]
+    }
+  },
+  {
+    "step": 7,
+    "schema": "v2/ListMcpServerStatusParams",
+    "required": {}
+  },
+  {
+    "step": 8,
+    "schema": "v2/ListMcpServerStatusResponse",
+    "required": {
+      "": [
+        "data"
+      ],
+      "/data/0": [
+        "authStatus",
+        "name",
+        "resourceTemplates",
+        "resources",
+        "tools"
+      ],
+      "/data/0/tools/submit_review": [
+        "inputSchema",
+        "name"
+      ]
+    }
+  },
+  {
+    "step": 9,
+    "schema": "v2/TurnStartParams",
+    "required": {
+      "": [
+        "input",
+        "threadId"
+      ],
+      "/input/0": [
+        "text",
+        "type"
+      ]
+    }
+  },
+  {
+    "step": 10,
+    "schema": "v2/TurnStartResponse",
+    "required": {
+      "": [
+        "turn"
+      ],
+      "/turn": [
+        "id",
+        "items",
+        "status"
+      ]
+    }
+  },
+  {
+    "step": 11,
+    "schema": "v2/TurnStartedNotification",
+    "required": {
+      "": [
+        "threadId",
+        "turn"
+      ],
+      "/turn": [
+        "id",
+        "items",
+        "status"
+      ]
+    }
+  },
+  {
+    "step": 12,
+    "schema": "v2/ItemStartedNotification",
+    "required": {
+      "": [
+        "item",
+        "startedAtMs",
+        "threadId",
+        "turnId"
+      ],
+      "/item": [
+        "arguments",
+        "id",
+        "server",
+        "status",
+        "tool",
+        "type"
+      ]
+    }
+  },
+  {
+    "step": 13,
+    "schema": "v2/ItemCompletedNotification",
+    "required": {
+      "": [
+        "completedAtMs",
+        "item",
+        "threadId",
+        "turnId"
+      ],
+      "/item": [
+        "arguments",
+        "id",
+        "server",
+        "status",
+        "tool",
+        "type"
+      ],
+      "/item/result": [
+        "content"
+      ]
+    }
+  },
+  {
+    "step": 14,
+    "schema": "v2/ThreadTokenUsageUpdatedNotification",
+    "required": {
+      "": [
+        "threadId",
+        "tokenUsage",
+        "turnId"
+      ],
+      "/tokenUsage": [
+        "last",
+        "total"
+      ],
+      "/tokenUsage/last": [
+        "cachedInputTokens",
+        "inputTokens",
+        "outputTokens",
+        "reasoningOutputTokens",
+        "totalTokens"
+      ],
+      "/tokenUsage/total": [
+        "cachedInputTokens",
+        "inputTokens",
+        "outputTokens",
+        "reasoningOutputTokens",
+        "totalTokens"
+      ]
+    }
+  },
+  {
+    "step": 15,
+    "schema": "v2/TurnCompletedNotification",
+    "required": {
+      "": [
+        "threadId",
+        "turn"
+      ],
+      "/turn": [
+        "id",
+        "items",
+        "status"
+      ]
+    }
+  }
+]
