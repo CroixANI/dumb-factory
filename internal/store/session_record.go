@@ -16,7 +16,7 @@ import (
 
 const SessionRecordVersion = 1
 
-const maxSessionRecordJSON = 1 << 20
+const MaxSessionRecordFileSize = 1 << 20
 
 const sessionDayLayout = "2006-01-02"
 
@@ -181,14 +181,14 @@ func EncodeSessionRecord(r SessionRecord) ([]byte, error) {
 		return nil, fmt.Errorf("encode session record: %w", err)
 	}
 	data = append(data, '\n')
-	if len(data) > maxSessionRecordJSON {
+	if len(data) > MaxSessionRecordFileSize {
 		return nil, invalidSessionField("size")
 	}
 	return data, nil
 }
 
 func DecodeSessionRecord(data []byte) (SessionRecord, error) {
-	if len(data) > maxSessionRecordJSON {
+	if len(data) > MaxSessionRecordFileSize {
 		return SessionRecord{}, invalidSessionField("size")
 	}
 	if !utf8.Valid(data) {

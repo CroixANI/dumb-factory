@@ -11,7 +11,7 @@ import (
 
 const (
 	SessionsDirName      = ".sessions"
-	sessionRecordFileExt = ".json"
+	SessionRecordFileExt = ".json"
 	sessionLockFileExt   = ".lock"
 )
 
@@ -42,7 +42,7 @@ func SessionRecordPath(stateRoot, provider, sessionID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, name+sessionRecordFileExt), nil
+	return filepath.Join(dir, name+SessionRecordFileExt), nil
 }
 
 func sessionFileBase(stateRoot, provider, sessionID string) (string, string, error) {
@@ -81,7 +81,7 @@ func AcquireSessionLock(stateRoot, provider, sessionID string) (*SessionLock, er
 	return &SessionLock{
 		provider:   provider,
 		sessionID:  sessionID,
-		recordPath: filepath.Join(dir, name+sessionRecordFileExt),
+		recordPath: filepath.Join(dir, name+SessionRecordFileExt),
 		write:      writeSharedFileAtomic,
 		f:          f,
 	}, nil
@@ -107,7 +107,7 @@ func ensureSessionsDir(stateRoot, dir string) error {
 }
 
 func ReadSessionRecord(path string) (SessionRecord, error) {
-	data, err := ReadSharedFileUpTo(path, maxSessionRecordJSON)
+	data, err := ReadSharedFileUpTo(path, MaxSessionRecordFileSize)
 	if err != nil {
 		return SessionRecord{}, fmt.Errorf("read session record: %w", err)
 	}
