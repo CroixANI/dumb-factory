@@ -49,6 +49,7 @@ type statisticsPage struct {
 	Slots         slotsUseView
 	Compared      tableView
 	Details       []foldView
+	Sessions      sessionsView
 }
 
 type choiceView struct {
@@ -181,10 +182,11 @@ func newStatisticsPage(snapshot *statisticsSnapshot, selected selection, schedul
 	if selected.Unusable() {
 		return p
 	}
+	query := snapshot.query
+	query.Days, query.Repository = selected.Days, selected.Repository
+	p.Sessions = newSessionsView(snapshot.sessions, query)
 	report := snapshot.report
 	if selected.Days != defaultPeriod || selected.Repository != "" {
-		query := snapshot.query
-		query.Days, query.Repository = selected.Days, selected.Repository
 		report = stats.Calculate(snapshot.repositories, query)
 	}
 	p.Dates, p.PreviousDates = datesText(report.Current), datesText(report.Previous)

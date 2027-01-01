@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -30,12 +31,16 @@ type statisticsPages struct {
 	now      func() time.Time
 	render   func(*statisticsSnapshot, selection) ([]byte, string, error)
 	latest   atomic.Pointer[statisticsSnapshot]
+
+	publishing sync.Mutex
+	sessions   *fleet.SessionRecords
 }
 
 type statisticsSnapshot struct {
 	repositories []fleet.RepositoryStatistics
 	query        stats.Query
 	report       stats.Report
+	sessions     *fleet.SessionRecords
 }
 
 type statisticsStatus struct {
@@ -76,7 +81,20 @@ func (s *Server) PublishStatistics(repositories []fleet.RepositoryStatistics) {
 	schedule := s.statistics.schedule
 	query := stats.Query{Now: s.statistics.now(), Days: defaultPeriod, Location: schedule.timeZone(), QuietStart: schedule.quietStart, QuietEnd: schedule.quietEnd}
 	report := stats.Calculate(repositories, query)
-	s.statistics.latest.Store(&statisticsSnapshot{repositories: repositories, query: query, report: report})
+	s.statistics.publishing.Lock()
+	defer s.statistics.publishing.Unlock()
+	s.statistics.latest.Store(&statisticsSnapshot{repositories: repositories, query: query, report: report, sessions: s.statistics.sessions})
+}
+
+func (s *Server) PublishSessions(records fleet.SessionRecords) {
+	s.statistics.publishing.Lock()
+	defer s.statistics.publishing.Unlock()
+	s.statistics.sessions = &records
+	if latest := s.statistics.latest.Load(); latest != nil {
+		next := *latest
+		next.sessions = &records
+		s.statistics.latest.Store(&next)
+	}
 }
 
 func (s *Server) serveStatistics(w http.ResponseWriter, r *http.Request) {
