@@ -33,6 +33,7 @@ const (
 	initializationSteps = 3
 	unexpectedExitCode  = 5
 
+	codexHomeVar  = "CODEX_HOME"
 	launchFile    = "launch.json"
 	framesFile    = "frames.jsonl"
 	stderrMarker  = "CODEX-STDERR-SENTINEL\n"
@@ -44,8 +45,9 @@ const (
 )
 
 type launchRecord struct {
-	Args []string
-	Dir  string
+	Args      []string
+	Dir       string
+	CodexHome string
 }
 
 func TestMain(m *testing.M) {
@@ -107,7 +109,7 @@ func writeAll(w io.Writer, data []byte) error {
 func recordLaunch(c testcmd.Command) int {
 	dir, err := os.Getwd()
 	testcmd.Must(err)
-	record, err := json.Marshal(launchRecord{Args: c.Args, Dir: dir})
+	record, err := json.Marshal(launchRecord{Args: c.Args, Dir: dir, CodexHome: os.Getenv(codexHomeVar)})
 	testcmd.Must(err)
 	testcmd.Write(c.File(launchFile), string(record))
 	frames, err := os.Create(c.File(framesFile))
@@ -125,7 +127,7 @@ func serveInitialization(c testcmd.Command, in io.Reader) int {
 }
 
 func replayInitialization(args []string, in io.Reader) error {
-	if !slices.Equal(args, []string{"app-server"}) {
+	if _, ok := codexpeer.Overrides(args); !ok {
 		return fmt.Errorf("unsupported arguments %q", args)
 	}
 	steps, err := codexpeer.Exchange(codexpeer.Version)

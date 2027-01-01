@@ -146,7 +146,7 @@ func (s *CoderSession) submissionServer(retain bool) (*store.Attempt, MCPServer,
 		return nil, MCPServer{}, err
 	}
 	server.Name = filepath.Base(s.dir)
-	server.Args = append(submissionArgs(s.scope), "--coder-session-dir", s.dir)
+	server.Args = append(s.scope.ServerArgs(), "--coder-session-dir", s.dir)
 	return attempt, server, nil
 }
 
