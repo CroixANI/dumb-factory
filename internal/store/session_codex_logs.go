@@ -27,6 +27,7 @@ var (
 	ErrRelativeCodexHome = errors.New(codexHomeVariable + " must be an absolute path")
 	errCodexSessionMeta  = errors.New("first entry of the codex log is not a readable session_meta")
 	errCodexSpawnParent  = errors.New("codex subagent log has no valid parent thread")
+	errCodexForkOrigin   = errors.New("codex forked log has no valid original thread")
 )
 
 type CodexLogs struct {
@@ -145,6 +146,9 @@ func ReadCodexLogMeta(path string) (SessionLogMeta, error) {
 	parent, err := codexSpawnParent(entry.Payload.Source)
 	if err != nil {
 		return SessionLogMeta{}, err
+	}
+	if fork := entry.Payload.ForkedFromID; fork != "" && !ValidSessionID(fork) {
+		return SessionLogMeta{}, errCodexForkOrigin
 	}
 	return SessionLogMeta{
 		ID:         entry.Payload.ID,

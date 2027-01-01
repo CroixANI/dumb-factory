@@ -273,6 +273,29 @@ func TestReadCodexSessionUsageForks(t *testing.T) {
 	}
 }
 
+func TestReadCodexSessionUsageRejectsMalformedForkOrigin(t *testing.T) {
+	for _, fork := range []string{"../original", "bad.id", "nested/original", " original"} {
+		t.Run(fork, func(t *testing.T) {
+			head, err := json.Marshal(map[string]any{"type": "session_meta", "payload": map[string]any{
+				"id": "fork", "cwd": "/work/a", "source": "cli", "forked_from_id": fork, "note": privateSessionText,
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			home := writeCodexTestHome(t, codexTestSession{dir: codexTestActive, started: "09-10-00", id: "fork", head: string(head), calls: []codexTestCall{
+				codexTestCallAt("fork", "r-fork", 2, 40, 540),
+			}})
+			_, err = ReadCodexSessionUsage(home, "fork", allowCodexTestFolder)
+			if !errors.Is(err, errCodexForkOrigin) {
+				t.Fatalf("error %v, want %v", err, errCodexForkOrigin)
+			}
+			if strings.Contains(err.Error(), "PRIVATE") || strings.Contains(err.Error(), "bad.id") {
+				t.Fatalf("error reveals log contents: %v", err)
+			}
+		})
+	}
+}
+
 func TestReadCodexSessionUsageMarksPossiblyMissingLogs(t *testing.T) {
 	root := codexTestSession{dir: codexTestActive, started: "09-00-00", id: "root", calls: []codexTestCall{codexTestCallAt("root", "r-root", 1, 100, 100)}}
 	for _, tc := range []struct {
