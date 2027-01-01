@@ -1,6 +1,7 @@
 package stats
 
 import (
+	"math"
 	"reflect"
 	"testing"
 	"time"
@@ -122,13 +123,14 @@ func TestSessionCostCoverage(t *testing.T) {
 	known := session(store.SessionProviderClaude, "a", "coding", "", sessionUsage(now, "m", 10, 5, ptr(4.0)))
 	unknown := session(store.SessionProviderCodex, "b", "coding", "", sessionUsage(now, "m", 20, 5, nil))
 	mixed := session(store.SessionProviderClaude, "c", "operations", "",
-		sessionUsage(now.AddDate(0, 0, -1), "m", 1, 1, ptr(3.0)), sessionUsage(now, "m", 1, 1, nil))
+		sessionUsage(now.AddDate(0, 0, -1), "m", 1, 1, ptr(3.0)), sessionUsage(now, "m", 1, 1, nil),
+		sessionUsage(now, "p", 1, 1, ptr(0.5)))
 	costOnly := store.SessionUsage{Day: store.SessionDay(now), Model: "n", CostUSD: ptr(2.0)}
 	tokensUnknown := session(store.SessionProviderClaude, "d", "other", "", costOnly)
 	report = CalculateSessions(sessions(known, unknown, mixed, tokensUnknown), Query{Now: now})
 	coding, operations, other := report.Categories[0], report.Categories[1], report.Categories[2]
 	sessionRow(t, coding, 2, 30, 10, ptr(4.0), 1)
-	sessionRow(t, operations, 1, 2, 2, nil, 0)
+	sessionRow(t, operations, 1, 3, 3, ptr(3.5), 0)
 	if coding.Category != "coding" || operations.Category != "operations" || other.Category != "other" {
 		t.Fatalf("categories = %+v", report.Categories)
 	}
@@ -136,15 +138,42 @@ func TestSessionCostCoverage(t *testing.T) {
 		t.Fatalf("cost-only session = %+v", other)
 	}
 	check(t, other.CostUSD.Total, 2)
-	check(t, report.Total.CostUSD.Total, 6)
-	if report.Total.CostUSD.Measured != 2 || report.Total.CostUSD.Eligible != 4 || report.Total.InputTokens.Measured != 3 {
+	sessionRow(t, report.Total, 4, 33, 13, ptr(9.5), 2)
+	if report.Total.InputTokens.Measured != 3 || report.Total.InputTokens.Eligible != 4 {
 		t.Fatalf("total = %+v", report.Total)
 	}
+
+	if len(report.Models) != 4 {
+		t.Fatalf("models = %+v", report.Models)
+	}
+	claudeM, claudeN, claudeP, codexM := report.Models[0], report.Models[1], report.Models[2], report.Models[3]
+	if claudeM.Model != "m" || claudeN.Model != "n" || claudeP.Model != "p" ||
+		codexM.Provider != store.SessionProviderCodex {
+		t.Fatalf("models = %+v", report.Models)
+	}
+	sessionRow(t, claudeM, 2, 12, 7, ptr(7.0), 1)
+	sessionRow(t, claudeP, 1, 1, 1, ptr(0.5), 1)
+	sessionRow(t, codexM, 1, 20, 5, nil, 0)
+	check(t, claudeN.CostUSD.Total, 2)
 
 	nothing := CalculateSessions(fleet.SessionRecords{}, Query{Now: now})
 	if nothing.Total.Sessions != 0 || nothing.Total.CostUSD.Known() || nothing.Categories == nil || len(nothing.Categories) != 0 {
 		t.Fatalf("nothing recorded = %+v", nothing)
 	}
+}
+
+func TestSessionCostOverflow(t *testing.T) {
+	huge := math.MaxFloat64
+	first := session(store.SessionProviderClaude, "a", "coding", "", sessionUsage(now, "m", 1, 1, &huge))
+	second := session(store.SessionProviderClaude, "b", "coding", "", sessionUsage(now, "m", 1, 1, &huge))
+	rows := CalculateSessions(sessions(first, second), Query{Now: now})
+	sessionRow(t, rows.Total, 2, 2, 2, nil, 2)
+
+	overflowing := session(store.SessionProviderClaude, "c", "coding", "",
+		sessionUsage(now, "m", 1, 1, &huge), sessionUsage(now, "n", 1, 1, &huge))
+	small := session(store.SessionProviderClaude, "d", "coding", "", sessionUsage(now, "m", 1, 1, ptr(1.0)))
+	rows = CalculateSessions(sessions(overflowing, small), Query{Now: now})
+	sessionRow(t, rows.Total, 2, 3, 3, nil, 1)
 }
 
 func TestSessionCoverageMarks(t *testing.T) {

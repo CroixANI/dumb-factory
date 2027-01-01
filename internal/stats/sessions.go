@@ -30,31 +30,54 @@ type sessionKey struct {
 	category, provider, model string
 }
 
+type knownSum[T int64 | float64] struct {
+	total    *T
+	overflow bool
+}
+
+type sessionAmount[T int64 | float64] struct {
+	sum      knownSum[T]
+	complete bool
+}
+
+type rowAmount[T int64 | float64] struct {
+	sum                knownSum[T]
+	measured, eligible int
+}
+
 type sessionShare struct {
-	input, output *int64
-	cost          *float64
+	input, output sessionAmount[int64]
+	cost          sessionAmount[float64]
+}
+
+type sessionTotals struct {
+	row           SessionRow
+	input, output rowAmount[int64]
+	cost          rowAmount[float64]
 }
 
 func CalculateSessions(records fleet.SessionRecords, q Query) SessionReport {
 	start, end := periodBounds(q)
 	report := SessionReport{Start: start, End: end, Omitted: records.Omitted}
-	categories := make(map[sessionKey]*SessionRow)
-	models := make(map[sessionKey]*SessionRow)
+	var total sessionTotals
+	categories := make(map[sessionKey]*sessionTotals)
+	models := make(map[sessionKey]*sessionTotals)
 	for _, record := range records.Records {
 		if q.Repository != "" && !strings.EqualFold(record.Repository, q.Repository) {
 			continue
 		}
-		total, byModel := sessionShares(record, start, end)
-		if total == nil {
+		share, byModel := sessionShares(record, start, end)
+		if share == nil {
 			continue
 		}
-		report.Total.add(record, *total)
+		total.add(record, *share)
 		categoryKey := sessionKey{category: record.Category}
-		sessionRowFor(categories, categoryKey).add(record, *total)
-		for key, share := range byModel {
-			sessionRowFor(models, key).add(record, *share)
+		sessionTotalsFor(categories, categoryKey).add(record, *share)
+		for key, modelShare := range byModel {
+			sessionTotalsFor(models, key).add(record, *modelShare)
 		}
 	}
+	report.Total = total.result()
 	report.Categories = sortedSessionRows(categories, func(a, b SessionRow) int {
 		return cmp.Compare(slices.Index(store.SessionCategories(), a.Category), slices.Index(store.SessionCategories(), b.Category))
 	})
@@ -98,44 +121,84 @@ func sessionShares(record store.SessionRecord, start, end time.Time) (*sessionSh
 }
 
 func newSessionShare() *sessionShare {
-	return &sessionShare{input: ptr(int64(0)), output: ptr(int64(0)), cost: ptr(0.0)}
+	return &sessionShare{input: sessionAmount[int64]{complete: true}, output: sessionAmount[int64]{complete: true},
+		cost: sessionAmount[float64]{complete: true}}
 }
 
 func (s *sessionShare) add(usage store.SessionUsage) {
-	s.input = addKnown(s.input, usage.InputTokens)
-	s.output = addKnown(s.output, usage.OutputTokens)
-	s.cost = addKnown(s.cost, usage.CostUSD)
+	s.input.add(usage.InputTokens)
+	s.output.add(usage.OutputTokens)
+	s.cost.add(usage.CostUSD)
 }
 
-func addKnown[T int64 | float64](sum, value *T) *T {
-	if sum == nil || value == nil || !valid(float64(*sum+*value)) {
-		return nil
+func (s *knownSum[T]) add(value T) {
+	if s.overflow {
+		return
 	}
-	return ptr(*sum + *value)
+	sum := value
+	if s.total != nil {
+		sum += *s.total
+	}
+	if !valid(float64(sum)) {
+		s.total, s.overflow = nil, true
+		return
+	}
+	s.total = &sum
 }
 
-func sessionRowFor(rows map[sessionKey]*SessionRow, key sessionKey) *SessionRow {
-	row := rows[key]
-	if row == nil {
-		row = &SessionRow{Category: key.category, Provider: key.provider, Model: key.model}
-		rows[key] = row
+func (a *sessionAmount[T]) add(value *T) {
+	if value == nil || !valid(float64(*value)) {
+		a.complete = false
+		return
 	}
+	a.sum.add(*value)
+}
+
+func (r *rowAmount[T]) add(a sessionAmount[T]) {
+	r.eligible++
+	if a.complete && !a.sum.overflow {
+		r.measured++
+	}
+	switch {
+	case a.sum.overflow:
+		r.sum.total, r.sum.overflow = nil, true
+	case a.sum.total != nil:
+		r.sum.add(*a.sum.total)
+	}
+}
+
+func (r rowAmount[T]) metric() store.Metric[T] {
+	return store.Metric[T]{Total: r.sum.total, Measured: r.measured, Eligible: r.eligible}
+}
+
+func sessionTotalsFor(rows map[sessionKey]*sessionTotals, key sessionKey) *sessionTotals {
+	totals := rows[key]
+	if totals == nil {
+		totals = &sessionTotals{row: SessionRow{Category: key.category, Provider: key.provider, Model: key.model}}
+		rows[key] = totals
+	}
+	return totals
+}
+
+func (t *sessionTotals) add(record store.SessionRecord, share sessionShare) {
+	t.row.Sessions++
+	t.row.Partial = t.row.Partial || record.Partial
+	t.row.ApproximateDays = t.row.ApproximateDays || record.ApproximateDays
+	t.input.add(share.input)
+	t.output.add(share.output)
+	t.cost.add(share.cost)
+}
+
+func (t sessionTotals) result() SessionRow {
+	row := t.row
+	row.InputTokens, row.OutputTokens, row.CostUSD = t.input.metric(), t.output.metric(), t.cost.metric()
 	return row
 }
 
-func (r *SessionRow) add(record store.SessionRecord, share sessionShare) {
-	r.Sessions++
-	r.Partial = r.Partial || record.Partial
-	r.ApproximateDays = r.ApproximateDays || record.ApproximateDays
-	addMetric(&r.InputTokens, share.input, 1, 1)
-	addMetric(&r.OutputTokens, share.output, 1, 1)
-	addMetric(&r.CostUSD, share.cost, 1, 1)
-}
-
-func sortedSessionRows(rows map[sessionKey]*SessionRow, compare func(a, b SessionRow) int) []SessionRow {
+func sortedSessionRows(rows map[sessionKey]*sessionTotals, compare func(a, b SessionRow) int) []SessionRow {
 	sorted := make([]SessionRow, 0, len(rows))
-	for _, row := range rows {
-		sorted = append(sorted, *row)
+	for _, totals := range rows {
+		sorted = append(sorted, totals.result())
 	}
 	slices.SortFunc(sorted, compare)
 	return sorted
