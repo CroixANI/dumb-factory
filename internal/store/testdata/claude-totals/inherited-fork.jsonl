@@ -1,0 +1,10 @@
+{"type":"user","timestamp":"2026-12-31T22:00:00.000Z","sessionId":"synthetic-fork","cwd":"/work/example","message":{"role":"user","content":"synthetic copied prompt"}}
+{"type":"assistant","timestamp":"2026-12-31T22:01:00.000Z","sessionId":"synthetic-fork","requestRef":"req_original_1","message":{"id":"msg_original_1","model":"claude-opus-5-5","usage":{"input_tokens":400,"output_tokens":100}}}
+{"type":"user","timestamp":"2027-01-01T09:00:00.000Z","sessionId":"synthetic-fork","message":{"role":"user","content":"synthetic prompt"}}
+{"type":"api-request","timestamp":"2027-01-01T09:00:01.000Z","id":"req_local_1"}
+{"type":"assistant","timestamp":"2027-01-01T09:00:05.000Z","sessionId":"synthetic-fork","requestRef":"req_local_1","message":{"id":"msg_local_1","model":"claude-opus-5-5","usage":{"input_tokens":10,"cache_read_input_tokens":20,"output_tokens":10}}}
+{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":410,"outputTokens":110,"cacheReadInputTokens":20,"cacheCreationInputTokens":0,"costUSD":7}}}
+{"type":"user","timestamp":"2027-01-02T09:00:00.000Z","sessionId":"synthetic-fork","message":{"role":"user","content":"synthetic prompt"}}
+{"type":"api-request","timestamp":"2027-01-02T09:00:01.000Z","id":"req_local_2"}
+{"type":"assistant","timestamp":"2027-01-02T09:00:05.000Z","sessionId":"synthetic-fork","requestRef":"req_local_2","message":{"id":"msg_local_2","model":"claude-opus-5-5","usage":{"input_tokens":15,"output_tokens":5}}}
+{"type":"cost-state","modelUsage":{"claude-opus-5-5":{"inputTokens":425,"outputTokens":115,"cacheReadInputTokens":20,"cacheCreationInputTokens":0,"costUSD":7.5}}}
