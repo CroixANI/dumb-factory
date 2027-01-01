@@ -15,6 +15,20 @@ Ensure the following tools are installed and on `PATH`:
 - **Coder CLI** for the configured provider, authenticated and working in headless mode: `claude` (Claude Code), `agy` (Antigravity) or `codex` (OpenAI Codex CLI)
 - **Reviewer CLI** (only when `reviewer` is configured), from the same list; it may differ from the coder
 
+### Tested tool versions
+
+The factory depends on the output formats, flags and exit codes of these tools. Release 0.0.13 is verified with the versions below. Other versions may work.
+
+| Tool | Version |
+|---|---|
+| `git` | 2.56.1 |
+| `gh` | 2.106.0 |
+| `claude` (Claude Code) | 2.1.346 |
+| `codex` (OpenAI Codex CLI) | 0.177.3 |
+| `agy` (Antigravity) | 1.6.7 |
+
+At startup the factory runs `<tool> --version` for `git`, `gh` and each distinct configured coder and reviewer binary. It keeps the first line of the output, without control characters and at most 120 characters long. A read that fails or takes more than 5 seconds records `unknown` and does not stop startup. The versions appear in the [startup log](#terminal-logs) and in `tool_versions` in [`state.json`](operations.md#state-snapshot). After a tool update breaks a run, compare them with this table.
+
 ### Runtime dependencies
 
 The installed factory runs directly on Linux, macOS and Windows. It needs a GitHub clone, Git, authenticated `gh` and the configured headless agent executables. An absolute path also works for an agent installed outside `PATH`. On Windows, point it at an executable that can be launched directly.
@@ -452,7 +466,7 @@ All commands run in the target repository clone.
 
 ### Terminal logs
 
-`dumb-factory` writes structured key-value logs (`log/slog`) to `stdout`. With one slot, it also streams headless harness `stderr` to the terminal. With more than one slot, `stderr` goes only to the transcript. The logs contain the startup summary (`repo`, `coder`, `workflow_skill`, `repo_root`, `poll_interval`, `coder_timeout`, `issue_label`, `log_dir`, `once`, `debug`), one `worker binding` line per enabled role (`implement` and `conflict` always, `review` and `fix` with a reviewer, `archive` with `auto_archive_openspec` and `auto_close_milestone`; fields `role`, `provider`, `binary`, `model`, `effort`, `skill`, `skill_path`, `read_only`; `skill_path` is empty when no explicit path is configured), the declared [repository checks](#repository-commands), the reasons why issues were skipped or blocked, a `coder still running` heartbeat every 30 seconds, and a completion summary (`status`, `pr_url`, `branch`, `turns`, `cost_usd`, `duration_ms`, `session_id`, `log_file`, `summary`).
+`dumb-factory` writes structured key-value logs (`log/slog`) to `stdout`. With one slot, it also streams headless harness `stderr` to the terminal. With more than one slot, `stderr` goes only to the transcript. The logs contain the startup summary (`repo`, `coder`, `workflow_skill`, `repo_root`, `poll_interval`, `coder_timeout`, `issue_label`, `log_dir`, `once`, `debug`, and one `versions.<tool>` field per [tool version](#tested-tool-versions), for example `versions.git="git version 2.56.1"`), one `worker binding` line per enabled role (`implement` and `conflict` always, `review` and `fix` with a reviewer, `archive` with `auto_archive_openspec` and `auto_close_milestone`; fields `role`, `provider`, `binary`, `model`, `effort`, `skill`, `skill_path`, `read_only`; `skill_path` is empty when no explicit path is configured), the declared [repository checks](#repository-commands), the reasons why issues were skipped or blocked, a `coder still running` heartbeat every 30 seconds, and a completion summary (`status`, `pr_url`, `branch`, `turns`, `cost_usd`, `duration_ms`, `session_id`, `log_file`, `summary`).
 
 ### Per-run transcript logs
 

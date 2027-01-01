@@ -225,7 +225,7 @@ func runStandaloneResume(ctx context.Context, logger *slog.Logger, cfg *config.C
 		err = report.finishStandalone(result, err, cleanupErr)
 	}()
 	const slot = 1
-	tele := startTelemetry(logger, func() (string, error) { return root, nil }, owner, repo, repoRoot, slot, false, cfg.RoleProviders(), "", time.Now, nil)
+	tele := startTelemetry(logger, func() (string, error) { return root, nil }, owner, repo, repoRoot, slot, false, cfg.RoleProviders(), nil, "", time.Now, nil)
 	defer func() { pending = tele.close(telemetryCloseTimeout) }()
 	defer tele.drainOnShutdown(ctx)()
 	d := delivery.New(delivery.Options{

@@ -65,7 +65,13 @@ type FactoryState struct {
 	OwnerPRs      *OwnerPRs              `json:"owner_prs,omitempty"`
 	Providers     []ProviderAvailability `json:"providers,omitempty"`
 	DashboardAddr string                 `json:"dashboard_addr,omitempty"`
+	ToolVersions  []ToolVersion          `json:"tool_versions,omitempty"`
 	Today         *DaySummary            `json:"today,omitempty"`
+}
+
+type ToolVersion struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
 }
 
 type DaySummary struct {

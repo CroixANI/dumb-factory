@@ -24,6 +24,7 @@ import (
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/shutdown"
 	"dumb-factory/internal/store"
+	"dumb-factory/internal/toolversion"
 )
 
 func main() {
@@ -215,7 +216,8 @@ func run() int {
 		logger.Warn("startup git worktree prune failed", "repo_root", repoRoot, "err", err)
 	}
 
-	tele := startTelemetry(logger, store.StateRoot, owner, repo, repoRoot, slots, !*onceFlag, cfg.RoleProviders(), *uiFlag, time.Now, nil)
+	versions := readToolVersions(sched, cfg, toolversion.DefaultTimeout)
+	tele := startTelemetry(logger, store.StateRoot, owner, repo, repoRoot, slots, !*onceFlag, cfg.RoleProviders(), versions, *uiFlag, time.Now, nil)
 	defer func() { pending = tele.close(telemetryCloseTimeout) }()
 	defer tele.drainOnShutdown(ctx)()
 	if tele == nil && *uiFlag != "" {
@@ -247,6 +249,7 @@ func run() int {
 		"archive_skill", cfg.ArchiveSkill,
 		"compare_archive_plans", cfg.CompareArchivePlans,
 		"debug", *debugFlag,
+		toolVersionsAttr(versions),
 	)
 	if cfg.Reviewer.Enabled() {
 		reviewer := cfg.Reviewer.ResolvedReviewer()
@@ -502,7 +505,7 @@ const (
 	telemetryCutShortMessage = "telemetry was cut short: the process exits before the writer stored every update and the stopped state"
 )
 
-func startTelemetry(logger *slog.Logger, stateRoot func() (string, error), owner, repo, folder string, slots int, continuous bool, providers []string, uiAddr string, now func() time.Time, newTicker func(time.Duration) store.Ticker) *telemetry {
+func startTelemetry(logger *slog.Logger, stateRoot func() (string, error), owner, repo, folder string, slots int, continuous bool, providers []string, tools []store.ToolVersion, uiAddr string, now func() time.Time, newTicker func(time.Duration) store.Ticker) *telemetry {
 	root, err := stateRoot()
 	if err != nil {
 		logger.Warn("telemetry disabled: cannot resolve state directory", "err", err)
@@ -537,6 +540,7 @@ func startTelemetry(logger *slog.Logger, stateRoot func() (string, error), owner
 		Continuous:    continuous,
 		Providers:     providers,
 		DashboardAddr: boundAddr,
+		ToolVersions:  tools,
 		Now:           now,
 		NewTicker:     newTicker,
 		Warn:          func(err error) { logger.Warn("telemetry", "err", err) },

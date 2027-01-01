@@ -19,6 +19,18 @@ var responseFiles embed.FS
 
 var renderResponse = testcmd.ParseResponses(responseFiles)
 
+func answerVersion(c testcmd.Command) bool {
+	if len(c.Args) != 1 || c.Arg(0) != "--version" {
+		return false
+	}
+	if c.Mode == "tool-version" {
+		fmt.Print(c.Data[0])
+	} else {
+		fmt.Println(filepath.Base(c.Path) + " fixture")
+	}
+	return true
+}
+
 func runCLICommand(c testcmd.Command) int {
 	events := os.Getenv("EVENTS")
 	dir := os.Getenv(resumeE2EEnv)
@@ -26,6 +38,8 @@ func runCLICommand(c testcmd.Command) int {
 	case "record":
 		testcmd.Append(c.Data[0], c.Data[1]+"\n")
 		return 1
+	case "tool-version":
+		return 2
 	case "unexpected":
 		testcmd.Append(events, c.Path+"\n")
 		return 99

@@ -59,6 +59,7 @@ type WriterOptions struct {
 	Slots                int
 	Continuous           bool
 	DashboardAddr        string
+	ToolVersions         []ToolVersion
 	HeartbeatInterval    time.Duration
 	NewTicker            func(time.Duration) Ticker
 	ProviderHistory      []ProviderEvent
@@ -275,6 +276,7 @@ func newWriter(st *Store, be backend, ids []string, runs []RunSummary, opts Writ
 	if opts.PID <= 0 {
 		opts.PID = os.Getpid()
 	}
+	opts.ToolVersions = slices.Clone(opts.ToolVersions)
 	if opts.HeartbeatInterval <= 0 {
 		opts.HeartbeatInterval = DefaultHeartbeatInterval
 	}
@@ -822,6 +824,7 @@ func (w *Writer) writeState(now time.Time, forceDaily bool) {
 		DrainingSince: w.drainingSince(),
 		Slots:         w.opts.Slots,
 		DashboardAddr: w.opts.DashboardAddr,
+		ToolVersions:  w.opts.ToolVersions,
 		Today:         summarizeDay(snap.Aggregates.ByDay, now),
 	}, snap, since)
 	w.stateDirty = false
@@ -1371,6 +1374,7 @@ func cloneSummary(r RunSummary) RunSummary {
 
 func cloneState(st FactoryState) FactoryState {
 	st.Waiting = slices.Clone(st.Waiting)
+	st.ToolVersions = slices.Clone(st.ToolVersions)
 	st.OwnerPRs = st.OwnerPRs.Clone()
 	st.UpdatedAt = clonePtr(st.UpdatedAt)
 	st.DrainingSince = clonePtr(st.DrainingSince)
