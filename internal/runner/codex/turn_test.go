@@ -80,6 +80,14 @@ func scoped(method, thread, turn string) map[string]any {
 	return notice(method, map[string]any{"threadId": thread, "turnId": turn, "itemId": "item-fixture-2", "delta": agentMarker})
 }
 
+func errorEvent(willRetry any) map[string]any {
+	return notice(errorNotice, map[string]any{"threadId": "thread-fixture-1", "turnId": "turn-fixture-1", "willRetry": willRetry, "error": map[string]any{"message": agentMarker}})
+}
+
+func duringTurn(f *turnFrames, event map[string]any) []any {
+	return []any{f.response, f.started, f.itemStarted, event, f.itemCompleted, f.usage, f.completed}
+}
+
 func peerRequest(method string) map[string]any {
 	return map[string]any{"id": "request-1", "method": method, "params": map[string]any{"threadId": "thread-fixture-1", "turnId": "turn-fixture-1"}}
 }
@@ -147,12 +155,15 @@ func TestRunTurnMatchesTheAssignedTurn(t *testing.T) {
 					map[string]any{"method": informational},
 					f.response, f.started,
 					scoped("item/agentMessage/delta", "thread-fixture-1", "turn-fixture-1"),
-					notice("error", map[string]any{"threadId": "thread-fixture-1", "turnId": "turn-fixture-1", "willRetry": true, "error": map[string]any{"message": agentMarker}}),
+					errorEvent(true),
 					notice("thread/status/changed", map[string]any{"threadId": "thread-fixture-1", "status": map[string]any{"type": "active"}}),
 					f.itemStarted, f.itemCompleted, f.usage, f.completed, f.usage, notice(informational, map[string]any{}),
 				)
 				f.frames = frames
 			},
+		},
+		"early retryable error": {
+			edit: func(_ *threadReply, f *turnFrames) { f.frames = append([]any{errorEvent(true)}, f.frames...) },
 		},
 		"other items": {
 			edit: func(_ *threadReply, f *turnFrames) {
@@ -212,6 +223,18 @@ func turnOutcomeCases() map[string]rejectedTurn {
 		"completed turn with error": {
 			edit: func(f *turnFrames) { turnOf(f.completed)["error"] = map[string]any{"message": agentMarker} },
 			want: errTurnFailed,
+		},
+		"non-retryable error before success": {
+			edit: func(f *turnFrames) { f.frames = duringTurn(f, errorEvent(false)) },
+			want: errTurnFailed,
+		},
+		"early non-retryable error": {
+			edit: func(f *turnFrames) { f.frames = append([]any{errorEvent(false)}, f.frames...) },
+			want: errTurnFailed,
+		},
+		"non-retryable error after success": {
+			edit: func(f *turnFrames) { f.frames = append(f.frames, errorEvent(false)) },
+			want: errTurn,
 		},
 		"interrupted turn":    {edit: func(f *turnFrames) { turnOf(f.completed)["status"] = "interrupted" }, want: errTurnInterrupted},
 		"unfinished status":   {edit: func(f *turnFrames) { turnOf(f.completed)["status"] = "inProgress" }, want: errTurn},
@@ -292,6 +315,24 @@ func turnOrderCases() map[string]rejectedTurn {
 			},
 			want: errMalformed,
 		},
+		"error without retry flag": {
+			edit: func(f *turnFrames) {
+				event := errorEvent(nil)
+				delete(params(event), "willRetry")
+				f.frames = duringTurn(f, event)
+			},
+			want: errMalformed,
+		},
+		"error with a null retry flag": {edit: func(f *turnFrames) { f.frames = duringTurn(f, errorEvent(nil)) }, want: errMalformed},
+		"error with a text retry flag": {edit: func(f *turnFrames) { f.frames = duringTurn(f, errorEvent("true")) }, want: errMalformed},
+		"retryable error without details": {
+			edit: func(f *turnFrames) {
+				event := errorEvent(true)
+				delete(params(event), "error")
+				f.frames = duringTurn(f, event)
+			},
+			want: errMalformed,
+		},
 		"lifecycle without params": {
 			edit: func(f *turnFrames) { f.frames = []any{f.response, map[string]any{"method": turnStartedMethod}} },
 			want: errMalformed,
@@ -339,6 +380,21 @@ func turnIdentityCases(t *testing.T) map[string]rejectedTurn {
 		"delta of another thread": {
 			edit: func(f *turnFrames) {
 				f.frames = append([]any{f.response, f.started, scoped("item/agentMessage/delta", otherID, "turn-fixture-1")}, f.frames[2:]...)
+			},
+		},
+		"retryable error of another turn": {
+			edit: func(f *turnFrames) {
+				event := errorEvent(true)
+				params(event)["turnId"] = otherID
+				f.frames = duringTurn(f, event)
+			},
+		},
+		"retryable error without scope": {
+			edit: func(f *turnFrames) {
+				event := errorEvent(true)
+				delete(params(event), "threadId")
+				delete(params(event), "turnId")
+				f.frames = duringTurn(f, event)
 			},
 		},
 		"usage after completion for another turn": {

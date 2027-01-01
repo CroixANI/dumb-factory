@@ -64,10 +64,12 @@ type itemInfo struct {
 }
 
 type lifecycleEvent struct {
-	ThreadID string    `json:"threadId"`
-	TurnID   string    `json:"turnId"`
-	Turn     *turnInfo `json:"turn"`
-	Item     *itemInfo `json:"item"`
+	ThreadID  string          `json:"threadId"`
+	TurnID    string          `json:"turnId"`
+	Turn      *turnInfo       `json:"turn"`
+	Item      *itemInfo       `json:"item"`
+	WillRetry *bool           `json:"willRetry"`
+	Error     json.RawMessage `json:"error"`
 }
 
 type turnState struct {
@@ -173,7 +175,7 @@ func (t *turnState) reject(m message) error {
 
 func isLifecycle(method string) bool {
 	switch method {
-	case turnStartedMethod, turnCompletedMethod, itemStartedMethod, itemCompletedMethod:
+	case turnStartedMethod, turnCompletedMethod, itemStartedMethod, itemCompletedMethod, errorNotice:
 		return true
 	}
 	return false
@@ -200,6 +202,8 @@ func (t *turnState) advance(m message) error {
 		return t.start(e.Turn)
 	case turnCompletedMethod:
 		return t.complete(e.Turn)
+	case errorNotice:
+		return turnError(e)
 	}
 	if !t.started || e.Item == nil || e.Item.ID == "" {
 		return fmt.Errorf("%w: item outside the turn", errTurn)
@@ -216,6 +220,16 @@ func (t *turnState) advance(m message) error {
 		return fmt.Errorf("%w: unmatched item completion", errTurn)
 	}
 	t.items[e.Item.ID] = true
+	return nil
+}
+
+func turnError(e lifecycleEvent) error {
+	if e.WillRetry == nil || len(e.Error) == 0 || string(e.Error) == "null" {
+		return errMalformed
+	}
+	if !*e.WillRetry {
+		return fmt.Errorf("%w: non-retryable error", errTurnFailed)
+	}
 	return nil
 }
 
