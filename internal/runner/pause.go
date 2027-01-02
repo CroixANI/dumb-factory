@@ -70,6 +70,11 @@ type PauseStatus struct {
 	Probing     bool
 }
 
+type PauseCallStatus struct {
+	Available bool
+	RetryAt   time.Time
+}
+
 type PauseCall struct {
 	Provider string
 	Role     string
@@ -190,14 +195,18 @@ func (c *PauseCoordinator) Available(provider string) bool {
 }
 
 func (c *PauseCoordinator) AvailableCall(call PauseCall) bool {
+	return c.CallStatus(call).Available
+}
+
+func (c *PauseCoordinator) CallStatus(call PauseCall) PauseCallStatus {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	st := c.providers[canonicalPauseProvider(call.Provider)]
 	if st == nil {
-		return true
+		return PauseCallStatus{Available: true}
 	}
-	kind, _ := st.admission(call, c.clock.Now())
-	return kind != admitNone
+	kind, retryAt := st.admission(call, c.clock.Now())
+	return PauseCallStatus{Available: kind != admitNone, RetryAt: retryAt}
 }
 
 func (c *PauseCoordinator) SelectModel(agent config.AgentRole, provider, model string) {
@@ -237,29 +246,29 @@ const (
 	admitEarly
 )
 
-func (st *providerPause) admission(call PauseCall, now time.Time) (admissionKind, time.Duration) {
+func (st *providerPause) admission(call PauseCall, now time.Time) (admissionKind, time.Time) {
 	if reset := st.modelResets[call.Model]; now.Before(reset) {
 		if st.paused && st.deadline.After(reset) && !st.granted(call) {
 			reset = st.deadline
 		}
-		return admitNone, reset.Sub(now)
+		return admitNone, reset
 	}
 	if !st.paused {
-		return admitOpen, 0
+		return admitOpen, time.Time{}
 	}
 	if st.probe == 0 && !now.Before(st.deadline) {
-		return admitRecovery, 0
+		return admitRecovery, time.Time{}
 	}
 	if st.admitted[call.Model] {
-		return admitModel, 0
+		return admitModel, time.Time{}
 	}
 	if st.probe != 0 {
-		return admitNone, 0
+		return admitNone, time.Time{}
 	}
 	if st.granted(call) {
-		return admitEarly, 0
+		return admitEarly, time.Time{}
 	}
-	return admitNone, st.deadline.Sub(now)
+	return admitNone, st.deadline
 }
 
 type Permit struct {
@@ -322,8 +331,12 @@ func (c *PauseCoordinator) tryAcquire(call PauseCall) (*Permit, <-chan struct{},
 	c.mu.Lock()
 	st := c.state(call.Provider)
 	now := c.clock.Now()
-	kind, wait := st.admission(call, now)
+	kind, retryAt := st.admission(call, now)
 	if kind == admitNone {
+		var wait time.Duration
+		if !retryAt.IsZero() {
+			wait = retryAt.Sub(now)
+		}
 		changed := c.changed
 		c.mu.Unlock()
 		return nil, changed, wait

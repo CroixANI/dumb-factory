@@ -385,7 +385,11 @@ func TestLiveAgentsReloadChecksItsRequestLast(t *testing.T) {
 func TestLiveAgentsNotifyAfterAcceptedChanges(t *testing.T) {
 	live := NewLiveAgents(loadFromString(t, liveAgentsJSON))
 	calls := 0
-	live.Notify(func() { calls++ })
+	live.Notify(func(AgentSnapshot) { calls++ })
+	if calls != 1 {
+		t.Fatalf("baseline notifications = %d", calls)
+	}
+	calls = 0
 	mustSwitch(t, live, AgentCoder, AgentChange{Model: set("haiku")})
 	mustSwitch(t, live, AgentCoder, AgentChange{Model: set("haiku")})
 	if _, err := live.Switch(AgentCoder, AgentChange{Provider: set("unknown")}); err == nil || calls != 1 {

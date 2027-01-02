@@ -30,6 +30,6 @@ A temporary change lasts until a reset, a successful reload or a restart. No com
 
 ## Impact
 
-The configuration package, the CLI, the local request path, the scheduler, delivery, the pause coordinator and the dashboard change. Six tasks deliver the work in order, see [tasks](tasks.md). Commands stay unavailable until the workers honor them.
+The configuration package, the CLI, the local request path, the scheduler, delivery, the pause coordinator and the dashboard change. The tasks deliver the work in order, see [tasks](tasks.md). Commands stay unavailable until the workers honor them.
 
 `--once`, foreground `resume` and `archive` keep their behavior. No new dependency, network port or file format for the configuration is needed. [Codex App Server](../codex-app-server/proposal.md) is a separate change. Quota detection of headless Codex is tracked in [#798](https://github.com/CroixANI/dumb-factory/issues/798). This change has no release assignment.

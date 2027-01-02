@@ -11,6 +11,7 @@ import (
 
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/launch"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
 )
@@ -46,7 +47,7 @@ func newLiveReviewer(t *testing.T, cfg *config.Config) *liveReviewer {
 	r := &liveReviewer{t: t, live: config.NewLiveAgents(cfg), clock: &firingClock{now: time.Now().Truncate(time.Second)}}
 	r.pauses = runner.NewPauseCoordinator(runner.PauseOptions{Clock: r.clock, Logger: discardLogger()})
 	r.gate = newProviderGate(r.pauses, r.clock, false, "claude", discardLogger())
-	r.gate.agents = r.live
+	r.gate.follow(r.live)
 	r.answer = func(int, config.AgentConfig) (*runner.ReviewResult, error) { return approve(), nil }
 	return r
 }
@@ -58,7 +59,8 @@ func (f liveReviewRun) Review(ctx context.Context, prompt, dir string) (*runner.
 }
 
 func (r *liveReviewer) reviewer(agent config.AgentConfig, round int) runner.Reviewer {
-	return gatedReviewer{gate: r.gate, provider: agent.Provider, inner: liveReviewRun(func(_ context.Context, prompt, _ string) (*runner.ReviewResult, error) {
+	return gatedReviewer{gate: r.gate, provider: agent.Provider, inner: liveReviewRun(func(ctx context.Context, prompt, _ string) (*runner.ReviewResult, error) {
+		launch.Called(ctx)
 		r.mu.Lock()
 		r.calls = append(r.calls, liveReviewCall{agent, round, prompt})
 		n := len(r.calls)
@@ -73,6 +75,13 @@ func (r *liveReviewer) set(role config.AgentRole, provider, model string) {
 	if provider != "" {
 		change.Provider = &provider
 	}
+	if _, err := r.live.Switch(role, change); err != nil {
+		r.t.Error(err)
+	}
+}
+
+func (r *liveReviewer) change(role config.AgentRole, change config.AgentChange) {
+	r.t.Helper()
 	if _, err := r.live.Switch(role, change); err != nil {
 		r.t.Error(err)
 	}
@@ -174,11 +183,11 @@ func TestReviewKeepsWaitingAfterAnUnrelatedChange(t *testing.T) {
 	l := r.loop(&fakeGH{})
 	done := startReview(t, l.reviewLoop)
 	r.asleep()
-	for _, change := range []struct {
-		role            config.AgentRole
-		provider, model string
-	}{{config.AgentCoder, "codex", "other"}, {config.AgentReviewer, "", "m2"}} {
-		r.set(change.role, change.provider, change.model)
+	for _, change := range []func(){
+		func() { r.set(config.AgentCoder, "codex", "other") },
+		func() { r.change(config.AgentReviewer, config.AgentChange{Effort: strPtr("low")}) },
+	} {
+		change()
 		time.Sleep(20 * time.Millisecond)
 		r.asleep()
 		r.wantRan("claude/m1")
@@ -187,7 +196,10 @@ func TestReviewKeepsWaitingAfterAnUnrelatedChange(t *testing.T) {
 	if got := receiveOutcome(t, done); got != reviewApproved {
 		t.Fatalf("outcome = %v (%s)", got, l.escalation)
 	}
-	r.wantRan("claude/m1 claude/m2")
+	r.wantRan("claude/m1 claude/m1")
+	if got := r.calls[1].agent.Effort; got != "low" {
+		t.Errorf("effort after the wait = %q", got)
+	}
 }
 
 func TestReviewWaitsAgainWhenTheNewProviderIsPaused(t *testing.T) {

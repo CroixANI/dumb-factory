@@ -93,12 +93,15 @@ func (t *agentTurn) guardStart(start func() error) error {
 	})
 }
 
-func (t *agentTurn) leftProvider(provider string) (bool, <-chan struct{}) {
-	if t == nil || t.live == nil {
-		return false, nil
+func (t *agentTurn) watch() (agentSelection, <-chan struct{}) {
+	if t == nil {
+		return agentSelection{}, nil
 	}
-	changes := t.live.Changes()
-	return canonicalProvider(t.current().agent.Provider) != provider, changes
+	var changes <-chan struct{}
+	if t.live != nil {
+		changes = t.live.Changes()
+	}
+	return t.current(), changes
 }
 
 func (t *agentTurn) provider(otherwise string) string {

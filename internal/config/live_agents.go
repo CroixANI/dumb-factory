@@ -91,7 +91,7 @@ type LiveAgents struct {
 	revision    uint64
 	generations roleGenerations
 	changed     chan struct{}
-	notify      func()
+	notify      func(AgentSnapshot)
 }
 
 func NewLiveAgents(cfg *Config) *LiveAgents {
@@ -105,10 +105,11 @@ func NewLiveAgents(cfg *Config) *LiveAgents {
 	}
 }
 
-func (l *LiveAgents) Notify(wake func()) {
+func (l *LiveAgents) Notify(observe func(AgentSnapshot)) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.notify = wake
+	l.notify = observe
+	observe(l.snapshot())
 }
 
 func (l *LiveAgents) Changes() <-chan struct{} {
@@ -227,11 +228,11 @@ func (l *LiveAgents) commit(accepted, current agentPair) AgentUpdate {
 		}
 		l.accepted, l.current = accepted, current
 		l.revision++
+		if l.notify != nil {
+			l.notify(l.snapshot())
+		}
 		close(l.changed)
 		l.changed = make(chan struct{})
-		if l.notify != nil {
-			l.notify()
-		}
 	}
 	return AgentUpdate{Before: before, After: l.snapshot()}
 }

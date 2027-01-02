@@ -317,6 +317,57 @@ func TestPoolNoPollingWhileFullyPaused(t *testing.T) {
 	}
 }
 
+func TestPoolDispatchesTheEarlyAttemptOfAModelSwitch(t *testing.T) {
+	clock := &manualClock{now: time.Date(2026, 12, 16, 21, 37, 0, 0, time.UTC)}
+	pc := runner.NewPauseCoordinator(runner.PauseOptions{Clock: clock, Logger: discardLogger()})
+	live := config.NewLiveAgents(&config.Config{Repo: "o/r", Coder: config.AgentConfig{Provider: "claude", Model: "m1"}})
+	gate := delivery.NewProviderGate(pc, clock, false, "claude", discardLogger())
+	gate.Follow(live)
+	deadline := clock.Now().Add(time.Hour)
+	pauseProvider(t, pc, deadline)
+
+	gh := &fakeGitHub{issues: []int{7}}
+	started := make(chan int, 1)
+	p := newTestPool(gh, 1, false, func(ctx context.Context, _ int, issue github.Issue, _ func(string)) factory.WorkResult {
+		started <- issue.Number
+		<-ctx.Done()
+		return factory.WorkCanceled
+	})
+	p.Now, p.Gate = clock.Now, gate
+	buf, _ := capturePool(p)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := runPool(ctx, t, p)
+	waitFor(t, "dispatch pause", func() bool { return strings.Contains(logText(buf), "dispatch paused") })
+
+	change := func(next config.AgentChange) {
+		t.Helper()
+		if _, err := live.Switch(config.AgentCoder, next); err != nil {
+			t.Fatal(err)
+		}
+	}
+	effort, model := "low", "m2"
+	change(config.AgentChange{Effort: &effort})
+	time.Sleep(50 * time.Millisecond)
+	if fetches, claims, _ := gh.snapshot(); fetches != 0 || claims != 0 {
+		t.Fatalf("an effort change resumed dispatch: issues=%d claims=%d", fetches, claims)
+	}
+	change(config.AgentChange{Model: &model})
+	select {
+	case n := <-started:
+		if n != 7 {
+			t.Errorf("dispatched #%d, want #7", n)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the model switch did not resume dispatch")
+	}
+	if st := pc.Status("claude"); !st.Paused || !st.NextAttempt.Equal(deadline) {
+		t.Errorf("pause = %+v, want it until %v", st, deadline)
+	}
+	cancel()
+	waitDone(t, done)
+}
+
 func TestPoolPauseKeepsMonitoringActiveWorkers(t *testing.T) {
 	pc := runner.NewPauseCoordinator(runner.PauseOptions{Logger: discardLogger()})
 	gate := delivery.NewProviderGate(pc, nil, false, "claude", discardLogger())

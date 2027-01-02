@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"dumb-factory/internal/jsonwire"
+	"dumb-factory/internal/launch"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/shutdown"
 )
@@ -195,6 +196,9 @@ func (c *client) call(method string, params object, result any) error {
 	c.next++
 	if err := c.send(object{"id": c.next, "method": method, "params": params}); err != nil {
 		return err
+	}
+	if method == "session/prompt" {
+		launch.Called(c.ctx)
 	}
 	for {
 		select {

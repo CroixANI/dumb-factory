@@ -91,7 +91,7 @@ func openSession(ctx context.Context, a Attempt, policy sessionPolicy, launch La
 	}
 	cmd.Stderr = nil
 	tree := hostcmd.NewProcessTree(cmd)
-	if err := agentlaunch.Start(ctx, tree); err != nil {
+	if err := agentlaunch.StartSession(ctx, tree); err != nil {
 		_ = input.Close()
 		_ = output.Close()
 		closeChildPipes(cmd)

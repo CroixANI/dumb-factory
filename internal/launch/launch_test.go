@@ -136,3 +136,36 @@ func TestAdmitRunsTheStartInsideTheGuard(t *testing.T) {
 		t.Fatalf("refused start = %v, starts %d", err, starts)
 	}
 }
+
+func TestCallIsReportedAtTheProviderBoundary(t *testing.T) {
+	refused := errors.New("refused")
+	prompt := func(ctx context.Context, _ Process) error { Called(ctx); return nil }
+	for _, tc := range []struct {
+		name  string
+		start func(context.Context, Process) error
+		guard error
+		fail  error
+		want  bool
+	}{
+		{"started program", Start, nil, nil, true},
+		{"refused program", Start, refused, nil, false},
+		{"failed program", Start, nil, refused, false},
+		{"session without a prompt", StartSession, nil, nil, false},
+		{"prompt", prompt, nil, nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, called := TrackCall(context.Background())
+			ctx = Guard(ctx, func(start func() error) error {
+				if tc.guard != nil {
+					return tc.guard
+				}
+				return start()
+			})
+			err := tc.start(ctx, fakeProcess{cmd: exec.Command(os.Args[0], "-test.run=^$"), attach: tc.fail})
+			if called.Load() != tc.want || (err == nil) != (tc.guard == nil && tc.fail == nil) {
+				t.Fatalf("called = %t, err = %v", called.Load(), err)
+			}
+		})
+	}
+	Called(context.Background())
+}

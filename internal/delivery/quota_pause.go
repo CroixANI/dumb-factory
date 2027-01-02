@@ -13,6 +13,7 @@ import (
 
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/launch"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/shutdown"
 )
@@ -73,6 +74,57 @@ func newProviderGate(pauses *runner.PauseCoordinator, clock runner.Clock, once b
 		clock:     clock,
 		exhausted: map[string]*runner.QuotaError{},
 	}
+}
+
+func (g *providerGate) follow(agents *config.LiveAgents) {
+	g.agents = agents
+	if agents == nil || g.pauses == nil {
+		return
+	}
+	agents.Notify(func(snapshot config.AgentSnapshot) {
+		g.pauses.SelectModel(config.AgentCoder, snapshot.Coder.Settings.Provider, snapshot.Coder.Settings.Model)
+		if snapshot.Reviewer.Enabled {
+			g.pauses.SelectModel(config.AgentReviewer, snapshot.Reviewer.Settings.Provider, snapshot.Reviewer.Settings.Model)
+		}
+		g.pauses.Wake()
+	})
+}
+
+func (g *providerGate) pauseCall(turn *agentTurn, selection agentSelection, provider, role string) runner.PauseCall {
+	call := runner.PauseCall{Provider: provider, Role: role}
+	if turn == nil || g.agents == nil {
+		return call
+	}
+	call.Model = strings.TrimSpace(selection.agent.Model)
+	if turn.live != nil {
+		call.Agent = turn.role
+	}
+	return call
+}
+
+func (g *providerGate) admit(ctx context.Context, provider, role string) (*runner.Permit, runner.PauseCall, bool) {
+	call := runner.PauseCall{Provider: provider, Role: role}
+	if turn := agentTurnFrom(ctx); turn != nil {
+		call = g.pauseCall(turn, turn.agentSelection, provider, role)
+	}
+	permit, ok := g.pauses.TryAcquireCall(call)
+	return permit, call, ok
+}
+
+func (g *providerGate) runAdmitted(ctx context.Context, permit *runner.Permit, role string, call func(context.Context) error) error {
+	defer permit.Release()
+	if err := g.authorizeLaunch(ctx, role); err != nil {
+		return err
+	}
+	if err := agentTurnFrom(ctx).verifyLaunch(); err != nil {
+		return err
+	}
+	ctx, called := launch.TrackCall(ctx)
+	err := call(ctx)
+	if _, quota := runner.AsQuotaError(err); err == nil || quota || called.Load() {
+		permit.Done(err)
+	}
+	return err
 }
 
 func canonicalProvider(p string) string {
@@ -158,30 +210,23 @@ func (g *providerGate) invoke(ctx context.Context, provider, role string, call f
 		}
 		return err
 	}
-	permit, ok := g.pauses.TryAcquire(provider, role)
+	permit, paused, ok := g.admit(ctx, provider, role)
 	if !ok {
-		g.logger.Warn("skipping harness call: provider paused", g.pauseAttrs(provider, role)...)
+		g.logger.Warn("skipping harness call: provider paused", g.pauseAttrs(paused)...)
 		return skipped(provider, nil)
 	}
-	err := g.authorizeLaunch(ctx, role)
-	if err == nil {
-		err = agentTurnFrom(ctx).verifyLaunch()
-	}
-	if err == nil {
-		err = call(ctx)
-	}
-	permit.Done(err)
-	return err
+	return g.runAdmitted(ctx, permit, role, call)
 }
 
-func (g *providerGate) pauseAttrs(provider, role string) []any {
-	attrs := []any{"provider", provider, "role", role}
-	st := g.pauses.Status(provider)
+func (g *providerGate) pauseAttrs(call runner.PauseCall) []any {
+	attrs := []any{"provider", call.Provider, "role", call.Role}
+	st := g.pauses.CallStatus(call)
 	switch {
-	case st.Probing:
+	case st.Available:
+	case st.RetryAt.IsZero():
 		attrs = append(attrs, "probing", true)
-	case !st.NextAttempt.IsZero():
-		attrs = append(attrs, "next_attempt", st.NextAttempt.UTC().Format(time.RFC3339))
+	default:
+		attrs = append(attrs, "next_attempt", st.RetryAt.UTC().Format(time.RFC3339))
 	}
 	return attrs
 }
@@ -191,18 +236,16 @@ func (g *providerGate) DispatchReady() (bool, <-chan struct{}, time.Time) {
 		return true, nil, time.Time{}
 	}
 	changes := g.pauses.Changes()
-	provider := g.provider
+	call := runner.PauseCall{Provider: g.provider}
 	if g.agents != nil {
-		provider = g.agents.Snapshot().Coder.Settings.Provider
+		coder := g.agents.Snapshot().Coder.Settings
+		call = runner.PauseCall{Provider: coder.Provider, Agent: config.AgentCoder, Model: coder.Model}
 	}
-	if g.pauses.Available(provider) {
+	st := g.pauses.CallStatus(call)
+	if st.Available {
 		return true, nil, time.Time{}
 	}
-	st := g.pauses.Status(provider)
-	if st.Probing {
-		return false, changes, time.Time{}
-	}
-	return false, changes, st.NextAttempt
+	return false, changes, st.RetryAt
 }
 
 func (g *providerGate) waitAvailable(ctx context.Context, provider string) error {
@@ -226,8 +269,10 @@ func (g *providerGate) waitAvailable(ctx context.Context, provider string) error
 			return shutdown.WaitErr(ctx)
 		}
 		changes := g.pauses.Changes()
-		left, switched := turn.leftProvider(provider)
-		if left || g.pauses.Available(provider) {
+		current, switched := turn.watch()
+		left := switched != nil && canonicalProvider(current.agent.Provider) != provider
+		st := g.pauses.CallStatus(g.pauseCall(turn, current, provider, ""))
+		if left || st.Available {
 			if !waitStart.IsZero() {
 				tr.noteWait(g.clock.Now().Sub(waitStart))
 			}
@@ -242,8 +287,8 @@ func (g *providerGate) waitAvailable(ctx context.Context, provider string) error
 		}
 		var timerC <-chan time.Time
 		var timer runner.Timer
-		if st := g.pauses.Status(provider); !st.Probing {
-			timer = g.clock.NewTimer(max(st.NextAttempt.Sub(g.clock.Now()), time.Millisecond))
+		if !st.RetryAt.IsZero() {
+			timer = g.clock.NewTimer(max(st.RetryAt.Sub(g.clock.Now()), time.Millisecond))
 			timerC = timer.C()
 		}
 		select {
@@ -413,31 +458,25 @@ func (w *issueWorker) implementVerified(ctx context.Context, logger *slog.Logger
 			}
 			attemptPrompt += retry
 		}
-		permit, ok := g.pauses.TryAcquire(provider, roleImplementation)
+		permit, paused, ok := g.admit(ctx, provider, roleImplementation)
 		if !ok {
 			logger.Info("implementation waiting for provider quota pause; keeping slot, claim and worktree",
-				append(g.pauseAttrs(provider, roleImplementation), "attempt", attempt, "worktree", dir)...)
+				append(g.pauseAttrs(paused), "attempt", attempt, "worktree", dir)...)
 			waited = true
 			continue
 		}
-		if err := g.authorizeLaunch(ctx, roleImplementation); err != nil {
-			permit.Done(err)
-			return nil, err
-		}
-		if err := shutdown.WaitErr(ctx); err != nil {
-			permit.Release()
-			return nil, err
-		}
-		if turn.verifyLaunch() != nil {
-			permit.Release()
-			waited = true
-			continue
-		}
-		if attempt > 1 {
-			logger.Info("resuming implementation after quota pause", "provider", provider, "attempt", attempt, "probe", permit.Probe())
-		}
-		resp, err := tracedCoderRun(ctx, coder, roleImplementation, provider, attemptPrompt, dir)
-		permit.Done(err)
+		var resp *runner.CoderResult
+		err := g.runAdmitted(ctx, permit, roleImplementation, func(ctx context.Context) error {
+			if err := shutdown.WaitErr(ctx); err != nil {
+				return err
+			}
+			if attempt > 1 {
+				logger.Info("resuming implementation after quota pause", "provider", provider, "attempt", attempt, "probe", permit.Probe())
+			}
+			var err error
+			resp, err = tracedCoderRun(ctx, coder, roleImplementation, provider, attemptPrompt, dir)
+			return err
+		})
 		if errors.Is(err, errCoderChanged) {
 			logger.Info("coder settings changed before launch; rechecking the implementation", "worktree", dir)
 			waited = true

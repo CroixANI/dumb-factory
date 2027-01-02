@@ -4,6 +4,7 @@ import (
 	"context"
 	"os/exec"
 	"sync"
+	"sync/atomic"
 )
 
 type attemptKey struct{}
@@ -19,6 +20,19 @@ type Attempt struct {
 func Track(ctx context.Context, onStart func()) (context.Context, *Attempt) {
 	attempt := &Attempt{parent: fromContext(ctx), onStart: onStart}
 	return context.WithValue(ctx, attemptKey{}, attempt), attempt
+}
+
+type callKey struct{}
+
+func TrackCall(ctx context.Context) (context.Context, *atomic.Bool) {
+	called := new(atomic.Bool)
+	return context.WithValue(ctx, callKey{}, called), called
+}
+
+func Called(ctx context.Context) {
+	if called, _ := ctx.Value(callKey{}).(*atomic.Bool); called != nil {
+		called.Store(true)
+	}
 }
 
 type guardKey struct{}
@@ -51,6 +65,14 @@ func Admit(ctx context.Context, start func() error) error {
 }
 
 func Start(ctx context.Context, process Process) error {
+	err := StartSession(ctx, process)
+	if err == nil {
+		Called(ctx)
+	}
+	return err
+}
+
+func StartSession(ctx context.Context, process Process) error {
 	err := Admit(ctx, process.Start)
 	if process.Command().Process != nil {
 		Started(ctx)

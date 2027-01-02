@@ -117,6 +117,31 @@ func openTestSession(ctx context.Context, t *testing.T, mode string, report *Rep
 	return s, cmd, err
 }
 
+func TestOnlyASubmittedPromptReachesTheProvider(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	opened, called := agentlaunch.TrackCall(ctx)
+	s, _, err := openTestSession(opened, t, "reuse", &Report{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.close() }()
+	if called.Load() {
+		t.Fatal("the session start counts as a provider call")
+	}
+	if err := s.prompt(opened, "1", nil, &Report{}); err != nil || !called.Load() {
+		t.Fatalf("first prompt = %v, called = %t", err, called.Load())
+	}
+	refused := errors.New("settings changed")
+	retained, called := agentlaunch.TrackCall(ctx)
+	if err := s.promptAdmitted(retained, "2", nil, &Report{}, func(func() error) error { return refused }); !errors.Is(err, refused) || called.Load() {
+		t.Fatalf("refused prompt = %v, called = %t", err, called.Load())
+	}
+	if err := s.prompt(retained, "2", nil, &Report{}); err != nil || !called.Load() {
+		t.Fatalf("second prompt = %v, called = %t", err, called.Load())
+	}
+}
+
 func TestSessionSequentialTurns(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
