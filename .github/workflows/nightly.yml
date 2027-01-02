@@ -57,15 +57,7 @@ jobs:
           cache-dependency-path: |
             go.mod
             .github/workflows/nightly.yml
-      - name: Focused tests
-        shell: bash
-        run: go test -count=10 -v -run '^(TestDocumentedProviderLimitsExample|TestLoadSaveRoundTrip|TestCodexReadsLimits|TestCodexProcessEndsWithTheRead|TestAgentControlValidatesAtTheOwner|TestAgentControlReloadsBothRolesTogether|TestAgentControlChecksTheRequestAfterWaitingForTheSettings|TestRunPublishesUntilCanceled|TestStatisticsListingFailure|TestClientThatStopsReadingIsDropped|TestFirstSignalPublishesDrainingUntilTheWorkersStop)$' . ./internal/config ./internal/limits ./internal/fleet ./internal/hub
-      - name: Owned packages
-        if: always()
-        shell: bash
-        run: go test -count=1 . ./internal/config ./internal/limits ./internal/fleet ./internal/hub
       - name: Full suite
-        if: false
         shell: bash
         run: |
           log="$RUNNER_TEMP/full-suite.log"
