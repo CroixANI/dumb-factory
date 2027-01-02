@@ -14,7 +14,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"dumb-factory/internal/config"
+	"dumb-factory/internal/git"
 	"dumb-factory/internal/mcp"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/runner/codex"
@@ -25,12 +28,13 @@ import (
 )
 
 const (
-	codexReviewPeerMode = "codex-review-peer"
-	peerRequestsFile    = "requests.jsonl"
-	peerChildFile       = "child.json"
-	fixtureServer       = "attempt-fixture"
-	fixtureWorktree     = "/fixture/worktree"
-	maxPeerFrame        = 1 << 24
+	codexReviewPeerMode  = "codex-review-peer"
+	codexStalledPeerMode = "codex-stalled-peer"
+	peerRequestsFile     = "requests.jsonl"
+	peerChildFile        = "child.json"
+	fixtureServer        = "attempt-fixture"
+	fixtureWorktree      = "/fixture/worktree"
+	maxPeerFrame         = 1 << 24
 )
 
 func serveCodexReviewPeer(c testcmd.Command) int {
@@ -70,6 +74,15 @@ func serveCodexReviewPeer(c testcmd.Command) int {
 		_, err := os.Stdout.Write(append(frame, '\n'))
 		testcmd.Must(err)
 	}
+	for frames.Scan() {
+		testcmd.Append(c.File(peerRequestsFile), frames.Text()+"\n")
+	}
+	return 0
+}
+
+func stallCodexPeer(c testcmd.Command) int {
+	frames := bufio.NewScanner(os.Stdin)
+	frames.Buffer(nil, maxPeerFrame)
 	for frames.Scan() {
 		testcmd.Append(c.File(peerRequestsFile), frames.Text()+"\n")
 	}
@@ -350,4 +363,70 @@ func TestAppServerReviewReachesAnOfflinePeer(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestWorkerAppServerReviewRunsWithinTheReviewerDeadline(t *testing.T) {
+	arguments := `{"verdict":"approve","summary":"Synthetic approval.","comments":[]}`
+	for name, tc := range map[string]struct {
+		mode  string
+		limit time.Duration
+	}{
+		"answering peer": {mode: codexReviewPeerMode},
+		"stalled peer":   {mode: codexStalledPeerMode, limit: 2 * time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := pinnedReviewFixture(t)
+			p, err := a.prepareAppServer(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("XDG_CACHE_HOME", t.TempDir())
+			t.Setenv("CODEX_HOME", filepath.Join(t.TempDir(), "codex home"))
+			wm, err := git.NewWorktreeManager(a.workDir, "o", "r")
+			if err != nil {
+				t.Fatal(err)
+			}
+			binary := testcmd.Install(t, filepath.Join(t.TempDir(), "codex"), tc.mode, arguments)
+			p.agent = config.AgentConfig{Provider: runner.ProviderCodex, Binary: binary, Model: "gpt-fixture", Transport: transportAppServer}
+			w := &issueWorker{wm: wm, reviewLimit: tc.limit}
+			if tc.limit == 0 && w.reviewTimeout() != runner.ReviewerTimeout {
+				t.Fatalf("default review deadline = %s", w.reviewTimeout())
+			}
+			started := time.Now()
+			result, err := w.reviewAppServer(context.Background(), p)
+			if tc.limit == 0 {
+				if err != nil || result == nil || result.Verdict != runner.VerdictApprove || result.BaseSHA != p.appServer.base {
+					t.Fatalf("review = %+v, %v", result, err)
+				}
+			} else if result != nil || !errors.Is(err, errAppServerDeadline) || time.Since(started) > 30*time.Second {
+				t.Fatalf("stalled review = %+v, %v after %s", result, err, time.Since(started))
+			}
+			requests := peerRequestsOf(t, binary)
+			if len(requests) == 0 || requests[0].Method != "initialize" {
+				t.Fatalf("peer requests = %+v", requests)
+			}
+			entries, err := os.ReadDir(wm.RuntimeRoot())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, entry := range entries {
+				if strings.HasPrefix(entry.Name(), "attempt-") {
+					t.Fatalf("attempt state left after the review: %s", entry.Name())
+				}
+			}
+		})
+	}
+}
+
+func peerRequestsOf(t *testing.T, binary string) []peerRequest {
+	t.Helper()
+	var requests []peerRequest
+	for _, line := range strings.Split(strings.TrimSuffix(testcmd.Read(filepath.Join(filepath.Dir(binary), peerRequestsFile)), "\n"), "\n") {
+		var request peerRequest
+		if err := json.Unmarshal([]byte(line), &request); err != nil {
+			t.Fatal(err)
+		}
+		requests = append(requests, request)
+	}
+	return requests
 }

@@ -170,6 +170,8 @@ func runDeliveryCommand(c testcmd.Command) int {
 		fmt.Print(`{"type":"result","structured_output":{"verdict":"approve","summary":"ok","comments":[]}}`)
 	case codexReviewPeerMode:
 		return serveCodexReviewPeer(c)
+	case codexStalledPeerMode:
+		return stallCodexPeer(c)
 	case "acp":
 		dir, err := os.Getwd()
 		testcmd.Must(err)

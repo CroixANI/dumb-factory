@@ -170,12 +170,13 @@ type ReviewFinding struct {
 }
 
 type ReviewVerdict struct {
-	BaseSHA  string          `json:"base_sha,omitempty"`
-	Verdict  string          `json:"verdict"`
-	Provider string          `json:"provider,omitempty"`
-	Model    string          `json:"model,omitempty"`
-	Summary  string          `json:"summary,omitempty"`
-	Findings []ReviewFinding `json:"findings,omitempty"`
+	BaseSHA    string          `json:"base_sha,omitempty"`
+	BasePinned bool            `json:"base_pinned,omitempty"`
+	Verdict    string          `json:"verdict"`
+	Provider   string          `json:"provider,omitempty"`
+	Model      string          `json:"model,omitempty"`
+	Summary    string          `json:"summary,omitempty"`
+	Findings   []ReviewFinding `json:"findings,omitempty"`
 }
 
 type ReviewEffect struct {

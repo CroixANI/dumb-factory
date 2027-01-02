@@ -40,6 +40,8 @@ type issueWorker struct {
 	records     *store.ReviewRecords
 	updates     *branchUpdater
 	pinned      *config.AgentConfig
+	reviewLimit time.Duration
+	runCodex    codexRun
 }
 
 func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) Result {
@@ -585,17 +587,18 @@ func (w *issueWorker) newReviewLoop(issue *github.Issue, task taskPrompts, dir, 
 	}
 	rc := w.cfg.Reviewer
 	loop := &reviewLoop{
-		repo:           w.cfg.Repo,
-		repoRoot:       w.repoRoot,
-		reviewerCfg:    rc,
-		agents:         w.liveAgents(),
-		reviewACP:      w.reviewACP,
-		issue:          issue,
-		prURL:          prURL,
-		branch:         branch,
-		workDir:        dir,
-		workflowPrompt: task.fix,
-		logger:         logger,
+		repo:            w.cfg.Repo,
+		repoRoot:        w.repoRoot,
+		reviewerCfg:     rc,
+		agents:          w.liveAgents(),
+		reviewACP:       w.reviewACP,
+		reviewAppServer: w.reviewAppServer,
+		issue:           issue,
+		prURL:           prURL,
+		branch:          branch,
+		workDir:         dir,
+		workflowPrompt:  task.fix,
+		logger:          logger,
 		newReviewer: func(agent config.AgentConfig, round int) runner.Reviewer {
 			reviewer := runner.NewSubprocessReviewer(agent, runner.SubprocessOptions{
 				LogDir:         w.logDir,

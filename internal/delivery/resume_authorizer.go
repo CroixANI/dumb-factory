@@ -320,7 +320,7 @@ func (a *ResumeEvidenceAuthorizer) read(ctx context.Context, loadRecord func(int
 }
 
 func pinsReviewedBase(v store.ReviewVerdict) bool {
-	return v.BaseSHA != "" && v.Provider == runner.ProviderAntigravity
+	return v.BaseSHA != "" && (v.BasePinned || v.Provider == runner.ProviderAntigravity)
 }
 
 func needsRecordedHandoffTimeline(rec store.ReviewRecord) bool {

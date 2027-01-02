@@ -258,6 +258,9 @@ func validateReviewVerdict(v ReviewVerdict) error {
 	if v.BaseSHA != "" && !validReviewSHA(v.BaseSHA) {
 		return errors.New("invalid reviewed base")
 	}
+	if v.BasePinned && v.BaseSHA == "" {
+		return errors.New("a pinned review needs its reviewed base")
+	}
 	if v.Verdict != ReviewVerdictApprove && v.Verdict != ReviewVerdictRequestChanges {
 		return errors.New("verdict is unknown")
 	}

@@ -1672,16 +1672,18 @@ func TestReviewRecordVerdictKeepsReviewerIdentity(t *testing.T) {
 	rec.Verdict = requestChanges()
 	rec.Verdict.Provider = "agy"
 	rec.Verdict.Model = "gemini-pro"
+	rec.Verdict.BaseSHA, rec.Verdict.BasePinned = strings.Repeat("b", 40), true
 	saved := mustSave(t, recs, rec)
 	if err := l.Release(); err != nil {
 		t.Fatal(err)
 	}
 	_, again := openRecords(t, root, "o", "r")
 	got, err := again.Load(7)
-	if err != nil || !reflect.DeepEqual(got, saved) || got.Verdict.Provider != "agy" || got.Verdict.Model != "gemini-pro" {
+	if err != nil || !reflect.DeepEqual(got, saved) || got.Verdict.Provider != "agy" || got.Verdict.Model != "gemini-pro" || !got.Verdict.BasePinned {
 		t.Fatalf("after restart = %+v, %v", got, err)
 	}
 	for name, mut := range map[string]func(*ReviewVerdict){
+		"pin without base":  func(v *ReviewVerdict) { v.BasePinned = true },
 		"provider too long": func(v *ReviewVerdict) { v.Provider = strings.Repeat("p", 129) },
 		"model too long":    func(v *ReviewVerdict) { v.Model = strings.Repeat("m", 129) },
 		"provider control":  func(v *ReviewVerdict) { v.Provider = "a\nb" },
