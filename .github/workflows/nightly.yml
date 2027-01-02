@@ -12,19 +12,23 @@ concurrency:
 
 jobs:
   diagnose:
-    name: diagnose (${{ matrix.os }}, ${{ matrix.variant }})
+    name: diagnose (${{ matrix.os }}, ${{ matrix.shard }}/${{ matrix.total }})
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
-            variant: default
-          - os: macos-latest
-            variant: resolved-tmp
-          - os: windows-latest
-            variant: default
-          - os: windows-latest
-            variant: no-defender
+          - {os: macos-latest, shard: 1, total: 3}
+          - {os: macos-latest, shard: 2, total: 3}
+          - {os: macos-latest, shard: 3, total: 3}
+          - {os: windows-latest, shard: 1, total: 9}
+          - {os: windows-latest, shard: 2, total: 9}
+          - {os: windows-latest, shard: 3, total: 9}
+          - {os: windows-latest, shard: 4, total: 9}
+          - {os: windows-latest, shard: 5, total: 9}
+          - {os: windows-latest, shard: 6, total: 9}
+          - {os: windows-latest, shard: 7, total: 9}
+          - {os: windows-latest, shard: 8, total: 9}
+          - {os: windows-latest, shard: 9, total: 9}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -36,49 +40,18 @@ jobs:
           cache-dependency-path: |
             go.mod
             .github/workflows/nightly.yml
-      - name: Disable Defender
-        if: matrix.variant == 'no-defender'
-        shell: pwsh
-        run: Set-MpPreference -DisableRealtimeMonitoring $true
-      - name: Spawn costs
-        shell: bash
-        run: |
-          if [[ "${{ matrix.variant }}" == resolved-tmp ]]; then
-            export TMPDIR="$(cd "$RUNNER_TEMP" && pwd -P)"
-          fi
-          git --version
-          go version
-          echo "TMPDIR=${TMPDIR:-} RUNNER_TEMP=$RUNNER_TEMP"
-          ext=""
-          [[ "$RUNNER_OS" == Windows ]] && ext=.exe
-          repo="$RUNNER_TEMP/spawn-repo"
-          git init -q "$repo"
-          git -C "$repo" -c user.name=x -c user.email=x@example.com commit -q --allow-empty -m x
-          echo "200 x git rev-parse HEAD"
-          time (for i in $(seq 200); do git -C "$repo" rev-parse HEAD >/dev/null; done)
-          echo "50 x git init + commit"
-          time (for i in $(seq 50); do r="$RUNNER_TEMP/init-$i"; git init -q "$r"; git -C "$r" -c user.name=x -c user.email=x@example.com commit -q --allow-empty -m x; done)
-          go test -c -o "$RUNNER_TEMP/delivery.test$ext" ./internal/delivery
-          ls -l "$RUNNER_TEMP/delivery.test$ext"
-          echo "50 x test binary, same path"
-          time (for i in $(seq 50); do "$RUNNER_TEMP/delivery.test$ext" -test.run '^$' >/dev/null; done)
-          echo "20 x test binary, new hard link each"
-          time (for i in $(seq 20); do ln "$RUNNER_TEMP/delivery.test$ext" "$RUNNER_TEMP/link-$i$ext"; "$RUNNER_TEMP/link-$i$ext" -test.run '^$' >/dev/null; done)
-          echo "20 x test binary, new copy each"
-          time (for i in $(seq 20); do cp "$RUNNER_TEMP/delivery.test$ext" "$RUNNER_TEMP/copy-$i$ext"; "$RUNNER_TEMP/copy-$i$ext" -test.run '^$' >/dev/null; done)
       - name: Delivery suite
         shell: bash
         run: |
-          if [[ "${{ matrix.variant }}" == resolved-tmp ]]; then
-            export TMPDIR="$(cd "$RUNNER_TEMP" && pwd -P)"
-          fi
           log="$RUNNER_TEMP/delivery.log"
           start=$(date +%s)
           status=0
-          go test -count=1 -v -timeout 60m ./internal/delivery/ > "$log" 2>&1 || status=$?
+          go run ./scripts/testshard delivery ${{ matrix.shard }}/${{ matrix.total }} -count=1 -v > "$log" 2>&1 || status=$?
           echo "elapsed $(( $(date +%s) - start ))s status $status"
           echo "=== failures"
           grep -E '^\s*--- FAIL|_test\.go:[0-9]+:' "$log" | sed -n '1,300p'
+          echo "=== panic"
+          grep -n -A40 '^panic:' "$log" | sed -n '1,120p'
           echo "=== top-level durations"
           sed -nE 's/^--- (PASS|FAIL|SKIP): ([^ ]+) \(([0-9.]+)s\)$/\3 \2 \1/p' "$log" | sort -rn
           echo "=== tail"
