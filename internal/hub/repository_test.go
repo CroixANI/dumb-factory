@@ -403,6 +403,7 @@ func TestClientThatStopsReadingIsDropped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	listener = smallSendBufferListener{listener}
 	s := newTestServer(t, nil)
 	s.state.Store(&overviewState{html: bytes.Repeat([]byte("a"), size)})
 	s.timeouts.write = time.Second
@@ -416,7 +417,7 @@ func TestClientThatStopsReadingIsDropped(t *testing.T) {
 		}
 	}()
 
-	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true, DialContext: dialWithSmallReceiveBuffer}}
 	response, err := client.Get("http://" + listener.Addr().String())
 	if err != nil {
 		t.Fatal(err)
@@ -426,6 +427,35 @@ func TestClientThatStopsReadingIsDropped(t *testing.T) {
 	if n, err := io.Copy(io.Discard, response.Body); err == nil || n >= size {
 		t.Errorf("a client that stopped reading still received %d bytes, %v", n, err)
 	}
+}
+
+const smallSocketBuffer = 64 << 10
+
+type smallSendBufferListener struct{ net.Listener }
+
+func (l smallSendBufferListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	if err := conn.(*net.TCPConn).SetWriteBuffer(smallSocketBuffer); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return conn, nil
+}
+
+func dialWithSmallReceiveBuffer(ctx context.Context, network, address string) (net.Conn, error) {
+	var dialer net.Dialer
+	conn, err := dialer.DialContext(ctx, network, address)
+	if err != nil {
+		return nil, err
+	}
+	if err := conn.(*net.TCPConn).SetReadBuffer(smallSocketBuffer); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return conn, nil
 }
 
 func TestRepositoryAddressGainsItsTrailingSlash(t *testing.T) {

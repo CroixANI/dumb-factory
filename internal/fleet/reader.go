@@ -149,6 +149,11 @@ func readRecords[T any](dir string, previous map[string]*T, read func(string, st
 
 func directories(dir string, valid func(string) bool) ([]string, error) {
 	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		if info, statErr := os.Stat(dir); statErr == nil && !info.IsDir() {
+			return nil, fmt.Errorf("%s is not a directory", dir)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}

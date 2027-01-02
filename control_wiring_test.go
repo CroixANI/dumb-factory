@@ -16,10 +16,11 @@ import (
 	"dumb-factory/internal/store"
 )
 
-func newTestAgentControl() *agentControl {
+func newTestAgentControl(t *testing.T) *agentControl {
+	t.Helper()
 	startup := &config.Config{
 		Repo:     "o/r",
-		Coder:    config.AgentConfig{Provider: "claude", Binary: "/opt/claude"},
+		Coder:    config.AgentConfig{Provider: "claude", Binary: filepath.Join(t.TempDir(), "claude")},
 		Reviewer: &config.ReviewerConfig{AgentConfig: config.AgentConfig{Provider: "antigravity", Transport: "acp"}},
 	}
 	return &agentControl{startup: startup, live: config.NewLiveAgents(startup), logger: discardLogger()}
@@ -61,7 +62,7 @@ func TestAgentControlValidatesAtTheOwner(t *testing.T) {
 		{name: "reviewer removed", command: store.ControlCommand{Name: store.ControlReload}, cfg: &config.Config{Repo: "o/r"}, want: "needs a restart"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c := newTestAgentControl()
+			c := newTestAgentControl(t)
 			c.load = func(context.Context) (*config.Config, error) { return tc.cfg, tc.loadErr }
 			before := c.live.Snapshot()
 			result := c.handle(context.Background(), pendingControlRequest(tc.command))
@@ -82,7 +83,7 @@ func TestAgentControlValidatesAtTheOwner(t *testing.T) {
 }
 
 func TestAgentControlReloadsBothRolesTogether(t *testing.T) {
-	c := newTestAgentControl()
+	c := newTestAgentControl(t)
 	file := config.Config{Repo: "o/r", Slots: 3, Coder: config.AgentConfig{Provider: "codex", Model: "file"},
 		Reviewer: &config.ReviewerConfig{AgentConfig: config.AgentConfig{Provider: "codex", Transport: "acp"}, MaxRounds: 5}}
 	c.load = func(context.Context) (*config.Config, error) { return &file, nil }
@@ -105,7 +106,7 @@ func TestAgentControlReloadsBothRolesTogether(t *testing.T) {
 		t.Fatalf("reset coder = %+v", got)
 	}
 	after := c.live.Snapshot()
-	if after.Coder.Temporary || after.Coder.Settings.Binary != "/opt/claude" || after.Reviewer != before.Reviewer {
+	if after.Coder.Temporary || after.Coder.Settings.Binary != c.startup.Coder.Binary || after.Reviewer != before.Reviewer {
 		t.Fatalf("a failed reload or the reset of one role changed the wrong settings: %+v", after)
 	}
 
@@ -127,7 +128,7 @@ func TestAgentControlReloadsBothRolesTogether(t *testing.T) {
 }
 
 func TestAgentControlRefusesAReloadPastItsDeadline(t *testing.T) {
-	c := newTestAgentControl()
+	c := newTestAgentControl(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	c.load = func(context.Context) (*config.Config, error) {
 		cancel()
@@ -160,7 +161,7 @@ func TestAgentControlChecksTheRequestAfterWaitingForTheSettings(t *testing.T) {
 	} {
 		for _, command := range commands {
 			t.Run(tc.name+" "+command.Name+" "+command.Role, func(t *testing.T) {
-				c := newTestAgentControl()
+				c := newTestAgentControl(t)
 				entered := make(chan struct{})
 				c.load = func(context.Context) (*config.Config, error) { return c.startup, nil }
 				if _, err := c.live.Switch(config.AgentReviewer, config.AgentChange{Model: controlValue("gemini")}); err != nil {
@@ -211,7 +212,7 @@ func TestAgentsShowAnUnconfirmedChange(t *testing.T) {
 	root := t.TempDir()
 	lock := ownRepo(t, root)
 	t.Cleanup(func() { _ = lock.Release() })
-	c := newTestAgentControl()
+	c := newTestAgentControl(t)
 	if _, err := c.live.Switch(config.AgentReviewer, config.AgentChange{Model: controlValue("gemini")}); err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +256,7 @@ func TestAgentControlStopWithdrawsTheOwner(t *testing.T) {
 	root := t.TempDir()
 	lock := ownRepo(t, root)
 	t.Cleanup(func() { _ = lock.Release() })
-	stop := startAgentControl(context.Background(), lock, newTestAgentControl())
+	stop := startAgentControl(context.Background(), lock, newTestAgentControl(t))
 	ticket, err := store.SubmitControl(context.Background(), root, "o", "r", store.ControlCommand{Name: store.ControlReset, Role: "coder"})
 	if err != nil {
 		t.Fatal(err)
@@ -394,7 +395,7 @@ func TestReloadNeedsACheckoutToSelectAFactory(t *testing.T) {
 	gittest.Git(t, bare, false, "remote", "add", "origin", "https://github.com/o/r.git")
 	lock := ownRepo(t, root)
 	t.Cleanup(func() { _ = lock.Release() })
-	control := newTestAgentControl()
+	control := newTestAgentControl(t)
 	control.load = func(context.Context) (*config.Config, error) { return nil, errors.New("reached the owner") }
 	t.Cleanup(startAgentControl(context.Background(), lock, control))
 	changeDir(t, bare)
