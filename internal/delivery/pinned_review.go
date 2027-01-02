@@ -91,7 +91,7 @@ func (a reviewAssignment) preparePinnedReview(ctx context.Context, prompt string
 	if err != nil {
 		return preparedReview{}, err
 	}
-	return preparedReview{prompt: assignment.Render(), head: head}, ctx.Err()
+	return preparedReview{prompt: assignment.Render(), head: head, base: base}, ctx.Err()
 }
 
 type reviewPathOutput struct {

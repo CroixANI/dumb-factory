@@ -27,6 +27,7 @@ type OwnerPR struct {
 	Reason      string        `json:"reason,omitempty"`
 	HoldLabels  []string      `json:"hold_labels,omitempty"`
 	Resumable   bool          `json:"resumable,omitempty"`
+	Approved    bool          `json:"approved,omitempty"`
 	CheckedAt   *time.Time    `json:"checked_at,omitempty"`
 	Evidence    string        `json:"evidence,omitempty"`
 }
@@ -118,7 +119,7 @@ func (w *Writer) applyOwnerPRs(u ownerPRsUpdate) {
 func sameOwnerPRs(a, b *OwnerPRs) bool {
 	return a != nil && b != nil && (a.FailedAt == nil) == (b.FailedAt == nil) && slices.EqualFunc(a.PRs, b.PRs, func(x, y OwnerPR) bool {
 		return x.Number == y.Number && x.URL == y.URL && x.Title == y.Title && x.IssueNumber == y.IssueNumber &&
-			x.Status == y.Status && x.Reason == y.Reason && x.Resumable == y.Resumable && x.Evidence == y.Evidence && slices.Equal(x.HoldLabels, y.HoldLabels)
+			x.Status == y.Status && x.Reason == y.Reason && x.Resumable == y.Resumable && x.Approved == y.Approved && x.Evidence == y.Evidence && slices.Equal(x.HoldLabels, y.HoldLabels)
 	})
 }
 
