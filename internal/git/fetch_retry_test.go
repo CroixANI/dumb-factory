@@ -61,6 +61,7 @@ func repeated[T any](value T, n int) []T {
 }
 
 func TestFetchRetriesTrackingRefContention(t *testing.T) {
+	t.Parallel()
 	messages := map[string]string{
 		"moved":          movedRefMessage,
 		"locked":         "error: cannot lock ref 'refs/remotes/origin/main': Unable to create '/it's/main.lock': File exists.",
@@ -88,6 +89,7 @@ func TestFetchRetriesTrackingRefContention(t *testing.T) {
 }
 
 func TestFetchReturnsLastErrorAfterAllAttempts(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"main", "branch"} {
 		t.Run(kind, func(t *testing.T) {
 			last := errors.New(movedRefMessage + " last")
@@ -104,6 +106,7 @@ func TestFetchReturnsLastErrorAfterAllAttempts(t *testing.T) {
 }
 
 func TestFetchDoesNotRetryOtherErrors(t *testing.T) {
+	t.Parallel()
 	messages := []string{
 		"fatal: Authentication failed for 'https://github.com/o/r.git/'",
 		"fatal: 'origin' does not appear to be a git repository",

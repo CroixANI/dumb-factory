@@ -31,6 +31,7 @@ func pushRemoteBranch(t *testing.T, remote, file string) string {
 }
 
 func TestPrepareBranchChecksOutPublishedHead(t *testing.T) {
+	t.Parallel()
 	requireGit(t)
 	clone, remote := newRepoWithRemote(t)
 	pushed := pushRemoteBranch(t, remote, "a.txt")
@@ -61,6 +62,7 @@ func TestPrepareBranchChecksOutPublishedHead(t *testing.T) {
 }
 
 func TestPrepareBranchRefusesBusyBranch(t *testing.T) {
+	t.Parallel()
 	requireGit(t)
 	clone, remote := newRepoWithRemote(t)
 	pushRemoteBranch(t, remote, "a.txt")
@@ -74,6 +76,7 @@ func TestPrepareBranchRefusesBusyBranch(t *testing.T) {
 }
 
 func TestPrepareBranchNeverResetsLocalCommits(t *testing.T) {
+	t.Parallel()
 	requireGit(t)
 	clone, remote := newRepoWithRemote(t)
 	pushRemoteBranch(t, remote, "a.txt")
@@ -131,6 +134,7 @@ func TestPrepareBranchPreservesCancellation(t *testing.T) {
 }
 
 func TestPrepareBranchRejectsInvalidInput(t *testing.T) {
+	t.Parallel()
 	requireGit(t)
 	clone, _ := newRepoWithRemote(t)
 	m := newTestManager(t, clone)
