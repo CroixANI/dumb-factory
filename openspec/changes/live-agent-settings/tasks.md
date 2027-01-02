@@ -27,11 +27,13 @@ Run the [repository checks](../../../AGENTS.md#before-opening-a-pull-request) fo
 
 ## 5. Quota coordination
 
-- [ ] 5.1 [#804](https://github.com/CroixANI/dumb-factory/issues/804). Blocked by #803. Add the single early attempt and keep results apart by model. Test competing slots and roles, a switch at the deadline, a repeated request, an effort-only change, a failed probe, a late result of the former model, cancellation before launch and lost wake-ups. Also test these sequences:
+- [x] 5.1 [#848](https://github.com/CroixANI/dumb-factory/issues/848). Blocked by #803. Add the single early attempt to the shared pause coordinator and keep results apart by model, without a caller in the running factory. Test competing slots and roles, a change at the deadline, a repeated request, a replaced grant, a failed probe, a late result of the former model, cancellation before launch, lost wake-ups, per-model deadlines and recovery without an operator change.
+- [ ] 5.2 [#804](https://github.com/CroixANI/dumb-factory/issues/804). Blocked by #848. Connect the coordinator to switch, reset and reload, waiting workers and the scheduler. Give each permit one owner. Separate a release before the provider call from a completed call for headless and ACP attempts, including a new task in a retained session. Test competing slots and roles, a switch at the deadline, a repeated request, an effort-only change, a failed probe, a late result of the former model, cancellation before launch and lost wake-ups through these paths. Also test these sequences:
   - A model change followed by an effort-only, binary-only or transport-only change before launch keeps exactly one early attempt, which uses the latest settings.
   - The same later change after the early attempt was used creates no second one.
   - A handoff refused for its partial edits leaves the early attempt unused.
 
 ## 6. Operator visibility
 
-- [ ] 6.1 [#805](https://github.com/CroixANI/dumb-factory/issues/805). Blocked by #804. Refresh the existing agent row, the status data and `agents` with the `(temporary)` suffix. Document the commands, selection, quota behavior and limits. Run an offline scenario with two continuous factories, one with a custom file and one with the default file, through a switch, a paused review, a running attempt, a failed and a successful reload and a restart.
+- [ ] 6.1 [#849](https://github.com/CroixANI/dumb-factory/issues/849). Blocked by #804. Refresh the existing agent row, the status data and `agents` with the `(temporary)` suffix. Keep the settings recorded for each attempt in the history. Test each role overridden alone, both and neither, a reset, a failed and a successful reload, a restart and an attempt that runs across a switch.
+- [ ] 6.2 [#805](https://github.com/CroixANI/dumb-factory/issues/805). Blocked by #849. Document the commands, selection, quota behavior and limits. Run an offline scenario with two continuous factories, one with a custom file and one with the default file, through a switch, a paused review, a running attempt, a failed and a successful reload and a restart.

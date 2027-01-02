@@ -14,16 +14,18 @@ type fakeClock struct {
 	mu     sync.Mutex
 	now    time.Time
 	timers []*fakeTimer
+	armed  chan struct{}
 }
 
 type fakeTimer struct {
-	clock *fakeClock
-	at    time.Time
-	ch    chan time.Time
-	done  bool
+	clock   *fakeClock
+	armedAt time.Time
+	at      time.Time
+	ch      chan time.Time
+	done    bool
 }
 
-func newFakeClock(t time.Time) *fakeClock { return &fakeClock{now: t} }
+func newFakeClock(t time.Time) *fakeClock { return &fakeClock{now: t, armed: make(chan struct{})} }
 
 func (f *fakeClock) Now() time.Time {
 	f.mu.Lock()
@@ -34,8 +36,10 @@ func (f *fakeClock) Now() time.Time {
 func (f *fakeClock) NewTimer(d time.Duration) Timer {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	t := &fakeTimer{clock: f, at: f.now.Add(d), ch: make(chan time.Time, 1)}
+	t := &fakeTimer{clock: f, armedAt: f.now, at: f.now.Add(d), ch: make(chan time.Time, 1)}
 	f.timers = append(f.timers, t)
+	close(f.armed)
+	f.armed = make(chan struct{})
 	return t
 }
 
