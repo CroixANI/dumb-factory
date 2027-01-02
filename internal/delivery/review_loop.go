@@ -70,14 +70,16 @@ type reviewLoop struct {
 	history        []prompts.ReviewRound
 	logger         *slog.Logger
 
-	reviewACP    acpReviewer
-	newReviewer  headlessReviewer
-	newCoder     func(round int) runner.Coder
-	comment      func(ctx context.Context, repo, prURL, body string) error
-	ready        func(ctx context.Context, repo, prURL string) error
-	addLabel     func(ctx context.Context, repo, prURL, label string, guard func(context.Context) error) error
-	push         func(ctx context.Context, repo, workDir, branch, expectedHead string, logger *slog.Logger) (string, error)
-	checkoutHead func(ctx context.Context, repo, workDir, branch string) (string, error)
+	reviewACP        acpReviewer
+	reviewAppServer  appServerReviewer
+	appServerVerdict bool
+	newReviewer      headlessReviewer
+	newCoder         func(round int) runner.Coder
+	comment          func(ctx context.Context, repo, prURL, body string) error
+	ready            func(ctx context.Context, repo, prURL string) error
+	addLabel         func(ctx context.Context, repo, prURL, label string, guard func(context.Context) error) error
+	push             func(ctx context.Context, repo, workDir, branch, expectedHead string, logger *slog.Logger) (string, error)
+	checkoutHead     func(ctx context.Context, repo, workDir, branch string) (string, error)
 
 	session     *issueCoderSession
 	openSession sessionOpener
@@ -176,7 +178,10 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 			"log_file", res.LogFile,
 		)
 
-		if outcome, ok := l.checkHead(ctx, rlog, round, maxRounds, headSHA, res.BaseSHA); !ok {
+		if outcome, ok := l.checkHead(ctx, rlog, round, maxRounds, headSHA, res.PinnedBase()); !ok {
+			if l.escalation == publishedUnread {
+				l.resumeHint(rlog, "the review result was not saved or posted; run resume --pr to repeat it")
+			}
 			return outcome
 		}
 
@@ -211,7 +216,7 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 				rlog.Info("conflict with main repaired after approval; repeating review on the new head")
 				continue
 			}
-			if outcome, ok := l.checkHead(ctx, rlog, round, maxRounds, headSHA, res.BaseSHA); !ok {
+			if outcome, ok := l.checkApproval(ctx, rlog, round, maxRounds, headSHA, provider, model, res); !ok {
 				return outcome
 			}
 			if ctx.Err() != nil {
@@ -224,7 +229,7 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 					l.checkpoint.readyUnproven(ctx)
 					return reviewCanceled
 				}
-				if outcome, ok := l.reconcileReady(ctx, rlog, round, maxRounds, headSHA, res.BaseSHA, err); !ok {
+				if outcome, ok := l.reconcileReady(ctx, rlog, round, maxRounds, headSHA, res.PinnedBase(), err); !ok {
 					return outcome
 				}
 			}
@@ -321,18 +326,93 @@ func (l *reviewLoop) resumeHint(logger *slog.Logger, message string) {
 }
 
 func (l *reviewLoop) checkHead(ctx context.Context, logger *slog.Logger, round, maxRounds int, reviewedSHA, base string) (reviewOutcome, bool) {
-	sha, err := l.verifyReviewHead(ctx, reviewedSHA, base)
+	sha, err := l.awaitReviewHead(ctx, logger, reviewedSHA, base, nil)
+	return l.headOutcome(ctx, logger, round, maxRounds, reviewedSHA, sha, err)
+}
+
+func (l *reviewLoop) checkApproval(ctx context.Context, logger *slog.Logger, round, maxRounds int, reviewedSHA, provider, model string, res *runner.ReviewResult) (reviewOutcome, bool) {
+	var unmoved func(context.Context) error
+	checkedBase := ""
+	if l.conflicts != nil {
+		unmoved, checkedBase = l.conflicts.mainUnchanged, l.conflicts.checkedBase
+	}
+	sha, err := l.awaitReviewHead(ctx, logger, reviewedSHA, res.PinnedBase(), unmoved)
+	if ctx.Err() != nil || l.refusalReason(reviewedSHA, sha, err) != publishedUnread {
+		return l.headOutcome(ctx, logger, round, maxRounds, reviewedSHA, sha, err)
+	}
+	l.escalation = publishedUnread
+	l.recordStoppedApproval(logger, round, maxRounds, reviewedSHA, provider, model, res)
+	advice := "mark it ready for review by hand only after a fresh check on GitHub shows the reviewed head and base, Draft status, no hold label and no merge conflict; otherwise inspect the PR"
+	if res.BaseSHA == "" {
+		advice = "the reviewed base is unknown, so inspect the PR before you mark it ready for review by hand"
+	}
+	logger.Warn("the review approved this commit, but the PR could not be read from GitHub and stays a Draft; "+advice,
+		"reviewed_base_sha", res.BaseSHA, "checked_base_sha", checkedBase, "err", err)
+	return reviewEscalated, false
+}
+
+func (l *reviewLoop) recordStoppedApproval(logger *slog.Logger, round, maxRounds int, head, provider, model string, res *runner.ReviewResult) {
+	if l.checkpoint != nil || l.issue == nil {
+		return
+	}
+	newReviewCheckpoint(l.records, l.issue.Number, l.prURL, l.branch, logger).verdictReached(round, maxRounds, head, provider, model, res)
+}
+
+func (l *reviewLoop) refusalReason(reviewedSHA, sha string, err error) escalationReason {
+	var moved *github.HeadMismatchError
+	switch {
+	case errors.Is(err, errCheckoutUnverified):
+		return headUnverified
+	case errors.As(err, &moved), !errors.Is(err, errPRWriteBlocked), sha != "" && !strings.EqualFold(sha, reviewedSHA):
+		return headChanged
+	case errors.Is(err, errPRUnread):
+		return publishedUnread
+	case l.repaired:
+		return repairUnconfirmed
+	}
+	return prWriteBlocked
+}
+
+func (l *reviewLoop) headOutcome(ctx context.Context, logger *slog.Logger, round, maxRounds int, reviewedSHA, sha string, err error) (reviewOutcome, bool) {
 	if ctx.Err() != nil {
 		return reviewCanceled, false
 	}
 	if err != nil {
-		return l.rejectWrite(ctx, logger, round, maxRounds, headChanged, err), false
+		return l.rejectWrite(ctx, logger, round, maxRounds, l.refusalReason(reviewedSHA, sha, err), err), false
 	}
 	if !strings.EqualFold(sha, reviewedSHA) {
 		logger.Error("published head changed during review", "reviewed_sha", reviewedSHA, "current_sha", sha)
 		return l.escalate(ctx, logger, round, maxRounds, headChanged), false
 	}
 	return 0, true
+}
+
+func (l *reviewLoop) awaitReviewHead(ctx context.Context, logger *slog.Logger, reviewedSHA, base string, beforeRetry func(context.Context) error) (string, error) {
+	sleep := l.sleep
+	if sleep == nil {
+		sleep = sleepCtx
+	}
+	retries := &readRetries{}
+	var recheck func(context.Context) error
+	retrying := false
+	for {
+		sha, err := l.verifyReviewRevision(ctx, reviewedSHA, base, recheck)
+		if retrying && sha == "" && err != nil && !errors.Is(err, errPRWriteBlocked) {
+			return sha, fmt.Errorf("%w: %w", errCheckoutUnverified, err)
+		}
+		if ctx.Err() != nil || !errors.Is(err, errPRUnread) || !strings.EqualFold(sha, reviewedSHA) {
+			return sha, err
+		}
+		delay, ok := retries.next()
+		if !ok {
+			return sha, err
+		}
+		logger.Warn("failed to read the reviewed PR; repeating the checks", "err", err, "delay", delay)
+		if sleep(ctx, delay) != nil {
+			return sha, err
+		}
+		recheck, retrying = beforeRetry, true
+	}
 }
 
 func (l *reviewLoop) reconcileReady(ctx context.Context, logger *slog.Logger, round, maxRounds int, reviewedSHA, base string, readyErr error) (reviewOutcome, bool) {
@@ -370,10 +450,13 @@ func (l *reviewLoop) verifyPublishedHead(ctx context.Context, head, base string)
 	pr := l.publication()
 	pr.reviewedBase = base
 	snap, err := readPRSnapshot(ctx, pr, l.snapshot)
-	if err != nil {
-		return fmt.Errorf("%w: %w", errPRWriteBlocked, err)
+	switch {
+	case err == nil:
+		return pr.admit(snap, head)
+	case unreadPR(err):
+		return fmt.Errorf("%w: %w", errPRUnread, err)
 	}
-	return pr.admit(snap, head)
+	return fmt.Errorf("%w: %w", errPRWriteBlocked, err)
 }
 
 func (l *reviewLoop) verifyFixHead(ctx context.Context, logger *slog.Logger, head, base string) error {
@@ -391,9 +474,18 @@ func (l *reviewLoop) verifyFixHead(ctx context.Context, logger *slog.Logger, hea
 }
 
 func (l *reviewLoop) verifyReviewHead(ctx context.Context, head, base string) (string, error) {
+	return l.verifyReviewRevision(ctx, head, base, nil)
+}
+
+func (l *reviewLoop) verifyReviewRevision(ctx context.Context, head, base string, recheck func(context.Context) error) (string, error) {
 	local, err := l.checkoutHead(ctx, l.repo, l.workDir, l.branch)
 	if err != nil {
 		return "", err
+	}
+	if recheck != nil {
+		if err := recheck(ctx); err != nil {
+			return local, err
+		}
 	}
 	if base != "" {
 		if err := l.verifyLocalBase(ctx, base); err != nil {
@@ -454,15 +546,20 @@ func (l *reviewLoop) review(ctx context.Context, logger *slog.Logger, round, max
 				return nil, outcome, false
 			}
 		}
-		res, err := prepared.run(ctx, a, l.snapshot, l.reviewACP, l.newReviewer)
+		res, err := prepared.run(ctx, a, l.routes())
 		if err == nil {
 			err = res.ValidateVerdict()
 		}
 		if err == nil {
+			l.appServerVerdict = prepared.appServer != nil
 			return res, 0, true
 		}
 		if errors.Is(err, context.Canceled) {
 			return nil, reviewCanceled, false
+		}
+		if errors.Is(err, errAppServerRevision) {
+			logger.Warn("discarding the App Server review verdict: the reviewed revision changed or could not be verified", "err", err)
+			return nil, l.rejectWrite(ctx, logger, round, maxRounds, l.refusalReason(a.head, "", err), err), false
 		}
 		if errors.Is(err, errReviewerChanged) {
 			logger.Info("reviewer settings changed before launch; rechecking the pull request", "err", err)
@@ -490,6 +587,10 @@ func (l *reviewLoop) review(ctx context.Context, logger *slog.Logger, round, max
 		}
 		logger.Info("resuming interrupted review after provider quota pause", "reviewer_provider", turn.current().agent.Provider, "attempt", attempt+1)
 	}
+}
+
+func (l *reviewLoop) routes() reviewRoutes {
+	return reviewRoutes{snapshot: l.snapshot, acp: l.reviewACP, appServer: l.reviewAppServer, headless: l.newReviewer}
 }
 
 func (l *reviewLoop) prepareSwitched(ctx context.Context, logger *slog.Logger, agent config.AgentConfig, a reviewAssignment) (preparedReview, reviewOutcome, bool) {
@@ -533,10 +634,15 @@ func (l *reviewLoop) retryRejected(ctx context.Context, logger *slog.Logger, rou
 }
 
 func (l *reviewLoop) fix(ctx context.Context, logger *slog.Logger, round, maxRounds int, res *runner.ReviewResult, publishedSHA, comment string) (reviewOutcome, bool) {
+	if l.appServerVerdict {
+		if outcome, ok := l.recheckFixDispatch(ctx, logger, round, maxRounds, publishedSHA, res.PinnedBase()); !ok {
+			return outcome, false
+		}
+	}
 	fixPrompt := buildReviewFixPrompt(l.workflowPrompt, l.branch, l.prURL, round, maxRounds, res)
 	l.checkpoint.fixStarted(round, publishedSHA)
 	logger.Info("running coder to address review findings", "branch", l.branch)
-	evidence := &reviewFixEvidence{round: round, head: publishedSHA, base: res.BaseSHA, comment: comment, recorded: l.checkpoint.authorizesFix(round, publishedSHA)}
+	evidence := &reviewFixEvidence{round: round, head: publishedSHA, base: res.PinnedBase(), comment: comment, recorded: l.checkpoint.authorizesFix(round, publishedSHA)}
 	resp, outcome, ok := l.runFix(ctx, logger, maxRounds, fixPrompt, evidence)
 	if !ok {
 		return outcome, false
@@ -561,7 +667,7 @@ func (l *reviewLoop) fix(ctx context.Context, logger *slog.Logger, round, maxRou
 	if !ok {
 		return outcome, false
 	}
-	if err := l.verifyFixHead(ctx, logger, publishedSHA, res.BaseSHA); err != nil {
+	if err := l.verifyFixHead(ctx, logger, publishedSHA, res.PinnedBase()); err != nil {
 		return l.rejectWrite(ctx, logger, round, maxRounds, headChanged, err), false
 	}
 	pin, pending := l.pushIntent(ctx)
@@ -779,6 +885,28 @@ func (l *reviewLoop) verifyCoderFix(ctx context.Context, round int, publishedSHA
 	return nil
 }
 
+func (l *reviewLoop) recheckFixDispatch(ctx context.Context, logger *slog.Logger, round, maxRounds int, head, base string) (reviewOutcome, bool) {
+	err := verifyPinnedReviewCheckout(ctx, l.workDir, l.branch, head)
+	if err != nil {
+		err = fmt.Errorf("%w: %w", errCheckoutUnverified, err)
+	}
+	local := ""
+	if err == nil {
+		local, err = l.verifyReviewHead(ctx, head, base)
+	}
+	if ctx.Err() != nil {
+		return reviewCanceled, false
+	}
+	if err == nil && !strings.EqualFold(local, head) {
+		err = fmt.Errorf("%w: the reviewed checkout moved to %s", errPRWriteBlocked, local)
+	}
+	if err != nil {
+		logger.Warn("discarding the App Server review verdict before its fix: the reviewed revision changed or could not be verified", "err", err)
+		return l.rejectWrite(ctx, logger, round, maxRounds, l.refusalReason(head, local, err), err), false
+	}
+	return 0, true
+}
+
 func (l *reviewLoop) pushIntent(ctx context.Context) (string, *pendingPush) {
 	if l.session != nil {
 		return l.checkpoint.pushIntent(ctx, l.session.head, nil)
@@ -805,6 +933,7 @@ const (
 	pushFailed            escalationReason = "pushing review fixes failed"
 	headUnverified        escalationReason = "the local commit could not be verified as the published Draft head"
 	headChanged           escalationReason = "the branch or published head changed during review, so the reviewed commit is no longer current"
+	publishedUnread       escalationReason = "the pull request could not be read from GitHub, so the reviewed commit was not verified"
 	pauseHeadMoved        escalationReason = "the published head changed while automated review was paused for a provider usage limit"
 )
 
@@ -969,15 +1098,20 @@ func (l *reviewLoop) handedOff() bool {
 }
 
 func buildReviewPrompt(logger *slog.Logger, repoRoot string, ref config.SkillRef, issue *github.Issue, prURL, branch string, round, maxRounds int) (string, error) {
+	prompt, _, err := resolveReviewPrompt(logger, repoRoot, ref, issue, prURL, branch, round, maxRounds)
+	return prompt, err
+}
+
+func resolveReviewPrompt(logger *slog.Logger, repoRoot string, ref config.SkillRef, issue *github.Issue, prURL, branch string, round, maxRounds int) (prompt, procedure string, err error) {
 	if issue == nil {
-		return "", errors.New("build review prompt: nil issue")
+		return "", "", errors.New("build review prompt: nil issue")
 	}
 	skill, err := skills.Resolve(logger, repoRoot, skills.Name(ref.Name), ref.Path)
 	if err != nil {
-		return "", fmt.Errorf("read review skill file: %w", err)
+		return "", "", fmt.Errorf("read review skill file: %w", err)
 	}
-
-	return prompts.Review{Issue: promptIssue(skill.Content, issue), PR: prURL, Branch: branch, Round: round, MaxRounds: maxRounds}.Render(), nil
+	prompt = prompts.Review{Issue: promptIssue(skill.Content, issue), PR: prURL, Branch: branch, Round: round, MaxRounds: maxRounds}.Render()
+	return prompt, skill.Content, nil
 }
 
 func buildReviewFixPrompt(workflowPrompt, branch, prURL string, round, maxRounds int, res *runner.ReviewResult) string {

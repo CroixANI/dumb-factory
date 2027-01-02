@@ -1,0 +1,14 @@
+{{.Assignment}}
+
+---
+
+## Verdict submission
+
+This section overrides any output format in the review procedure and the repository rules above.
+
+- Review read-only. Never edit files, stage, commit, push, open a pull request, use the network or run GitHub commands. Keep the checkout clean.
+- Review only head `{{.Head}}` against merge base `{{.MergeBase}}`. A verdict for any other revision is discarded.
+- Submit the verdict by calling this attempt's `submit_review` tool exactly once with `verdict`, `summary` and `comments`. Give each comment `file`, `line`, `severity` and `comment`. Use `[]` when there are no findings.
+- Check the arguments before the call. A rejected, repeated or missing call fails the review.
+- Do not return the verdict as text or JSON in a message. The host ignores such output.
+- End the turn after the tool accepts the verdict.

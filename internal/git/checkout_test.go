@@ -80,6 +80,7 @@ var originCommands = []string{
 }
 
 func TestVerifyCheckoutRunsExactCommandsInOrder(t *testing.T) {
+	t.Parallel()
 	g := cleanCheckout().git()
 	co, err := NewChecker(g.run).VerifyCheckout(context.Background(), "/w", "o/r", "")
 	if err != nil {
@@ -99,6 +100,7 @@ func TestVerifyCheckoutRunsExactCommandsInOrder(t *testing.T) {
 }
 
 func TestVerifyCheckoutRefusals(t *testing.T) {
+	t.Parallel()
 	with := func(mutate func(*checkoutState)) checkoutState {
 		st := cleanCheckout()
 		mutate(&st)
@@ -154,6 +156,7 @@ func TestVerifyCheckoutRefusals(t *testing.T) {
 }
 
 func TestVerifyCheckoutDoesNotLeakOriginCredentials(t *testing.T) {
+	t.Parallel()
 	st := cleanCheckout()
 	st.origin = "https://user:s3cret-token@github.com/evil/r.git"
 	_, err := NewChecker(st.git().run).VerifyCheckout(context.Background(), "/w", "o/r", "")
@@ -163,6 +166,7 @@ func TestVerifyCheckoutDoesNotLeakOriginCredentials(t *testing.T) {
 }
 
 func TestVerifyRepositoryRunsExactCommandsInOrder(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	g := &scriptedGit{respond: func(command string) (string, error) {
 		if command == "rev-parse --show-toplevel" {
@@ -245,6 +249,7 @@ func TestVerifyRepositoryReportsCancellationAfterOriginChecks(t *testing.T) {
 }
 
 func TestVerifyRepairCheckoutRunsExactCommandsInOrder(t *testing.T) {
+	t.Parallel()
 	old := strings.Repeat("a", 40)
 	tip := strings.Repeat("b", 40)
 	for _, tc := range []struct {
@@ -347,6 +352,7 @@ func checkoutFixture(t *testing.T) string {
 }
 
 func TestVerifyCheckoutRealGit(t *testing.T) {
+	t.Parallel()
 	dir := checkoutFixture(t)
 	ctx := context.Background()
 	head := gittest.Git(t, dir, false, "rev-parse", "HEAD")
@@ -393,6 +399,7 @@ func TestVerifyCheckoutRealGit(t *testing.T) {
 }
 
 func TestVerifyRepositoryRealGit(t *testing.T) {
+	t.Parallel()
 	dir := checkoutFixture(t)
 	sub := filepath.Join(dir, "sub")
 	if err := os.Mkdir(sub, 0o750); err != nil {
@@ -415,6 +422,7 @@ func TestVerifyRepositoryRealGit(t *testing.T) {
 }
 
 func TestVerifyRepairCheckout(t *testing.T) {
+	t.Parallel()
 	const branch = "feat/issue-70-x"
 	ctx := context.Background()
 	setup := func(t *testing.T) gittest.TaskFixture {
@@ -492,6 +500,7 @@ func TestVerifyRepairCheckout(t *testing.T) {
 }
 
 func TestOriginRepository(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, origin, push, want, wantErr string
 	}{

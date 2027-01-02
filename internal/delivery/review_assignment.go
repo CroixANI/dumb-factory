@@ -3,6 +3,7 @@ package delivery
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"path/filepath"
 	"strings"
@@ -29,7 +30,9 @@ type preparedReview struct {
 	agent     config.AgentConfig
 	prompt    string
 	inventory *acpInventory
+	appServer *appServerRevision
 	head      string
+	base      string
 }
 
 func (l *reviewLoop) prepareAssignment(ctx context.Context, a reviewAssignment, agent config.AgentConfig) (preparedReview, error) {
@@ -50,6 +53,9 @@ func (a reviewAssignment) prepareFor(ctx context.Context, agent config.AgentConf
 func (a reviewAssignment) prepare(ctx context.Context, provider, transport string) (preparedReview, error) {
 	if transport == "acp" && provider == runner.ProviderAntigravity {
 		return a.prepareACP(ctx)
+	}
+	if transport == transportAppServer && provider == runner.ProviderCodex {
+		return a.prepareAppServer(ctx)
 	}
 	if transport != "headless" {
 		return preparedReview{}, errors.New("unsupported reviewer transport")
@@ -84,7 +90,15 @@ func (p preparedReview) verifyRevision(ctx context.Context, prURL string, snapsh
 	return nil
 }
 
-func (p preparedReview) run(ctx context.Context, a reviewAssignment, snapshot snapshotReader, reviewACP acpReviewer, headless headlessReviewer) (*runner.ReviewResult, error) {
+type reviewRoutes struct {
+	snapshot  snapshotReader
+	acp       acpReviewer
+	appServer appServerReviewer
+	headless  headlessReviewer
+}
+
+func (p preparedReview) run(ctx context.Context, a reviewAssignment, routes reviewRoutes) (*runner.ReviewResult, error) {
+	snapshot, reviewACP, headless := routes.snapshot, routes.acp, routes.headless
 	budget := 8 << 10
 	if p.inventory != nil {
 		budget = min(budget, maxACPAssignment-len(p.prompt))
@@ -92,13 +106,23 @@ func (p preparedReview) run(ctx context.Context, a reviewAssignment, snapshot sn
 		budget = min(budget, maxAgyReviewBytes-len(p.prompt))
 	}
 	p.prompt = prompts.WithReviewHistory(p.prompt, a.history, budget)
+	if p.appServer != nil {
+		return p.runAppServer(ctx, a.prURL, snapshot, routes.appServer)
+	}
+	if p.agent.EffectiveTransport() == transportAppServer {
+		return nil, &runner.NotStartedError{Err: fmt.Errorf("%w: missing verified revision", errAppServerReview)}
+	}
 	if p.inventory == nil {
 		if p.head != "" {
 			if err := verifyPinnedReviewCheckout(ctx, a.workDir, a.branch, p.head); err != nil {
 				return nil, &runner.NotStartedError{Err: errors.Join(err, ctx.Err())}
 			}
 		}
-		return headless(p.agent, a.round).Review(ctx, p.prompt, a.workDir)
+		result, err := headless(p.agent, a.round).Review(ctx, p.prompt, a.workDir)
+		if err == nil && result != nil && p.base != "" {
+			result.BaseSHA, result.BaseMayAdvance = p.base, true
+		}
+		return result, err
 	}
 	if reviewACP == nil || snapshot == nil {
 		return nil, errors.New("ACP review unavailable")

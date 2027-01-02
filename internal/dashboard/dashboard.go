@@ -63,7 +63,7 @@ func WriteFile(path string, in Input) error {
 	if err := Render(&buf, in); err != nil {
 		return err
 	}
-	if err := store.WriteFileAtomic(path, buf.Bytes()); err != nil {
+	if err := store.WriteSharedFileAtomic(path, buf.Bytes()); err != nil {
 		return fmt.Errorf("write dashboard: %w", err)
 	}
 	return nil

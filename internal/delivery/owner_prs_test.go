@@ -233,6 +233,16 @@ func TestOwnerPRHintAgreesWithResume(t *testing.T) {
 		in.Record.ResumedApproval = true
 		return in
 	}
+	provenApproval := func(t *testing.T) ResumeInput {
+		in := atApproval(t)
+		in.Record.Verdict.BaseSHA, in.Candidate.Evidence.BaseSHA = decG, decG
+		return in
+	}
+	repairedApproval := func(t *testing.T) ResumeInput {
+		in := provenApproval(t)
+		in.Record.Coverage, in.Record.Effects = store.ReviewCoverageNone, nil
+		return in
+	}
 	readyAbsent := func(t *testing.T) ResumeInput {
 		in := atReady(t)
 		in.Record.Effects[1].State = store.ReviewEffectAbsent
@@ -260,6 +270,8 @@ func TestOwnerPRHintAgreesWithResume(t *testing.T) {
 		{name: "fix published", base: landed, status: store.OwnerPRResume, reason: "review round 2 has not started", resumable: true},
 		{name: "approved by a resumed review", base: resumedApproval, status: store.OwnerPRResume, reason: "the review approved the PR, but it is still a Draft", resumable: true},
 		{name: "approved without a resume", base: atApproval, status: store.OwnerPRHumanReview, reason: reasonNoResume},
+		{name: "approved on the recorded base", base: provenApproval, status: store.OwnerPRHumanReview, reason: "the review approved the PR, but it is still a Draft"},
+		{name: "approved after a repair", base: repairedApproval, status: store.OwnerPRHumanReview, reason: reasonNoResume},
 		{name: "Ready not written", base: readyAbsent, status: store.OwnerPRHumanReview, reason: reasonNoResume},
 		{name: "Ready outcome unknown", base: atReady, status: store.OwnerPRHumanReview, reason: reasonNoResume},
 		{name: "push outcome unknown", base: atPush, status: store.OwnerPRHumanReview, reason: reasonNoResume},
@@ -285,6 +297,40 @@ func TestOwnerPRHintAgreesWithResume(t *testing.T) {
 			got := newOwnerEnv(t, in, 3).collect(t)
 			if got.Status != tc.status || got.Reason != tc.reason || got.Resumable != tc.resumable || got.IssueNumber != 3 {
 				t.Errorf("got %+v, want %s %q resumable %v", got, tc.status, tc.reason, tc.resumable)
+			}
+		})
+	}
+}
+
+func TestOwnerPRNamesAnApprovalOnlyWhileItStands(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		change   func(in *ResumeInput, pr *github.OpenPR)
+		approved bool
+	}{
+		{"unchanged", func(*ResumeInput, *github.OpenPR) {}, true},
+		{"reviewed base moved", func(_ *ResumeInput, pr *github.OpenPR) { pr.BaseSHA = decB }, false},
+		{"retargeted at the same base commit", func(_ *ResumeInput, pr *github.OpenPR) { pr.BaseRef = "release" }, false},
+		{"no recorded base", func(in *ResumeInput, _ *github.OpenPR) { in.Record.Verdict.BaseSHA = "" }, false},
+		{"no base anywhere", func(in *ResumeInput, pr *github.OpenPR) { in.Record.Verdict.BaseSHA, pr.BaseSHA = "", "" }, false},
+		{"head moved", func(_ *ResumeInput, pr *github.OpenPR) { pr.HeadSHA = decB }, false},
+		{"conflicting", func(_ *ResumeInput, pr *github.OpenPR) { pr.Mergeable = github.MergeableConflicting }, false},
+		{"held", func(_ *ResumeInput, pr *github.OpenPR) { pr.Labels = append(pr.Labels, handoffHold) }, false},
+		{"comment unproven", func(in *ResumeInput, _ *github.OpenPR) {
+			in.Record.Effects[0].State, in.Record.Effects[0].CommentID = store.ReviewEffectPending, ""
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := atApproval(t)
+			pr := openPRFrom(in)
+			in.Record.Verdict.BaseSHA, pr.BaseSHA = decG, decG
+			tc.change(&in, &pr)
+			got := classify(t, &in.Record, pr)
+			if len(got) != 1 || got[0].Approved != tc.approved || got[0].Resumable || got[0].Status != store.OwnerPRHumanReview {
+				t.Fatalf("got %+v, want approved %v without a resume", got, tc.approved)
+			}
+			if (got[0].Reason == "the review approved the PR, but it is still a Draft") != tc.approved {
+				t.Errorf("reason = %q", got[0].Reason)
 			}
 		})
 	}
@@ -321,7 +367,7 @@ func TestOwnerPRHintCoversEveryResumeCheckpoint(t *testing.T) {
 	}
 	movedBase := func(t *testing.T) ResumeInput {
 		in := atVerdict(t)
-		in.Record.Verdict.BaseSHA = decG
+		reviewedBy(t, &in, runner.ProviderAntigravity, decG)
 		in.Candidate.Evidence.BaseSHA = decB
 		return in
 	}

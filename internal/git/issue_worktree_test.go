@@ -30,6 +30,7 @@ func prepareVerifiableIssue(t *testing.T) (*WorktreeManager, string, string, str
 }
 
 func TestVerifyIssueWorktreeAcceptsTheNewDetachedCheckout(t *testing.T) {
+	t.Parallel()
 	m, _, _, base := prepareVerifiableIssue(t)
 	if err := m.VerifyIssueWorktree(context.Background(), 12, issueWorktreeRepo, base); err != nil {
 		t.Fatalf("VerifyIssueWorktree: %v", err)
@@ -40,6 +41,7 @@ func TestVerifyIssueWorktreeAcceptsTheNewDetachedCheckout(t *testing.T) {
 }
 
 func TestVerifyIssueWorktreeRefusesAnotherState(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		change func(t *testing.T, clone, dir, base string) (int, string, string)
@@ -108,6 +110,7 @@ func prepareIssueBranch(t *testing.T) (*WorktreeManager, string, string) {
 }
 
 func TestVerifyIssueBranchAcceptsTheExpectedHead(t *testing.T) {
+	t.Parallel()
 	m, _, head := prepareIssueBranch(t)
 	co, err := m.VerifyIssueBranch(context.Background(), 12, issueWorktreeRepo, issueBranch, head)
 	if err != nil {
@@ -119,6 +122,7 @@ func TestVerifyIssueBranchAcceptsTheExpectedHead(t *testing.T) {
 }
 
 func TestVerifyIssueBranchRefusesAnotherState(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		change func(t *testing.T, dir, head string) (int, string)

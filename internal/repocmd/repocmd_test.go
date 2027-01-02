@@ -65,12 +65,24 @@ func runFixture(c testcmd.Command) int {
 		child.Stdout = os.Stdout
 		testcmd.Must(child.Start())
 		testcmd.Must(child.Process.Release())
-		for deadline := time.Now().Add(fixtureLifetime); !testcmd.Exists(c.Data[0]) && time.Now().Before(deadline); {
+		for _, heartbeat := range c.Data[1:] {
+			c.StartHeartbeat(heartbeat)
+		}
+		for deadline := time.Now().Add(fixtureLifetime); !allExist(c.Data) && time.Now().Before(deadline); {
 			time.Sleep(10 * time.Millisecond)
 		}
 		return 0
 	}
 	return 99
+}
+
+func allExist(paths []string) bool {
+	for _, path := range paths {
+		if !testcmd.Exists(path) {
+			return false
+		}
+	}
+	return true
 }
 
 func exitCode(text string) int {
@@ -160,6 +172,20 @@ func TestRunFailsWhenADescendantKeepsTheOutputOpen(t *testing.T) {
 		t.Errorf("err = %v, want the wait failure", err)
 	}
 	testcmd.AssertHeartbeatStopped(t, heartbeat)
+}
+
+func TestRunStopsEveryDescendantWhenOneKeepsTheOutputOpen(t *testing.T) {
+	repo := newRepository(t)
+	dir := t.TempDir()
+	holder, orphan := filepath.Join(dir, "holder"), filepath.Join(dir, "orphan")
+	program := repo.program(t, "check", "leave-output-open", holder, orphan)
+	runner := Runner{Dir: repo.dir, Timeout: time.Minute, WaitDelay: 100 * time.Millisecond}
+	res := runner.Run(context.Background(), []string{program})
+	if res.Outcome != Failed || res.ExitCode != 0 || !errors.Is(res.Cause, exec.ErrWaitDelay) {
+		t.Fatalf("result = %+v, want a failure after a clean exit", res)
+	}
+	testcmd.AssertHeartbeatStopped(t, holder)
+	testcmd.AssertHeartbeatStopped(t, orphan)
 }
 
 func TestErrReportsCancellationWithoutACause(t *testing.T) {

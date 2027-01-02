@@ -396,7 +396,7 @@ func TestResumeCheckpointStartsAndFinishesTheNextReview(t *testing.T) {
 			after := k.record()
 			wantKept(t, next, after)
 			if after.Phase != store.ReviewPhaseVerdict || after.FixSHA != "" ||
-				!reflect.DeepEqual(after.Verdict, &store.ReviewVerdict{Verdict: runner.VerdictApprove, Provider: "codex", Model: "m1", Summary: approve().Summary}) {
+				!reflect.DeepEqual(after.Verdict, &store.ReviewVerdict{BaseSHA: gitFixture(t, k.f.clone, "rev-parse", reviewBaseRef), Verdict: runner.VerdictApprove, Provider: "codex", Model: "m1", Summary: approve().Summary}) {
 				t.Errorf("record after review = %+v", after)
 			}
 			m.HeadSHA, m.Round = after.HeadSHA, after.Round

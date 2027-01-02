@@ -69,7 +69,7 @@ func (s *EditSession) Begin(ctx context.Context, dir string) (string, func(conte
 	}
 	checker := NewChecker(m.runGit)
 	root, err := checker.VerifyRepository(ctx, dir, repo)
-	if err != nil || filepath.Clean(root) != dir {
+	if err != nil || !m.managedRoot(root, dir) {
 		return "", nil, errors.New("unverified edit workspace")
 	}
 	if err = checkEditHooks(ctx, m, dir); err != nil {
@@ -211,7 +211,7 @@ func (s *EditSession) commit(ctx context.Context, files []string, title string) 
 	run := func(args ...string) (string, error) { return m.runGit(ctx, dir, args...) }
 	checker := NewChecker(m.runGit)
 	root, err := checker.VerifyRepository(ctx, dir, repo)
-	if err != nil || filepath.Clean(root) != dir {
+	if err != nil || !m.managedRoot(root, dir) {
 		return errors.New("edit workspace identity changed")
 	}
 	if err = s.verifyBase(ctx); err != nil {
@@ -352,6 +352,37 @@ func (m *WorktreeManager) releaseEditsLocked(ctx context.Context, dir string) er
 	return nil
 }
 
+func (m *WorktreeManager) managedRoot(root, dir string) bool {
+	entry, err := os.Lstat(dir)
+	if err != nil || entry.Mode().Type() != fs.ModeDir {
+		return false
+	}
+	physical := filepath.Clean(filepath.FromSlash(root))
+	if filepath.Base(physical) != filepath.Base(dir) {
+		return false
+	}
+	return m.isWorktreesDir(filepath.Dir(physical)) && samePath(physical, dir)
+}
+
+func (m *WorktreeManager) isWorktreesDir(dir string) bool {
+	if m.worktreesID == nil {
+		return false
+	}
+	info, err := os.Stat(dir)
+	if err != nil || !os.SameFile(info, m.worktreesID) {
+		return false
+	}
+	if sameSpelling(dir, m.worktreesReal) {
+		return true
+	}
+	resolved, err := filepath.EvalSymlinks(dir)
+	return err == nil && sameSpelling(resolved, m.worktreesReal)
+}
+
+func sameSpelling(a, b string) bool {
+	return a == b || (strings.EqualFold(a, b) && caseInsensitivePath(b))
+}
+
 func checkEditHooks(ctx context.Context, m *WorktreeManager, dir string) error {
 	hooks, err := m.runGit(ctx, dir, "rev-parse", "--path-format=absolute", "--git-path", "hooks")
 	if err != nil {
@@ -360,7 +391,7 @@ func checkEditHooks(ctx context.Context, m *WorktreeManager, dir string) error {
 	if !filepath.IsAbs(hooks) {
 		return errors.New("cannot establish Git hooks directory")
 	}
-	if rel, err := filepath.Rel(dir, hooks); err == nil && filepath.IsLocal(rel) {
+	if within(dir, filepath.FromSlash(hooks)) {
 		return errors.New("refusing Git hooks inside the editable checkout")
 	}
 	return nil

@@ -11,6 +11,7 @@ import (
 )
 
 func TestVerifyConflictResolutionPreservesBothCompletions(t *testing.T) {
+	t.Parallel()
 	f := gittest.NewTaskFixture(t)
 	newHead := f.Resolve(t, gittest.Tasks("3.5", "3.6"))
 	if err := VerifyConflictResolution(context.Background(), f.Dir, f.Head, f.Main, newHead); err != nil {
@@ -23,6 +24,7 @@ func TestVerifyConflictResolutionPreservesBothCompletions(t *testing.T) {
 }
 
 func TestVerifyConflictResolutionRejectsLostCompletion(t *testing.T) {
+	t.Parallel()
 	for name, content := range map[string]string{
 		"reopen theirs": gittest.Tasks("3.5"),
 		"reopen ours":   gittest.Tasks("3.6"),
@@ -41,6 +43,7 @@ func TestVerifyConflictResolutionRejectsLostCompletion(t *testing.T) {
 }
 
 func TestVerifyConflictResolutionRejectsDeletingUnchangedChecklist(t *testing.T) {
+	t.Parallel()
 	f := gittest.NewTaskFixture(t)
 	gittest.Git(t, f.Dir, true, "merge", "--no-ff", "--no-edit", f.Main)
 	gittest.Git(t, f.Dir, false, "rm", "--", gittest.UnchangedTasksPath)
@@ -54,6 +57,7 @@ func TestVerifyConflictResolutionRejectsDeletingUnchangedChecklist(t *testing.T)
 }
 
 func TestVerifyConflictResolutionArchivesChecklist(t *testing.T) {
+	t.Parallel()
 	const destination = "openspec/changes/archive/2026-12-18-demo/tasks.md"
 	const lost = "task completions lost"
 	for _, tc := range []struct {
@@ -115,6 +119,7 @@ func TestVerifyConflictResolutionArchivesChecklist(t *testing.T) {
 }
 
 func TestVerifyConflictResolutionRejectsSymlinkChecklist(t *testing.T) {
+	t.Parallel()
 	f := gittest.NewTaskFixture(t)
 	gittest.Git(t, f.Dir, true, "merge", "--no-ff", "--no-edit", f.Main)
 	gittest.WriteFile(t, f.Dir, gittest.TasksPath, "proposal.md")
@@ -172,6 +177,7 @@ func TestVerifyConflictResolutionTaskReadFailure(t *testing.T) {
 }
 
 func TestVerifyConflictResolutionRejectsMarkers(t *testing.T) {
+	t.Parallel()
 	f := gittest.NewTaskFixture(t)
 	newHead := f.Resolve(t, "<<<<<<< HEAD\n"+gittest.Tasks("3.5")+"=======\n"+gittest.Tasks("3.6")+">>>>>>> main\n")
 	err := VerifyConflictResolution(context.Background(), f.Dir, f.Head, f.Main, newHead)
@@ -181,6 +187,7 @@ func TestVerifyConflictResolutionRejectsMarkers(t *testing.T) {
 }
 
 func TestVerifyConflictResolutionRejectsRewrittenHistory(t *testing.T) {
+	t.Parallel()
 	f := gittest.NewTaskFixture(t)
 	gittest.Git(t, f.Dir, false, "checkout", "-q", "-B", gittest.Branch, f.Main)
 	gittest.WriteFile(t, f.Dir, gittest.TasksPath, gittest.Tasks("3.5", "3.6"))
@@ -192,6 +199,7 @@ func TestVerifyConflictResolutionRejectsRewrittenHistory(t *testing.T) {
 }
 
 func TestVerifyConflictResolutionRejectsMissingBaseAndUnchangedHead(t *testing.T) {
+	t.Parallel()
 	f := gittest.NewTaskFixture(t)
 	if err := VerifyConflictResolution(context.Background(), f.Dir, f.Head, f.Main, f.Head); !errors.Is(err, ErrUnsafeResolution) {
 		t.Fatalf("unchanged head: err = %v", err)
@@ -205,6 +213,7 @@ func TestVerifyConflictResolutionRejectsMissingBaseAndUnchangedHead(t *testing.T
 }
 
 func TestConflictMarkerFiles(t *testing.T) {
+	t.Parallel()
 	diff := "diff --git a/x.go b/x.go\n+++ b/x.go\n+\t\"<<<<<<< not at line start\"\n" +
 		"diff --git a/y.md b/y.md\n+++ b/y.md\n+>>>>>>> main\n+=======\n"
 	if got := conflictMarkerFiles(diff); len(got) != 1 || got[0] != "y.md" {

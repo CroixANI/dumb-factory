@@ -158,6 +158,7 @@ func TestImplementationSnapshotWaitsForWorktreeLock(t *testing.T) {
 }
 
 func TestImplementationSnapshotPathBounds(t *testing.T) {
+	t.Parallel()
 	var raw strings.Builder
 	raw.WriteString(" M \tleading and trailing\n spaces \x00?? nested/credentials.PEM\x00")
 	for i := 0; i < maxImplementationPaths; i++ {

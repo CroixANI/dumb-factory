@@ -201,17 +201,19 @@ func (d resumeDir) write(ctx context.Context, name string, value any, replace bo
 			return err
 		}
 		_, err := privateResumeEntry(target)
+		publish := os.Rename
 		switch {
-		case errors.Is(err, os.ErrNotExist), err == nil && replace:
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			return os.Rename(temp, target)
+		case err == nil && replace:
+			publish = replaceSharedFile
 		case err == nil:
 			return os.ErrExist
-		default:
+		case !errors.Is(err, os.ErrNotExist):
 			return err
 		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return publish(temp, target)
 	})
 }
 

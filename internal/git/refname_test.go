@@ -6,6 +6,7 @@ import (
 )
 
 func TestValidateBranchName(t *testing.T) {
+	t.Parallel()
 	valid := []string{"feat/issue-62-x", "fix/a.b_c", "spec/archive-milestone-3", "x"}
 	for _, b := range valid {
 		if err := ValidateBranchName(b); err != nil {
@@ -25,6 +26,7 @@ func TestValidateBranchName(t *testing.T) {
 }
 
 func TestIsFullCommitSHAAcceptsUpperCase(t *testing.T) {
+	t.Parallel()
 	for sha, want := range map[string]bool{
 		strings.Repeat("a", 40): true,
 		strings.Repeat("A", 40): true,
@@ -45,6 +47,7 @@ func TestIsFullCommitSHAAcceptsUpperCase(t *testing.T) {
 }
 
 func TestBranchRef(t *testing.T) {
+	t.Parallel()
 	if got := BranchRef("feat/x"); got != "refs/heads/feat/x" {
 		t.Errorf("BranchRef = %q", got)
 	}

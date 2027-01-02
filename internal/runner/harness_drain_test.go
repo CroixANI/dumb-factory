@@ -90,6 +90,12 @@ func TestSubprocessHarnessSuccessRacingCancellationNeedsACompleteDrain(t *testin
 						t.Fatalf("context = %v, want the cancellation that raced the exit", ctx.Err())
 					}
 					qe, isQuota := AsQuotaError(err)
+					if !normalExitSurvivesSuccessfulCancel {
+						if !errors.Is(err, context.Canceled) || isQuota || IsNotStarted(err) {
+							t.Fatalf("err = %v, want the cancellation that a successful cancel reports on this platform", err)
+						}
+						return
+					}
 					switch {
 					case quota && (!isQuota || qe.Unreaped != child):
 						t.Fatalf("err = %v (unreaped %v), want a quota error with unreaped=%t", err, qe, child)
@@ -126,6 +132,7 @@ func TestSubprocessHarnessProvesAProcessThatNeverStarted(t *testing.T) {
 			{"not executable", notExecutable, context.Background(), true},
 			{"a process that started and failed", crash, context.Background(), false},
 			{"a context that ended first", filepath.Join(dir, "missing"), canceled, false},
+			{"a context that ended first with a missing executable in the path", "dumb-factory-no-such-harness", canceled, false},
 		} {
 			t.Run(role+"/"+tc.name, func(t *testing.T) {
 

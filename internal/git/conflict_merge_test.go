@@ -62,6 +62,7 @@ func TestCanceledConflictPreparation(t *testing.T) {
 }
 
 func TestPublishedConflictCleanup(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"ignored output", "commit", "untouched", "edited", "read failure", "startup"} {
 		t.Run(kind, func(t *testing.T) {
 			f := gittest.NewTaskFixture(t)
@@ -152,5 +153,23 @@ func TestPublishedConflictCleanup(t *testing.T) {
 				t.Fatalf("lost edits: %v", err)
 			}
 		})
+	}
+}
+
+func TestConflictCommitRefusesAWorktreeMovedBehindALink(t *testing.T) {
+	t.Parallel()
+	_, merge, f, dir := beginTestConflict(t, true)
+	gittest.WriteFile(t, dir, f.Checklist, "resolved\n")
+	head := gittest.Git(t, dir, false, "rev-parse", "HEAD")
+	moved := filepath.Join(t.TempDir(), "moved")
+	if err := os.Rename(dir, moved); err != nil {
+		t.Fatal(err)
+	}
+	linkDir(t, moved, dir)
+	if _, err := merge.Commit(context.Background()); !errors.Is(err, ErrUnsafeResolution) {
+		t.Fatalf("commit in a moved merge worktree = %v", err)
+	}
+	if got := gittest.Git(t, moved, false, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("moved merge worktree advanced to %s", got)
 	}
 }

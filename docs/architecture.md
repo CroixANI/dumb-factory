@@ -38,6 +38,7 @@ flowchart LR
     Release --> Store
     Store --> History["Run history and dashboard"]
     History -->|"Read only"| Hub["Separate hub process for all factories"]
+    Sessions["session record from a personal session"] -->|"Local session records"| Hub
     Human["Human or external merge process"] --> GH
     GH --> Actions["Target repository release workflow, if configured"]
 ```
@@ -281,7 +282,7 @@ The runner sends sanitized activity and any reported turns, tokens and cost to d
 
 After a fix or repair push, the host allows bounded [readback retries](operations.md#failed-github-actions-checks) while the PR snapshot or the listing of open PRs still shows the previous head. A different head stops pushes, reviews and the Ready transition without a retry. Only the handoff comment and label can follow. If the Ready call errors, one fresh read can confirm the expected head is Ready and still eligible. An equivalent transition by another actor in that window can look the same. If Ready remains unproven, the worker stops review and can escalate only on the eligible Draft.
 
-At the round limit or on a technical stop, delivery can leave an escalation comment and add `automation-stopped` to the eligible Draft. Both writes use fresh PR checks. A technical stop after a repair returned a Ready PR to Draft is reported this way while the PR is eligible, also if the reads of its head disagree, a provider usage limit ends a `--once` run or a shutdown leaves no saved state for `resume`. A manual `needs-human-review` hold blocks automation. The open PR continues to claim its issue after the worker releases the slot. Otherwise shutdown cancels the loop without escalation. See [review loop code](../internal/delivery/review_loop.go).
+At the round limit or on a technical stop, delivery can leave an escalation comment and add `automation-stopped` to the eligible Draft. Both writes use fresh PR checks. A technical stop after a repair returned a Ready PR to Draft is reported this way while the PR is eligible, also if the reads of its head disagree, a provider usage limit ends a `--once` run or a shutdown leaves no saved state for `resume`. The exception is a PR that cannot be read [after the host tried to post its approval](operations.md#failed-github-reads-after-a-review): it stays unchanged. A manual `needs-human-review` hold blocks automation. The open PR continues to claim its issue after the worker releases the slot. Otherwise shutdown cancels the loop without escalation. See [review loop code](../internal/delivery/review_loop.go).
 
 #### Resuming review state
 
@@ -443,10 +444,10 @@ For example, with `slots` set to two and `max_open_issue_prs` set to three, thre
 | [`internal/shutdown`](../internal/shutdown/shutdown.go) | Own the scheduling and execution contexts of one factory or foreground resume. Admit each agent turn before it starts and end scheduling waits on the first step. |
 | [`internal/limits`](../internal/limits) | Read provider limit windows in the background. Own one adapter per provider, the read schedule and the backoff. |
 | [`internal/release`](../internal/release) | Decide Feature and Milestone closure. Use delivery for archive PRs. |
-| [`internal/store`](../internal/store) | Own local lock and state primitives, review records, mailbox and telemetry snapshots. |
+| [`internal/store`](../internal/store) | Own local lock and state primitives, review records, mailbox, telemetry snapshots and session records. Read the usage in Claude Code and Codex session logs. |
 | [`internal/dashboard`](../internal/dashboard) | Render offline and live views from store snapshots. |
 | [`internal/panel`](../internal/panel) | Own what the dashboard and the hub share: Factory Panel styles, theme and time scripts, the provider limit reading, short amounts and the response headers with the Content Security Policy. |
-| [`internal/fleet`](../internal/fleet) | Find repositories in the state directory and read overview and statistics snapshots separately. Read only, without a repository lock. |
+| [`internal/fleet`](../internal/fleet) | Find repositories in the state directory and read overview and statistics snapshots and session records separately. Read only, without a repository lock. |
 | [`internal/stats`](../internal/stats) | Calculate figures, coverage, comparisons and signals for the selected repositories and schedule. |
 | [`internal/hub`](../internal/hub) | Serve the overview, statistics and their private JSON endpoints. Open each repository dashboard under `/r/<owner>/<repo>/`: the live one from its factory over HTTP, otherwise the saved report. |
 
@@ -492,7 +493,7 @@ flowchart TD
     Config --> AtomicFile
 ```
 
-The root injects worker callbacks, idle steps and quota policy into the scheduler. Delivery and release return their own outcomes. Root wiring maps them to scheduler results. Delivery receives a telemetry recorder and a review record handle from the owner. The root starts the writer and dashboard. For `dumb-factory hub`, the root starts [separate readers](../hub_cli.go) for the overview and statistics. The [end-to-end test](../hub_e2e_test.go) covers two factories and one hub through a crash, a stop and a hub restart. See [delivery wiring](../delivery_wiring.go), [release wiring](../release_wiring.go) and [runner dependency tests](../internal/runner/boundary_test.go).
+The root injects worker callbacks, idle steps and quota policy into the scheduler. Delivery and release return their own outcomes. Root wiring maps them to scheduler results. Delivery receives a telemetry recorder and a review record handle from the owner. The root starts the writer and dashboard. For `dumb-factory hub`, the root starts [separate readers](../hub_cli.go) for the overview, statistics and session records. The [end-to-end test](../hub_e2e_test.go) covers two factories and one hub through a crash, a stop and a hub restart. See [delivery wiring](../delivery_wiring.go), [release wiring](../release_wiring.go) and [runner dependency tests](../internal/runner/boundary_test.go).
 
 Boundary tests (`boundary_test.go` in the package directory) check direct production imports on all platforms. They allow transitive dependencies. They skip `_test.go` files, except that `release` checks all of them and `delivery` checks those in its own package.
 
@@ -535,6 +536,8 @@ A waiting slot keeps its current work and review round. Active PR monitoring can
 One writer per owned repository receives bounded updates from delivery and release. It writes versioned JSON summaries, JSONL events and the heartbeat outside worktrees. It produces the offline dashboard from snapshots. With `--ui` it supplies the same data to a live, read-only HTTP server. Heartbeats update the status file. Dashboard files update on recorded changes. Storage or dashboard failure can drop telemetry while work continues.
 
 The factory writer saves [finished tasks](operations.md#task-records) in `tasks.json` and [daily usage and hourly slot time](operations.md#daily-records) in `daily.json`. The statistics reader in `internal/fleet` checks the pair against `state.json` and reads the latest limits. The hub passes the records to `internal/stats` and renders the result at [`/statistics`](statistics.md).
+
+[`dumb-factory session record`](operations.md#record-a-session-outside-factories) reads the local logs of Claude Code or Codex and writes one record per root session to `.sessions` in the state directory. It makes no network or model call. The session reader in `internal/fleet` reads these records, and the hub shows them only on its local Statistics page as [Sessions outside factories](statistics.md#sessions-outside-factories). The hub writes nothing to `.sessions`, and its JSON endpoints leave the records out. The [end-to-end test](../session_hub_e2e_test.go) records an orchestrator of two pull requests and their authors and reviewers by folder with both harnesses, and reads the task totals from the page of a running hub.
 
 The writer also keeps the last provider limit reading in `limits.json`. An older reading never replaces a newer one, unless the stored time is later than the current time because the clock was corrected. Readings wait outside the run update queue. The writer uses each accepted reading for [daily records](operations.md#daily-records) and writes the latest readings to `limits.json` once per batch. See [limit decoding](../internal/runner/limits.go) and [limit storage](../internal/store/limit_readings.go).
 

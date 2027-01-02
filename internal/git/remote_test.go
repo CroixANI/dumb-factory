@@ -3,6 +3,7 @@ package git
 import "testing"
 
 func TestParseGitHubRemote(t *testing.T) {
+	t.Parallel()
 	ok := map[string]string{
 		"https://github.com/o/r.git":                "o/r",
 		"https://github.com/o/r":                    "o/r",

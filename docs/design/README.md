@@ -152,7 +152,7 @@ The metric definitions, coverage rules and legacy limits are in [Dashboard metri
 | Need | Source in `/api/status` | Collected |
 | --- | --- | --- |
 | Slot cards and rows | `slot_cards[]`: `cycle_id`, `title`, `workflow`, `provider`, `model`, `activity`, `paused_by`, `rail` | yes |
-| PRs that need the owner | `owner_prs` (`observed_at`, `failed_at`, `prs[]` with `number`, `url`, `title`, `issue_number`, `status`, `reason`, `hold_labels`, `resumable`, `checked_at`, `evidence`) | yes |
+| PRs that need the owner | `owner_prs` (`observed_at`, `failed_at`, `prs[]` with `number`, `url`, `title`, `issue_number`, `status`, `reason`, `hold_labels`, `resumable`, `approved`, `checked_at`, `evidence`) | yes |
 | Waiting PRs | `waiting_prs[]` (`cycle_id`, `pr_url`, `waiting_since`, `rail`) | yes |
 | Provider status and pauses | `providers[]` (`status`, `reason_code`, `next_attempt`, `slots`, `cycles`) | yes |
 | Paused model group | `providers[].groups` | no |

@@ -48,26 +48,30 @@ var (
 )
 
 type Attempt struct {
-	Executable string
-	Dir        string
-	Root       string
-	Child      string
-	Scope      store.AttemptScope
-	Settings   Settings
-	OnProgress runner.ProgressFunc
-	OnReport   func(Report)
+	Executable  string
+	Dir         string
+	Root        string
+	Child       string
+	Scope       store.AttemptScope
+	Settings    Settings
+	SkillDigest string
+	OnProgress  runner.ProgressFunc
+	OnReport    func(Report)
+	BeforeTurn  func(context.Context) error
 }
 
 func startAttempt(ctx context.Context, a Attempt) (*server, *store.Attempt, error) {
 	if err := checkIsolation(a); err != nil {
-		return nil, nil, err
+		return nil, nil, &runner.NotStartedError{Err: err}
 	}
 	attempt, err := store.NewAttempt(a.Root, a.Scope)
 	if err != nil {
-		return nil, nil, fmt.Errorf("allocate Codex submission: %w", err)
+		return nil, nil, &runner.NotStartedError{Err: fmt.Errorf("allocate Codex submission: %w", err)}
 	}
 	config, err := attemptConfig(serverName(attempt), a.Child, attempt.ServerArgs(a.Scope))
-	if err == nil {
+	if err != nil {
+		err = &runner.NotStartedError{Err: err}
+	} else {
 		var s *server
 		if s, err = start(ctx, Launch{Executable: a.Executable, Dir: a.Dir, Config: config}); err == nil {
 			return s, attempt, nil

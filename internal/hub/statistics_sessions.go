@@ -1,6 +1,8 @@
 package hub
 
 import (
+	"slices"
+	"strconv"
 	"unicode"
 	"unicode/utf8"
 
@@ -15,6 +17,8 @@ const (
 	partialSessionsNote  = "lower bound · usage is missing from a record"
 	approximateNote      = "approximate · usage can belong to an earlier day"
 	approximateGapNote   = approximateNote + " and can be missing"
+	sharedSessionsNote   = "A session with several tasks counts in a shared row that names them all. Its usage is not divided and is not part of the rows of single tasks."
+	noTaskName           = "No task"
 )
 
 var sessionsSample = sample{"known for", "session", "sessions"}
@@ -26,6 +30,7 @@ type sessionsView struct {
 	Empty      string
 	Categories tableView
 	Models     tableView
+	Tasks      tableView
 	Notes      []string
 }
 
@@ -52,7 +57,24 @@ func newSessionsView(records *fleet.SessionRecords, query stats.Query) sessionsV
 		name := shorten(firstText(sessionProviderNames[row.Provider], row.Provider, "unknown provider"), maxLabelLength) + " · " + shorten(firstText(row.Model, "unknown model"), maxLabelLength)
 		v.Models.addSession(rowCells{Key: row.Provider + "/" + row.Model, Name: name}, row)
 	}
+	v.Tasks = sessionsTable("session-tasks", "Task")
+	for i, row := range report.Tasks {
+		v.Tasks.addSession(taskRowCells(i, row.Tasks), row)
+	}
+	v.Notes = slices.Insert(v.Notes, 1, sharedSessionsNote)
 	return v
+}
+
+func taskRowCells(index int, labels []string) rowCells {
+	key := "task-" + strconv.Itoa(index+1)
+	switch len(labels) {
+	case 0:
+		return rowCells{Key: "no-task", Name: noTaskName}
+	case 1:
+		return rowCells{Key: key, Name: labels[0]}
+	default:
+		return rowCells{Key: key, Name: "Shared by " + count(len(labels), "task", "tasks"), Labels: labels}
+	}
 }
 
 func omittedText(omitted int) string {

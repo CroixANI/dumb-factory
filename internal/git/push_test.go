@@ -62,6 +62,7 @@ func discardLogger() (*slog.Logger, *bytes.Buffer) {
 }
 
 func TestPushNewBranchRunsExactCommandsInOrder(t *testing.T) {
+	t.Parallel()
 	g := cleanPush("2").git()
 	logger, logs := discardLogger()
 	co, err := NewChecker(g.run).PushNewBranch(context.Background(), "o/r", "/w", "", "", logger)
@@ -91,6 +92,7 @@ func TestPushNewBranchRunsExactCommandsInOrder(t *testing.T) {
 }
 
 func TestPushNewBranchRefusals(t *testing.T) {
+	t.Parallel()
 	with := func(mutate func(*pushScript)) pushScript {
 		p := cleanPush("1")
 		mutate(&p)
@@ -139,6 +141,7 @@ func TestPushNewBranchRefusals(t *testing.T) {
 }
 
 func TestPushNewBranchExpectedHeadIgnoresCase(t *testing.T) {
+	t.Parallel()
 	g := cleanPush("1").git()
 	if _, err := NewChecker(g.run).PushNewBranch(context.Background(), "o/r", "/w", "feat/x", strings.ToUpper(checkoutSHA), nil); err != nil {
 		t.Fatalf("PushNewBranch: %v", err)
@@ -149,6 +152,7 @@ func TestPushNewBranchExpectedHeadIgnoresCase(t *testing.T) {
 }
 
 func TestPushNewBranchPushFailureWrapsAndSkipsTracking(t *testing.T) {
+	t.Parallel()
 	pushErr := errors.New("rejected")
 	p := cleanPush("1")
 	p.pushErr = pushErr
@@ -165,6 +169,7 @@ func TestPushNewBranchPushFailureWrapsAndSkipsTracking(t *testing.T) {
 }
 
 func TestPushNewBranchTrackingFailureIsBestEffort(t *testing.T) {
+	t.Parallel()
 	p := cleanPush("1")
 	p.upstreamErr = errors.New("cannot set upstream")
 	logger, logs := discardLogger()
@@ -196,6 +201,7 @@ func TestPushNewBranchCancellationReachesPush(t *testing.T) {
 }
 
 func TestPushBranchRunsExactCommandsInOrder(t *testing.T) {
+	t.Parallel()
 	g := cleanPush("2").git()
 	logger, logs := discardLogger()
 	head, err := NewChecker(g.run).PushBranch(context.Background(), "o/r", "/w", " feat/x ", checkoutSHA, logger)
@@ -219,6 +225,7 @@ func TestPushBranchRunsExactCommandsInOrder(t *testing.T) {
 }
 
 func TestPushBranchRefusals(t *testing.T) {
+	t.Parallel()
 	for _, branch := range []string{"", "HEAD", "main", "master", "-f", "feat/x:main", "+feat/x", "refs/heads/main", "a..b"} {
 		t.Run("invalid "+branch, func(t *testing.T) {
 			g := cleanPush("1").git()
@@ -283,6 +290,7 @@ func TestPushBranchRefusals(t *testing.T) {
 }
 
 func TestPushBranchExpectedHeadIgnoresCase(t *testing.T) {
+	t.Parallel()
 	g := cleanPush("1").git()
 	head, err := NewChecker(g.run).PushBranch(context.Background(), "o/r", "/w", "feat/x", strings.ToUpper(checkoutSHA), nil)
 	if err != nil || head != checkoutSHA {
@@ -291,6 +299,7 @@ func TestPushBranchExpectedHeadIgnoresCase(t *testing.T) {
 }
 
 func TestPushBranchPushesWhenRemoteBranchIsUnknown(t *testing.T) {
+	t.Parallel()
 	p := cleanPush("")
 	p.aheadErr = errors.New("unknown revision")
 	g := p.git()
@@ -308,6 +317,7 @@ func TestPushBranchPushesWhenRemoteBranchIsUnknown(t *testing.T) {
 }
 
 func TestPushBranchWrapsPushError(t *testing.T) {
+	t.Parallel()
 	pushErr := errors.New("rejected")
 	p := cleanPush("1")
 	p.pushErr = pushErr
@@ -336,6 +346,7 @@ func TestPushBranchCancellationDuringPush(t *testing.T) {
 }
 
 func TestPushRefspecPinsCommit(t *testing.T) {
+	t.Parallel()
 	if got, want := pushRefspec(checkoutSHA, "feat/x"), checkoutSHA+"^{commit}:refs/heads/feat/x"; got != want {
 		t.Errorf("pushRefspec = %q, want %q", got, want)
 	}
@@ -420,6 +431,7 @@ func (f publishFixture) commit(t *testing.T, name string) string {
 }
 
 func TestPushNewBranchRealGit(t *testing.T) {
+	t.Parallel()
 	f := newPublishFixture(t, nil)
 	ctx := context.Background()
 	c := NewChecker(f.run)
@@ -452,6 +464,7 @@ func TestPushNewBranchRealGit(t *testing.T) {
 }
 
 func TestPushNewBranchPinsVerifiedCommitRealGit(t *testing.T) {
+	t.Parallel()
 	var f publishFixture
 	moved := false
 	f = newPublishFixture(t, func(workDir string) {
@@ -481,6 +494,7 @@ func TestPushNewBranchPinsVerifiedCommitRealGit(t *testing.T) {
 }
 
 func TestPushNewBranchRejectsForeignPushURLRealGit(t *testing.T) {
+	t.Parallel()
 	f := newPublishFixture(t, nil)
 	f.commit(t, "a.txt")
 	foreign := func(ctx context.Context, workDir string, args ...string) (string, error) {
@@ -502,6 +516,7 @@ func TestPushNewBranchRejectsForeignPushURLRealGit(t *testing.T) {
 }
 
 func TestPushBranchRealGit(t *testing.T) {
+	t.Parallel()
 	var f publishFixture
 	moved := false
 	f = newPublishFixture(t, func(workDir string) {
@@ -553,6 +568,7 @@ func TestPushBranchRealGit(t *testing.T) {
 }
 
 func TestPushBranchUnknownRemoteBranchRealGit(t *testing.T) {
+	t.Parallel()
 	f := newPublishFixture(t, nil)
 	head := f.commit(t, "a.txt")
 	got, err := NewChecker(f.run).PushBranch(context.Background(), "o/r", f.dir, "feat/x", "", nil)

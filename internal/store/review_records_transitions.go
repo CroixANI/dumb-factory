@@ -214,5 +214,5 @@ func checkReviewResumeHandoffTransition(prev, next ReviewRecord) error {
 
 func sameReviewVerdict(a, b *ReviewVerdict) bool {
 	return a != nil && b != nil && a.Verdict == b.Verdict && a.Provider == b.Provider &&
-		a.BaseSHA == b.BaseSHA && a.Model == b.Model && a.Summary == b.Summary && slices.Equal(a.Findings, b.Findings)
+		a.BaseSHA == b.BaseSHA && a.BasePinned == b.BasePinned && a.Model == b.Model && a.Summary == b.Summary && slices.Equal(a.Findings, b.Findings)
 }

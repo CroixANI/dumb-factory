@@ -23,7 +23,10 @@ const (
 	sessionTestSecret = "sk-synthetic-private-prompt"
 )
 
-var sessionTestTime = time.Date(2027, 1, 2, 10, 0, 0, 0, time.UTC)
+var (
+	sessionTestTime    = time.Date(2027, 1, 2, 10, 0, 0, 0, time.UTC)
+	sessionTestLogHour = time.Date(2027, 1, 1, 9, 0, 0, 0, time.UTC)
+)
 
 type sessionTest struct {
 	t              *testing.T
@@ -112,7 +115,12 @@ func sessionTestLine(t *testing.T, entry map[string]any) string {
 
 func sessionTestHead(t *testing.T, id, cwd string) string {
 	t.Helper()
-	return sessionTestLine(t, map[string]any{"type": "user", "timestamp": "2027-01-01T09:00:00Z", "sessionId": id, "cwd": cwd,
+	return sessionTestHeadAt(t, sessionTestLogHour, id, cwd)
+}
+
+func sessionTestHeadAt(t *testing.T, at time.Time, id, cwd string) string {
+	t.Helper()
+	return sessionTestLine(t, map[string]any{"type": "user", "timestamp": at.Format(time.RFC3339), "sessionId": id, "cwd": cwd,
 		"message": map[string]any{"role": "user", "content": sessionTestSecret}})
 }
 

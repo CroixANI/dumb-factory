@@ -83,6 +83,7 @@ func countPrefix(calls []string, prefix string) int {
 }
 
 func TestPushLostResponseConfirmedByOneRemoteRead(t *testing.T) {
+	t.Parallel()
 	for _, path := range pushPaths() {
 		t.Run(path.name, func(t *testing.T) {
 			p := cleanPush("1")
@@ -115,6 +116,7 @@ func TestPushLostResponseConfirmedByOneRemoteRead(t *testing.T) {
 }
 
 func TestPushLostResponseUnconfirmedKeepsOriginalError(t *testing.T) {
+	t.Parallel()
 	wrongRef := lsRemoteLine(checkoutSHA, "refs/heads/feat/x2")
 	tailDecoy := lsRemoteLine(checkoutSHA, "refs/heads/other/refs/heads/feat/x")
 	exact := lsRemoteLine(checkoutSHA, "refs/heads/feat/x")
@@ -175,6 +177,7 @@ func TestPushLostResponseUnconfirmedKeepsOriginalError(t *testing.T) {
 }
 
 func TestPushSuccessMakesNoRemoteRead(t *testing.T) {
+	t.Parallel()
 	for _, path := range pushPaths() {
 		t.Run(path.name, func(t *testing.T) {
 			p := cleanPush("1")
@@ -197,6 +200,7 @@ func TestPushSuccessMakesNoRemoteRead(t *testing.T) {
 }
 
 func TestPushRefusalsDoNotReconcile(t *testing.T) {
+	t.Parallel()
 	for _, path := range pushPaths() {
 		t.Run(path.name, func(t *testing.T) {
 			p := cleanPush("0")
@@ -215,6 +219,7 @@ func TestPushRefusalsDoNotReconcile(t *testing.T) {
 }
 
 func TestPushLostResponseRequiresOriginIdentity(t *testing.T) {
+	t.Parallel()
 	foreign := "https://github.com/evil/r.git"
 	tests := []struct {
 		name string
@@ -287,6 +292,7 @@ func TestPushLostResponseRequiresOriginIdentity(t *testing.T) {
 }
 
 func TestPushLostResponseMultipleOriginURLs(t *testing.T) {
+	t.Parallel()
 	for _, path := range pushPaths() {
 		t.Run(path.name, func(t *testing.T) {
 			p := cleanPush("1")
@@ -389,6 +395,7 @@ func TestPushLostResponseCancellation(t *testing.T) {
 }
 
 func TestPushLostResponseLogsNoUntrustedOutput(t *testing.T) {
+	t.Parallel()
 	leak := "https://user:" + reconcileSecret + "@github.com/o/r.git"
 	for _, path := range pushPaths() {
 		t.Run(path.name, func(t *testing.T) {
@@ -419,6 +426,7 @@ func (f publishFixture) applyThenFail() Runner {
 }
 
 func TestPushNewBranchLostResponseRealGit(t *testing.T) {
+	t.Parallel()
 	f := newPublishFixture(t, nil)
 	head := f.commit(t, "a.txt")
 	co, err := NewChecker(f.applyThenFail()).PushNewBranch(context.Background(), "o/r", f.dir, "feat/x", head, nil)
@@ -434,6 +442,7 @@ func TestPushNewBranchLostResponseRealGit(t *testing.T) {
 }
 
 func TestPushBranchLostResponseRealGit(t *testing.T) {
+	t.Parallel()
 	f := newPublishFixture(t, nil)
 	ctx := context.Background()
 	head := f.commit(t, "a.txt")
@@ -465,6 +474,7 @@ func (f publishFixture) failBeforeApplying() Runner {
 }
 
 func TestPushLostResponseNotAppliedRealGit(t *testing.T) {
+	t.Parallel()
 	f := newPublishFixture(t, nil)
 	ctx := context.Background()
 	head := f.commit(t, "a.txt")
@@ -490,6 +500,7 @@ func TestPushLostResponseNotAppliedRealGit(t *testing.T) {
 }
 
 func TestPushLostResponseIgnoresTailMatchingRefRealGit(t *testing.T) {
+	t.Parallel()
 	f := newPublishFixture(t, nil)
 	head := f.commit(t, "a.txt")
 	gittest.Git(t, f.dir, false, "push", "-q", "origin", head+":refs/heads/decoy/refs/heads/feat/x")
