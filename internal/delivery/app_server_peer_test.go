@@ -18,6 +18,7 @@ import (
 	"dumb-factory/internal/mcp"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/runner/codex"
+	"dumb-factory/internal/shutdown"
 	"dumb-factory/internal/store"
 	"dumb-factory/internal/testcmd"
 	"dumb-factory/internal/testcmd/codexpeer"
@@ -220,6 +221,60 @@ func TestAppServerReviewRechecksTheCheckoutBeforeTheTurn(t *testing.T) {
 			entries, err := os.ReadDir(attempt.Root)
 			if err != nil || len(entries) != 0 {
 				t.Fatalf("attempt state after abort = %v, %v", entries, err)
+			}
+		})
+	}
+}
+
+func TestAppServerReviewRechecksAdmissionBeforeTheTurn(t *testing.T) {
+	methodsBeforeTurn := []string{"initialize", "initialized", "thread/start", "mcpServerStatus/list"}
+	for name, tc := range map[string]struct {
+		phase    string
+		admitted bool
+	}{
+		"drain during thread start":        {phase: "thread"},
+		"drain during inventory discovery": {phase: "inventory"},
+		"drain during the admitted turn":   {phase: "turn", admitted: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := pinnedReviewFixture(t)
+			p, attempt := prepareAppServerFixture(t, a)
+			attempt = offlinePeerAttempt(t, attempt, `{"verdict":"approve","summary":"Synthetic approval.","comments":[]}`)
+			controller := shutdown.New(context.Background())
+			run := func(ctx context.Context, a codex.Attempt, prompt string) (codex.Turn, codex.Report, error) {
+				report := a.OnReport
+				a.OnReport = func(r codex.Report) {
+					if r.Attempt.FailurePhase == tc.phase {
+						controller.Stop()
+					}
+					report(r)
+				}
+				return codex.Run(ctx, a, prompt)
+			}
+			result, err := p.reviewAppServer(controller.Execution(), attempt, run)
+			if !controller.Stopping() || controller.Execution().Err() != nil {
+				t.Fatalf("drain state = %t, %v", controller.Stopping(), controller.Execution().Err())
+			}
+			want := methodsBeforeTurn
+			if tc.admitted {
+				want = append(slices.Clone(methodsBeforeTurn), "turn/start")
+				if err != nil || result == nil || result.Verdict != runner.VerdictApprove {
+					t.Fatalf("review = %+v, %v", result, err)
+				}
+			} else if result != nil || !shutdown.IsStopped(err) {
+				t.Fatalf("review = %+v, %v", result, err)
+			}
+			requests, _ := peerRecords(t, attempt)
+			var methods []string
+			for _, request := range requests {
+				methods = append(methods, request.Method)
+			}
+			if !slices.Equal(methods, want) {
+				t.Fatalf("client methods = %q, want %q", methods, want)
+			}
+			entries, err := os.ReadDir(attempt.Root)
+			if err != nil || len(entries) != 0 {
+				t.Fatalf("attempt state after the review = %v, %v", entries, err)
 			}
 		})
 	}

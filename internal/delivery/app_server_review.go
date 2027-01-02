@@ -14,6 +14,7 @@ import (
 	"dumb-factory/internal/prompts"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/runner/codex"
+	"dumb-factory/internal/shutdown"
 	"dumb-factory/internal/store"
 )
 
@@ -71,12 +72,19 @@ func (p preparedReview) reviewAppServer(ctx context.Context, attempt codex.Attem
 	if err := verifyPinnedReviewCheckout(ctx, r.dir, r.branch, r.head); err != nil {
 		return nil, &runner.NotStartedError{Err: errors.Join(err, ctx.Err())}
 	}
-	attempt.BeforeTurn = r.verifyCheckout
+	attempt.BeforeTurn = r.admitTurn
 	turn, err := tracedCodexAttempt(ctx, stepReview, attempt, p.prompt, run)
 	if err != nil {
 		return nil, err
 	}
 	return r.accept(ctx, turn.Submission)
+}
+
+func (r *appServerRevision) admitTurn(ctx context.Context) error {
+	if err := r.verifyCheckout(ctx); err != nil {
+		return err
+	}
+	return shutdown.Admit(ctx)
 }
 
 func (r *appServerRevision) verifyCheckout(ctx context.Context) error {
