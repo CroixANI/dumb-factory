@@ -324,16 +324,17 @@ func (l *reviewLoop) resumeHint(logger *slog.Logger, message string) {
 }
 
 func (l *reviewLoop) checkHead(ctx context.Context, logger *slog.Logger, round, maxRounds int, reviewedSHA, base string) (reviewOutcome, bool) {
-	sha, err := l.awaitReviewHead(ctx, logger, reviewedSHA, base, reviewRetry{base: base, local: base != ""})
+	sha, err := l.awaitReviewHead(ctx, logger, reviewedSHA, base, nil)
 	return l.headOutcome(ctx, logger, round, maxRounds, reviewedSHA, sha, err)
 }
 
 func (l *reviewLoop) checkApproval(ctx context.Context, logger *slog.Logger, round, maxRounds int, reviewedSHA, provider, model string, res *runner.ReviewResult) (reviewOutcome, bool) {
-	retry := reviewRetry{base: res.BaseSHA, local: res.BaseSHA != ""}
-	if l.conflicts != nil && res.PinnedBase() == "" {
-		retry.base = l.conflicts.checkedBase
+	var unmoved func(context.Context) error
+	checkedBase := ""
+	if l.conflicts != nil {
+		unmoved, checkedBase = l.conflicts.mainUnchanged, l.conflicts.checkedBase
 	}
-	sha, err := l.awaitReviewHead(ctx, logger, reviewedSHA, res.PinnedBase(), retry)
+	sha, err := l.awaitReviewHead(ctx, logger, reviewedSHA, res.PinnedBase(), unmoved)
 	if ctx.Err() != nil || l.refusalReason(reviewedSHA, sha, err) != publishedUnread {
 		return l.headOutcome(ctx, logger, round, maxRounds, reviewedSHA, sha, err)
 	}
@@ -341,7 +342,7 @@ func (l *reviewLoop) checkApproval(ctx context.Context, logger *slog.Logger, rou
 	l.recordStoppedApproval(logger, round, maxRounds, reviewedSHA, provider, model, res)
 	logger.Warn("the review approved this commit, but the PR could not be read from GitHub and stays a Draft; "+
 		"mark it ready for review by hand only after a fresh check on GitHub shows the reviewed head and base, Draft status, no hold label and no merge conflict; "+
-		"otherwise inspect the PR", "reviewed_base_sha", res.BaseSHA, "checked_base_sha", retry.base, "err", err)
+		"otherwise inspect the PR", "reviewed_base_sha", res.BaseSHA, "checked_base_sha", checkedBase, "err", err)
 	return reviewEscalated, false
 }
 
@@ -379,20 +380,15 @@ func (l *reviewLoop) headOutcome(ctx context.Context, logger *slog.Logger, round
 	return 0, true
 }
 
-type reviewRetry struct {
-	base  string
-	local bool
-}
-
-func (l *reviewLoop) awaitReviewHead(ctx context.Context, logger *slog.Logger, reviewedSHA, base string, retry reviewRetry) (string, error) {
+func (l *reviewLoop) awaitReviewHead(ctx context.Context, logger *slog.Logger, reviewedSHA, base string, beforeRetry func(context.Context) error) (string, error) {
 	sleep := l.sleep
 	if sleep == nil {
 		sleep = sleepCtx
 	}
 	retries := &readRetries{}
-	local := base != ""
+	var recheck func(context.Context) error
 	for {
-		sha, err := l.verifyReviewRevision(ctx, reviewedSHA, base, local)
+		sha, err := l.verifyReviewRevision(ctx, reviewedSHA, base, recheck)
 		if ctx.Err() != nil || !errors.Is(err, errPRUnread) || !strings.EqualFold(sha, reviewedSHA) {
 			return sha, err
 		}
@@ -404,7 +400,7 @@ func (l *reviewLoop) awaitReviewHead(ctx context.Context, logger *slog.Logger, r
 		if sleep(ctx, delay) != nil {
 			return sha, err
 		}
-		base, local = retry.base, retry.local
+		recheck = beforeRetry
 	}
 }
 
@@ -467,15 +463,20 @@ func (l *reviewLoop) verifyFixHead(ctx context.Context, logger *slog.Logger, hea
 }
 
 func (l *reviewLoop) verifyReviewHead(ctx context.Context, head, base string) (string, error) {
-	return l.verifyReviewRevision(ctx, head, base, base != "")
+	return l.verifyReviewRevision(ctx, head, base, nil)
 }
 
-func (l *reviewLoop) verifyReviewRevision(ctx context.Context, head, base string, localBase bool) (string, error) {
+func (l *reviewLoop) verifyReviewRevision(ctx context.Context, head, base string, recheck func(context.Context) error) (string, error) {
 	local, err := l.checkoutHead(ctx, l.repo, l.workDir, l.branch)
 	if err != nil {
 		return "", err
 	}
-	if localBase {
+	if recheck != nil {
+		if err := recheck(ctx); err != nil {
+			return local, err
+		}
+	}
+	if base != "" {
 		if err := l.verifyLocalBase(ctx, base); err != nil {
 			return "", err
 		}

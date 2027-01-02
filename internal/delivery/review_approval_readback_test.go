@@ -57,6 +57,22 @@ func newApprovalReadback(t *testing.T, afterPosts int, onRead func(read int, s *
 	return a
 }
 
+func (a *approvalReadback) onMainRefresh(recheck func(call int) (string, error)) {
+	inner, calls := a.conflicts.refreshMain, 0
+	a.conflicts.refreshMain = func(ctx context.Context) (string, error) {
+		base, err := inner(ctx)
+		if a.reads == 0 || err != nil {
+			return base, err
+		}
+		calls++
+		moved, err := recheck(calls)
+		if moved != "" {
+			base = moved
+		}
+		return base, err
+	}
+}
+
 func failFirstReads(n int) func(int, *github.PRSnapshot) error {
 	return func(read int, _ *github.PRSnapshot) error {
 		if read <= n {
@@ -88,6 +104,8 @@ func (a *approvalReadback) assertApprovalKept(t *testing.T) {
 func TestApprovalSurvivesTransientReadsBeforeReady(t *testing.T) {
 	for failures := 1; failures <= len(previousHeadRetryDelays); failures++ {
 		a := newApprovalReadback(t, 1, failFirstReads(failures))
+		refreshes := 0
+		a.onMainRefresh(func(call int) (string, error) { refreshes = call; return "", nil })
 		if got := a.run(context.Background()); got != reviewApproved {
 			t.Fatalf("%d failed reads: outcome = %v (%s), want approved", failures, got, a.escalation)
 		}
@@ -98,6 +116,9 @@ func TestApprovalSurvivesTransientReadsBeforeReady(t *testing.T) {
 		if a.reads != failures+1 || len(a.sleeps) != failures || a.gh.verifies != 3+failures {
 			t.Errorf("%d failed reads: reads=%d waits=%v checkout checks=%d, want a fresh checkout check before every read",
 				failures, a.reads, a.sleeps, a.gh.verifies)
+		}
+		if refreshes != failures {
+			t.Errorf("%d failed reads: main refreshes = %d, want one before every repeated read", failures, refreshes)
 		}
 		if log := strings.Join(a.gh.actionLog, ","); !strings.HasSuffix(log, "verify,snapshot,ready") {
 			t.Errorf("%d failed reads: actions = %s, want Ready right after a full recheck", failures, log)
@@ -205,9 +226,6 @@ func TestApprovalReadbackRefusesChangedOrBlockedPR(t *testing.T) {
 		detail string
 	}{
 		{"head changed", func(s *github.PRSnapshot) { s.HeadSHA = publishedSHA(3) }, reviewEscalated, headChanged, publishedSHA(3)},
-		{"base moved", func(s *github.PRSnapshot) { s.BaseSHA = publishedSHA(5) }, reviewEscalated, prWriteBlocked, "reviewed base changed"},
-		{"base moved into a conflict", func(s *github.PRSnapshot) { s.BaseSHA, s.Mergeable = publishedSHA(5), github.MergeableConflicting }, reviewEscalated, prWriteBlocked, "reviewed base changed"},
-		{"base unknown", func(s *github.PRSnapshot) { s.BaseSHA = "" }, reviewEscalated, prWriteBlocked, "reviewed base changed"},
 		{"retargeted", func(s *github.PRSnapshot) { s.BaseRefName = "release" }, reviewEscalated, prWriteBlocked, "source, base or head unverified"},
 		{"other branch", func(s *github.PRSnapshot) { s.HeadRefName = "feat/other" }, reviewEscalated, prWriteBlocked, "source, base or head unverified"},
 		{"human hold", func(s *github.PRSnapshot) { s.Labels = []string{needsHumanReviewLabel} }, reviewEscalated, prWriteBlocked, "automation held"},
@@ -413,15 +431,17 @@ func TestOtherStopsOfARepairedPRAreHandedOver(t *testing.T) {
 		change     func(s *github.PRSnapshot)
 		want       escalationReason
 		writes     int
+		main       string
 	}{
-		{"unreadable before the review comment", 0, limit, func(*github.PRSnapshot) {}, publishedUnread, 1},
-		{"base moved after the approval", 1, 1, func(s *github.PRSnapshot) { s.BaseSHA = publishedSHA(5) }, repairUnconfirmed, 1},
-		{"head moved after the approval", 1, 1, func(s *github.PRSnapshot) { s.HeadSHA = publishedSHA(3) }, headChanged, 1},
-		{"held after the approval", 1, 1, func(s *github.PRSnapshot) { s.Labels = []string{needsHumanReviewLabel} }, repairUnconfirmed, 0},
+		{"unreadable before the review comment", 0, limit, func(*github.PRSnapshot) {}, publishedUnread, 1, ""},
+		{"main advanced after the approval", 1, 1, func(*github.PRSnapshot) {}, repairUnconfirmed, 1, publishedSHA(5)},
+		{"head moved after the approval", 1, 1, func(s *github.PRSnapshot) { s.HeadSHA = publishedSHA(3) }, headChanged, 1, ""},
+		{"held after the approval", 1, 1, func(s *github.PRSnapshot) { s.Labels = []string{needsHumanReviewLabel} }, repairUnconfirmed, 0, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := newRepairedReadback(t, tc.afterPosts)
 			a.onRead = failFirstReads(tc.failures)
+			a.onMainRefresh(func(int) (string, error) { return tc.main, nil })
 			inner := a.snapshot
 			a.snapshot = func(ctx context.Context, repo, prURL string) (github.PRSnapshot, error) {
 				s, err := inner(ctx, repo, prURL)
@@ -465,36 +485,40 @@ func TestHeadlessApprovalReadbackBindsTheCheckedBase(t *testing.T) {
 		for _, tc := range []struct {
 			name     string
 			advanced bool
-			onRetry  func(a *approvalReadback, s *github.PRSnapshot, next string)
+			onRetry  func(s *github.PRSnapshot)
 			onSleep  func(t *testing.T, a *approvalReadback, next string)
+			refresh  int
+			waits    int
 			want     reviewOutcome
 			reason   escalationReason
 		}{
-			{"unchanged base", false, nil, nil, reviewApproved, ""},
-			{"main advanced before the conflict check", true, nil, nil, reviewApproved, ""},
-			{"published base moved", false, func(_ *approvalReadback, s *github.PRSnapshot, next string) { s.BaseSHA = next }, nil, reviewEscalated, prWriteBlocked},
-			{"published base moved into a conflict", false, func(_ *approvalReadback, s *github.PRSnapshot, next string) {
-				s.BaseSHA, s.Mergeable = next, github.MergeableConflicting
-			}, nil, reviewEscalated, prWriteBlocked},
-			{"local base moved", false, nil, func(t *testing.T, a *approvalReadback, next string) {
+			{"unchanged base", false, nil, nil, 0, 1, reviewApproved, ""},
+			{"main advanced before the conflict check", true, nil, nil, 0, 1, reviewApproved, ""},
+			{"main advanced after the conflict check", false, nil, func(t *testing.T, a *approvalReadback, next string) {
 				reviewGit(t, a.workDir, "update-ref", reviewBaseRef, next)
-			}, reviewEscalated, prWriteBlocked},
-			{"retargeted at the same commit", false, func(_ *approvalReadback, s *github.PRSnapshot, _ string) { s.BaseRefName = "release" }, nil, reviewEscalated, prWriteBlocked},
+			}, 0, 1, reviewEscalated, prWriteBlocked},
+			{"main unreadable once", false, nil, nil, 1, 2, reviewApproved, ""},
+			{"main stays unreadable", false, nil, nil, 100, len(previousHeadRetryDelays), reviewEscalated, publishedUnread},
+			{"retargeted at the same commit", false, func(s *github.PRSnapshot) { s.BaseRefName = "release" }, nil, 0, 1, reviewEscalated, prWriteBlocked},
 		} {
 			t.Run(provider+"/"+tc.name, func(t *testing.T) {
 				a, base := newHeadlessReadback(t, provider)
 				next := gitFixture(t, a.workDir, "commit-tree", base+"^{tree}", "-p", base, "-m", "next main")
-				published := base
 				if tc.advanced {
-					published = next
 					a.rev.onCall = func() { reviewGit(t, a.workDir, "update-ref", reviewBaseRef, next) }
 				}
 				a.onRead = func(read int, s *github.PRSnapshot) error {
-					if s.BaseSHA = published; read > 1 && tc.onRetry != nil {
-						tc.onRetry(a, s, next)
+					if s.BaseSHA = base; read > 1 && tc.onRetry != nil {
+						tc.onRetry(s)
 					}
 					return failFirstReads(1)(read, s)
 				}
+				a.onMainRefresh(func(call int) (string, error) {
+					if call <= tc.refresh {
+						return "", errSnapshotTimeout
+					}
+					return "", nil
+				})
 				if tc.onSleep != nil {
 					a.onSleep = func() { tc.onSleep(t, a, next) }
 				}
@@ -505,7 +529,7 @@ func TestHeadlessApprovalReadbackBindsTheCheckedBase(t *testing.T) {
 				if got := a.run(context.Background()); got != tc.want || a.escalation != tc.reason {
 					t.Fatalf("outcome = %v (%s), want %v (%s)\n%s", got, a.escalation, tc.want, tc.reason, logText(a.log))
 				}
-				if a.gh.readies != readies || a.rev.calls != 1 || len(a.gh.comments) != 1 || len(a.sleeps) != 1 {
+				if a.gh.readies != readies || a.rev.calls != 1 || len(a.gh.comments) != 1 || len(a.sleeps) != tc.waits {
 					t.Errorf("readies=%d reviews=%d comments=%d waits=%v", a.gh.readies, a.rev.calls, len(a.gh.comments), a.sleeps)
 				}
 				if tc.want == reviewApproved {

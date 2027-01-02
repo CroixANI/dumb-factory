@@ -250,6 +250,17 @@ func (r *conflictRepairer) ensureClean(ctx context.Context, beforeRepair func(ct
 	}
 }
 
+func (r *conflictRepairer) mainUnchanged(ctx context.Context) error {
+	base, err := r.refreshMain(ctx)
+	switch {
+	case err != nil:
+		return fmt.Errorf("%w: refresh origin/main: %w", errPRUnread, err)
+	case base != r.checkedBase:
+		return fmt.Errorf("%w: main advanced after the conflict check", errPRWriteBlocked)
+	}
+	return nil
+}
+
 func (r *conflictRepairer) checkWithRetry(ctx context.Context) (git.MergeCheck, gateResult) {
 	logger := r.log()
 	delay := r.retryDelay
