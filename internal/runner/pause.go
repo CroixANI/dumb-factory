@@ -124,6 +124,15 @@ func (call PauseCall) modelName() modelName {
 	return modelName{binary: call.Binary, name: call.Model}
 }
 
+type sessionName struct {
+	agent config.AgentRole
+	modelName
+}
+
+func (call PauseCall) sessionName() sessionName {
+	return sessionName{agent: call.Agent, modelName: call.modelName()}
+}
+
 type providerPause struct {
 	paused   bool
 	deadline time.Time
@@ -139,6 +148,7 @@ type providerPause struct {
 	limited     map[string]bool
 	provenNames map[string]bool
 	provenCalls map[modelName]bool
+	unconfirmed map[sessionName]bool
 	modelResets map[string]time.Time
 	resolved    map[modelName]string
 }
@@ -323,7 +333,14 @@ func (st *providerPause) resolvedName(name string) bool {
 	return false
 }
 
+func (st *providerPause) withheld(call PauseCall) bool {
+	return call.resolvesModel() && st.unconfirmed[call.sessionName()]
+}
+
 func (st *providerPause) proven(call PauseCall) bool {
+	if st.withheld(call) {
+		return false
+	}
 	model, known := st.modelOf(call)
 	switch {
 	case known:
@@ -337,7 +354,7 @@ func (st *providerPause) proven(call PauseCall) bool {
 func (st *providerPause) granted(call PauseCall) bool {
 	grant := st.grants[call.Agent]
 	model, _ := st.modelOf(call)
-	return grant != nil && grant.model == call.Model && grant.covers(model) && !st.limited[model]
+	return grant != nil && grant.model == call.Model && grant.covers(model) && !st.limited[model] && !st.withheld(call)
 }
 
 type admissionKind int
@@ -387,6 +404,8 @@ type Permit struct {
 	covered earlyGrant
 	model   string
 	once    sync.Once
+
+	unconfirmed bool
 }
 
 func (p *Permit) Probe() bool { return p.token != 0 }
@@ -405,6 +424,7 @@ func (p *Permit) valid(now time.Time) bool {
 
 func (p *Permit) admission(now time.Time) admissionKind {
 	st := *p.c.state(p.call.Provider)
+	st.unconfirmed = nil
 	if p.token != 0 && st.probe == p.token {
 		st.probe = 0
 	}
@@ -419,13 +439,17 @@ func (p *Permit) ValidFor(model string) bool {
 	p.c.mu.Lock()
 	defer p.c.mu.Unlock()
 	now := p.c.clock.Now()
-	if model == "" || !p.call.resolvesModel() {
+	if !p.call.resolvesModel() {
 		return p.valid(now)
+	}
+	if model == "" {
+		return p.validUnconfirmed(now)
 	}
 	st := p.c.state(p.call.Provider)
 	p.model = model
-	if name := p.call.modelName(); st.resolved[name] != model {
+	if name := p.call.modelName(); st.resolved[name] != model || st.withheld(p.call) {
 		st.resolved[name] = model
+		delete(st.unconfirmed, p.call.sessionName())
 		p.c.broadcast()
 	}
 	kind := p.admission(now)
@@ -437,6 +461,18 @@ func (p *Permit) ValidFor(model string) bool {
 		st.retire(p)
 	}
 	return false
+}
+
+func (p *Permit) validUnconfirmed(now time.Time) bool {
+	p.unconfirmed = true
+	if !p.valid(now) {
+		return false
+	}
+	if p.kind == admitEarly || p.kind == admitModel {
+		p.c.state(p.call.Provider).unconfirmed[p.call.sessionName()] = true
+		return false
+	}
+	return true
 }
 
 func (c *PauseCoordinator) Acquire(ctx context.Context, provider, role string) (*Permit, error) {
@@ -592,6 +628,9 @@ func (st *providerPause) calledModel(p *Permit) string {
 	if p.model != "" {
 		return p.model
 	}
+	if p.unconfirmed {
+		return p.call.Model
+	}
 	model, _ := st.modelOf(p.call)
 	return model
 }
@@ -618,6 +657,7 @@ func (st *providerPause) recordQuota(p *Permit, qe *QuotaError, now time.Time) {
 		st.limited = map[string]bool{}
 		st.provenNames = map[string]bool{}
 		st.provenCalls = map[modelName]bool{}
+		st.unconfirmed = map[sessionName]bool{}
 	}
 	if !now.Before(st.deadline) {
 		clear(st.grants)

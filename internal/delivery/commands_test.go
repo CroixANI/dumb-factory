@@ -170,6 +170,8 @@ func runDeliveryCommand(c testcmd.Command) int {
 		fmt.Print(`{"type":"result","structured_output":{"verdict":"approve","summary":"ok","comments":[]}}`)
 	case "acp-handshake":
 		return handshakeReviewerPeer(c)
+	case "acp-late-model":
+		return lateModelReviewerPeer(c)
 	case codexReviewPeerMode:
 		return serveCodexReviewPeer(c)
 	case codexStalledPeerMode:
