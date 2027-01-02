@@ -66,7 +66,7 @@ func (p fakeProcess) Start() error {
 
 func TestStartReportsEverySpawnedProcess(t *testing.T) {
 	attach := errors.New("assign process to job object")
-	missing := filepath.Join(t.TempDir(), "missing")
+	missing := filepath.Join(t.TempDir(), "missing.exe")
 	for _, tc := range []struct {
 		name    string
 		process fakeProcess
@@ -84,6 +84,33 @@ func TestStartReportsEverySpawnedProcess(t *testing.T) {
 			early := Failed(ctx, err)
 			if starts != tc.starts || !errors.Is(err, tc.want) || early != (tc.starts == 0) || (attempt.FailureBeforeStart() == nil) != (tc.starts == 1) {
 				t.Fatalf("starts = %d, err = %v, before start = %v", starts, err, early)
+			}
+		})
+	}
+}
+
+func TestStartRefusesAnEndedContext(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing")
+	for _, tc := range []struct {
+		name string
+		cmd  *exec.Cmd
+	}{
+		{"existing program", exec.Command(os.Args[0], "-test.run=^$")},
+		{"missing program", exec.Command(missing)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			starts, guards := 0, 0
+			ctx, attempt := Track(context.Background(), func() { starts++ })
+			ctx = Guard(ctx, func(start func() error) error {
+				guards++
+				return start()
+			})
+			ctx, cancel := context.WithCancel(ctx)
+			cancel()
+			err := Start(ctx, fakeProcess{cmd: tc.cmd})
+			early := Failed(ctx, err)
+			if !errors.Is(err, context.Canceled) || tc.cmd.Process != nil || starts != 0 || guards != 1 || !early || !errors.Is(attempt.FailureBeforeStart(), context.Canceled) {
+				t.Fatalf("err = %v, spawned = %t, starts = %d, guards = %d, before start = %t", err, tc.cmd.Process != nil, starts, guards, early)
 			}
 		})
 	}

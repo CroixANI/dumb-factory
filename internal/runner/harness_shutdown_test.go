@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -16,6 +17,8 @@ import (
 	"dumb-factory/internal/hostcmd"
 	"dumb-factory/internal/launch"
 )
+
+var normalExitSurvivesSuccessfulCancel = runtime.GOOS != "windows"
 
 func runTestHarness(ctx context.Context, role, binary, dir string, logger *slog.Logger, progress ProgressFunc, execution harnessExecution) error {
 	logDir := filepath.Join(dir, "logs")
@@ -179,13 +182,19 @@ func TestHarnessCommandKeepsNormalExitAfterSuccessfulCancel(t *testing.T) {
 			if !errors.Is(ctx.Err(), context.Canceled) {
 				t.Fatalf("context = %v, want cancellation on output", ctx.Err())
 			}
+			var exitErr *exec.ExitError
+			if !normalExitSurvivesSuccessfulCancel {
+				if !errors.Is(err, context.Canceled) || (tc.code != 0 && (!errors.As(err, &exitErr) || exitErr.ExitCode() != tc.code)) {
+					t.Fatalf("command error = %v, want the cancellation with exit code %d", err, tc.code)
+				}
+				return
+			}
 			if tc.code == 0 {
 				if err != nil {
 					t.Fatalf("command error = %v, want successful exit", err)
 				}
 				return
 			}
-			var exitErr *exec.ExitError
 			if errors.Is(err, context.Canceled) || !errors.As(err, &exitErr) || exitErr.ExitCode() != tc.code {
 				t.Fatalf("command error = %v, want exit code %d", err, tc.code)
 			}

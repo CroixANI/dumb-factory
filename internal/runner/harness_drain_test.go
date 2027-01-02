@@ -90,6 +90,12 @@ func TestSubprocessHarnessSuccessRacingCancellationNeedsACompleteDrain(t *testin
 						t.Fatalf("context = %v, want the cancellation that raced the exit", ctx.Err())
 					}
 					qe, isQuota := AsQuotaError(err)
+					if !normalExitSurvivesSuccessfulCancel {
+						if !errors.Is(err, context.Canceled) || isQuota || IsNotStarted(err) {
+							t.Fatalf("err = %v, want the cancellation that a successful cancel reports on this platform", err)
+						}
+						return
+					}
 					switch {
 					case quota && (!isQuota || qe.Unreaped != child):
 						t.Fatalf("err = %v (unreaped %v), want a quota error with unreaped=%t", err, qe, child)

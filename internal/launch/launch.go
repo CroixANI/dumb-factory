@@ -51,7 +51,12 @@ func Admit(ctx context.Context, start func() error) error {
 }
 
 func Start(ctx context.Context, process Process) error {
-	err := Admit(ctx, process.Start)
+	err := Admit(ctx, func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return process.Start()
+	})
 	if process.Command().Process != nil {
 		Started(ctx)
 	}
