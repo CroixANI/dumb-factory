@@ -360,7 +360,7 @@ func checkEditHooks(ctx context.Context, m *WorktreeManager, dir string) error {
 	if !filepath.IsAbs(hooks) {
 		return errors.New("cannot establish Git hooks directory")
 	}
-	if rel, err := filepath.Rel(dir, hooks); err == nil && filepath.IsLocal(rel) {
+	if within(dir, filepath.FromSlash(hooks)) {
 		return errors.New("refusing Git hooks inside the editable checkout")
 	}
 	return nil

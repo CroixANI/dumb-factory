@@ -183,7 +183,7 @@ func TestArchiveEditRetry(t *testing.T) {
 	}
 }
 
-func TestEditSessionAcceptsADataFolderReachedThroughASymlink(t *testing.T) {
+func TestEditSessionVerifiesADataFolderReachedThroughASymlink(t *testing.T) {
 	clone, _ := gittest.NewOriginClone(t)
 	real := t.TempDir()
 	link := filepath.Join(t.TempDir(), "data")
@@ -211,6 +211,11 @@ func TestEditSessionAcceptsADataFolderReachedThroughASymlink(t *testing.T) {
 		t.Fatalf("begin %q: %v", branch, err)
 	}
 	gittest.WriteFile(t, dir, "README.md", "edited\n")
+	git("config", "core.hooksPath", ".husky")
+	if commit(ctx, []string{"README.md"}, "") == nil {
+		t.Fatal("accepted editable hooks")
+	}
+	git("config", "--unset", "core.hooksPath")
 	if err := commit(ctx, []string{"README.md"}, ""); err != nil {
 		t.Fatal(err)
 	}
