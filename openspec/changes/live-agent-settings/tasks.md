@@ -35,5 +35,5 @@ Run the [repository checks](../../../AGENTS.md#before-opening-a-pull-request) fo
 
 ## 6. Operator visibility
 
-- [ ] 6.1 [#849](https://github.com/CroixANI/dumb-factory/issues/849). Blocked by #804. Refresh the existing agent row, the status data and `agents` with the `(temporary)` suffix. Keep the settings recorded for each attempt in the history. Test each role overridden alone, both and neither, a reset, a failed and a successful reload, a restart and an attempt that runs across a switch.
+- [x] 6.1 [#849](https://github.com/CroixANI/dumb-factory/issues/849). Blocked by #804. Refresh the existing agent row, the status data and `agents` with the `(temporary)` suffix. Keep the settings recorded for each attempt in the history. Test each role overridden alone, both and neither, a reset, a failed and a successful reload, a restart and an attempt that runs across a switch.
 - [ ] 6.2 [#805](https://github.com/CroixANI/dumb-factory/issues/805). Blocked by #849. Document the commands, selection, quota behavior and limits. Run an offline scenario with two continuous factories, one with a custom file and one with the default file, through a switch, a paused review, a running attempt, a failed and a successful reload and a restart.

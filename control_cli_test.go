@@ -109,6 +109,15 @@ func TestLiveAgentCommandsEndToEnd(t *testing.T) {
 	}
 	requireCLIText(t, runControl(t, elsewhere, state, exitFailure, "agents", "--repo", "o/missing"), "o/missing: no running continuous factory")
 
+	shown := func() {
+		t.Helper()
+		want := listedAgentRows(t, runControl(t, elsewhere, state, exitOK, "agents", "--repo", "o/r"))
+		first.await(t, "the dashboard to show\n"+want, func() bool {
+			page, err := os.ReadFile(filepath.Join(state, "dumb-factory", "o", "r", "dashboard.html"))
+			return err == nil && dashboardAgentRows(string(page)) == want
+		})
+	}
+	shown()
 	reviewer := func(want string) {
 		t.Helper()
 		got := runControl(t, elsewhere, state, exitOK, "agents", "--repo", "o/r")
@@ -137,11 +146,13 @@ func TestLiveAgentCommandsEndToEnd(t *testing.T) {
 			t.Fatalf("%q = %q, want %s", args, out, step.outcome)
 		}
 		reviewer(step.reviewer)
+		shown()
 	}
 	if out := runControl(t, first.dir, state, exitOK, "switch", "coder", "--model", "opus"); out != "o/r: applied\n" {
 		t.Fatalf("switch coder = %q", out)
 	}
 	requireCLIText(t, runControl(t, elsewhere, state, exitOK, "agents", "--repo", "o/r"), "  Coder     claude · opus · CLI default · binary claude · transport headless (temporary)\n", "  Reviewer  "+fileReviewer+"\n")
+	shown()
 	if out := runControl(t, elsewhere, state, exitOK, "agents", "--repo", "o/other"); out != controlE2EOther {
 		t.Fatalf("the switch reached another factory:\n%s", out)
 	}
@@ -164,6 +175,7 @@ func TestLiveAgentCommandsEndToEnd(t *testing.T) {
 	if out := runControl(t, elsewhere, state, exitOK, "reload", "--repo", "o/r"); out != "o/r: applied; changed settings that need a restart: slots\n" {
 		t.Fatalf("reload = %q", out)
 	}
+	shown()
 	writeCLIFile(t, first.dir, "web.json", otherConfig, 0o600)
 	requireCLIText(t, runControl(t, elsewhere, state, exitFailure, "reload", "--repo", "o/r"), `configuration names repository "o/other"`)
 	if err := os.Remove(filepath.Join(first.dir, "web.json")); err != nil {

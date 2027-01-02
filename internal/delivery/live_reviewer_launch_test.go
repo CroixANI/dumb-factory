@@ -223,7 +223,7 @@ func TestSwitchAfterTheStartKeepsTheRunningReviewer(t *testing.T) {
 				t.Errorf("former reviewer started = %t, new reviewer started = %t, authorizations = %d", r.started("antigravity"), r.started("claude"), r.authorized)
 			}
 			tr.finishIssue(ResultHandoff)
-			if steps := env.runs()[0].Steps; len(steps) != 1 || steps[0].Provider != "antigravity" {
+			if steps := env.runs()[0].Steps; len(steps) != 1 || steps[0].Provider != "antigravity" || steps[0].Settings == nil || *steps[0].Settings != (store.AgentSettings{Model: "m1"}) {
 				t.Errorf("steps = %+v, want the started review", steps)
 			}
 		})

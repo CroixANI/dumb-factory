@@ -15,7 +15,6 @@ import (
 	"sync"
 	"time"
 
-	"dumb-factory/internal/config"
 	"dumb-factory/internal/dashboard"
 	"dumb-factory/internal/delivery"
 	"dumb-factory/internal/runner"
@@ -58,19 +57,7 @@ func validUIHost(host string, bracketed bool) bool {
 	return len(name) <= maxHostNameLength && uiHostName.MatchString(name) && !numericEnding.MatchString(name)
 }
 
-func dashboardAgents(cfg *config.Config) dashboard.AgentRoles {
-	agent := func(a config.AgentConfig) dashboard.Agent {
-		return dashboard.Agent{Provider: a.Provider, Model: a.Model, Effort: a.Effort}
-	}
-	roles := dashboard.AgentRoles{Coder: agent(cfg.Coder.ResolvedCoder())}
-	if cfg.Reviewer.Enabled() {
-		roles.Reviewer = agent(cfg.Reviewer.ResolvedReviewer())
-	}
-	return roles
-}
-
 type dashboardFeed struct {
-	agents dashboard.AgentRoles
 	logger *slog.Logger
 	static *dashboard.Static
 	server *dashboard.Server
@@ -79,12 +66,11 @@ type dashboardFeed struct {
 	providers map[string]dashboard.ProviderPause
 }
 
-func newDashboardFeed(logger *slog.Logger, path, repository string, slots int, agents dashboard.AgentRoles) *dashboardFeed {
+func newDashboardFeed(logger *slog.Logger, path, repository string, slots int) *dashboardFeed {
 	warn := func(err error) { logger.Warn("dashboard", "err", err) }
 	return &dashboardFeed{
 		logger:    logger,
-		agents:    agents,
-		static:    dashboard.NewStatic(path, dashboard.StaticOptions{Repository: repository, Slots: slots, Agents: agents, Home: userHome(), Warn: warn}),
+		static:    dashboard.NewStatic(path, dashboard.StaticOptions{Repository: repository, Slots: slots, Home: userHome(), Warn: warn}),
 		providers: map[string]dashboard.ProviderPause{},
 	}
 }
@@ -97,13 +83,13 @@ func userHome() string {
 	return filepath.Clean(home)
 }
 
-func (d *dashboardFeed) listen(addr, repository string, slots int) string {
+func (d *dashboardFeed) listen(addr, repository string, slots int, agents store.ControlAgents) string {
 	srv := dashboard.NewServer(dashboard.ServerOptions{
-		Repository: repository,
-		Slots:      slots,
-		Agents:     d.agents,
-		Home:       userHome(),
-		Warn:       func(err error) { d.logger.Warn("dashboard", "err", err) },
+		StartupAgents: &agents,
+		Repository:    repository,
+		Slots:         slots,
+		Home:          userHome(),
+		Warn:          func(err error) { d.logger.Warn("dashboard", "err", err) },
 	})
 	if err := srv.Start(addr); err != nil {
 		d.logger.Error("live dashboard not started; continuing with the offline dashboard only", "addr", addr, "err", err)

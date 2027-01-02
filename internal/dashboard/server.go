@@ -24,7 +24,7 @@ const DefaultRefreshInterval = 5 * time.Second
 const readHeaderTimeout = 10 * time.Second
 
 type ServerOptions struct {
-	Agents          AgentRoles
+	StartupAgents   *store.ControlAgents
 	Repository      string
 	Slots           int
 	HistoryLimit    int
@@ -55,6 +55,7 @@ type Status struct {
 	Factory     store.ProcessStatus   `json:"factory_status,omitempty"`
 	Draining    *time.Time            `json:"draining_since,omitempty"`
 	Slots       int                   `json:"slots"`
+	Agents      *store.ControlAgents  `json:"agents,omitempty"`
 	SlotCards   []store.SlotCard      `json:"slot_cards"`
 	OwnerPRs    *store.OwnerPRs       `json:"owner_prs,omitempty"`
 	WaitingPRs  []store.WaitingCard   `json:"waiting_prs"`
@@ -140,12 +141,13 @@ func (s *Server) render(version uint64) (*liveState, error) {
 	in := Input{
 		Repository:   s.opts.Repository,
 		Slots:        s.opts.Slots,
-		Agents:       s.opts.Agents,
 		Snapshot:     s.snap,
 		Providers:    s.providers,
 		HistoryLimit: s.opts.HistoryLimit,
 		Home:         s.opts.Home,
 		live:         true,
+
+		startupAgents: s.opts.StartupAgents,
 	}
 	p := buildPage(in)
 	p.InstanceID = s.instanceID
@@ -178,6 +180,7 @@ func newStatus(in Input, instanceID string, version uint64) Status {
 		Tasks:      statusTasks(store.TaskSummary{}, in.HistoryLimit),
 		Releases:   statusReleases(nil, in.HistoryLimit),
 		Providers:  []ProviderStatus{},
+		Agents:     in.agents(),
 
 		ProviderLimits: []store.ProviderLimits{},
 	}

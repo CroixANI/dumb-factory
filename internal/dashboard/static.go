@@ -8,7 +8,6 @@ import (
 )
 
 type StaticOptions struct {
-	Agents       AgentRoles
 	Repository   string
 	Slots        int
 	HistoryLimit int
@@ -46,7 +45,6 @@ func (s *Static) Write(snap *store.Snapshot) error {
 	err := WriteFile(s.path, Input{
 		Repository:   s.opts.Repository,
 		Slots:        s.opts.Slots,
-		Agents:       s.opts.Agents,
 		Snapshot:     snap,
 		Providers:    s.providers,
 		HistoryLimit: s.opts.HistoryLimit,

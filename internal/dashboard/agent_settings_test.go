@@ -47,27 +47,60 @@ func TestRunDetailsShowRequestedAgentSettings(t *testing.T) {
 	}
 }
 
+func agentSnapshot(coder, reviewer store.ControlRole) *store.Snapshot {
+	return &store.Snapshot{GeneratedAt: t0, Agents: &store.ControlAgents{Coder: coder, Reviewer: reviewer}}
+}
+
 func TestConfiguredAgentsWhenIdle(t *testing.T) {
-	roles := AgentRoles{Coder: Agent{Provider: "codex"}}
-	active := dashboardSection(t, render(t, Input{Agents: roles}), "active")
+	snap := agentSnapshot(store.ControlRole{Enabled: true, Provider: "codex"}, store.ControlRole{})
+	active := dashboardSection(t, render(t, Input{Snapshot: snap}), "active")
 	requireAll(t, "configured roles", active,
-		`<strong>Coder</strong> <span>codex · <span class="muted">model</span> CLI default · <span class="muted">effort</span> CLI default`,
+		`<strong>Coder</strong> <span>codex · <span class="muted">model</span> CLI default · <span class="muted">effort</span> CLI default</span>`,
 		`<strong>Reviewer</strong> <span class="muted">Disabled</span>`)
+	if strings.Contains(dashboardSection(t, render(t, Input{}), "active"), "agent-role") {
+		t.Error("a snapshot without agents shows their row")
+	}
+}
+
+func TestTemporaryMarkFollowsEachRole(t *testing.T) {
+	const coderRow = `<strong>Coder</strong> <span>codex · <span class="muted">model</span> gpt · <span class="muted">effort</span> high`
+	const reviewerRow = `<strong>Reviewer</strong> <span>claude · <span class="muted">model</span> opus · <span class="muted">effort</span> CLI default`
+	mark := map[bool]string{false: "</span></p>", true: " (temporary)</span></p>"}
+	server := NewServer(ServerOptions{Slots: 1})
+	for _, tc := range []struct {
+		name            string
+		coder, reviewer bool
+	}{{"neither", false, false}, {"coder", true, false}, {"both", true, true}, {"reviewer", false, true}, {"neither again", false, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			snap := agentSnapshot(
+				store.ControlRole{Enabled: true, Provider: "codex", Binary: "codex", Transport: "headless", Model: "gpt", Effort: "high", Temporary: tc.coder},
+				store.ControlRole{Enabled: true, Provider: "claude", Binary: "claude", Transport: "headless", Model: "opus", Temporary: tc.reviewer})
+			server.Publish(snap)
+			for mode, page := range map[string]string{"live": liveResponse(t, server, "/"), "offline": render(t, Input{Slots: 1, Snapshot: snap})} {
+				requireAll(t, mode, dashboardSection(t, page, "active"), coderRow+mark[tc.coder], reviewerRow+mark[tc.reviewer])
+				if n := strings.Count(page, `class="agent-roles"`); n != 1 {
+					t.Errorf("%s: agent rows = %d, want one", mode, n)
+				}
+			}
+			if got := statusBody(t, serve(t, server, StatusPath)).Agents; got == nil || *got != *snap.Agents {
+				t.Errorf("status agents = %+v, want %+v", got, *snap.Agents)
+			}
+		})
+	}
 }
 
 func TestConfiguredAgentsIgnoreIssueSettings(t *testing.T) {
-	roles := AgentRoles{
-		Coder:    Agent{Provider: "codex", Model: "gpt-5.2", Effort: "high"},
-		Reviewer: Agent{Provider: "antigravity", Model: "gemini-4-neon", Effort: "medium"},
-	}
 	run := slotCodingRun()
 	run.ActiveStep.Settings = &store.AgentSettings{Model: "issue-model", Effort: "low"}
 	snap := groupedSnapshot(slotAt(30), []store.RunSummary{run})
-	server := NewServer(ServerOptions{Agents: roles, Slots: 2})
+	snap.Agents = agentSnapshot(
+		store.ControlRole{Enabled: true, Provider: "codex", Model: "gpt-5.2", Effort: "high"},
+		store.ControlRole{Enabled: true, Provider: "antigravity", Model: "gemini-4-neon", Effort: "medium"}).Agents
+	server := NewServer(ServerOptions{Slots: 2})
 	server.Publish(snap)
 	for mode, page := range map[string]string{
 		"live":    liveResponse(t, server, "/"),
-		"offline": render(t, Input{Agents: roles, Slots: 2, Snapshot: snap}),
+		"offline": render(t, Input{Slots: 2, Snapshot: snap}),
 	} {
 		active := dashboardSection(t, page, "active")
 		requireAll(t, mode, active, "<strong>Coder</strong> <span>codex", "gpt-5.2", "high",

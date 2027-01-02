@@ -19,12 +19,12 @@
 {{end}}{{range .Ahead}}<li data-attention="limit"><span class="mono">{{.Name}}</span> {{.Window}} at {{.Percent}} · <span class="attention-time">limit ~{{template "clock" .LimitAt}} at this pace</span></li>
 {{end}}</ul>
 </section>{{end}}
-{{define "role-agent"}}<span>{{.Provider}} · <span class="muted">model</span> {{or .Model "CLI default"}} · <span class="muted">effort</span> {{or .Effort "CLI default"}}</span>{{end}}
+{{define "role-agent"}}<span>{{.Provider}} · <span class="muted">model</span> {{or .Model "CLI default"}} · <span class="muted">effort</span> {{or .Effort "CLI default"}}{{if .Temporary}} (temporary){{end}}</span>{{end}}
 {{define "slots"}}<section id="active" aria-labelledby="active-title">
 <div class="block-head"><h3 id="active-title">Active slots</h3><span><strong class="slots-busy">{{.Busy}}{{if .Slots}} / {{.Slots}}{{end}}</strong> <span class="cov">busy</span></span>{{if .Outside}}<span class="cov" data-outside="{{.Outside}}">+ {{.Outside}} outside slots</span>{{else if not .Busy}}<span class="cov">No active runs.</span>{{end}}</div>
-{{if .Agents.Coder.Provider}}<div class="agent-roles" role="group" aria-label="Configured agents">
-<p class="agent-role"><strong>Coder</strong> {{template "role-agent" .Agents.Coder}}</p>
-<p class="agent-role"><strong>Reviewer</strong> {{if .Agents.Reviewer.Provider}}{{template "role-agent" .Agents.Reviewer}}{{else}}<span class="muted">Disabled</span>{{end}}</p>
+{{with .Agents}}<div class="agent-roles" role="group" aria-label="Configured agents">
+<p class="agent-role"><strong>Coder</strong> {{template "role-agent" .Coder}}</p>
+<p class="agent-role"><strong>Reviewer</strong> {{if .Reviewer.Enabled}}{{template "role-agent" .Reviewer}}{{else}}<span class="muted">Disabled</span>{{end}}</p>
 </div>
 {{end}}{{if .SlotCards}}<div class="slots">
 {{range .SlotCards}}{{template "slot" .}}
