@@ -47,10 +47,11 @@ jobs:
       matrix:
         include:
           - {os: macos-latest, part: other packages}
-          - {os: macos-latest, part: delivery 1/4}
-          - {os: macos-latest, part: delivery 2/4}
-          - {os: macos-latest, part: delivery 3/4}
-          - {os: macos-latest, part: delivery 4/4}
+          - {os: macos-latest, part: delivery 1/5}
+          - {os: macos-latest, part: delivery 2/5}
+          - {os: macos-latest, part: delivery 3/5}
+          - {os: macos-latest, part: delivery 4/5}
+          - {os: macos-latest, part: delivery 5/5}
           - {os: windows-latest, part: other packages}
           - {os: windows-latest, part: delivery 1/16}
           - {os: windows-latest, part: delivery 2/16}
