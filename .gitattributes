@@ -7,3 +7,4 @@ internal/store/testdata/codex-usage/** -text
 internal/testcmd/codexpeer/testdata/** text eol=lf
 agents.txt.tmpl text eol=lf
 internal/skills/*.md text eol=lf
+internal/limits/testdata/** text eol=lf

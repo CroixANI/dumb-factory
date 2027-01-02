@@ -119,6 +119,7 @@ func runCodex(c testcmd.Command, call programCall) int {
 	case "exit":
 		return 1
 	case "hang":
+		testcmd.Write(c.File("answered"), "")
 		time.Sleep(time.Minute)
 	case "flood":
 		return flood(c)

@@ -120,13 +120,7 @@ func TestProviderBinaryPrefersTheCoder(t *testing.T) {
 }
 
 func TestDocumentedProviderLimitsExample(t *testing.T) {
-	guide, err := os.ReadFile(filepath.Join("..", "..", "docs", "tool-setup.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, section, _ := strings.Cut(string(guide), "\n### Provider limit reads\n")
-	_, example, _ := strings.Cut(section, "```json\n")
-	example, _, _ = strings.Cut(example, "```")
+	example := documentedJSON(t, filepath.Join("docs", "tool-setup.md"), "\n### Provider limit reads\n")
 	path := filepath.Join(t.TempDir(), "config.json")
 	if err := os.WriteFile(path, []byte(example), 0o600); err != nil {
 		t.Fatal(err)
