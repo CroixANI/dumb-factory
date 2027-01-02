@@ -17,6 +17,11 @@ func TestAppServerReviewerKeepsTheCoderTransport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := wm.CloseWithoutPrune(); err != nil {
+			t.Error(err)
+		}
+	})
 	for _, tc := range []struct {
 		name, raw    string
 		reviewer     string
