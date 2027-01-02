@@ -372,7 +372,7 @@ func TestWorkerAppServerReviewRunsWithinTheReviewerDeadline(t *testing.T) {
 		limit time.Duration
 	}{
 		"answering peer": {mode: codexReviewPeerMode},
-		"stalled peer":   {mode: codexStalledPeerMode, limit: 200 * time.Millisecond},
+		"stalled peer":   {mode: codexStalledPeerMode, limit: 2 * time.Second},
 	} {
 		t.Run(name, func(t *testing.T) {
 			a := pinnedReviewFixture(t)

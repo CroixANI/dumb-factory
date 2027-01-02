@@ -406,6 +406,80 @@ func TestResumeAppServerReview(t *testing.T) {
 	}
 }
 
+func TestResumeAppServerCancellationReleasesTheCheckout(t *testing.T) {
+	for name, cancelAt := range map[string]int{"before the review": 0, "after the review": 1} {
+		t.Run(name, func(t *testing.T) {
+			f, _ := newResumeAppServerFixture(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			calls := &appServerCalls{}
+			read := f.step.snapshot
+			f.step.snapshot = func(readCtx context.Context, repo, url string) (github.PRSnapshot, error) {
+				calls.mu.Lock()
+				attempts := len(calls.prepared)
+				calls.mu.Unlock()
+				if ctx.Err() == nil && attempts == cancelAt {
+					cancel()
+				}
+				return read(readCtx, repo, url)
+			}
+			f.step.appServer = calls.reviewer(func(int, preparedReview) (*runner.ReviewResult, error) { return requestChanges(), nil })
+			res := f.run(ctx)
+			if res.Outcome != ResumeStepCanceled || res.Retained != nil || res.Review != nil || len(f.cp.done) != 0 || len(calls.prepared) != cancelAt {
+				t.Fatalf("canceled resume: %+v, App Server attempts %d", res, len(calls.prepared))
+			}
+			f.assertGone(f.wtPath())
+			again := f.run(context.Background())
+			if again.Outcome != ResumeStepDone || again.Review == nil || len(calls.prepared) != cancelAt+1 || f.reviewer.calls != 0 {
+				t.Fatalf("next resume: %+v, App Server attempts %d", again, len(calls.prepared))
+			}
+		})
+	}
+}
+
+func TestStoredAppServerVerdictKeepsItsBasePin(t *testing.T) {
+	base := publishedSHA(5)
+	pinned := requestChanges()
+	pinned.BaseSHA = base
+	if v := storedResumeVerdict(pinned, runner.ProviderCodex, "m1"); !v.BasePinned || v.BaseSHA != base || !pinsReviewedBase(*v) {
+		t.Fatalf("App Server verdict = %+v", v)
+	}
+	if v := storedResumeVerdict(pinned, runner.ProviderAntigravity, "m1"); v.BasePinned || !pinsReviewedBase(*v) {
+		t.Fatalf("Antigravity verdict = %+v", v)
+	}
+	headless := requestChanges()
+	headless.BaseSHA, headless.BaseMayAdvance = base, true
+	if v := storedResumeVerdict(headless, runner.ProviderCodex, "m1"); v.BasePinned || pinsReviewedBase(*v) {
+		t.Fatalf("headless Codex verdict = %+v", v)
+	}
+}
+
+func TestResumeRejectsAMovedAppServerBaseBeforeEachAction(t *testing.T) {
+	for name, input := range map[string]func(*testing.T) ResumeInput{
+		"comment": atVerdict,
+		"Ready":   atApproval,
+		"fix":     atFix,
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := input(t)
+			reviewedBy(t, &in, runner.ProviderCodex, publishedSHA(5))
+			in.Record.Verdict.BasePinned = true
+			in.Candidate.Evidence.BaseSHA = in.Record.Verdict.BaseSHA
+			e := newAuthEnv(t, in)
+			rec, err := e.recs.Load(in.Candidate.Number)
+			if err != nil || rec.Verdict == nil || !rec.Verdict.BasePinned {
+				t.Fatalf("reloaded verdict = %+v, %v", rec.Verdict, err)
+			}
+			if _, err := e.auth.Authorize(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			e.gh.set(func(g *authGH) { g.base = publishedSHA(4) })
+			_, err = e.auth.Authorize(context.Background())
+			wantAuthRefusal(t, err, ResumeRefusedBase)
+		})
+	}
+}
+
 func TestWorkerRoutesAppServerReviews(t *testing.T) {
 	w := &issueWorker{cfg: &config.Config{Repo: "o/r", Reviewer: &config.ReviewerConfig{AgentConfig: config.AgentConfig{Provider: runner.ProviderCodex}}}}
 	loop := w.newReviewLoop(&github.Issue{Number: 1}, taskPrompts{}, t.TempDir(), rsBranch, rsPR, discardLogger())

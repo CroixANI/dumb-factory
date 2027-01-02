@@ -154,7 +154,7 @@ func (r *appServerRevision) verifyPublished(ctx context.Context, prURL string, s
 	snap, err := readPRSnapshot(ctx, pr, snapshot)
 	switch {
 	case ctx.Err() != nil:
-		return ctx.Err()
+		return fmt.Errorf("%w: %w", errAppServerRevision, errors.Join(ctx.Err(), context.Cause(ctx)))
 	case err != nil && unreadPR(err):
 		return fmt.Errorf("%w: %w: %w", errAppServerRevision, errPRUnread, err)
 	case err != nil:
