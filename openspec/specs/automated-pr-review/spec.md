@@ -123,9 +123,9 @@ The host SHALL bind each round to the clean worktree HEAD matching the verified 
 - **WHEN** the worktree becomes dirty, the local branch or HEAD changes, or the remote head differs immediately before Ready
 - **THEN** the host withholds promotion and escalates for manual inspection on the verified PR
 
-#### Scenario: PR unreadable after a posted approval
-- **WHEN** the approval is posted and the PR cannot be read from GitHub before Ready
-- **THEN** the host SHALL repeat only the reads within a fixed count and time, and shutdown SHALL end the wait
+#### Scenario: PR unreadable after the approval
+- **WHEN** the host has tried to post the approval and the PR cannot be read from GitHub before Ready
+- **THEN** the host SHALL repeat only the reads within a fixed count and time, and forced cancellation SHALL end the wait
 - **AND** a repeated read SHALL permit Ready only for the reviewed head and an eligible Draft without a hold, and only if `main`, fetched again, is still the base that passed the conflict check
 - **AND** if no read succeeds, the host SHALL leave the PR unchanged, keep the recorded approval and report locally that the reviewed commit was not verified, without reporting a changed head
 

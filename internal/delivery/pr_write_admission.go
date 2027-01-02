@@ -15,6 +15,8 @@ var errPRWriteBlocked = errors.New("published PR is not eligible for automated w
 
 var errPRUnread = fmt.Errorf("%w: published PR could not be read", errPRWriteBlocked)
 
+var errCheckoutUnverified = fmt.Errorf("%w: local checkout could not be verified", errPRWriteBlocked)
+
 func unreadPR(err error) bool {
 	var moved *github.HeadMismatchError
 	var ended *github.PRNotOpenError

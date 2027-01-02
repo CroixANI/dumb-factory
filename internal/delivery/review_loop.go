@@ -340,9 +340,12 @@ func (l *reviewLoop) checkApproval(ctx context.Context, logger *slog.Logger, rou
 	}
 	l.escalation = publishedUnread
 	l.recordStoppedApproval(logger, round, maxRounds, reviewedSHA, provider, model, res)
-	logger.Warn("the review approved this commit, but the PR could not be read from GitHub and stays a Draft; "+
-		"mark it ready for review by hand only after a fresh check on GitHub shows the reviewed head and base, Draft status, no hold label and no merge conflict; "+
-		"otherwise inspect the PR", "reviewed_base_sha", res.BaseSHA, "checked_base_sha", checkedBase, "err", err)
+	advice := "mark it ready for review by hand only after a fresh check on GitHub shows the reviewed head and base, Draft status, no hold label and no merge conflict; otherwise inspect the PR"
+	if res.BaseSHA == "" {
+		advice = "the reviewed base is unknown, so inspect the PR before you mark it ready for review by hand"
+	}
+	logger.Warn("the review approved this commit, but the PR could not be read from GitHub and stays a Draft; "+advice,
+		"reviewed_base_sha", res.BaseSHA, "checked_base_sha", checkedBase, "err", err)
 	return reviewEscalated, false
 }
 
@@ -356,6 +359,8 @@ func (l *reviewLoop) recordStoppedApproval(logger *slog.Logger, round, maxRounds
 func (l *reviewLoop) refusalReason(reviewedSHA, sha string, err error) escalationReason {
 	var moved *github.HeadMismatchError
 	switch {
+	case errors.Is(err, errCheckoutUnverified):
+		return headUnverified
 	case errors.As(err, &moved), !errors.Is(err, errPRWriteBlocked), sha != "" && !strings.EqualFold(sha, reviewedSHA):
 		return headChanged
 	case errors.Is(err, errPRUnread):
@@ -387,8 +392,12 @@ func (l *reviewLoop) awaitReviewHead(ctx context.Context, logger *slog.Logger, r
 	}
 	retries := &readRetries{}
 	var recheck func(context.Context) error
+	retrying := false
 	for {
 		sha, err := l.verifyReviewRevision(ctx, reviewedSHA, base, recheck)
+		if retrying && sha == "" && err != nil && !errors.Is(err, errPRWriteBlocked) {
+			return sha, fmt.Errorf("%w: %w", errCheckoutUnverified, err)
+		}
 		if ctx.Err() != nil || !errors.Is(err, errPRUnread) || !strings.EqualFold(sha, reviewedSHA) {
 			return sha, err
 		}
@@ -400,7 +409,7 @@ func (l *reviewLoop) awaitReviewHead(ctx context.Context, logger *slog.Logger, r
 		if sleep(ctx, delay) != nil {
 			return sha, err
 		}
-		recheck = beforeRetry
+		recheck, retrying = beforeRetry, true
 	}
 }
 

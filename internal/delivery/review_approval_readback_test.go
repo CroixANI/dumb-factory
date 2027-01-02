@@ -130,6 +130,7 @@ func TestApprovalSurvivesTransientReadsBeforeReady(t *testing.T) {
 
 func TestApprovalWithUnreadablePRIsKeptWithoutClaimingAHeadChange(t *testing.T) {
 	a := newApprovalReadback(t, 1, failFirstReads(100))
+	a.rev.results[0].BaseSHA, a.rev.results[0].BaseMayAdvance = testBaseSHA, true
 	if got := a.run(context.Background()); got != reviewEscalated {
 		t.Fatalf("outcome = %v, want escalated", got)
 	}
@@ -142,13 +143,26 @@ func TestApprovalWithUnreadablePRIsKeptWithoutClaimingAHeadChange(t *testing.T) 
 		t.Errorf("reads=%d waits=%v, want %d bounded retries", a.reads, a.sleeps, want)
 	}
 	log := logText(a.log)
-	if !strings.Contains(log, "mark it ready for review by hand only after a fresh check") || strings.Contains(log, "run resume --pr") {
+	if !strings.Contains(log, "mark it ready for review by hand only after a fresh check") || strings.Contains(log, "run resume --pr") ||
+		strings.Contains(log, "base is unknown") {
 		t.Errorf("the log does not name the manual recovery:\n%s", log)
 	}
 	for _, want := range []string{"reviewed head and base", "Draft status", "no hold label", "no merge conflict", "otherwise inspect the PR", "checked_base_sha=" + testBaseSHA} {
 		if !strings.Contains(log, want) {
 			t.Errorf("the advice does not name %q:\n%s", want, log)
 		}
+	}
+}
+
+func TestApprovalWithoutAReviewedBaseAsksForAnInspection(t *testing.T) {
+	a := newApprovalReadback(t, 1, failFirstReads(100))
+	if got := a.run(context.Background()); got != reviewEscalated || a.escalation != publishedUnread {
+		t.Fatalf("outcome = %v (%s), want the unread stop", got, a.escalation)
+	}
+	a.assertUnpromoted(t)
+	log := logText(a.log)
+	if !strings.Contains(log, "the reviewed base is unknown, so inspect the PR") || strings.Contains(log, "only after a fresh check") {
+		t.Errorf("the log promises a comparison that the record cannot support:\n%s", log)
 	}
 }
 
@@ -264,18 +278,27 @@ func TestApprovalReadbackRefusesChangedOrBlockedPR(t *testing.T) {
 }
 
 func TestApprovalReadbackRechecksTheLocalHead(t *testing.T) {
-	for name, moved := range map[string]func() (string, error){
-		"another commit": head(publishedSHA(4)),
-		"dirty checkout": headErr("working tree has uncommitted changes"),
-	} {
-		t.Run(name, func(t *testing.T) {
+	t.Run("another commit", func(t *testing.T) {
+		a := newApprovalReadback(t, 1, failFirstReads(1))
+		a.gh.headFn = headSequence(head(publishedSHA(0)), head(publishedSHA(0)), head(publishedSHA(0)), head(publishedSHA(4)))
+		if got := a.run(context.Background()); got != reviewEscalated || a.escalation != headChanged {
+			t.Fatalf("outcome = %v (%s), want a stop for the changed branch", got, a.escalation)
+		}
+		if a.gh.readies != 0 || a.rev.calls != 1 || len(a.sleeps) != 1 {
+			t.Errorf("readies=%d reviews=%d waits=%v", a.gh.readies, a.rev.calls, a.sleeps)
+		}
+	})
+	for _, failure := range []string{"working tree has uncommitted changes", "check git status: signal: killed"} {
+		t.Run(failure, func(t *testing.T) {
 			a := newApprovalReadback(t, 1, failFirstReads(1))
-			a.gh.headFn = headSequence(head(publishedSHA(0)), head(publishedSHA(0)), head(publishedSHA(0)), moved)
-			if got := a.run(context.Background()); got != reviewEscalated || a.escalation != headChanged {
-				t.Fatalf("outcome = %v (%s), want a stop for the changed branch", got, a.escalation)
+			a.gh.headFn = headSequence(head(publishedSHA(0)), head(publishedSHA(0)), head(publishedSHA(0)), headErr(failure))
+			if got := a.run(context.Background()); got != reviewEscalated || a.escalation != headUnverified || len(a.sleeps) != 1 {
+				t.Fatalf("outcome = %v (%s), waits = %v; want an unverified checkout", got, a.escalation, a.sleeps)
 			}
-			if a.gh.readies != 0 || a.rev.calls != 1 || len(a.sleeps) != 1 {
-				t.Errorf("readies=%d reviews=%d waits=%v", a.gh.readies, a.rev.calls, a.sleeps)
+			a.assertUnpromoted(t)
+			a.assertApprovalKept(t)
+			if log := logText(a.log); !strings.Contains(log, failure) {
+				t.Errorf("the log does not name %q:\n%s", failure, log)
 			}
 		})
 	}
@@ -399,7 +422,7 @@ func TestRepairedApprovalWithUnreadablePRStaysUnchanged(t *testing.T) {
 			if rec.Verdict.Verdict != store.ReviewVerdictApprove || rec.Escalation != nil || rec.ReconciliationCandidate() {
 				t.Errorf("record = %+v, want the approval without a claim of coverage", rec)
 			}
-			if log := logText(a.log); !strings.Contains(log, "mark it ready for review by hand only after a fresh check") {
+			if log := logText(a.log); !strings.Contains(log, "inspect the PR before you mark it ready for review by hand") {
 				t.Errorf("the log does not name the manual recovery:\n%s", log)
 			}
 			pr := github.OpenPR{Number: 9, URL: a.prURL, HeadRef: a.branch, HeadSHA: publishedSHA(0), BaseRef: "main", BaseSHA: testBaseSHA, Draft: true, ViewerAuthored: true}
