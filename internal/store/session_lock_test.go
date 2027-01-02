@@ -302,7 +302,7 @@ func TestSessionLockFailedWriteKeepsPreviousRecord(t *testing.T) {
 	if err := l.Replace(next); !errors.Is(err, publishFailure) {
 		t.Fatalf("Replace = %v, want the publish failure", err)
 	}
-	l.write = writeSharedFileAtomic
+	l.write = WriteSharedFileAtomic
 	invalid := next
 	invalid.Usage = nil
 	if err := l.Replace(invalid); !errors.Is(err, ErrInvalidSessionRecord) {

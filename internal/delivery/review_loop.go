@@ -70,14 +70,16 @@ type reviewLoop struct {
 	history        []prompts.ReviewRound
 	logger         *slog.Logger
 
-	reviewACP    acpReviewer
-	newReviewer  headlessReviewer
-	newCoder     func(round int) runner.Coder
-	comment      func(ctx context.Context, repo, prURL, body string) error
-	ready        func(ctx context.Context, repo, prURL string) error
-	addLabel     func(ctx context.Context, repo, prURL, label string, guard func(context.Context) error) error
-	push         func(ctx context.Context, repo, workDir, branch, expectedHead string, logger *slog.Logger) (string, error)
-	checkoutHead func(ctx context.Context, repo, workDir, branch string) (string, error)
+	reviewACP        acpReviewer
+	reviewAppServer  appServerReviewer
+	appServerVerdict bool
+	newReviewer      headlessReviewer
+	newCoder         func(round int) runner.Coder
+	comment          func(ctx context.Context, repo, prURL, body string) error
+	ready            func(ctx context.Context, repo, prURL string) error
+	addLabel         func(ctx context.Context, repo, prURL, label string, guard func(context.Context) error) error
+	push             func(ctx context.Context, repo, workDir, branch, expectedHead string, logger *slog.Logger) (string, error)
+	checkoutHead     func(ctx context.Context, repo, workDir, branch string) (string, error)
 
 	session     *issueCoderSession
 	openSession sessionOpener
@@ -544,15 +546,20 @@ func (l *reviewLoop) review(ctx context.Context, logger *slog.Logger, round, max
 				return nil, outcome, false
 			}
 		}
-		res, err := prepared.run(ctx, a, l.snapshot, l.reviewACP, l.newReviewer)
+		res, err := prepared.run(ctx, a, l.routes())
 		if err == nil {
 			err = res.ValidateVerdict()
 		}
 		if err == nil {
+			l.appServerVerdict = prepared.appServer != nil
 			return res, 0, true
 		}
 		if errors.Is(err, context.Canceled) {
 			return nil, reviewCanceled, false
+		}
+		if errors.Is(err, errAppServerRevision) {
+			logger.Warn("discarding the App Server review verdict: the reviewed revision changed or could not be verified", "err", err)
+			return nil, l.rejectWrite(ctx, logger, round, maxRounds, l.refusalReason(a.head, "", err), err), false
 		}
 		if errors.Is(err, errReviewerChanged) {
 			logger.Info("reviewer settings changed before launch; rechecking the pull request", "err", err)
@@ -580,6 +587,10 @@ func (l *reviewLoop) review(ctx context.Context, logger *slog.Logger, round, max
 		}
 		logger.Info("resuming interrupted review after provider quota pause", "reviewer_provider", turn.current().agent.Provider, "attempt", attempt+1)
 	}
+}
+
+func (l *reviewLoop) routes() reviewRoutes {
+	return reviewRoutes{snapshot: l.snapshot, acp: l.reviewACP, appServer: l.reviewAppServer, headless: l.newReviewer}
 }
 
 func (l *reviewLoop) prepareSwitched(ctx context.Context, logger *slog.Logger, agent config.AgentConfig, a reviewAssignment) (preparedReview, reviewOutcome, bool) {
@@ -623,6 +634,11 @@ func (l *reviewLoop) retryRejected(ctx context.Context, logger *slog.Logger, rou
 }
 
 func (l *reviewLoop) fix(ctx context.Context, logger *slog.Logger, round, maxRounds int, res *runner.ReviewResult, publishedSHA, comment string) (reviewOutcome, bool) {
+	if l.appServerVerdict {
+		if outcome, ok := l.recheckFixDispatch(ctx, logger, round, maxRounds, publishedSHA, res.PinnedBase()); !ok {
+			return outcome, false
+		}
+	}
 	fixPrompt := buildReviewFixPrompt(l.workflowPrompt, l.branch, l.prURL, round, maxRounds, res)
 	l.checkpoint.fixStarted(round, publishedSHA)
 	logger.Info("running coder to address review findings", "branch", l.branch)
@@ -867,6 +883,28 @@ func (l *reviewLoop) verifyCoderFix(ctx context.Context, round int, publishedSHA
 		return errors.New("reviewed checkout changed before coder fix")
 	}
 	return nil
+}
+
+func (l *reviewLoop) recheckFixDispatch(ctx context.Context, logger *slog.Logger, round, maxRounds int, head, base string) (reviewOutcome, bool) {
+	err := verifyPinnedReviewCheckout(ctx, l.workDir, l.branch, head)
+	if err != nil {
+		err = fmt.Errorf("%w: %w", errCheckoutUnverified, err)
+	}
+	local := ""
+	if err == nil {
+		local, err = l.verifyReviewHead(ctx, head, base)
+	}
+	if ctx.Err() != nil {
+		return reviewCanceled, false
+	}
+	if err == nil && !strings.EqualFold(local, head) {
+		err = fmt.Errorf("%w: the reviewed checkout moved to %s", errPRWriteBlocked, local)
+	}
+	if err != nil {
+		logger.Warn("discarding the App Server review verdict before its fix: the reviewed revision changed or could not be verified", "err", err)
+		return l.rejectWrite(ctx, logger, round, maxRounds, l.refusalReason(head, local, err), err), false
+	}
+	return 0, true
 }
 
 func (l *reviewLoop) pushIntent(ctx context.Context) (string, *pendingPush) {

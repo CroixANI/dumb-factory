@@ -16,6 +16,7 @@ import (
 
 	"dumb-factory/internal/hostcmd"
 	"dumb-factory/internal/launch"
+	"dumb-factory/internal/runner"
 )
 
 const (
@@ -31,7 +32,7 @@ var (
 	errUnsupportedPeer = errors.New("unsupported Codex App Server peer")
 	errForcedStop      = errors.New("forced stop of Codex App Server after its input closed")
 	errServerExit      = errors.New("unsuccessful exit of Codex App Server")
-	errProcessCleanup  = errors.New("unverified stop of Codex App Server processes")
+	ErrProcessCleanup  = errors.New("unverified stop of Codex App Server processes")
 	errServerAlive     = errors.New("no exit of Codex App Server after its forced stop")
 
 	peerAgent         = regexp.MustCompile(`^[A-Za-z0-9_.-]+/([0-9]+\.[0-9]+\.[0-9]+)(?: |$)`)
@@ -98,27 +99,31 @@ func start(ctx context.Context, l Launch) (*server, error) {
 
 func spawn(ctx context.Context, l Launch) (*server, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("start Codex App Server: %w", err)
+		return nil, &runner.NotStartedError{Err: fmt.Errorf("start Codex App Server: %w", err)}
 	}
 	if err := validateLaunch(l); err != nil {
-		return nil, err
+		return nil, &runner.NotStartedError{Err: err}
 	}
 	cmd := exec.Command(l.Executable, l.args()...)
 	cmd.Dir = l.Dir
 	input, err := cmd.StdinPipe()
 	if err != nil {
-		return nil, fmt.Errorf("open Codex App Server input: %w", err)
+		return nil, &runner.NotStartedError{Err: fmt.Errorf("open Codex App Server input: %w", err)}
 	}
 	output, err := cmd.StdoutPipe()
 	if err != nil {
 		_ = input.Close()
-		return nil, fmt.Errorf("open Codex App Server output: %w", err)
+		return nil, &runner.NotStartedError{Err: fmt.Errorf("open Codex App Server output: %w", err)}
 	}
 	tree := hostcmd.NewProcessTree(cmd)
 	if err := launch.Start(ctx, tree); err != nil {
 		_ = input.Close()
 		_ = output.Close()
-		return nil, fmt.Errorf("start Codex App Server: %w", err)
+		err = fmt.Errorf("start Codex App Server: %w", err)
+		if cmd.Process == nil {
+			err = &runner.NotStartedError{Err: err}
+		}
+		return nil, err
 	}
 	s := &server{cmd: cmd, tree: tree, killTree: tree.Kill, stopTree: tree.Stop, input: input, output: output, conn: newConn(output, input)}
 	s.release = context.AfterFunc(ctx, s.abort)
@@ -239,7 +244,7 @@ func (s *server) close() error {
 			s.err = exitFailure(waitErr)
 		}
 		if cleanupErr != nil {
-			s.err = errors.Join(s.err, fmt.Errorf("%w: %w", errProcessCleanup, cleanupErr))
+			s.err = errors.Join(s.err, fmt.Errorf("%w: %w", ErrProcessCleanup, cleanupErr))
 		}
 	})
 	return s.err

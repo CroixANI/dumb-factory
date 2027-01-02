@@ -7,9 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
+	"time"
 
 	"dumb-factory/internal/config"
+	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/prompts"
 	"dumb-factory/internal/runner"
@@ -19,6 +23,12 @@ import (
 )
 
 var errAppServerReview = errors.New("unverified Codex App Server review")
+
+var errAppServerRevision = fmt.Errorf("%w: App Server review revision changed or unverified", errPRWriteBlocked)
+
+var errAppServerDeadline = errors.New("review deadline exceeded for Codex App Server")
+
+type appServerReviewer func(context.Context, preparedReview) (*runner.ReviewResult, error)
 
 type appServerRevision struct {
 	repo, dir, branch     string
@@ -112,6 +122,112 @@ func (r *appServerRevision) accept(ctx context.Context, s runner.Submission) (*r
 	}
 	result.BaseSHA = r.base
 	return result, nil
+}
+
+func (p preparedReview) runAppServer(ctx context.Context, prURL string, snapshot snapshotReader, review appServerReviewer) (*runner.ReviewResult, error) {
+	r := p.appServer
+	if review == nil || snapshot == nil {
+		return nil, &runner.NotStartedError{Err: fmt.Errorf("%w: App Server review unavailable", errAppServerReview)}
+	}
+	if repo, number, err := github.ParsePRURL(prURL); err != nil || !strings.EqualFold(repo, r.repo) || number != r.pr {
+		return nil, &runner.NotStartedError{Err: fmt.Errorf("%w: pull request does not match the verified revision", errAppServerReview)}
+	}
+	if err := r.verifyPublished(ctx, prURL, snapshot); err != nil {
+		return nil, err
+	}
+	result, err := review(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	if result == nil {
+		return nil, fmt.Errorf("%w: missing verdict", errAppServerReview)
+	}
+	if err := r.verifyPublished(ctx, prURL, snapshot); err != nil {
+		return nil, err
+	}
+	result.BaseSHA, result.BaseMayAdvance = r.base, false
+	return result, nil
+}
+
+func (r *appServerRevision) verifyPublished(ctx context.Context, prURL string, snapshot snapshotReader) error {
+	pr := publishedPR{repo: r.repo, url: prURL, branch: r.branch, draft: true}
+	snap, err := readPRSnapshot(ctx, pr, snapshot)
+	switch {
+	case ctx.Err() != nil:
+		return fmt.Errorf("%w: %w", errAppServerRevision, errors.Join(ctx.Err(), context.Cause(ctx)))
+	case err != nil && unreadPR(err):
+		return fmt.Errorf("%w: %w: %w", errAppServerRevision, errPRUnread, err)
+	case err != nil:
+		return fmt.Errorf("%w: %w", errAppServerRevision, err)
+	}
+	if err := pr.verifyIdentity(snap); err != nil {
+		return fmt.Errorf("%w: %w", errAppServerRevision, err)
+	}
+	if snap.IsMerged() || snap.IsClosed() {
+		return fmt.Errorf("%w: %w", errAppServerRevision, &github.PRNotOpenError{URL: prURL, State: strings.ToUpper(snap.State)})
+	}
+	if !strings.EqualFold(snap.State, "OPEN") || !snap.SameRepo || snap.BaseRefName != "main" || snap.HeadRefName != r.branch || !snap.DraftKnown || !snap.IsDraft {
+		return fmt.Errorf("%w: source, base or Draft status unverified", errAppServerRevision)
+	}
+	if !strings.EqualFold(snap.HeadSHA, r.head) {
+		return fmt.Errorf("%w: %w", errAppServerRevision, &github.HeadMismatchError{URL: prURL, Published: snap.HeadSHA, Local: r.head})
+	}
+	if !git.IsFullCommitSHA(snap.BaseSHA) || !strings.EqualFold(snap.BaseSHA, r.base) {
+		return fmt.Errorf("%w: published review base changed or missing", errAppServerRevision)
+	}
+	base, err := acpChecker().ResolveCommit(ctx, r.dir, reviewBaseRef)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errAppServerRevision, err)
+	}
+	if base != r.base {
+		return fmt.Errorf("%w: local review base changed", errAppServerRevision)
+	}
+	return nil
+}
+
+func (w *issueWorker) reviewAppServer(ctx context.Context, p preparedReview) (*runner.ReviewResult, error) {
+	if w.wm == nil {
+		return nil, &runner.NotStartedError{Err: fmt.Errorf("%w: missing runtime directory", errAppServerReview)}
+	}
+	child, err := os.Executable()
+	if err != nil {
+		return nil, &runner.NotStartedError{Err: fmt.Errorf("%w: locate the submission child: %w", errAppServerReview, err)}
+	}
+	root := w.wm.RuntimeRoot()
+	run := filepath.Base(root)
+	if tr := traceFrom(ctx); tr != nil {
+		run = tr.sum.RunID
+	}
+	attempt, err := p.appServerAttempt(p.agent, root, child, run)
+	if err != nil {
+		return nil, &runner.NotStartedError{Err: err}
+	}
+	launcher := w.runCodex
+	if launcher == nil {
+		launcher = codex.Run
+	}
+	var result *runner.ReviewResult
+	err = w.gate.invoke(ctx, runner.ProviderCodex, roleReview, func(ctx context.Context) error {
+		ctx, cancel := context.WithTimeoutCause(ctx, w.reviewTimeout(), errAppServerDeadline)
+		defer cancel()
+		var err error
+		result, err = p.reviewAppServer(ctx, attempt, launcher)
+		if err != nil && errors.Is(context.Cause(ctx), errAppServerDeadline) && !errors.Is(err, errAppServerDeadline) {
+			err = fmt.Errorf("%w after %s: %w", errAppServerDeadline, w.reviewTimeout(), err)
+		}
+		return err
+	})
+	if errors.Is(err, codex.ErrProcessCleanup) {
+		err = errors.Join(err, w.wm.Hold(p.appServer.dir, "a Codex App Server process may still run"))
+	}
+	return result, err
+}
+
+func (w *issueWorker) reviewTimeout() time.Duration {
+	if w.reviewLimit > 0 {
+		return w.reviewLimit
+	}
+	return runner.ReviewerTimeout
 }
 
 func revalidateVerdict(review *runner.ReviewResult) (*runner.ReviewResult, error) {

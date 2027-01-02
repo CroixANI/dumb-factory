@@ -94,6 +94,7 @@
     "unstarted_review",
     "updated_at",
     "verdict",
+    "verdict.base_pinned",
     "verdict.base_sha",
     "verdict.findings",
     "verdict.findings[].comment",

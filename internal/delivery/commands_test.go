@@ -172,6 +172,8 @@ func runDeliveryCommand(c testcmd.Command) int {
 		return handshakeReviewerPeer(c)
 	case codexReviewPeerMode:
 		return serveCodexReviewPeer(c)
+	case codexStalledPeerMode:
+		return stallCodexPeer(c)
 	case "acp":
 		dir, err := os.Getwd()
 		testcmd.Must(err)

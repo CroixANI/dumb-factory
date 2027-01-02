@@ -116,7 +116,7 @@ func TestResumeLegacy116ReviewsLandedFixAfterRestart(t *testing.T) {
 	verdict := k.record()
 	wantKept(t, started, verdict)
 	reviewed := requestChanges()
-	reviewed.BaseSHA = gitFixture(t, k.f.clone, "rev-parse", reviewBaseRef)
+	reviewed.BaseSHA, reviewed.BaseMayAdvance = gitFixture(t, k.f.clone, "rev-parse", reviewBaseRef), true
 	if verdict.Phase != store.ReviewPhaseVerdict || !reflect.DeepEqual(verdict.ResumeHandoff, &binding) ||
 		!reflect.DeepEqual(verdict.Verdict, storedResumeVerdict(reviewed, "codex", "m1")) || len(verdict.Effects) != 0 {
 		t.Fatalf("reloaded local verdict = %+v", verdict)

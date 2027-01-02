@@ -37,7 +37,7 @@ func (s *Store) WriteLimits(limits []ProviderLimits) error {
 	if err != nil {
 		return fmt.Errorf("encode provider limits: %w", err)
 	}
-	return WriteFileAtomic(s.LimitsPath(), append(data, '\n'))
+	return WriteSharedFileAtomic(s.LimitsPath(), append(data, '\n'))
 }
 
 func (s *Store) ReadLimits() ([]ProviderLimits, error) {

@@ -16,6 +16,7 @@ import (
 	"dumb-factory/internal/hostcmd"
 	"dumb-factory/internal/prompts"
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/runner/codex"
 	"dumb-factory/internal/shutdown"
 	"dumb-factory/internal/store"
 )
@@ -94,6 +95,7 @@ type ResumeStep struct {
 	openSession    func(ctx context.Context, agent config.AgentConfig, issue int, dir string) *issueCoderSession
 	coderTurn      func(context.Context) *agentTurn
 	reviewACP      acpReviewer
+	appServer      appServerReviewer
 	snapshot       snapshotReader
 	approve        func(ctx context.Context, role string) error
 	newChecks      func(logger *slog.Logger, issue *github.Issue, workflow, dir, branch string, session *issueCoderSession, round int) *issueChecks
@@ -409,7 +411,7 @@ func (s *ResumeStep) harness(ctx context.Context, logger *slog.Logger, in Resume
 		switch {
 		case err == nil:
 			return true
-		case shutdown.IsStopped(err) && !errors.Is(err, errACPCommit):
+		case shutdown.IsStopped(err) && !errors.Is(err, errACPCommit) && !errors.Is(err, codex.ErrProcessCleanup):
 			logger.Info("resumed turn not started: stopped by shutdown", "role", role)
 			res.Calls--
 			res.stop(ResumeStepCanceled, ResumeStepStopRequested, err)
@@ -423,6 +425,13 @@ func (s *ResumeStep) harness(ctx context.Context, logger *slog.Logger, in Resume
 			continue
 		case errors.Is(err, git.ErrCheckoutMoved) && ctx.Err() == nil:
 			res.stop(ResumeStepRefused, ResumeStepCheckout, fmt.Errorf("%w: %w", errCoderHandoff, err))
+			return false
+		case errors.Is(err, errAppServerRevision) && ctx.Err() != nil:
+			res.stop(ResumeStepCanceled, ResumeStepStopRequested, err)
+			return false
+		case errors.Is(err, errAppServerRevision):
+			logger.Warn("discarding the resumed App Server review verdict: the reviewed revision changed or could not be verified", "err", err)
+			res.stopFor(ctx, err)
 			return false
 		case runner.IsNotStarted(err) && !errors.Is(err, errProviderPaused):
 			if ctx.Err() != nil {
@@ -657,7 +666,8 @@ func (s *ResumeStep) review(ctx context.Context, logger *slog.Logger, in ResumeS
 					return &runner.NotStartedError{Err: errors.Join(err, ctx.Err())}
 				}
 			}
-			if verdict, err = prepared.run(ctx, assignment, s.snapshot, s.reviewACP, s.NewReviewer); err != nil {
+			routes := reviewRoutes{snapshot: s.snapshot, acp: s.reviewACP, appServer: s.appServer, headless: s.NewReviewer}
+			if verdict, err = prepared.run(ctx, assignment, routes); err != nil {
 				return err
 			}
 			return verdict.ValidateVerdict()
@@ -758,6 +768,7 @@ func (w *issueWorker) resumeStep(logger *slog.Logger) *ResumeStep {
 		RepoRoot:      w.repoRoot,
 		Worktrees:     w.wm,
 		reviewACP:     w.reviewACP,
+		appServer:     w.reviewAppServer,
 		snapshot:      github.FetchPRSnapshot,
 		CoderProvider: w.cfg.Coder.ResolvedCoder().Provider,
 		RetryDelay:    w.poll,

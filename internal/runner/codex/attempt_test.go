@@ -15,6 +15,7 @@ import (
 	"testing"
 	"text/scanner"
 
+	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
 	"dumb-factory/internal/testcmd"
 	"dumb-factory/internal/testcmd/codexpeer"
@@ -303,7 +304,7 @@ func TestStartAttemptRejectsUnreadableConfiguration(t *testing.T) {
 func assertRejectedBeforeLaunch(t *testing.T, a Attempt, want error) {
 	t.Helper()
 	s, attempt, err := startAttempt(context.Background(), a)
-	if s != nil || attempt != nil || !errors.Is(err, errIsolation) || !errors.Is(err, want) {
+	if s != nil || attempt != nil || !errors.Is(err, errIsolation) || !errors.Is(err, want) || !runner.IsNotStarted(err) {
 		t.Fatalf("startAttempt = %v, %v, %v; want an isolation failure with %v", s, attempt, err, want)
 	}
 	if testcmd.Exists(filepath.Join(filepath.Dir(a.Executable), launchFile)) {
@@ -551,22 +552,27 @@ func TestStartAttemptRemovesStateOnStartupFailure(t *testing.T) {
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
 	for name, tc := range map[string]struct {
-		ctx     context.Context
-		install func(t *testing.T) string
+		ctx        context.Context
+		install    func(t *testing.T) string
+		notStarted bool
 	}{
-		"early exit": {context.Background(), func(t *testing.T) string { return install(t, hangUpMode) }},
+		"early exit": {context.Background(), func(t *testing.T) string { return install(t, hangUpMode) }, false},
 		"unsupported peer": {context.Background(), func(t *testing.T) string {
 			return install(t, answerMode, "codex_cli_rs/0.150.0", filepath.Join(t.TempDir(), "heartbeat"))
-		}},
-		"absent program": {context.Background(), func(t *testing.T) string { return filepath.Join(t.TempDir(), "absent.exe") }},
-		"canceled":       {canceled, func(t *testing.T) string { return install(t, recordMode) }},
+		}, false},
+		"absent program": {context.Background(), func(t *testing.T) string { return filepath.Join(t.TempDir(), "absent.exe") }, true},
+		"canceled":       {canceled, func(t *testing.T) string { return install(t, recordMode) }, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := runtimeRoot(t, resolvedTempDir(t))
 			a := newAttempt(t, root)
 			a.Executable = tc.install(t)
-			if s, attempt, err := startAttempt(tc.ctx, a); s != nil || attempt != nil || err == nil {
+			s, attempt, err := startAttempt(tc.ctx, a)
+			if s != nil || attempt != nil || err == nil {
 				t.Errorf("startAttempt = %v, %v, %v; want a startup failure", s, attempt, err)
+			}
+			if got := runner.IsNotStarted(err); got != tc.notStarted {
+				t.Errorf("not started = %t for %v, want %t", got, err, tc.notStarted)
 			}
 			assertEmpty(t, root)
 		})

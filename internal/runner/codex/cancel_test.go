@@ -202,7 +202,7 @@ func TestCancellationUnblocksTurnStartWhenForcedStopFails(t *testing.T) {
 		s.server.killTree = func() error { return refused }
 	})
 	assertStopped(t, got, true)
-	for _, want := range []error{errProcessCleanup, errServerAlive, refused} {
+	for _, want := range []error{ErrProcessCleanup, errServerAlive, refused} {
 		if !errors.Is(got.err, want) {
 			t.Errorf("runTurn = %v, want %v", got.err, want)
 		}
@@ -300,7 +300,7 @@ func TestCancellationReportsASurvivingProcess(t *testing.T) {
 		}
 	})
 	assertStopped(t, got, false)
-	if !errors.Is(got.err, errProcessCleanup) || !errors.Is(got.err, hostcmd.ErrSurvivors) || errors.Is(got.err, errCleanup) {
+	if !errors.Is(got.err, ErrProcessCleanup) || !errors.Is(got.err, hostcmd.ErrSurvivors) || errors.Is(got.err, errCleanup) {
 		t.Fatalf("runTurn = %v, want only a process cleanup failure", got.err)
 	}
 	testcmd.AssertHeartbeatStopped(t, peerFile(a, heartbeatFile))
