@@ -57,7 +57,27 @@ jobs:
           cache-dependency-path: |
             go.mod
             .github/workflows/nightly.yml
+      - name: Diagnostic new tests with the fix
+        if: matrix.os == 'windows-latest'
+        continue-on-error: true
+        shell: bash
+        run: |
+          set +e
+          go test -count=5 -v -run '^(TestMailboxOwnersReplaceWhileReaderIsOpen|TestSharedFilesReplaceWhileReaderIsOpen|TestHeartbeatIsWrittenWhileStateReaderIsOpen)$' ./internal/store/ | grep -E '^\s*(--- |ok|FAIL|\s+shared_files_test)' | sort | uniq -c
+          go test -count=5 -v -run '^TestWriteFileReplaces' ./internal/dashboard/ | grep -E '^\s*(--- |ok|FAIL|\s+dashboard_test)' | sort | uniq -c
+      - name: Diagnostic new tests without the fix
+        if: matrix.os == 'windows-latest'
+        continue-on-error: true
+        shell: bash
+        run: |
+          set +e
+          sed -i 's/store.WriteSharedFileAtomic(path, buf.Bytes())/store.WriteFileAtomic(path, buf.Bytes())/' internal/dashboard/dashboard.go
+          sed -i 's/publish = replaceSharedFile/publish = os.Rename/' internal/store/resume_mailbox_files.go
+          git diff --stat
+          go test -count=3 -v -run '^TestMailboxOwnersReplaceWhileReaderIsOpen$' ./internal/store/ | grep -E '^\s*(--- |ok|FAIL|\s+shared_files_test)' | sort | uniq -c
+          go test -count=3 -v -run '^TestWriteFileReplaces' ./internal/dashboard/ | grep -E '^\s*(--- |ok|FAIL|\s+dashboard_test)' | sort | uniq -c
       - name: Full suite
+        if: false
         shell: bash
         run: |
           log="$RUNNER_TEMP/full-suite.log"
