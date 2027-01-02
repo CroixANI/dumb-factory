@@ -52,8 +52,9 @@ func TestAppServerReviewAssignmentKeepsProcedureAndRevision(t *testing.T) {
 		t.Fatalf("verified revision = %+v", *r)
 	}
 	procedure := strings.Index(p.prompt, "CUSTOM REVIEW SKILL")
+	issue := strings.Index(p.prompt, a.issue.Body)
 	submission := strings.Index(p.prompt, "## Verdict submission")
-	if procedure < 0 || submission < procedure || strings.Index(p.prompt, a.issue.Body) > submission {
+	if procedure < 0 || issue < procedure || submission < issue {
 		t.Fatal("the submission section does not follow the selected procedure and issue")
 	}
 	for _, want := range []string{
@@ -70,9 +71,48 @@ func TestAppServerReviewAssignmentKeepsProcedureAndRevision(t *testing.T) {
 		t.Fatalf("attempt = %+v", attempt)
 	}
 
+	if r.procedureDigest != contentDigest("CUSTOM REVIEW SKILL\nInspect related code.") || attempt.SkillDigest != r.procedureDigest {
+		t.Fatalf("procedure digest = %q, attempt %q", r.procedureDigest, attempt.SkillDigest)
+	}
+
 	a.skill.Path = "missing-review.md"
 	if p, err := a.prepareAppServer(context.Background()); err == nil || p.prompt != "" || p.appServer != nil {
 		t.Fatalf("missing procedure produced assignment: %v", err)
+	}
+}
+
+func TestAppServerReviewDigestTracksTheProcedure(t *testing.T) {
+	a := pinnedReviewFixture(t)
+	first, _ := prepareAppServerFixture(t, a)
+	digest := first.appServer.procedureDigest
+
+	issue := *a.issue
+	issue.Body = "Review another issue body."
+	otherIssue := a
+	otherIssue.issue = &issue
+	sameProcedure, _ := prepareAppServerFixture(t, otherIssue)
+	if sameProcedure.appServer.procedureDigest != digest || sameProcedure.prompt == first.prompt {
+		t.Fatalf("issue change moved the digest to %q", sameProcedure.appServer.procedureDigest)
+	}
+
+	reviewCommit(t, a.workDir, "moved")
+	moved := a
+	moved.head = gitFixture(t, a.workDir, "rev-parse", "HEAD")
+	movedRevision, _ := prepareAppServerFixture(t, moved)
+	if movedRevision.appServer.procedureDigest != digest || movedRevision.appServer.head == first.appServer.head {
+		t.Fatalf("revision change moved the digest to %q", movedRevision.appServer.procedureDigest)
+	}
+
+	writeFixture(t, a.repoRoot, a.skill.Path, "CUSTOM REVIEW SKILL\nInspect related code and tests.")
+	changed, changedAttempt := prepareAppServerFixture(t, moved)
+	if changed.appServer.procedureDigest == digest || changedAttempt.SkillDigest != changed.appServer.procedureDigest || changed.appServer.head != movedRevision.appServer.head {
+		t.Fatalf("procedure change kept digest %q", changed.appServer.procedureDigest)
+	}
+
+	changedAttempt.SkillDigest = digest
+	var calls []codex.Attempt
+	if _, err := changed.reviewAppServer(context.Background(), changedAttempt, submitReview(suggestionApproval(), &calls, nil)); !runner.IsNotStarted(err) || len(calls) != 0 {
+		t.Fatalf("dispatched an attempt for another procedure: %v", err)
 	}
 }
 

@@ -67,7 +67,7 @@ type recorder struct {
 
 func newRecorder(a Attempt, prompt string) *recorder {
 	return &recorder{
-		report:   Report{Attempt: store.CodexAttempt{FailurePhase: phaseLaunch, PromptBytes: len(prompt)}},
+		report:   Report{Attempt: store.CodexAttempt{FailurePhase: phaseLaunch, SkillDigest: label(a.SkillDigest), PromptBytes: len(prompt)}},
 		role:     a.Scope.Role,
 		progress: a.OnProgress,
 		observer: a.OnReport,

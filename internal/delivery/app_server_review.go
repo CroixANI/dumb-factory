@@ -2,6 +2,8 @@ package delivery
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,6 +22,7 @@ var errAppServerReview = errors.New("unverified Codex App Server review")
 type appServerRevision struct {
 	repo, dir, branch     string
 	base, mergeBase, head string
+	procedureDigest       string
 	pr, issue, round      int
 }
 
@@ -31,16 +34,16 @@ func (a reviewAssignment) prepareAppServer(ctx context.Context) (preparedReview,
 	if a.issue == nil || a.issue.Number <= 0 || a.round <= 0 || a.maxRounds < a.round {
 		return preparedReview{}, fmt.Errorf("%w: missing review identity", errAppServerReview)
 	}
-	procedure, err := buildReviewPrompt(a.logger, a.repoRoot, a.skill, a.issue, a.prURL, a.branch, a.round, a.maxRounds)
+	review, procedure, err := resolveReviewPrompt(a.logger, a.repoRoot, a.skill, a.issue, a.prURL, a.branch, a.round, a.maxRounds)
 	if err != nil {
 		return preparedReview{}, err
 	}
-	pinned, err := a.pinReview(ctx, procedure)
+	pinned, err := a.pinReview(ctx, review)
 	if err != nil {
 		return preparedReview{}, err
 	}
 	revision := &appServerRevision{repo: repo, dir: a.workDir, branch: a.branch, base: pinned.Base, mergeBase: pinned.MergeBase, head: pinned.Head,
-		pr: pr, issue: a.issue.Number, round: a.round}
+		procedureDigest: contentDigest(procedure), pr: pr, issue: a.issue.Number, round: a.round}
 	prompt := prompts.AppServerReview{Assignment: pinned.Render(), MergeBase: pinned.MergeBase, Head: pinned.Head}.Render()
 	return preparedReview{prompt: prompt, head: pinned.Head, appServer: revision}, nil
 }
@@ -52,7 +55,12 @@ func (p preparedReview) appServerAttempt(agent config.AgentConfig, root, child, 
 	}
 	scope := store.AttemptScope{Repository: r.repo, Issue: r.issue, Run: run, Role: workerReviewer, Round: r.round, Base: r.base, Head: r.head}
 	settings := codex.Settings{Model: strings.TrimSpace(agent.Model), Effort: strings.TrimSpace(agent.Effort)}
-	return codex.Attempt{Executable: agent.EffectiveBinary(), Dir: r.dir, Root: root, Child: child, Scope: scope, Settings: settings}, nil
+	return codex.Attempt{Executable: agent.EffectiveBinary(), Dir: r.dir, Root: root, Child: child, Scope: scope, Settings: settings, SkillDigest: r.procedureDigest}, nil
+}
+
+func contentDigest(content string) string {
+	sum := sha256.Sum256([]byte(content))
+	return hex.EncodeToString(sum[:])
 }
 
 func (p preparedReview) reviewAppServer(ctx context.Context, attempt codex.Attempt, run codexRun) (*runner.ReviewResult, error) {
@@ -72,7 +80,7 @@ func (p preparedReview) reviewAppServer(ctx context.Context, attempt codex.Attem
 
 func (r *appServerRevision) assigned(a codex.Attempt) bool {
 	want := store.AttemptScope{Repository: r.repo, Issue: r.issue, Run: a.Scope.Run, Role: workerReviewer, Round: r.round, Base: r.base, Head: r.head}
-	return a.Scope == want && a.Dir == r.dir
+	return a.Scope == want && a.Dir == r.dir && a.SkillDigest == r.procedureDigest
 }
 
 func (r *appServerRevision) accept(ctx context.Context, s runner.Submission) (*runner.ReviewResult, error) {

@@ -86,6 +86,7 @@ func TestRunReportsSanitizedToolActivity(t *testing.T) {
 			f.itemStarted, f.itemCompleted, f.usage, f.completed,
 		}
 	})
+	a.SkillDigest = strings.Repeat("0f", 32)
 	got := observe(context.Background(), t, a)
 	if got.err != nil || got.turn.Submission.Review == nil {
 		t.Fatalf("Run = %+v, %v; want the fixture review", got.turn, got.err)
@@ -109,7 +110,7 @@ func TestRunReportsSanitizedToolActivity(t *testing.T) {
 	if !reflect.DeepEqual(attempt.Tools, wantTools) {
 		t.Errorf("tools = %+v, want %+v", attempt.Tools, wantTools)
 	}
-	if attempt.FailurePhase != "" || attempt.AttemptID == "" || attempt.Version != "0.177.3" || attempt.Effort != "high" || got.report.Model != "gpt-fixture" {
+	if attempt.FailurePhase != "" || attempt.AttemptID == "" || attempt.Version != "0.177.3" || attempt.Effort != "high" || attempt.SkillDigest != a.SkillDigest || got.report.Model != "gpt-fixture" {
 		t.Errorf("attempt = %+v, model %q", attempt, got.report.Model)
 	}
 	if attempt.ThreadID != correlationID(fixtureThread) || attempt.TurnID != correlationID(fixtureTurn) || attempt.PromptBytes != len(fixturePrompt(t)) {
@@ -254,12 +255,13 @@ func TestRunReportsFailedAttemptsWithUnknownMetrics(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			a, root := tc.attempt(t)
+			a.SkillDigest = agentMarker + " digest"
 			got := observe(context.Background(), t, a)
 			if got.err == nil || tc.want != nil && !errors.Is(got.err, tc.want) {
 				t.Fatalf("Run error = %v, want %v", got.err, tc.want)
 			}
 			attempt := got.report.Attempt
-			if attempt.FailurePhase != tc.phase || (attempt.ThreadID != "") != tc.thread || (attempt.AttemptID != "") != (tc.phase != phaseLaunch) {
+			if attempt.FailurePhase != tc.phase || attempt.SkillDigest != "" || (attempt.ThreadID != "") != tc.thread || (attempt.AttemptID != "") != (tc.phase != phaseLaunch) {
 				t.Errorf("attempt = %+v, want phase %q", attempt, tc.phase)
 			}
 			m := got.report.Metrics
