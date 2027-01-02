@@ -117,6 +117,8 @@ func TestNightlyPlatformSuite(t *testing.T) {
 		"command=(go run ./scripts/testshard \"$suite\" \"$shard\" -count=1)\n",
 		"if \"${command[@]}\" 2>&1 | tee \"$log\"; then\n",
 		"echo \"### Failing tests on $RUNNER_OS ($PART)\"\n",
+		"sed 's/.*/- `&`/' <<< \"$tests\"\n",
+		"sed 's/.*/- `&`/' <<< \"$packages\"\n",
 		"} >> \"$GITHUB_STEP_SUMMARY\"\n",
 	})
 	for _, forbidden := range []string{"outputs:", "permissions:", "GITHUB_OUTPUT", "continue-on-error", "timeout", "-short", "-race"} {

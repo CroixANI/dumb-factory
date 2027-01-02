@@ -108,7 +108,7 @@ jobs:
               echo
               echo "#### Failing packages"
               echo
-              sed 's/.*/- `&`/' <<< "$listed"
+              sed 's/.*/- `&`/' <<< "$packages"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
           exit 1
