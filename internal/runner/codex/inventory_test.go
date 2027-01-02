@@ -302,6 +302,25 @@ func TestOpenSessionRejectsAnUnverifiedInventoryBeforeAssignment(t *testing.T) {
 	}
 }
 
+func TestRunStopsBeforeTheTurnWhenTheAssignmentChanged(t *testing.T) {
+	a, root := inventoryAttempt(t, reviewScope(), nil)
+	changed := errors.New("assignment changed")
+	calls := 0
+	a.BeforeTurn = func(context.Context) error {
+		calls++
+		return changed
+	}
+	turn, report, err := Run(context.Background(), a, fixturePrompt(t))
+	if !errors.Is(err, changed) || turn.Submission.Review != nil || calls != 1 {
+		t.Fatalf("Run = %+v, %v after %d checks", turn, err, calls)
+	}
+	if report.Attempt.FailurePhase != phaseInventory || report.Attempt.TurnID != "" {
+		t.Errorf("report = %+v", report.Attempt)
+	}
+	assertEmpty(t, root)
+	assertNoAssignment(t, a)
+}
+
 func TestOpenSessionReportsARefusedInventoryPage(t *testing.T) {
 	a, root := inventoryAttempt(t, reviewScope(), func(r *threadReply) {
 		refusal := map[string]any{"id": 4, "error": map[string]any{"code": -32602, "message": agentMarker}}

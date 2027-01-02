@@ -57,6 +57,7 @@ type Attempt struct {
 	SkillDigest string
 	OnProgress  runner.ProgressFunc
 	OnReport    func(Report)
+	BeforeTurn  func(context.Context) error
 }
 
 func startAttempt(ctx context.Context, a Attempt) (*server, *store.Attempt, error) {

@@ -71,11 +71,19 @@ func (p preparedReview) reviewAppServer(ctx context.Context, attempt codex.Attem
 	if err := verifyPinnedReviewCheckout(ctx, r.dir, r.branch, r.head); err != nil {
 		return nil, &runner.NotStartedError{Err: errors.Join(err, ctx.Err())}
 	}
+	attempt.BeforeTurn = r.verifyCheckout
 	turn, err := tracedCodexAttempt(ctx, stepReview, attempt, p.prompt, run)
 	if err != nil {
 		return nil, err
 	}
 	return r.accept(ctx, turn.Submission)
+}
+
+func (r *appServerRevision) verifyCheckout(ctx context.Context) error {
+	if err := verifyPinnedReviewCheckout(ctx, r.dir, r.branch, r.head); err != nil {
+		return fmt.Errorf("%w: %w", errAppServerReview, err)
+	}
+	return nil
 }
 
 func (r *appServerRevision) assigned(a codex.Attempt) bool {
@@ -91,8 +99,8 @@ func (r *appServerRevision) accept(ctx context.Context, s runner.Submission) (*r
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errAppServerReview, err)
 	}
-	if err := verifyPinnedReviewCheckout(ctx, r.dir, r.branch, r.head); err != nil {
-		return nil, fmt.Errorf("%w: %w", errAppServerReview, err)
+	if err := r.verifyCheckout(ctx); err != nil {
+		return nil, err
 	}
 	result.BaseSHA = r.base
 	return result, nil

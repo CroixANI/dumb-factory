@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"io"
 	"os"
@@ -55,6 +56,9 @@ func serveCodexReviewPeer(c testcmd.Command) int {
 			testcmd.Must(json.Unmarshal(frames.Bytes(), &request))
 			if request.Method == "thread/start" {
 				replace[fixtureWorktree] = request.Params.Cwd
+			}
+			if request.Method == "initialize" && len(c.Data) == 3 {
+				testcmd.Write(c.Data[1], c.Data[2])
 			}
 			continue
 		}
@@ -166,7 +170,7 @@ type peerRequest struct {
 	}
 }
 
-func offlinePeerAttempt(t *testing.T, attempt codex.Attempt, arguments string) codex.Attempt {
+func offlinePeerAttempt(t *testing.T, attempt codex.Attempt, arguments string, duringInitialize ...string) codex.Attempt {
 	t.Helper()
 	parent, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -182,8 +186,43 @@ func offlinePeerAttempt(t *testing.T, attempt codex.Attempt, arguments string) c
 	}
 	attempt.Child = filepath.Join(parent, "dumb-factory")
 	testcmd.Write(attempt.Child, "")
-	attempt.Executable = testcmd.Install(t, filepath.Join(parent, "codex"), codexReviewPeerMode, arguments)
+	attempt.Executable = testcmd.Install(t, filepath.Join(parent, "codex"), codexReviewPeerMode, append([]string{arguments}, duringInitialize...)...)
 	return attempt
+}
+
+func TestAppServerReviewRechecksTheCheckoutBeforeTheTurn(t *testing.T) {
+	for name, change := range map[string]func(t *testing.T, dir string) (string, string){
+		"dirty worktree": func(_ *testing.T, dir string) (string, string) {
+			return filepath.Join(dir, "untracked.txt"), "written during startup\n"
+		},
+		"switched branch": func(t *testing.T, dir string) (string, string) {
+			reviewGit(t, dir, "branch", "other")
+			return filepath.Join(dir, ".git", "HEAD"), "ref: refs/heads/other\n"
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := pinnedReviewFixture(t)
+			p, attempt := prepareAppServerFixture(t, a)
+			path, content := change(t, a.workDir)
+			attempt = offlinePeerAttempt(t, attempt, `{"verdict":"approve","summary":"Synthetic approval.","comments":[]}`, path, content)
+			result, err := p.reviewAppServer(context.Background(), attempt, codex.Run)
+			if result != nil || !errors.Is(err, errAppServerReview) {
+				t.Fatalf("review = %+v, %v", result, err)
+			}
+			requests, _ := peerRecords(t, attempt)
+			var methods []string
+			for _, request := range requests {
+				methods = append(methods, request.Method)
+			}
+			if want := []string{"initialize", "initialized", "thread/start", "mcpServerStatus/list"}; !slices.Equal(methods, want) {
+				t.Fatalf("client methods = %q, want %q", methods, want)
+			}
+			entries, err := os.ReadDir(attempt.Root)
+			if err != nil || len(entries) != 0 {
+				t.Fatalf("attempt state after abort = %v, %v", entries, err)
+			}
+		})
+	}
 }
 
 func peerRecords(t *testing.T, a codex.Attempt) ([]peerRequest, []string) {
