@@ -623,7 +623,8 @@ The command never replaces a closed archive PR.
 ```sh
 dumb-factory session record --provider claude --category planning
 dumb-factory session record --provider codex --category coding
-dumb-factory session record --provider codex --category coding --cwd ../worktrees/author
+dumb-factory session record --provider codex --category coding --cwd ../worktrees/author --task https://github.com/acme/api/pull/7
+dumb-factory session record --provider claude --category orchestration --task https://github.com/acme/api/pull/7 --task https://github.com/acme/api/pull/9
 ```
 
 | Flag | Meaning |
@@ -631,18 +632,19 @@ dumb-factory session record --provider codex --category coding --cwd ../worktree
 | `--provider <claude\|codex>` | Required. The harness of the sessions. |
 | `--category <name>` | One of `planning`, `orchestration`, `coding`, `review`, `operations` and `other`. Required for the first recording of a session and for every call with `--cwd`. A repeat of the current session without it keeps the stored category. |
 | `--cwd <folder>` | Records every root session of the provider that started in this folder, each in its own record with the given category. See [Sessions in a folder](#sessions-in-a-folder). |
+| `--task <text>` | Optional and repeatable. Links the session to a task, such as the URL of a pull request or the name of a release. See [Task labels](#task-labels). |
 
 - **Selection.** Without `--cwd`, the command reads the session ID only from the variable of the named provider: `CLAUDE_CODE_SESSION_ID` for `claude` and `CODEX_THREAD_ID` for `codex`. The variable of the other provider does not matter. A Codex session that Claude Code started therefore records only itself with `--provider codex`. There is no flag for the ID. Other sessions of the repository are neither counted nor offered. The [setup guide](tool-setup.md#session-variables) lists the verified harness versions.
 - **Logs.** It opens the logs only for reading. Claude Code logs are under `CLAUDE_CONFIG_DIR`, or `~/.claude` when the variable is unset. Codex logs are in `sessions` and `archived_sessions` under `CODEX_HOME`, or `~/.codex` when the variable is unset. Subagent usage counts in the root session. A run in a subagent updates the record of its root. Codex reports no cost, so the cost of a Codex record is unknown. A compressed Codex log that may belong to the session cannot be read and marks the record partial.
 - **Factory work.** It refuses a session whose working folder is inside the [runtime directory](#runtime-directory-and-worktrees) of a factory, because the factory already counts it.
-- **Record.** It writes `dumb-factory/.sessions/<provider>-<root session ID>.json` in the [state directory](#repository-ownership) and replaces it on each repeat. The record holds the category, the `owner/repo` of the GitHub origin if the working folder still exists, and usage by UTC day and model. A repeat after the folder was removed keeps the stored repository. It holds no prompt, answer, file name or path. A repeat that reads less usage than the record keeps the earlier usage, marks the record partial and prints a warning.
+- **Record.** It writes `dumb-factory/.sessions/<provider>-<root session ID>.json` in the [state directory](#repository-ownership) and replaces it on each repeat. The record holds the category, the task labels, the `owner/repo` of the GitHub origin if the working folder still exists, and usage by UTC day and model. A repeat after the folder was removed keeps the stored repository. It holds no prompt, answer, file name or path. A repeat that reads less usage than the record keeps the earlier usage, marks the record partial and prints a warning.
 - **No remote calls.** The command runs only `git remote get-url` in the working folder. It contacts no service and starts no model.
 
 | Exit code | Meaning |
 |---|---|
-| `0` | The record was stored. The output names the root session and its category, and says if the usage is incomplete. |
+| `0` | The record was stored. The output names the root session, its category and its task labels, and says if the usage is incomplete. |
 | `1` | Nothing was stored. Without `--cwd`, the session variable of the provider is unset or not a valid ID, no log or a log of another session matches, the parent chain is incomplete, the session belongs to a factory, the logs hold no readable usage, another command records the same session, or the state directory cannot be written. The error names the directory. An earlier record stays unchanged. |
-| `2` | Invalid arguments: a missing or unknown provider, an unknown category, an empty folder, `--cwd` without `--category`, a positional argument, an unknown flag or a factory flag such as `--config` before `session`. A first recording without `--category` also exits with code `2`. Nothing is stored. |
+| `2` | Invalid arguments: a missing or unknown provider, an unknown category, an empty folder, `--cwd` without `--category`, an empty `--task` next to other labels, a label that is not valid UTF-8, a positional argument, an unknown flag or a factory flag such as `--config` before `session`. A first recording without `--category` also exits with code `2`. Nothing is stored. |
 
 ### Sessions in a folder
 
@@ -659,6 +661,16 @@ With `--cwd <folder>` the command needs no session variable, so it also runs in 
 |---|---|
 | `0` | Every matching session was recorded. |
 | `1` | No session of the provider started in the folder, the folder is inside a factory runtime directory or cannot be inspected, or at least one session failed. The other sessions are still recorded, and the output says how many failed. A failed session keeps its earlier record. |
+
+### Task labels
+
+`--task <text>` stores a label of the caller's choice. The command does not check it and contacts no service for it. The text is stored as given, including spaces and line breaks. The output prints each label quoted on its own `task:` line.
+
+- **Several tasks.** Repeat the flag when one session serves several tasks, such as an orchestrator of two pull requests. The record holds each label once, in a fixed order, so the order of the flags does not matter. The usage is not divided between the tasks.
+- **Replace.** A call with `--task` replaces all stored labels. An orchestrator that records itself again must pass the labels of all its pull requests so far.
+- **Keep.** A call without `--task` keeps the stored labels.
+- **Clear.** A single empty label, `--task ""`, removes all labels. An empty label next to other labels exits with code `2`.
+- **Folders.** With `--cwd`, the labels of the call apply to every recorded session. Without `--task`, each session keeps its own labels, even when the category changes.
 
 ## Dashboard and hub
 

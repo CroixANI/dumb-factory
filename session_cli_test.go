@@ -175,7 +175,11 @@ func TestSessionRecordRejectsInvalidArguments(t *testing.T) {
 		"folder without a category": {"record", "--provider", "claude", "--cwd", "."},
 		"empty folder":              {"record", "--provider", "claude", "--category", "coding", "--cwd", ""},
 		"blank folder":              {"record", "--provider", "codex", "--category", "coding", "--cwd", " "},
-		"task flag":                 {"record", "--provider", "claude", "--category", "coding", "--task", "x"},
+		"empty label before others": {"record", "--provider", "claude", "--category", "coding", "--task", "", "--task", "x"},
+		"empty label after others":  {"record", "--provider", "claude", "--category", "coding", "--task", "x", "--task="},
+		"two empty labels":          {"record", "--provider", "claude", "--category", "coding", "--task", "", "--task", ""},
+		"invalid label":             {"record", "--provider", "claude", "--category", "coding", "--task", "bad\xff"},
+		"task without a value":      {"record", "--provider", "claude", "--category", "coding", "--task"},
 		"session ID flag":           {"record", "--provider", "claude", "--category", "coding", "--session", sessionTestID},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -440,5 +444,5 @@ func TestUsageNamesSessionRecordAndReload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	requireCLIText(t, string(out), "session record --provider <claude|codex> [--category <name>] [--cwd <folder>]", "reload [--repo <owner/repo>]")
+	requireCLIText(t, string(out), "session record --provider <claude|codex> [--category <name>] [--cwd <folder>] [--task <text>]...", "reload [--repo <owner/repo>]")
 }
