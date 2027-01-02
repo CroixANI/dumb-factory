@@ -64,7 +64,10 @@ func publish(args []string, arguments json.RawMessage) {
 }
 
 func submissionEndpoint(args []string) (runner.SubmissionEndpoint, error) {
-	child := registeredArgs(args)
+	return endpointFor(registeredArgs(args))
+}
+
+func endpointFor(child []string) (runner.SubmissionEndpoint, error) {
 	var scope store.AttemptScope
 	flags := flag.NewFlagSet("mcp", flag.PanicOnError)
 	flags.StringVar(&scope.Repository, "repo", "", "")
@@ -119,6 +122,43 @@ func TestRunTurnAcceptsTheAssignedSubmission(t *testing.T) {
 			}
 			if turn.Submission.Review == nil || turn.Submission.Review.Verdict != "approve" || turn.Submission.Coder != nil {
 				t.Errorf("submission = %+v, want the approved fixture review", turn.Submission)
+			}
+			assertEmpty(t, root)
+		})
+	}
+}
+
+func TestRunTurnNamesTheRejectedToolCall(t *testing.T) {
+	acknowledged := func(text string) map[string]any {
+		return map[string]any{"content": []any{map[string]any{"type": "text", "text": text}}, "structuredContent": nil}
+	}
+	callError := func(message string) map[string]any {
+		return map[string]any{"message": message + agentMarker}
+	}
+	for name, tc := range map[string]struct {
+		status        string
+		result, error any
+		want          string
+	}{
+		"approval refusal": {failedStatus, nil, callError("MCP tool call requires approval, but approval policy is never "), "approval required"},
+		"MCP error":        {failedStatus, nil, callError("tool call error: Caused by: Mcp error: -32602: "), "MCP error -32602"},
+		"other call error": {failedStatus, nil, callError(""), "unclassified call error"},
+		"malformed error":  {failedStatus, nil, agentMarker, "unclassified call error"},
+		"rejected result":  {failedStatus, acknowledged(mcp.SubmissionRejected), nil, "submission rejected by the MCP server"},
+		"failed status":    {failedStatus, acknowledged(mcp.SubmissionAccepted), nil, "no successful completion status"},
+		"other reply":      {completedStatus, acknowledged(agentMarker), nil, "unexpected acknowledgement"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, root := turnAttempt(t, func(_ *threadReply, f *turnFrames) {
+				item := toolItem(f.itemCompleted)
+				item["status"], item["result"], item["error"] = tc.status, tc.result, tc.error
+			})
+			turn, err := runFixtureTurn(t, a)
+			if turn != (Turn{}) || !errors.Is(err, errSubmission) || !strings.Contains(err.Error(), "failed tool call: "+tc.want) {
+				t.Fatalf("runTurn = %+v, %v; want %q", turn, err, tc.want)
+			}
+			if strings.Contains(err.Error(), agentMarker) {
+				t.Errorf("the error repeats the tool call reply: %v", err)
 			}
 			assertEmpty(t, root)
 		})
@@ -371,8 +411,21 @@ func terminalItemCases(t *testing.T) map[string]rejectedTurn {
 			edit: func(f *turnFrames) { turnOf(f.completed)["items"] = []any{reported(f), reported(f)} },
 			want: errSubmission,
 		},
-		"completed turn omits the submission": {
+		"completed turn with a full view omits the submission": {
 			edit: func(f *turnFrames) {
+				turnOf(f.completed)["itemsView"] = "full"
+			},
+			want: errSubmission,
+		},
+		"completed turn with an unknown view omits the submission": {
+			edit: func(f *turnFrames) {
+				turnOf(f.completed)["itemsView"] = "partial"
+			},
+			want: errSubmission,
+		},
+		"completed turn without a view omits the submission": {
+			edit: func(f *turnFrames) {
+				delete(turnOf(f.completed), "itemsView")
 				turnOf(f.completed)["items"] = []any{map[string]any{"type": "agentMessage", "id": "item-fixture-2", "text": agentMarker}}
 			},
 			want: errSubmission,

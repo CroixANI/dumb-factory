@@ -68,7 +68,7 @@ func startAttempt(ctx context.Context, a Attempt) (*server, *store.Attempt, erro
 	if err != nil {
 		return nil, nil, &runner.NotStartedError{Err: fmt.Errorf("allocate Codex submission: %w", err)}
 	}
-	config, err := attemptConfig(serverName(attempt), a.Child, attempt.ServerArgs(a.Scope))
+	config, err := attemptConfig(serverName(attempt), attempt.Tool().Name(), a.Child, attempt.ServerArgs(a.Scope))
 	if err != nil {
 		err = &runner.NotStartedError{Err: err}
 	} else {
@@ -254,7 +254,7 @@ func mayRegisterServers(config string) bool {
 	return false
 }
 
-func attemptConfig(name, command string, args []string) ([]string, error) {
+func attemptConfig(name, tool, command string, args []string) ([]string, error) {
 	quoted := make([]string, 0, len(args))
 	for _, arg := range append([]string{command}, args...) {
 		value, err := tomlString(arg)
@@ -263,7 +263,8 @@ func attemptConfig(name, command string, args []string) ([]string, error) {
 		}
 		quoted = append(quoted, value)
 	}
-	server := serversConfig + "={" + name + "={command=" + quoted[0] + ",args=[" + strings.Join(quoted[1:], ",") + "]}}"
+	approval := "tools={" + tool + `={approval_mode="approve"}}`
+	server := serversConfig + "={" + name + "={command=" + quoted[0] + ",args=[" + strings.Join(quoted[1:], ",") + "]," + approval + "}}"
 	return append([]string{server}, isolationConfig...), nil
 }
 

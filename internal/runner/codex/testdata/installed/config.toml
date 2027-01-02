@@ -1,0 +1,8 @@
+model_provider = "synthetic"
+project_doc_max_bytes = 0
+
+[model_providers.synthetic]
+name = "synthetic"
+base_url = "{{.BaseURL}}"
+wire_api = "responses"
+requires_openai_auth = false

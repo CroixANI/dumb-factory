@@ -24,9 +24,12 @@ const (
 	probeDirective     = "probe"
 	heartbeatDirective = "heartbeat"
 	stallDirective     = "stall"
+	endInputDirective  = "end-input"
+	lingerDirective    = "linger"
 	markerFile         = "marker"
 	probeFile          = "probe"
 	heartbeatFile      = "heartbeat"
+	lingerMargin       = 500 * time.Millisecond
 	interruptFrame     = `{"id":5,"method":"turn/interrupt","params":{"threadId":"thread-fixture-1","turnId":"turn-fixture-1"}}`
 )
 
@@ -51,6 +54,11 @@ func runDirective(c testcmd.Command, frame json.RawMessage) bool {
 		c.StartHeartbeat(c.File(heartbeatFile))
 	case stallDirective:
 		time.Sleep(time.Minute)
+	case endInputDirective:
+		_, err := io.Copy(io.Discard, os.Stdin)
+		testcmd.Must(err)
+	case lingerDirective:
+		time.Sleep(shutdownGrace + lingerMargin)
 	}
 	return true
 }
@@ -330,4 +338,27 @@ func TestCancellationReportsACleanupFailure(t *testing.T) {
 		t.Errorf("runtime root entries = %v, %v; want the retained attempt", entries, err)
 	}
 	testcmd.AssertHeartbeatStopped(t, peerFile(a, heartbeatFile))
+}
+
+func TestRunTurnWaitsForAServerThatOutlastsTheStopGrace(t *testing.T) {
+	a, root := turnAttempt(t, func(_ *threadReply, f *turnFrames) {
+		f.frames = append(f.frames, directive(endInputDirective), directive(lingerDirective))
+	})
+	turn, err := runFixtureTurn(t, a)
+	if err != nil || turn.Submission.Review == nil {
+		t.Fatalf("runTurn = %+v, %v; want the submitted review", turn, err)
+	}
+	assertEmpty(t, root)
+}
+
+func TestRunTurnCancellationShortensTheExitGrace(t *testing.T) {
+	a, root := turnAttempt(t, func(_ *threadReply, f *turnFrames) {
+		f.frames = append(f.frames, directive(endInputDirective), directive(heartbeatDirective), directive(markerDirective), directive(stallDirective))
+	})
+	got := cancelAtMarker(t, a, fixturePrompt(t), nil)
+	assertStopped(t, got, true)
+	if got.elapsed >= exitGrace-time.Second {
+		t.Errorf("cleanup took %s, want the stop grace of %s", got.elapsed, shutdownGrace)
+	}
+	assertEmpty(t, root)
 }

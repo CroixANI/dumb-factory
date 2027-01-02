@@ -244,6 +244,11 @@
         "id",
         "items",
         "status"
+      ],
+      "/turn/items/0": [
+        "id",
+        "text",
+        "type"
       ]
     }
   }

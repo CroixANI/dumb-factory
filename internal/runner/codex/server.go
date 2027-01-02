@@ -24,6 +24,7 @@ const (
 	clientName    = "dumb-factory"
 	clientVersion = "0"
 	shutdownGrace = 2 * time.Second
+	exitGrace     = 10 * time.Second
 	survivorLimit = 2 * time.Second
 )
 
@@ -80,6 +81,7 @@ type server struct {
 	release func() bool
 	mu      sync.Mutex
 	grace   *time.Timer
+	due     time.Time
 	killErr error
 	forced  atomic.Bool
 	closed  sync.Once
@@ -201,12 +203,28 @@ func (s *server) abort() {
 	s.expire()
 }
 
+func (s *server) finish() {
+	s.killAfter(exitGrace)
+	_ = s.input.Close()
+}
+
 func (s *server) expire() {
+	s.killAfter(shutdownGrace)
+}
+
+func (s *server) killAfter(grace time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.grace == nil {
-		s.grace = time.AfterFunc(shutdownGrace, s.kill)
+	due := time.Now().Add(grace)
+	switch {
+	case s.grace == nil:
+		s.grace = time.AfterFunc(grace, s.kill)
+	case due.Before(s.due) && s.grace.Stop():
+		s.grace.Reset(grace)
+	default:
+		return
 	}
+	s.due = due
 }
 
 func (s *server) kill() {

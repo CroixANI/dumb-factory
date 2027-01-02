@@ -66,6 +66,8 @@ func runPeer(c testcmd.Command) int {
 		return recordLaunch(c)
 	case threadMode:
 		return serveThread(c)
+	case childMode:
+		return serveSubmissionChild(c)
 	case floodMode:
 		flood := []byte(strings.Repeat(stderrMarker, floodPrefix/len(stderrMarker)))
 		testcmd.Must(writeAll(os.Stderr, flood))
