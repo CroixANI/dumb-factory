@@ -97,11 +97,18 @@ func (g *providerGate) pauseCall(turn *agentTurn, selection agentSelection, prov
 	if turn == nil || g.agents == nil {
 		return call
 	}
-	call.Model, call.Transport = strings.TrimSpace(selection.agent.Model), selection.agent.EffectiveTransport()
+	call = agentCall(selection.agent, provider, role)
 	if turn.live != nil {
 		call.Agent = turn.role
 	}
 	return call
+}
+
+func agentCall(agent config.AgentConfig, provider, role string) runner.PauseCall {
+	return runner.PauseCall{
+		Provider: provider, Role: role, Model: strings.TrimSpace(agent.Model),
+		Transport: agent.EffectiveTransport(), Binary: agent.EffectiveBinary(),
+	}
 }
 
 func (g *providerGate) admit(ctx context.Context, provider, role string) (*runner.Permit, runner.PauseCall, bool) {
@@ -252,8 +259,9 @@ func (g *providerGate) DispatchReady() (bool, <-chan struct{}, time.Time) {
 	changes := g.pauses.Changes()
 	call := runner.PauseCall{Provider: g.provider}
 	if g.agents != nil {
-		coder := g.agents.Snapshot().Coder.Settings
-		call = runner.PauseCall{Provider: coder.Provider, Agent: config.AgentCoder, Model: coder.Model, Transport: coder.Transport}
+		coder := g.agents.Snapshot().Coder.Settings.AgentConfig()
+		call = agentCall(coder, coder.Provider, "")
+		call.Agent = config.AgentCoder
 	}
 	st := g.pauses.CallStatus(call)
 	if st.Available {
@@ -270,7 +278,7 @@ func (g *providerGate) canStart(pinned *config.AgentConfig) (bool, time.Time) {
 		ready, _, next := g.DispatchReady()
 		return ready, next
 	}
-	st := g.pauses.CallStatus(runner.PauseCall{Provider: pinned.Provider, Model: strings.TrimSpace(pinned.Model), Transport: pinned.EffectiveTransport()})
+	st := g.pauses.CallStatus(agentCall(*pinned, pinned.Provider, ""))
 	return st.Available, st.RetryAt
 }
 

@@ -384,8 +384,10 @@ func TestRetainedSessionWaitsForTheResetOfItsVerifiedModel(t *testing.T) {
 	call("gemini-4-neon", &runner.QuotaError{Provider: "antigravity", ResetAt: reset})
 	f.clock.advance(f.clock.Now().Add(time.Hour))
 	call("other", nil)
-	assigned := runner.PauseCall{Provider: "antigravity", Agent: config.AgentCoder, Model: coder.Model, Transport: "acp"}
-	if !pauses.AvailableCall(assigned) {
+	assigned := runner.PauseCall{Provider: "antigravity", Agent: config.AgentCoder, Model: coder.Model, Transport: "acp", Binary: coder.EffectiveBinary()}
+	unverified := assigned
+	unverified.Binary = "another"
+	if !pauses.AvailableCall(unverified) {
 		t.Fatal("the coder waits before its model is known to be exhausted")
 	}
 	if err := run(); !errors.Is(err, errProviderPaused) {
@@ -396,5 +398,82 @@ func TestRetainedSessionWaitsForTheResetOfItsVerifiedModel(t *testing.T) {
 	}
 	if turns := strings.Fields(testcmd.Read(filepath.Join(f.liveCoder.bin, "turns"))); len(turns) != 1 {
 		t.Errorf("session turns = %q, want none after the quota", turns)
+	}
+}
+
+func TestBinaryChangeDoesNotPromptAnUnprovenModel(t *testing.T) {
+	const family, full = "gemini-4-neon", "gemini-4-neon-high"
+	coder := acpCoder()
+	coder.Model, coder.Effort = "former", "high"
+	f := newLiveFix(t, coder)
+	second := filepath.Join(t.TempDir(), "agy")
+	testcmd.Install(t, second, "live-coder", "agy")
+	testcmd.Write(filepath.Join(f.liveCoder.bin, "offered-models"), strings.Join([]string{family, full}, " "))
+	testcmd.Write(filepath.Join(filepath.Dir(second), "offered-models"), family)
+	prompted := func(binary string) []string {
+		path := filepath.Join(filepath.Dir(binary), "prompted-models")
+		if !testcmd.Exists(path) {
+			return nil
+		}
+		return strings.Fields(testcmd.Read(path))
+	}
+	f.pauseCoder("antigravity")
+	before := f.gate.pauses.Status("antigravity")
+	f.use("agy", "acp", full)
+	head := f.head
+	run := func() error {
+		turn := f.gate.coderTurn(f.ctx)
+		session := turn.bind(f.loop.openSession(f.ctx, turn.agent, f.loop.branch, head))
+		_, err := session.run(turn.enter(f.ctx), stepCheckRepair, matrixIssue, f.dir, f.loop.branch, head, "repair", func(context.Context) error { return nil })
+		head = session.head
+		return err
+	}
+	if err := run(); err != nil {
+		t.Fatal(err)
+	}
+	reloaded := *f.cfg
+	reloaded.Coder = f.live.Snapshot().Coder.Settings.AgentConfig()
+	reloaded.Coder.Binary = second
+	if _, err := f.live.Reload(&reloaded); err != nil {
+		t.Fatal(err)
+	}
+	pauses := f.gate.pauses
+	pauses.SelectModel(config.AgentReviewer, "antigravity", "other")
+	pauses.SelectModel(config.AgentReviewer, "antigravity", family)
+	probe, ok := pauses.TryAcquireCall(runner.PauseCall{Provider: "antigravity", Agent: config.AgentReviewer, Model: family})
+	if !ok || !probe.Probe() {
+		t.Fatalf("probe of the family = %+v", probe)
+	}
+	for i := 0; i < 2; i++ {
+		if err := run(); !errors.Is(err, errProviderPaused) {
+			t.Fatalf("task with the unproven model = %v", err)
+		}
+	}
+	if got := prompted(second); len(got) != 0 {
+		t.Fatalf("the second peer received %q during the probe", got)
+	}
+	if starts := strings.Fields(testcmd.Read(filepath.Join(filepath.Dir(second), "starts"))); len(starts) != 1 {
+		t.Fatalf("sessions of the second peer = %q, want one", starts)
+	}
+	if ready, _, _ := f.gate.DispatchReady(); ready {
+		t.Fatal("the scheduler does not wait for the unproven model")
+	}
+	waited := make(chan error, 1)
+	go func() { waited <- f.gate.waitAvailable(f.gate.coderTurn(f.ctx).enter(f.ctx), "antigravity") }()
+	probe.Done(nil)
+	if err := receiveOutcome(t, waited); err != nil {
+		t.Fatal(err)
+	}
+	if ready, _, _ := f.gate.DispatchReady(); !ready {
+		t.Fatal("the scheduler waits after the success of the model")
+	}
+	if err := run(); err != nil {
+		t.Fatal(err)
+	}
+	if a, b := prompted(filepath.Join(f.liveCoder.bin, "agy")), prompted(second); !slices.Equal(a, []string{full}) || !slices.Equal(b, []string{family}) {
+		t.Fatalf("prompted models = %q and %q", a, b)
+	}
+	if after := pauses.Status("antigravity"); after != before {
+		t.Fatalf("pause = %+v, want %+v", after, before)
 	}
 }
