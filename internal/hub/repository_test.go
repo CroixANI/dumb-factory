@@ -403,7 +403,7 @@ func TestClientThatStopsReadingIsDropped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	listener = smallSendBufferListener{listener}
+	listener = boundedSendListener{listener}
 	s := newTestServer(t, nil)
 	s.state.Store(&overviewState{html: bytes.Repeat([]byte("a"), size)})
 	s.timeouts.write = time.Second
@@ -417,7 +417,7 @@ func TestClientThatStopsReadingIsDropped(t *testing.T) {
 		}
 	}()
 
-	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true, DialContext: dialWithSmallReceiveBuffer}}
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
 	response, err := client.Get("http://" + listener.Addr().String())
 	if err != nil {
 		t.Fatal(err)
@@ -429,33 +429,30 @@ func TestClientThatStopsReadingIsDropped(t *testing.T) {
 	}
 }
 
-const smallSocketBuffer = 64 << 10
+const boundedSendSize = 64 << 10
 
-type smallSendBufferListener struct{ net.Listener }
+type boundedSendListener struct{ net.Listener }
 
-func (l smallSendBufferListener) Accept() (net.Conn, error) {
+func (l boundedSendListener) Accept() (net.Conn, error) {
 	conn, err := l.Listener.Accept()
 	if err != nil {
 		return nil, err
 	}
-	if err := conn.(*net.TCPConn).SetWriteBuffer(smallSocketBuffer); err != nil {
-		_ = conn.Close()
-		return nil, err
-	}
-	return conn, nil
+	return boundedSendConn{conn}, nil
 }
 
-func dialWithSmallReceiveBuffer(ctx context.Context, network, address string) (net.Conn, error) {
-	var dialer net.Dialer
-	conn, err := dialer.DialContext(ctx, network, address)
-	if err != nil {
-		return nil, err
+type boundedSendConn struct{ net.Conn }
+
+func (c boundedSendConn) Write(data []byte) (int, error) {
+	written := 0
+	for written < len(data) {
+		n, err := c.Conn.Write(data[written:min(written+boundedSendSize, len(data))])
+		written += n
+		if err != nil {
+			return written, err
+		}
 	}
-	if err := conn.(*net.TCPConn).SetReadBuffer(smallSocketBuffer); err != nil {
-		_ = conn.Close()
-		return nil, err
-	}
-	return conn, nil
+	return written, nil
 }
 
 func TestRepositoryAddressGainsItsTrailingSlash(t *testing.T) {
