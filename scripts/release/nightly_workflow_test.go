@@ -2,6 +2,7 @@ package main
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -81,19 +82,60 @@ func TestNightlyLinuxSuiteAndReportPreserved(t *testing.T) {
 	}
 }
 
+func platformParts(t *testing.T, job string) map[string][]string {
+	t.Helper()
+	parts := make(map[string][]string)
+	for _, line := range strings.Split(job, "\n") {
+		entry, found := strings.CutPrefix(strings.TrimSpace(line), "- {os: ")
+		if !found {
+			continue
+		}
+		system, part, found := strings.Cut(strings.TrimSuffix(entry, "}"), ", part: ")
+		if !found || !strings.HasSuffix(entry, "}") {
+			t.Errorf("platform-suite matrix entry %q has no part", line)
+			continue
+		}
+		parts[system] = append(parts[system], part)
+	}
+	return parts
+}
+
 func TestNightlyPlatformSuite(t *testing.T) {
 	platform := nightlyJob(t, "platform-suite")
 	requireLines(t, "platform-suite", platform, []string{
-		"fail-fast: false",
-		"os: [macos-latest, windows-latest]",
-		"runs-on: ${{ matrix.os }}",
-		"shell: bash",
-		`if go test -count=1 ./... 2>&1 | tee "$log"; then`,
-		`} >> "$GITHUB_STEP_SUMMARY"`,
+		"name: full suite (${{ matrix.os }}, ${{ matrix.part }})\n",
+		"fail-fast: false\n",
+		"runs-on: ${{ matrix.os }}\n",
+		"shell: bash\n",
+		"PART: ${{ matrix.part }}\n",
+		"if [[ \"$PART\" == 'other packages' ]]; then\n",
+		"listed=$(go list ./...)\n",
+		"grep -qx 'dumb-factory/internal/delivery' <<< \"$listed\"\n",
+		"others=$(grep -vx 'dumb-factory/internal/delivery' <<< \"$listed\")\n",
+		"command=(go test -count=1 $others)\n",
+		"read -r suite shard <<< \"$PART\"\n",
+		"command=(go run ./scripts/testshard \"$suite\" \"$shard\" -count=1)\n",
+		"if \"${command[@]}\" 2>&1 | tee \"$log\"; then\n",
+		"echo \"### Failing tests on $RUNNER_OS ($PART)\"\n",
+		"} >> \"$GITHUB_STEP_SUMMARY\"\n",
 	})
-	for _, forbidden := range []string{"outputs:", "permissions:", "GITHUB_OUTPUT", "continue-on-error"} {
+	for _, forbidden := range []string{"outputs:", "permissions:", "GITHUB_OUTPUT", "continue-on-error", "timeout", "-short", "-race"} {
 		if strings.Contains(platform, forbidden) {
 			t.Errorf("platform-suite job contains %q", forbidden)
+		}
+	}
+	deliveryParts := map[string]int{"macos-latest": 4, "windows-latest": 9}
+	parts := platformParts(t, platform)
+	if len(parts) != len(deliveryParts) {
+		t.Errorf("platform-suite runs on %q, want %d systems", parts, len(deliveryParts))
+	}
+	for system, total := range deliveryParts {
+		want := []string{"other packages"}
+		for index := 1; index <= total; index++ {
+			want = append(want, "delivery "+strconv.Itoa(index)+"/"+strconv.Itoa(total))
+		}
+		if !slices.Equal(parts[system], want) {
+			t.Errorf("platform-suite parts on %s = %q, want %q", system, parts[system], want)
 		}
 	}
 }
