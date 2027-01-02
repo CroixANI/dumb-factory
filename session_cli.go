@@ -8,9 +8,11 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/store"
@@ -19,7 +21,7 @@ import (
 const (
 	sessionCommand        = "session"
 	sessionRecordCommand  = "record"
-	sessionUsage          = sessionCommand + " " + sessionRecordCommand + " --provider <claude|codex> [--category <name>] [--cwd <folder>]"
+	sessionUsage          = sessionCommand + " " + sessionRecordCommand + " --provider <claude|codex> [--category <name>] [--cwd <folder>] [--task <text>]..."
 	claudeSessionVariable = "CLAUDE_CODE_SESSION_ID"
 	codexSessionVariable  = "CODEX_THREAD_ID"
 )
@@ -78,6 +80,19 @@ type sessionRecordCall struct {
 	provider string
 	category string
 	folder   string
+	setTasks bool
+	tasks    []string
+}
+
+func (c *sessionRecordCall) finishTasks() error {
+	if !slices.Contains(c.tasks, "") {
+		return nil
+	}
+	if len(c.tasks) > 1 {
+		return errors.New("an empty --task removes all labels and cannot be combined with other labels")
+	}
+	c.tasks = []string{}
+	return nil
 }
 
 func runSessionCLI(args []string) int {
@@ -89,7 +104,7 @@ func runSessionCLI(args []string) int {
 		}
 	})
 	if misplaced != "" {
-		_, _ = fmt.Fprintf(os.Stderr, "session cannot follow --%s; it accepts only --provider, --category and --cwd after the command\n", misplaced)
+		_, _ = fmt.Fprintf(os.Stderr, "session cannot follow --%s; it accepts only --provider, --category, --cwd and --task after the command\n", misplaced)
 		_, _ = fmt.Fprintln(os.Stderr, "Usage: dumb-factory "+sessionUsage)
 		return exitUsage
 	}
@@ -162,13 +177,24 @@ func parseSessionRecord(args []string, stderr io.Writer) (sessionRecordCall, int
 		call.folder = value
 		return nil
 	})
+	flags.Func("task", "label of a task, such as a pull request URL; repeat it for several tasks; a single empty label removes all labels", func(value string) error {
+		if !utf8.ValidString(value) {
+			return errors.New("the label is not valid UTF-8")
+		}
+		call.setTasks = true
+		call.tasks = append(call.tasks, value)
+		return nil
+	})
 	if err := flags.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return call, exitOK, false
 		}
 		return call, exitUsage, false
 	}
+	tasksErr := call.finishTasks()
 	switch {
+	case tasksErr != nil:
+		_, _ = fmt.Fprintln(stderr, tasksErr)
 	case flags.NArg() > 0:
 		_, _ = fmt.Fprintf(stderr, "unexpected argument %+q\n", flags.Arg(0))
 	case call.provider == "":
@@ -320,6 +346,8 @@ func (r *sessionRecorder) record(id string) (store.SessionRecordResult, int, err
 	}
 	result, err := lock.Record(store.SessionReading{
 		Category:        r.call.category,
+		SetTasks:        r.call.setTasks,
+		Tasks:           r.call.tasks,
 		Repository:      r.folders.seen[session.root.Folder].Repo,
 		RecordedAt:      r.env.now(),
 		Partial:         usage.Partial,
@@ -346,6 +374,9 @@ func reportSessionRecord(env sessionEnv, result store.SessionRecordResult) {
 	_, _ = fmt.Fprintf(env.stdout, "recorded %s session %s as %s\n", r.Provider, r.SessionID, r.Category)
 	if r.Repository != "" {
 		_, _ = fmt.Fprintf(env.stdout, "repository: %s\n", r.Repository)
+	}
+	for _, task := range r.Tasks {
+		_, _ = fmt.Fprintf(env.stdout, "task: %q\n", task)
 	}
 	if r.Partial {
 		_, _ = fmt.Fprintln(env.stdout, "usage is incomplete; the record is marked partial")
