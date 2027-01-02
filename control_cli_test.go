@@ -125,6 +125,9 @@ func TestLiveAgentCommandsEndToEnd(t *testing.T) {
 		{[]string{"--provider", "codex", "--model", "m"}, "applied", "codex · m · CLI default · binary codex · transport headless (temporary)"},
 		{[]string{"--provider", "codex", "--model", "m"}, "unchanged", "codex · m · CLI default · binary codex · transport headless (temporary)"},
 		{[]string{"--reset"}, "applied", fileReviewer},
+		{[]string{"--provider", "codex", "--transport", "app-server"}, "applied", "codex · CLI default · CLI default · binary codex · transport app-server (temporary)"},
+		{[]string{"--transport", "headless"}, "applied", "codex · CLI default · CLI default · binary codex · transport headless (temporary)"},
+		{[]string{"--reset"}, "applied", fileReviewer},
 		{[]string{"--transport", "headless"}, "applied", "antigravity · gemini · high · binary agy · transport headless (temporary)"},
 		{[]string{"--transport", "acp"}, "applied", fileReviewer},
 		{[]string{"--reset"}, "unchanged", fileReviewer},
@@ -146,6 +149,8 @@ func TestLiveAgentCommandsEndToEnd(t *testing.T) {
 		t.Fatalf("reset coder = %q", out)
 	}
 	requireCLIText(t, runControl(t, elsewhere, state, exitFailure, "switch", "coder", "--repo", "o/other", "--provider", "codex", "--transport", "acp"), `unsupported coder transport "acp"`)
+	requireCLIText(t, runControl(t, elsewhere, state, exitFailure, "switch", "coder", "--repo", "o/r", "--provider", "codex", "--transport", "app-server"), `unsupported coder transport "app-server"`)
+	requireCLIText(t, runControl(t, elsewhere, state, exitFailure, "switch", "reviewer", "--repo", "o/r", "--transport", "app-server"), `unsupported reviewer transport "app-server" for provider "antigravity"`)
 	requireCLIText(t, runControl(t, elsewhere, state, exitFailure, "switch", "reviewer", "--repo", "o/other", "--reset"), "the reviewer is disabled")
 	requireCLIText(t, runControl(t, elsewhere, state, exitFailure, "switch", "coder", "--model", "m"), "--repo <owner/repo>", "dumb-factory agents")
 

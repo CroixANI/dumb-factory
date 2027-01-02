@@ -51,7 +51,7 @@ Roll out per role. Unsupported combinations fail before dispatch. Allow an expli
 
 ## Offline Codex App Server fixtures
 
-Codex App Server support is planned. Tests use an offline peer in [`internal/testcmd/codexpeer`](../internal/testcmd/codexpeer) in place of the Codex CLI. For each CLI version, `testdata/<version>/exchange.jsonl` holds a synthetic exchange: initialization, an ephemeral thread, the MCP inventory, one tool call, token usage and the terminal turn event. The peer answers `--version` with `codex-cli <version>` and accepts only `app-server`. It writes the server frames in order and exits with status 1 when a client frame differs from the fixture.
+A Codex reviewer can [opt in to App Server](tool-setup.md#opt-in-codex-app-server-review). App Server coding is planned. Tests use an offline peer in [`internal/testcmd/codexpeer`](../internal/testcmd/codexpeer) in place of the Codex CLI. For each CLI version, `testdata/<version>/exchange.jsonl` holds a synthetic exchange: initialization, an ephemeral thread, the MCP inventory, one tool call, token usage and the terminal turn event. The peer answers `--version` with `codex-cli <version>` and accepts only `app-server`. It writes the server frames in order and exits with status 1 when a client frame differs from the fixture.
 
 `testdata/<version>/contract.json` lists the required fields of each frame according to the CLI schema. `go test ./internal/testcmd/codexpeer` checks the fixture against this file without the CLI. It also sends the fixture's `submit_review` arguments to the factory's MCP server and requires the same input schema and acknowledgement as the fixture.
 
