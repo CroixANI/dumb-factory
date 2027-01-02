@@ -185,9 +185,9 @@ func TestArchiveEditRetry(t *testing.T) {
 
 func TestEditSessionVerifiesADataFolderReachedThroughASymlink(t *testing.T) {
 	clone, _ := gittest.NewOriginClone(t)
-	real := t.TempDir()
+	target := t.TempDir()
 	link := filepath.Join(t.TempDir(), "data")
-	if err := os.Symlink(real, link); err != nil {
+	if err := os.Symlink(target, link); err != nil {
 		t.Skipf("symbolic links are unavailable: %v", err)
 	}
 	m, err := newWorktreeManager(clone, link, "o", "r", time.Now(), 1)
