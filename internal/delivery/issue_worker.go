@@ -41,6 +41,7 @@ type issueWorker struct {
 	updates     *branchUpdater
 	pinned      *config.AgentConfig
 	reviewLimit time.Duration
+	runCodex    codexRun
 }
 
 func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) Result {

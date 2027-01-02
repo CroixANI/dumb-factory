@@ -502,7 +502,7 @@ func TestStartReportsAFailedProcessCleanup(t *testing.T) {
 				cancel()
 			}
 			err := awaitResult(t, result)
-			if !errors.Is(err, tc.want) || !errors.Is(err, errProcessCleanup) || !errors.Is(err, hostcmd.ErrSurvivors) {
+			if !errors.Is(err, tc.want) || !errors.Is(err, ErrProcessCleanup) || !errors.Is(err, hostcmd.ErrSurvivors) {
 				t.Errorf("start = %v; want %v with a process cleanup failure", err, tc.want)
 			}
 			testcmd.AssertHeartbeatStopped(t, heartbeat)
@@ -519,7 +519,7 @@ func TestCloseBoundsAServerThatSurvivesItsForcedStop(t *testing.T) {
 	result := make(chan error, 1)
 	go func() { result <- s.close() }()
 	err := awaitResult(t, result)
-	for _, want := range []error{errForcedStop, errProcessCleanup, errServerAlive, refused} {
+	for _, want := range []error{errForcedStop, ErrProcessCleanup, errServerAlive, refused} {
 		if !errors.Is(err, want) {
 			t.Errorf("close = %v, want %v", err, want)
 		}

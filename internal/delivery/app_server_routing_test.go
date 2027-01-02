@@ -3,13 +3,23 @@ package delivery
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"dumb-factory/internal/config"
+	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/hostcmd"
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/runner/codex"
+	"dumb-factory/internal/shutdown"
+	"dumb-factory/internal/store"
+	"dumb-factory/internal/testcmd"
 )
 
 type appServerEvidence struct {
@@ -454,11 +464,54 @@ func TestStoredAppServerVerdictKeepsItsBasePin(t *testing.T) {
 	}
 }
 
+func TestResumeDoesNotPublishAnAppServerCommentAfterTheBaseMoved(t *testing.T) {
+	for name, moved := range map[string]bool{"pinned base": false, "moved base": true} {
+		t.Run(name, func(t *testing.T) {
+			in := atVerdict(t)
+			reviewedBy(t, &in, runner.ProviderCodex, publishedSHA(5))
+			in.Record.Verdict.BasePinned = true
+			in.Record.Effects[0].State, in.Record.Effects[0].CommentID = store.ReviewEffectAbsent, ""
+			in.History.Comments = nil
+			in.Candidate.Evidence.BaseSHA = in.Record.Verdict.BaseSHA
+			e := newAuthEnv(t, in)
+			posts := 0
+			client := github.NewClient(func(ctx context.Context, args ...string) (string, error) {
+				if !slices.Equal(args[:min(2, len(args))], []string{"pr", "comment"}) {
+					return e.gh.run(ctx, args...)
+				}
+				posts++
+				return "", errors.New("lost response")
+			})
+			auth, err := NewResumeEvidenceAuthorizer(e.cfg, client, e.recs, ResumeTarget{Repo: "o/r", PR: in.Candidate.Number, Head: in.Candidate.Head})
+			if err != nil {
+				t.Fatal(err)
+			}
+			az, err := auth.Authorize(context.Background())
+			if err != nil || az.Decision.Action != ResumeActionPublishReview {
+				t.Fatalf("authorize = %+v, %v", az.Decision, err)
+			}
+			if moved {
+				e.gh.set(func(g *authGH) { g.base = publishedSHA(4) })
+			}
+			_, err = auth.PublishReview(context.Background(), az)
+			if !moved {
+				if posts != 1 {
+					t.Fatalf("posts with the pinned base = %d, %v", posts, err)
+				}
+				return
+			}
+			wantAuthRefusal(t, err, ResumeRefusedBase)
+			if posts != 0 {
+				t.Fatalf("posts after the base moved = %d", posts)
+			}
+		})
+	}
+}
+
 func TestResumeRejectsAMovedAppServerBaseBeforeEachAction(t *testing.T) {
 	for name, input := range map[string]func(*testing.T) ResumeInput{
-		"comment": atVerdict,
-		"Ready":   atApproval,
-		"fix":     atFix,
+		"Ready": atApproval,
+		"fix":   atFix,
 	} {
 		t.Run(name, func(t *testing.T) {
 			in := input(t)
@@ -478,6 +531,79 @@ func TestResumeRejectsAMovedAppServerBaseBeforeEachAction(t *testing.T) {
 			wantAuthRefusal(t, err, ResumeRefusedBase)
 		})
 	}
+}
+
+func survivingCodexProcess(cause error) codexRun {
+	return func(context.Context, codex.Attempt, string) (codex.Turn, codex.Report, error) {
+		return codex.Turn{}, codex.Report{}, errors.Join(cause, fmt.Errorf("%w: %w", codex.ErrProcessCleanup, hostcmd.ErrSurvivors))
+	}
+}
+
+func survivingCodexCauses() map[string]error {
+	return map[string]error{"shutdown": shutdown.ErrStopped, "failed turn": errors.New("peer closed the stream")}
+}
+
+func TestAppServerReviewHoldsTheCheckoutOfASurvivingProcess(t *testing.T) {
+	for name, cause := range survivingCodexCauses() {
+		t.Run(name, func(t *testing.T) {
+			l, gh, headless, _ := appServerLoop(t, 2)
+			t.Setenv("XDG_CACHE_HOME", t.TempDir())
+			wm, err := git.NewWorktreeManager(l.workDir, "o", "r")
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := &issueWorker{wm: wm, runCodex: survivingCodexProcess(cause)}
+			l.reviewAppServer = w.reviewAppServer
+			got := l.run(context.Background())
+			if got == reviewApproved || gh.readies != 0 || len(gh.pushes) != 0 || headless.calls != 0 {
+				t.Fatalf("outcome %v, actions %v", got, gh.actionLog)
+			}
+			var held *git.HeldError
+			if err := wm.CloseWithoutPrune(); !errors.As(err, &held) || held.Path != l.workDir {
+				t.Fatalf("the checkout is not held: %v", err)
+			}
+		})
+	}
+}
+
+func TestResumeAppServerReviewKeepsTheCheckoutOfASurvivingProcess(t *testing.T) {
+	for name, cause := range survivingCodexCauses() {
+		t.Run(name, func(t *testing.T) {
+			f, _ := newResumeAppServerFixture(t)
+			w := &issueWorker{wm: f.wm, runCodex: survivingCodexProcess(cause)}
+			f.step.appServer = w.reviewAppServer
+			res := f.run(context.Background())
+			if res.Outcome == ResumeStepDone || res.Retained == nil || res.Review != nil || res.Calls != 1 {
+				t.Fatalf("resumed review with a surviving process: %+v", res)
+			}
+			if _, err := os.Lstat(f.wtPath()); err != nil {
+				t.Fatalf("released the checkout: %v", err)
+			}
+			if err := f.wm.CloseWithoutPrune(); !errors.Is(err, git.ErrWorktreeRetained) {
+				t.Fatalf("the checkout is not held at close: %v", err)
+			}
+		})
+	}
+}
+
+func TestResumeAppServerReviewRetriesAfterAMissingExecutable(t *testing.T) {
+	f, _ := newResumeAppServerFixture(t)
+	t.Setenv("CODEX_HOME", filepath.Join(t.TempDir(), "codex home"))
+	w := &issueWorker{wm: f.wm}
+	f.step.appServer = w.reviewAppServer
+	f.step.Config.Reviewer.Model = "gpt-fixture"
+	f.step.Config.Reviewer.Binary = filepath.Join(t.TempDir(), "codex")
+	res := f.run(context.Background())
+	if !runner.IsNotStarted(res.Err) || res.Outcome != ResumeStepFailed || res.Reason != ResumeStepHarness || res.Retained != nil {
+		t.Fatalf("resumed review without an executable: %+v", res)
+	}
+	f.assertGone(f.wtPath())
+	f.step.Config.Reviewer.Binary = testcmd.Install(t, filepath.Join(t.TempDir(), "codex"), codexReviewPeerMode, `{"verdict":"approve","summary":"Synthetic approval.","comments":[]}`)
+	again := f.run(context.Background())
+	if again.Outcome != ResumeStepDone || again.Review == nil || again.Review.Verdict != runner.VerdictApprove {
+		t.Fatalf("next resume: %+v", again)
+	}
+	f.assertGone(f.wtPath())
 }
 
 func TestWorkerRoutesAppServerReviews(t *testing.T) {

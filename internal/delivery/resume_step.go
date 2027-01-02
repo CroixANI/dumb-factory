@@ -16,6 +16,7 @@ import (
 	"dumb-factory/internal/hostcmd"
 	"dumb-factory/internal/prompts"
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/runner/codex"
 	"dumb-factory/internal/shutdown"
 	"dumb-factory/internal/store"
 )
@@ -410,7 +411,7 @@ func (s *ResumeStep) harness(ctx context.Context, logger *slog.Logger, in Resume
 		switch {
 		case err == nil:
 			return true
-		case shutdown.IsStopped(err) && !errors.Is(err, errACPCommit):
+		case shutdown.IsStopped(err) && !errors.Is(err, errACPCommit) && !errors.Is(err, codex.ErrProcessCleanup):
 			logger.Info("resumed turn not started: stopped by shutdown", "role", role)
 			res.Calls--
 			res.stop(ResumeStepCanceled, ResumeStepStopRequested, err)

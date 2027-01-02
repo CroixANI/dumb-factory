@@ -202,17 +202,24 @@ func (w *issueWorker) reviewAppServer(ctx context.Context, p preparedReview) (*r
 	if err != nil {
 		return nil, &runner.NotStartedError{Err: err}
 	}
+	launcher := w.runCodex
+	if launcher == nil {
+		launcher = codex.Run
+	}
 	var result *runner.ReviewResult
 	err = w.gate.invoke(ctx, runner.ProviderCodex, roleReview, func(ctx context.Context) error {
 		ctx, cancel := context.WithTimeoutCause(ctx, w.reviewTimeout(), errAppServerDeadline)
 		defer cancel()
 		var err error
-		result, err = p.reviewAppServer(ctx, attempt, codex.Run)
+		result, err = p.reviewAppServer(ctx, attempt, launcher)
 		if err != nil && errors.Is(context.Cause(ctx), errAppServerDeadline) && !errors.Is(err, errAppServerDeadline) {
 			err = fmt.Errorf("%w after %s: %w", errAppServerDeadline, w.reviewTimeout(), err)
 		}
 		return err
 	})
+	if errors.Is(err, codex.ErrProcessCleanup) {
+		err = errors.Join(err, w.wm.Hold(p.appServer.dir, "a Codex App Server process may still run"))
+	}
 	return result, err
 }
 
