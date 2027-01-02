@@ -92,13 +92,13 @@ A timeout, a start failure, a failed process, an error that the provider reports
 
 ### Failed GitHub reads after a review
 
-The host reads the PR from GitHub again before it posts a review and before it marks an approved PR Ready. If the read fails, the host repeats its checks of the local checkout, the reviewed base and the PR up to 3 times, with waits that end within 7 seconds of the first failure. It repeats reads only. A successful read that shows another head, a changed base, a hold or any other ineligible state stops the promotion at once.
+The host reads the PR from GitHub again before it posts a review and before it marks an approved PR Ready. If the read fails, the host repeats its checks of the local checkout, the reviewed base and the PR up to 3 times, with waits that end within 7 seconds of the first failure. It repeats reads only. A successful read that shows another head, a hold or any other ineligible state stops the promotion at once and the log gives that reason. After an approval, a repeated read must also show the base that passed the conflict check.
 
 - **Recovered.** The review continues in the same round. The reviewer does not run again.
 - **Still unreadable.** The host leaves the PR unchanged. The log gives the reason `the pull request could not be read from GitHub, so the reviewed commit was not verified` and the next step.
-- **Next step for a posted approval.** The record keeps the approval and `resume` does not apply. Check that the head is still the reviewed commit, then mark the PR ready for review by hand.
+- **Next step for a posted approval.** The record keeps the approval and `resume` does not apply. Check the PR on GitHub. Mark it ready for review by hand only if its head and its base on `main` are the reviewed ones and it is a Draft without a hold label or a merge conflict. The log gives the reviewed commit and base. In any other case, inspect the PR first.
 - **Next step for a review that was not posted.** The result is not saved. Run `resume --pr <number>` to repeat the review.
-- **Repaired PR.** If the factory returned a Ready PR to Draft for a repair, it tries to hand the Draft over with a comment and `automation-stopped` instead.
+- **Repaired PR.** The factory may have returned a Ready PR to Draft for a repair. If the approval is already posted, the PR also stays unchanged and the approval is kept in a local record. If the review is not posted, the host tries to hand the Draft over with a comment and `automation-stopped`.
 
 ### ACP review recovery and rollback
 
@@ -383,7 +383,7 @@ The writer replaces a damaged file, including a file larger than 4 MiB, and rebu
 |---|---|
 | `draining_since` | UTC time of the first shutdown signal. Kept in the final `stopped` state. |
 | `folder` | Absolute path of the checkout in which the factory runs. |
-| `owner_prs` | Open PRs that a person must continue. `prs` lists them with `number`, `url`, `title`, `issue_number`, `status` (`human_review_required` or `resume_required`), `reason`, `hold_labels`, `resumable`, `approved`, `checked_at` and `evidence`. `approved` means that the review record holds a posted approval of the current head and base, and the PR has no hold label or known merge conflict. `checked_at` is the time of the last completed resume check; `resumable` ends 5 minutes after it. `evidence` is a fingerprint of the PR state that the answer belongs to. `observed_at` is the time of the last successful GitHub read. `failed_at` is present while the latest read failed. An entry without `reason` has an unknown reason. See [Dashboard](dashboard.md). |
+| `owner_prs` | Open PRs that a person must continue. `prs` lists them with `number`, `url`, `title`, `issue_number`, `status` (`human_review_required` or `resume_required`), `reason`, `hold_labels`, `resumable`, `approved`, `checked_at` and `evidence`. `approved` means that the review record holds a posted approval of the current head and base, the PR targets `main`, and it has no hold label or known merge conflict. A record without the reviewed base does not count. `checked_at` is the time of the last completed resume check; `resumable` ends 5 minutes after it. `evidence` is a fingerprint of the PR state that the answer belongs to. `observed_at` is the time of the last successful GitHub read. `failed_at` is present while the latest read failed. An entry without `reason` has an unknown reason. See [Dashboard](dashboard.md). |
 | `tool_versions` | Versions read at startup, in the order `git`, `gh`, then each distinct coder and reviewer binary. Each entry has `name` (the program as configured) and `version` (the first line of `--version`, or `unknown`). The `resume` and `archive` commands do not write it. See [Tested tool versions](tool-setup.md#tested-tool-versions). |
 | `today.day` | UTC date of the summary, for example `2026-12-27`. |
 | `today.runs` | Runs started that day: `total` and the counts `running`, `succeeded`, `failed`, `escalated`, `interrupted` and `other`. |

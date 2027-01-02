@@ -279,7 +279,7 @@ func releasedByPerson(rec store.ReviewRecord) bool {
 func approvalStands(pr github.OpenPR, rec store.ReviewRecord) bool {
 	v := rec.Verdict
 	if rec.Phase != store.ReviewPhaseVerdict || v == nil || v.Verdict != store.ReviewVerdictApprove || rec.Escalation != nil || rec.ResumeHandoff != nil ||
-		!strings.EqualFold(pr.HeadSHA, rec.HeadSHA) || v.BaseSHA != "" && v.BaseSHA != pr.BaseSHA || pr.Mergeable == github.MergeableConflicting {
+		!strings.EqualFold(pr.HeadSHA, rec.HeadSHA) || pr.BaseRef != "main" || v.BaseSHA == "" || v.BaseSHA != pr.BaseSHA || pr.Mergeable == github.MergeableConflicting {
 		return false
 	}
 	return slices.ContainsFunc(rec.Effects, func(e store.ReviewEffect) bool {

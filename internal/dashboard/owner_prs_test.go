@@ -58,11 +58,11 @@ func TestOwnerPRsComeFirstInEveryView(t *testing.T) {
 		}
 		requireAll(t, mode+" waiting", waiting, "1 PR waiting for merge.", "4 PRs need you", "read from GitHub")
 		requireAll(t, mode+" limit card", ownerCard(t, waiting, "41"), "Human review required", "Add search", "Reason: review limit reached (3/3)",
-			`href="https://github.com/o/r/issues/31"`, `href="https://github.com/o/r/pull/41"`, "Fix the PR by hand.")
+			`href="https://github.com/o/r/issues/31"`, `href="https://github.com/o/r/pull/41"`, "Check the PR on GitHub, then fix or finish it by hand.")
 		requireAll(t, mode+" failure card", ownerCard(t, waiting, "47"), "Reason: reviewer failed", "<code>dumb-factory resume --pr 47</code>")
 		requireAll(t, mode+" resume card", ownerCard(t, waiting, "45"), "Resume required", "Reason: the review has not started", "<code>dumb-factory resume --pr 45</code>")
 		unknown := ownerCard(t, waiting, "44")
-		requireAll(t, mode+" unknown card", unknown, `Reason: <span class="unknown">unknown</span>`, "Fix the PR by hand.")
+		requireAll(t, mode+" unknown card", unknown, `Reason: <span class="unknown">unknown</span>`, "Check the PR on GitHub, then fix or finish it by hand.")
 		for _, card := range []string{unknown, ownerCard(t, waiting, "41")} {
 			if strings.Contains(card, "resume --pr") {
 				t.Errorf("%s: a card offers a resume that does not apply: %s", mode, card)
@@ -83,8 +83,8 @@ func TestApprovedDraftCardNamesTheManualStep(t *testing.T) {
 	for mode, page := range pages {
 		waiting := dashboardSection(t, page, "waiting")
 		card := ownerCard(t, waiting, "48")
-		requireAll(t, mode, card, "Reason: the review approved the PR, but it is still a Draft", "Check the PR on GitHub, then mark it ready for review by hand.")
-		if strings.Contains(card, "resume --pr") || strings.Contains(card, "Fix the PR") {
+		requireAll(t, mode, card, "Reason: the review approved the PR, but it is still a Draft", "Mark it ready for review by hand only if its head and base are still the reviewed ones and it is a Draft without a hold label or a merge conflict.")
+		if strings.Contains(card, "resume --pr") || strings.Contains(card, "fix or finish it") {
 			t.Errorf("%s: the card names a step that does not apply: %s", mode, card)
 		}
 		requireAll(t, mode+" resumable", ownerCard(t, waiting, "49"), "<code>dumb-factory resume --pr 49</code>")
@@ -163,7 +163,7 @@ func TestHeldPRInASlotHasOneCard(t *testing.T) {
 		if strings.Count(page, `data-owner-pr="46"`) != 1 || strings.Contains(page, `id="waiting"`) {
 			t.Fatalf("%s: the PR does not have exactly one card", mode)
 		}
-		requireAll(t, mode+" slot", dashboardSection(t, page, "active"), "is-held", `data-owner-pr="46"`, "Human review required", "Reason: &lt;b&gt;", "Fix the PR by hand.")
+		requireAll(t, mode+" slot", dashboardSection(t, page, "active"), "is-held", `data-owner-pr="46"`, "Human review required", "Reason: &lt;b&gt;", "Check the PR on GitHub, then fix or finish it by hand.")
 		requireAll(t, mode+" attention", dashboardSection(t, page, "attention"), `data-count="1"`, "1 PR needs you", `href="`+prURL+`"`)
 	}
 }

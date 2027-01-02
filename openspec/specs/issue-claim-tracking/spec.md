@@ -182,6 +182,11 @@ Background monitoring SHALL use existing backoff and exclusive ownership. Its on
 - **AND** one listing of open PRs SHALL confirm the claim if it shows the previous or the pushed head
 - **AND** it SHALL write nothing to a PR that is closed, merged, held or no longer a Draft, or to a PR that has a background monitor and no verified claim on its issue
 
+#### Scenario: Repaired PR unreadable after its approval was posted
+- **WHEN** the host returned the PR to Draft for a repair, posted the approval of the repaired head, and the bounded reads before Ready all fail
+- **THEN** it SHALL leave the PR unchanged, without a handoff comment or the `automation-stopped` label
+- **AND** it SHALL keep the approval in a local review record and report locally that the reviewed commit was not verified
+
 #### Scenario: Cancellation and restart
 - **WHEN** shutdown occurs with waiting or queued work
 - **THEN** monitors stop, pending work starts no new coder and active workers drain before repository ownership is released

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
@@ -36,6 +37,7 @@ func newApprovalReadback(t *testing.T, afterPosts int, onRead func(read int, s *
 	a.conflicts = e.repairer(a.prURL)
 	a.snapshot = func(ctx context.Context, repo, prURL string) (github.PRSnapshot, error) {
 		s, err := a.gh.snapshot(ctx, repo, prURL)
+		s.BaseSHA = testBaseSHA
 		if a.rev.calls == 0 || len(a.gh.comments) != a.afterPosts || a.gh.readies != 0 {
 			return s, err
 		}
@@ -118,8 +120,14 @@ func TestApprovalWithUnreadablePRIsKeptWithoutClaimingAHeadChange(t *testing.T) 
 	if want := len(previousHeadRetryDelays); a.reads != want+1 || len(a.sleeps) != want {
 		t.Errorf("reads=%d waits=%v, want %d bounded retries", a.reads, a.sleeps, want)
 	}
-	if log := logText(a.log); !strings.Contains(log, "mark it ready for review by hand") || strings.Contains(log, "run resume --pr") {
+	log := logText(a.log)
+	if !strings.Contains(log, "mark it ready for review by hand only after a fresh check") || strings.Contains(log, "run resume --pr") {
 		t.Errorf("the log does not name the manual recovery:\n%s", log)
+	}
+	for _, want := range []string{"reviewed head and base", "Draft status", "no hold label", "no merge conflict", "otherwise inspect the PR", "checked_base_sha=" + testBaseSHA} {
+		if !strings.Contains(log, want) {
+			t.Errorf("the advice does not name %q:\n%s", want, log)
+		}
 	}
 }
 
@@ -193,17 +201,22 @@ func TestApprovalReadbackRefusesChangedOrBlockedPR(t *testing.T) {
 		name   string
 		change func(s *github.PRSnapshot)
 		want   reviewOutcome
+		reason escalationReason
+		detail string
 	}{
-		{"head changed", func(s *github.PRSnapshot) { s.HeadSHA = publishedSHA(3) }, reviewEscalated},
-		{"retargeted", func(s *github.PRSnapshot) { s.BaseRefName = "release" }, reviewEscalated},
-		{"other branch", func(s *github.PRSnapshot) { s.HeadRefName = "feat/other" }, reviewEscalated},
-		{"human hold", func(s *github.PRSnapshot) { s.Labels = []string{needsHumanReviewLabel} }, reviewEscalated},
-		{"automation stopped", func(s *github.PRSnapshot) { s.Labels = []string{automationStoppedLabel} }, reviewEscalated},
-		{"labels incomplete", func(s *github.PRSnapshot) { s.LabelsComplete = false }, reviewEscalated},
-		{"already Ready", func(s *github.PRSnapshot) { s.IsDraft = false }, reviewEscalated},
-		{"identity unverified", func(s *github.PRSnapshot) { s.URLVerified = false }, reviewEscalated},
-		{"merged", func(s *github.PRSnapshot) { s.State = "MERGED" }, reviewMerged},
-		{"closed", func(s *github.PRSnapshot) { s.State = "CLOSED" }, reviewClosed},
+		{"head changed", func(s *github.PRSnapshot) { s.HeadSHA = publishedSHA(3) }, reviewEscalated, headChanged, publishedSHA(3)},
+		{"base moved", func(s *github.PRSnapshot) { s.BaseSHA = publishedSHA(5) }, reviewEscalated, prWriteBlocked, "reviewed base changed"},
+		{"base moved into a conflict", func(s *github.PRSnapshot) { s.BaseSHA, s.Mergeable = publishedSHA(5), github.MergeableConflicting }, reviewEscalated, prWriteBlocked, "reviewed base changed"},
+		{"base unknown", func(s *github.PRSnapshot) { s.BaseSHA = "" }, reviewEscalated, prWriteBlocked, "reviewed base changed"},
+		{"retargeted", func(s *github.PRSnapshot) { s.BaseRefName = "release" }, reviewEscalated, prWriteBlocked, "source, base or head unverified"},
+		{"other branch", func(s *github.PRSnapshot) { s.HeadRefName = "feat/other" }, reviewEscalated, prWriteBlocked, "source, base or head unverified"},
+		{"human hold", func(s *github.PRSnapshot) { s.Labels = []string{needsHumanReviewLabel} }, reviewEscalated, prWriteBlocked, "automation held"},
+		{"automation stopped", func(s *github.PRSnapshot) { s.Labels = []string{automationStoppedLabel} }, reviewEscalated, prWriteBlocked, "automation held"},
+		{"labels incomplete", func(s *github.PRSnapshot) { s.LabelsComplete = false }, reviewEscalated, prWriteBlocked, "labels incomplete"},
+		{"already Ready", func(s *github.PRSnapshot) { s.IsDraft = false }, reviewEscalated, prWriteBlocked, "expected Draft status"},
+		{"identity unverified", func(s *github.PRSnapshot) { s.URLVerified = false }, reviewEscalated, prWriteBlocked, "identity unverified"},
+		{"merged", func(s *github.PRSnapshot) { s.State = "MERGED" }, reviewMerged, "", ""},
+		{"closed", func(s *github.PRSnapshot) { s.State = "CLOSED" }, reviewClosed, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := newApprovalReadback(t, 1, func(read int, s *github.PRSnapshot) error {
@@ -216,9 +229,12 @@ func TestApprovalReadbackRefusesChangedOrBlockedPR(t *testing.T) {
 			if got := a.run(context.Background()); got != tc.want {
 				t.Fatalf("outcome = %v, want %v", got, tc.want)
 			}
-			if a.gh.readies != 0 || a.rev.calls != 1 || len(a.sleeps) != 1 || a.escalation == publishedUnread {
+			if a.gh.readies != 0 || a.rev.calls != 1 || len(a.sleeps) != 1 || a.escalation != tc.reason {
 				t.Errorf("readies=%d reviews=%d waits=%v reason=%q, want a refusal from the first successful read",
 					a.gh.readies, a.rev.calls, a.sleeps, a.escalation)
+			}
+			if log := logText(a.log); !strings.Contains(log, tc.detail) {
+				t.Errorf("the log does not name %q:\n%s", tc.detail, log)
 			}
 			for _, c := range a.gh.comments {
 				if strings.Count(c, "**Verdict:**") != 0 && c != a.gh.comments[0] {
@@ -331,44 +347,199 @@ func TestApprovalReadbackDoesNotRetryARefusedClaim(t *testing.T) {
 	}
 }
 
-func TestRepairedApprovalWithUnreadablePRIsHandedOver(t *testing.T) {
+func TestRepairedApprovalWithUnreadablePRStaysUnchanged(t *testing.T) {
 	limit := len(previousHeadRetryDelays) + 1
 	for _, tc := range []struct {
 		name     string
 		failures int
 		head     string
-		want     escalationReason
-		writes   int
 	}{
-		{"readable for the handoff", limit, publishedSHA(0), publishedUnread, 1},
-		{"head changed by then", limit, publishedSHA(3), headChanged, 1},
-		{"still unreadable", 100, publishedSHA(0), publishedUnread, 0},
+		{"readable afterwards", limit, publishedSHA(0)},
+		{"head changed by then", limit, publishedSHA(3)},
+		{"still unreadable", 100, publishedSHA(0)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			a := newApprovalReadback(t, 1, nil)
-			a.repaired = true
-			a.conflicts.expectedHead = publishedSHA(0)
-			a.conflicts.sleep = noWait
-			failures := 0
+			a := newRepairedReadback(t, 1)
+			reads := 0
+			a.onRead = func(_ int, s *github.PRSnapshot) error {
+				if reads++; reads <= tc.failures {
+					return errSnapshotTimeout
+				}
+				s.HeadSHA = tc.head
+				return nil
+			}
+			action := reviewRepair(context.Background(), a.logger, a.conflicts, true, func() *reviewLoop { return a.reviewLoop })
+			if action != (conflictAction{stop: true, outcome: monitorEscalated}) || a.escalation != publishedUnread {
+				t.Fatalf("action = %+v (%s), want a local stop", action, a.escalation)
+			}
+			a.assertUnpromoted(t)
+			if reads != limit {
+				t.Errorf("reads = %d, want %d", reads, limit)
+			}
+			rec := a.load(t)
+			wantPhase(t, "after the stop", rec, store.ReviewPhaseVerdict, 1, publishedSHA(0), "")
+			if rec.Verdict.Verdict != store.ReviewVerdictApprove || rec.Escalation != nil || rec.ReconciliationCandidate() {
+				t.Errorf("record = %+v, want the approval without a claim of coverage", rec)
+			}
+			if log := logText(a.log); !strings.Contains(log, "mark it ready for review by hand only after a fresh check") {
+				t.Errorf("the log does not name the manual recovery:\n%s", log)
+			}
+			pr := github.OpenPR{Number: 9, URL: a.prURL, HeadRef: a.branch, HeadSHA: publishedSHA(0), BaseRef: "main", BaseSHA: testBaseSHA, Draft: true, ViewerAuthored: true}
+			owned := collectOwnerPRs(OwnerPROptions{Records: a.recs, MaxRounds: 3, Resume: func(context.Context, ResumeTarget) error {
+				return resumeRefuse(ResumeRefusedRecord, "no coverage")
+			}}, pr)
+			if len(owned) != 1 || owned[0].Approved || owned[0].Resumable || owned[0].Status != store.OwnerPRHumanReview {
+				t.Errorf("dashboard entry = %+v, want a PR to inspect by hand", owned)
+			}
+		})
+	}
+}
+
+func newRepairedReadback(t *testing.T, afterPosts int) *approvalReadback {
+	t.Helper()
+	a := newApprovalReadback(t, afterPosts, nil)
+	a.repaired, a.checkpoint, a.records = true, nil, a.recs
+	a.conflicts.expectedHead = publishedSHA(0)
+	a.conflicts.sleep = noWait
+	return a
+}
+
+func TestOtherStopsOfARepairedPRAreHandedOver(t *testing.T) {
+	limit := len(previousHeadRetryDelays) + 1
+	for _, tc := range []struct {
+		name       string
+		afterPosts int
+		failures   int
+		change     func(s *github.PRSnapshot)
+		want       escalationReason
+		writes     int
+	}{
+		{"unreadable before the review comment", 0, limit, func(*github.PRSnapshot) {}, publishedUnread, 1},
+		{"base moved after the approval", 1, 1, func(s *github.PRSnapshot) { s.BaseSHA = publishedSHA(5) }, repairUnconfirmed, 1},
+		{"head moved after the approval", 1, 1, func(s *github.PRSnapshot) { s.HeadSHA = publishedSHA(3) }, headChanged, 1},
+		{"held after the approval", 1, 1, func(s *github.PRSnapshot) { s.Labels = []string{needsHumanReviewLabel} }, repairUnconfirmed, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newRepairedReadback(t, tc.afterPosts)
+			a.onRead = failFirstReads(tc.failures)
 			inner := a.snapshot
 			a.snapshot = func(ctx context.Context, repo, prURL string) (github.PRSnapshot, error) {
-				if len(a.gh.comments) == 0 {
-					return inner(ctx, repo, prURL)
+				s, err := inner(ctx, repo, prURL)
+				if a.rev.calls > 0 && len(a.gh.comments) >= tc.afterPosts {
+					tc.change(&s)
 				}
-				if failures < tc.failures {
-					failures++
-					return github.PRSnapshot{}, errSnapshotTimeout
-				}
-				return draftSnapshot(tc.head), nil
+				return s, err
 			}
 			if got := a.run(context.Background()); got != reviewEscalated || a.escalation != tc.want {
 				t.Fatalf("outcome = %v (%s), want %s", got, a.escalation, tc.want)
 			}
-			if a.gh.readies != 0 || a.rev.calls != 1 || len(a.gh.labels) != tc.writes || len(a.gh.comments) != 1+tc.writes {
+			if a.gh.readies != 0 || a.rev.calls != 1 || len(a.gh.labels) != tc.writes || len(a.gh.comments) != tc.afterPosts+tc.writes {
 				t.Fatalf("readies=%d reviews=%d labels=%v comments=%q", a.gh.readies, a.rev.calls, a.gh.labels, a.gh.comments)
 			}
-			if tc.writes > 0 && !strings.Contains(a.gh.comments[1], string(tc.want)) {
-				t.Errorf("handoff = %q, want %q", a.gh.comments[1], tc.want)
+			if tc.writes > 0 && !strings.Contains(a.gh.comments[tc.afterPosts], string(tc.want)) {
+				t.Errorf("handoff = %q, want %q", a.gh.comments[tc.afterPosts], tc.want)
+			}
+		})
+	}
+}
+
+func newHeadlessReadback(t *testing.T, provider string) (*approvalReadback, string) {
+	t.Helper()
+	fixture := pinnedReviewFixture(t)
+	a := newApprovalReadback(t, 1, failFirstReads(1))
+	a.prepareReview, a.reviewerCfg.Provider = nil, provider
+	a.workDir, a.gh.initialHead = fixture.workDir, fixture.head
+	e := newRepairEnv(fixture.head)
+	e.draft = true
+	a.conflicts = e.repairer(a.prURL)
+	a.conflicts.workDir = a.workDir
+	a.conflicts.refreshMain = func(ctx context.Context) (string, error) {
+		return git.NewChecker(nil).ResolveCommit(ctx, a.workDir, reviewBaseRef)
+	}
+	a.conflicts.check = git.NewChecker(nil).CheckMergeAgainst
+	return a, gitFixture(t, a.workDir, "rev-parse", reviewBaseRef)
+}
+
+func TestHeadlessApprovalReadbackBindsTheCheckedBase(t *testing.T) {
+	for _, provider := range []string{runner.ProviderClaude, runner.ProviderCodex} {
+		for _, tc := range []struct {
+			name     string
+			advanced bool
+			onRetry  func(a *approvalReadback, s *github.PRSnapshot, next string)
+			onSleep  func(t *testing.T, a *approvalReadback, next string)
+			want     reviewOutcome
+			reason   escalationReason
+		}{
+			{"unchanged base", false, nil, nil, reviewApproved, ""},
+			{"main advanced before the conflict check", true, nil, nil, reviewApproved, ""},
+			{"published base moved", false, func(_ *approvalReadback, s *github.PRSnapshot, next string) { s.BaseSHA = next }, nil, reviewEscalated, prWriteBlocked},
+			{"published base moved into a conflict", false, func(_ *approvalReadback, s *github.PRSnapshot, next string) {
+				s.BaseSHA, s.Mergeable = next, github.MergeableConflicting
+			}, nil, reviewEscalated, prWriteBlocked},
+			{"local base moved", false, nil, func(t *testing.T, a *approvalReadback, next string) {
+				reviewGit(t, a.workDir, "update-ref", reviewBaseRef, next)
+			}, reviewEscalated, prWriteBlocked},
+			{"retargeted at the same commit", false, func(_ *approvalReadback, s *github.PRSnapshot, _ string) { s.BaseRefName = "release" }, nil, reviewEscalated, prWriteBlocked},
+		} {
+			t.Run(provider+"/"+tc.name, func(t *testing.T) {
+				a, base := newHeadlessReadback(t, provider)
+				next := gitFixture(t, a.workDir, "commit-tree", base+"^{tree}", "-p", base, "-m", "next main")
+				published := base
+				if tc.advanced {
+					published = next
+					a.rev.onCall = func() { reviewGit(t, a.workDir, "update-ref", reviewBaseRef, next) }
+				}
+				a.onRead = func(read int, s *github.PRSnapshot) error {
+					if s.BaseSHA = published; read > 1 && tc.onRetry != nil {
+						tc.onRetry(a, s, next)
+					}
+					return failFirstReads(1)(read, s)
+				}
+				if tc.onSleep != nil {
+					a.onSleep = func() { tc.onSleep(t, a, next) }
+				}
+				readies := 0
+				if tc.want == reviewApproved {
+					readies = 1
+				}
+				if got := a.run(context.Background()); got != tc.want || a.escalation != tc.reason {
+					t.Fatalf("outcome = %v (%s), want %v (%s)\n%s", got, a.escalation, tc.want, tc.reason, logText(a.log))
+				}
+				if a.gh.readies != readies || a.rev.calls != 1 || len(a.gh.comments) != 1 || len(a.sleeps) != 1 {
+					t.Errorf("readies=%d reviews=%d comments=%d waits=%v", a.gh.readies, a.rev.calls, len(a.gh.comments), a.sleeps)
+				}
+				if tc.want == reviewApproved {
+					return
+				}
+				if rec := a.load(t); rec.Verdict == nil || rec.Verdict.BaseSHA != base || rec.Verdict.Provider != provider {
+					t.Errorf("verdict = %+v, want the reviewed base %s", rec.Verdict, base)
+				}
+			})
+		}
+	}
+}
+
+func TestHeadlessApprovalOnExhaustionIsProvenForTheReviewedBaseOnly(t *testing.T) {
+	for _, provider := range []string{runner.ProviderClaude, runner.ProviderCodex} {
+		t.Run(provider, func(t *testing.T) {
+			a, base := newHeadlessReadback(t, provider)
+			a.onRead = failFirstReads(100)
+			if got := a.run(context.Background()); got != reviewEscalated || a.escalation != publishedUnread {
+				t.Fatalf("outcome = %v (%s), want the unread stop", got, a.escalation)
+			}
+			a.assertUnpromoted(t)
+			pr := github.OpenPR{Number: 9, URL: a.prURL, HeadRef: a.branch, HeadSHA: a.gh.initialHead, BaseRef: "main", BaseSHA: base, Draft: true, ViewerAuthored: true}
+			moved, retargeted := pr, pr
+			moved.BaseSHA, retargeted.BaseRef = publishedSHA(5), "release"
+			for want, prs := range map[bool][]github.OpenPR{true: {pr}, false: {moved, retargeted}} {
+				for _, pr := range prs {
+					owned := collectOwnerPRs(OwnerPROptions{Records: a.recs, MaxRounds: 3, Resume: func(context.Context, ResumeTarget) error {
+						return resumeRefuse(ResumeRefusedRecord, "not resumable")
+					}}, pr)
+					if len(owned) != 1 || owned[0].Approved != want {
+						t.Errorf("base %s %s: dashboard entry = %+v, want approved %v", pr.BaseRef, pr.BaseSHA, owned, want)
+					}
+				}
 			}
 		})
 	}

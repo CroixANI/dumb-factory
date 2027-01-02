@@ -111,6 +111,7 @@ type conflictRepairer struct {
 	logger          *slog.Logger
 
 	head               string
+	checkedBase        string
 	verifiedRepairHead string
 	failure            escalationReason
 	ended              monitorOutcome
@@ -206,7 +207,7 @@ func (r *conflictRepairer) ensureClean(ctx context.Context, beforeRepair func(ct
 			logger.Error("checkout no longer matches the factory head", "expected", r.expectedHead, "local_head", mc.HeadSHA)
 			return r.fail(conflictUnsafe)
 		}
-		r.head = mc.HeadSHA
+		r.head, r.checkedBase = mc.HeadSHA, mc.BaseSHA
 		if !mc.Conflict {
 			if r.pendingPush {
 				if res := r.publish(ctx, r.verifiedRepairHead); res != gateRepaired {

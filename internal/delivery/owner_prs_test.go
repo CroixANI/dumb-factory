@@ -233,6 +233,16 @@ func TestOwnerPRHintAgreesWithResume(t *testing.T) {
 		in.Record.ResumedApproval = true
 		return in
 	}
+	provenApproval := func(t *testing.T) ResumeInput {
+		in := atApproval(t)
+		in.Record.Verdict.BaseSHA, in.Candidate.Evidence.BaseSHA = decG, decG
+		return in
+	}
+	repairedApproval := func(t *testing.T) ResumeInput {
+		in := provenApproval(t)
+		in.Record.Coverage, in.Record.Effects = store.ReviewCoverageNone, nil
+		return in
+	}
 	readyAbsent := func(t *testing.T) ResumeInput {
 		in := atReady(t)
 		in.Record.Effects[1].State = store.ReviewEffectAbsent
@@ -259,7 +269,9 @@ func TestOwnerPRHintAgreesWithResume(t *testing.T) {
 		{name: "fix kept locally", base: atPreservedPush, status: store.OwnerPRResume, reason: "the fix after review round 1 did not finish", resumable: true},
 		{name: "fix published", base: landed, status: store.OwnerPRResume, reason: "review round 2 has not started", resumable: true},
 		{name: "approved by a resumed review", base: resumedApproval, status: store.OwnerPRResume, reason: "the review approved the PR, but it is still a Draft", resumable: true},
-		{name: "approved without a resume", base: atApproval, status: store.OwnerPRHumanReview, reason: "the review approved the PR, but it is still a Draft"},
+		{name: "approved without a resume", base: atApproval, status: store.OwnerPRHumanReview, reason: reasonNoResume},
+		{name: "approved on the recorded base", base: provenApproval, status: store.OwnerPRHumanReview, reason: "the review approved the PR, but it is still a Draft"},
+		{name: "approved after a repair", base: repairedApproval, status: store.OwnerPRHumanReview, reason: reasonNoResume},
 		{name: "Ready not written", base: readyAbsent, status: store.OwnerPRHumanReview, reason: reasonNoResume},
 		{name: "Ready outcome unknown", base: atReady, status: store.OwnerPRHumanReview, reason: reasonNoResume},
 		{name: "push outcome unknown", base: atPush, status: store.OwnerPRHumanReview, reason: reasonNoResume},
@@ -297,8 +309,10 @@ func TestOwnerPRNamesAnApprovalOnlyWhileItStands(t *testing.T) {
 		approved bool
 	}{
 		{"unchanged", func(*ResumeInput, *github.OpenPR) {}, true},
-		{"reviewed base unchanged", func(in *ResumeInput, pr *github.OpenPR) { in.Record.Verdict.BaseSHA, pr.BaseSHA = decG, decG }, true},
-		{"reviewed base moved", func(in *ResumeInput, pr *github.OpenPR) { in.Record.Verdict.BaseSHA, pr.BaseSHA = decG, decB }, false},
+		{"reviewed base moved", func(_ *ResumeInput, pr *github.OpenPR) { pr.BaseSHA = decB }, false},
+		{"retargeted at the same base commit", func(_ *ResumeInput, pr *github.OpenPR) { pr.BaseRef = "release" }, false},
+		{"no recorded base", func(in *ResumeInput, _ *github.OpenPR) { in.Record.Verdict.BaseSHA = "" }, false},
+		{"no base anywhere", func(in *ResumeInput, pr *github.OpenPR) { in.Record.Verdict.BaseSHA, pr.BaseSHA = "", "" }, false},
 		{"head moved", func(_ *ResumeInput, pr *github.OpenPR) { pr.HeadSHA = decB }, false},
 		{"conflicting", func(_ *ResumeInput, pr *github.OpenPR) { pr.Mergeable = github.MergeableConflicting }, false},
 		{"held", func(_ *ResumeInput, pr *github.OpenPR) { pr.Labels = append(pr.Labels, handoffHold) }, false},
@@ -309,6 +323,7 @@ func TestOwnerPRNamesAnApprovalOnlyWhileItStands(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			in := atApproval(t)
 			pr := openPRFrom(in)
+			in.Record.Verdict.BaseSHA, pr.BaseSHA = decG, decG
 			tc.change(&in, &pr)
 			got := classify(t, &in.Record, pr)
 			if len(got) != 1 || got[0].Approved != tc.approved || got[0].Resumable || got[0].Status != store.OwnerPRHumanReview {
@@ -352,7 +367,7 @@ func TestOwnerPRHintCoversEveryResumeCheckpoint(t *testing.T) {
 	}
 	movedBase := func(t *testing.T) ResumeInput {
 		in := atVerdict(t)
-		in.Record.Verdict.BaseSHA = decG
+		reviewedBy(t, &in, runner.ProviderAntigravity, decG)
 		in.Candidate.Evidence.BaseSHA = decB
 		return in
 	}

@@ -30,6 +30,7 @@ type preparedReview struct {
 	prompt    string
 	inventory *acpInventory
 	head      string
+	base      string
 }
 
 func (l *reviewLoop) prepareAssignment(ctx context.Context, a reviewAssignment, agent config.AgentConfig) (preparedReview, error) {
@@ -98,7 +99,11 @@ func (p preparedReview) run(ctx context.Context, a reviewAssignment, snapshot sn
 				return nil, &runner.NotStartedError{Err: errors.Join(err, ctx.Err())}
 			}
 		}
-		return headless(p.agent, a.round).Review(ctx, p.prompt, a.workDir)
+		result, err := headless(p.agent, a.round).Review(ctx, p.prompt, a.workDir)
+		if err == nil && result != nil && p.base != "" {
+			result.BaseSHA, result.BaseMayAdvance = p.base, true
+		}
+		return result, err
 	}
 	if reviewACP == nil || snapshot == nil {
 		return nil, errors.New("ACP review unavailable")
