@@ -186,7 +186,7 @@ Manual runs, cancellations and setup failures do not open issues.
 The same workflow runs the full suite with `-count=1` and without `-race` on
 `macos-latest` and `windows-latest`. On each system one job tests every package
 except `internal/delivery`. `internal/delivery` runs in parts through
-`scripts/testshard`: 4 parts on macOS and 12 on Windows. Process start-up is
+`scripts/testshard`: 4 parts on macOS and 16 on Windows. Process start-up is
 slower on these runners, and the whole package does not fit in the 10-minute
 `go test` limit. Each job lists its failing tests and packages in the job
 summary. These jobs are not required checks, and their failures do not open or

@@ -52,18 +52,22 @@ jobs:
           - {os: macos-latest, part: delivery 3/4}
           - {os: macos-latest, part: delivery 4/4}
           - {os: windows-latest, part: other packages}
-          - {os: windows-latest, part: delivery 1/12}
-          - {os: windows-latest, part: delivery 2/12}
-          - {os: windows-latest, part: delivery 3/12}
-          - {os: windows-latest, part: delivery 4/12}
-          - {os: windows-latest, part: delivery 5/12}
-          - {os: windows-latest, part: delivery 6/12}
-          - {os: windows-latest, part: delivery 7/12}
-          - {os: windows-latest, part: delivery 8/12}
-          - {os: windows-latest, part: delivery 9/12}
-          - {os: windows-latest, part: delivery 10/12}
-          - {os: windows-latest, part: delivery 11/12}
-          - {os: windows-latest, part: delivery 12/12}
+          - {os: windows-latest, part: delivery 1/16}
+          - {os: windows-latest, part: delivery 2/16}
+          - {os: windows-latest, part: delivery 3/16}
+          - {os: windows-latest, part: delivery 4/16}
+          - {os: windows-latest, part: delivery 5/16}
+          - {os: windows-latest, part: delivery 6/16}
+          - {os: windows-latest, part: delivery 7/16}
+          - {os: windows-latest, part: delivery 8/16}
+          - {os: windows-latest, part: delivery 9/16}
+          - {os: windows-latest, part: delivery 10/16}
+          - {os: windows-latest, part: delivery 11/16}
+          - {os: windows-latest, part: delivery 12/16}
+          - {os: windows-latest, part: delivery 13/16}
+          - {os: windows-latest, part: delivery 14/16}
+          - {os: windows-latest, part: delivery 15/16}
+          - {os: windows-latest, part: delivery 16/16}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
