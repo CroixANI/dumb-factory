@@ -29,6 +29,7 @@ type preparedReview struct {
 	agent     config.AgentConfig
 	prompt    string
 	inventory *acpInventory
+	appServer *appServerRevision
 	head      string
 }
 
