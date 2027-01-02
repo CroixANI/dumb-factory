@@ -149,6 +149,7 @@ type client struct {
 	frames      chan frame
 	next        int
 	session     string
+	model       string
 	expected    []configOption
 	policy      sessionPolicy
 	checkout    os.FileInfo
@@ -178,27 +179,51 @@ func (c *client) finishPermissions() {
 	}
 }
 
-func (c *client) send(msg object) error {
+func encodeFrame(msg object) ([]byte, error) {
 	msg["jsonrpc"] = "2.0"
 	data, err := json.Marshal(msg)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(data) >= maxFrame {
-		return errors.New("oversized ACP request")
+		return nil, errors.New("oversized ACP request")
 	}
-	_, err = c.input.Write(append(data, '\n'))
+	return append(data, '\n'), nil
+}
+
+func (c *client) send(msg object) error {
+	data, err := encodeFrame(msg)
+	if err != nil {
+		return err
+	}
+	_, err = c.input.Write(data)
 	return err
+}
+
+func (c *client) submitPrompt(msg object) error {
+	data, err := encodeFrame(msg)
+	if err != nil {
+		return err
+	}
+	if err := launch.Admit(c.ctx, func() error { return nil }); err != nil {
+		return err
+	}
+	if _, err := c.input.Write(data); err != nil {
+		return err
+	}
+	launch.Called(c.ctx)
+	return nil
 }
 
 func (c *client) call(method string, params object, result any) error {
 	c.report.Attempt.FailurePhase = method
 	c.next++
-	if err := c.send(object{"id": c.next, "method": method, "params": params}); err != nil {
-		return err
-	}
+	send := c.send
 	if method == "session/prompt" {
-		launch.Called(c.ctx)
+		send = c.submitPrompt
+	}
+	if err := send(object{"id": c.next, "method": method, "params": params}); err != nil {
+		return err
 	}
 	for {
 		select {
@@ -224,7 +249,7 @@ func (c *client) call(method string, params object, result any) error {
 						c.report.usage(failure.Data.Usage, failure.Data.Cost)
 					}
 					if providerQuota(f.Error) {
-						return &runner.QuotaError{Provider: runner.ProviderAntigravity, Role: c.policy.role(), Reason: runner.QuotaReasonUsageLimit, ObservedAt: time.Now()}
+						return &runner.QuotaError{Provider: runner.ProviderAntigravity, Role: c.policy.role(), Model: c.model, Reason: runner.QuotaReasonUsageLimit, ObservedAt: time.Now()}
 					}
 				}
 				if f.Error != nil || len(f.Result) == 0 || f.Result[0] != '{' {
@@ -294,6 +319,7 @@ func (c *client) validateUpdate(f frame) error {
 		if len(c.expected) > 0 && !c.effectiveSettings(p.Update.settings) {
 			return errors.New("ACP effective settings changed")
 		}
+		c.useModel(p.Update.settings)
 	case "available_commands_update", "session_info_update":
 	case "usage_update":
 		if c.report.Attempt.FailurePhase == "session/prompt" {
@@ -409,6 +435,12 @@ func (c *client) effectiveSettings(s settings) bool {
 	return s.matches(c.expected)
 }
 
+func (c *client) useModel(s settings) {
+	if model := s.value("model"); model != "" {
+		c.model = model
+	}
+}
+
 func (c *client) handshake() error {
 	var init struct {
 		ProtocolVersion int
@@ -461,7 +493,8 @@ func (c *client) handshake() error {
 	if !c.effectiveSettings(effective) {
 		return errors.New("ACP effective settings mismatch")
 	}
-	c.report.Model = metricLabel(effective.value("model"))
+	c.useModel(effective)
+	c.report.Model = metricLabel(c.model)
 	c.report.Attempt.Effort = metricLabel(effective.value(want[2].ID))
 	return nil
 }

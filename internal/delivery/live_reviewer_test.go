@@ -60,7 +60,9 @@ func (f liveReviewRun) Review(ctx context.Context, prompt, dir string) (*runner.
 
 func (r *liveReviewer) reviewer(agent config.AgentConfig, round int) runner.Reviewer {
 	return gatedReviewer{gate: r.gate, provider: agent.Provider, inner: liveReviewRun(func(ctx context.Context, prompt, _ string) (*runner.ReviewResult, error) {
-		launch.Called(ctx)
+		if err := launch.Start(ctx, &fakeLaunch{}); err != nil {
+			return nil, err
+		}
 		r.mu.Lock()
 		r.calls = append(r.calls, liveReviewCall{agent, round, prompt})
 		n := len(r.calls)

@@ -12,12 +12,16 @@ type discoveryKey struct{}
 
 type discovery struct {
 	incomplete bool
+	paused     bool
 	blockers   [][]string
 }
 
 func (d *discovery) reason(issues map[int]issueClaim) string {
 	if d == nil {
 		return "unknown"
+	}
+	if d.paused {
+		return "paused"
 	}
 	watched := make(map[string]readypr.WatchState)
 	for n, claim := range issues {

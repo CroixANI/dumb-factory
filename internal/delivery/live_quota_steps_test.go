@@ -3,6 +3,7 @@ package delivery
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -186,5 +187,97 @@ func TestRefusedHandoffLeavesTheEarlyAttemptUnused(t *testing.T) {
 	l.wantProbes()
 	if !l.gate.pauses.AvailableCall(runner.PauseCall{Provider: "antigravity", Agent: config.AgentCoder, Model: "test"}) {
 		t.Error("the refused handoff used the early attempt")
+	}
+}
+
+func TestSwitchDuringTheACPHandshakeUsesTheLatestSettings(t *testing.T) {
+	for _, early := range []bool{false, true} {
+		t.Run(fmt.Sprintf("early=%t", early), func(t *testing.T) {
+			l := newLiveIssue(t, acpCoder())
+			file := func(name string) string { return filepath.Join(l.liveCoder.bin, name) }
+			testcmd.Write(file("hold-handshake"), "")
+			now, probes := l.clock.Now(), []string(nil)
+			if early {
+				l.pauseCoder("antigravity")
+				probes = []string{"antigravity", "antigravity"}
+			}
+			l.start()
+			if early {
+				l.asleep()
+				l.use("agy", "acp", "test")
+			}
+			waitFor(t, "the handshake", func() bool { return testcmd.Exists(file("holding")) })
+			l.change(config.AgentCoder, "low")
+			testcmd.Write(file("release"), "")
+			l.finish(ResultCanceled)
+			l.published()
+			l.wantCalls("agy", "agy")
+			if turns := strings.Fields(testcmd.Read(file("turns"))); len(turns) != 1 {
+				t.Errorf("prompts = %q, want one", turns)
+			}
+			steps := l.steps()
+			if len(steps) != 1 || steps[0].Settings.Effort != "low" || steps[0].Attempt != 1 {
+				t.Errorf("steps = %+v, want one with the latest effort", steps)
+			}
+			l.wantProbes(probes...)
+			if early != l.gate.pauses.Status("antigravity").Paused || !l.clock.Now().Equal(now) {
+				t.Errorf("pause = %+v", l.gate.pauses.Status("antigravity"))
+			}
+		})
+	}
+}
+
+func TestLateQuotaDuringTheACPHandshakeWithholdsThePrompt(t *testing.T) {
+	l := newLiveIssue(t, acpCoder())
+	file := func(name string) string { return filepath.Join(l.liveCoder.bin, name) }
+	testcmd.Write(file("hold-handshake"), "")
+	late, ok := l.gate.pauses.TryAcquireCall(runner.PauseCall{Provider: "antigravity", Model: "test"})
+	if !ok {
+		t.Fatal("antigravity is not available")
+	}
+	l.pauseCoder("antigravity")
+	l.start()
+	l.asleep()
+	l.use("agy", "acp", "test")
+	waitFor(t, "the handshake", func() bool { return testcmd.Exists(file("holding")) })
+	reset := l.clock.Now().Add(2 * time.Hour)
+	late.Done(&runner.QuotaError{Provider: "antigravity", ResetAt: reset})
+	testcmd.Write(file("release"), "")
+	l.asleep()
+	if testcmd.Exists(file("turns")) {
+		t.Fatal("the withheld prompt reached the provider")
+	}
+	l.clock.advance(reset)
+	l.finish(ResultCanceled)
+	l.published()
+	if turns := strings.Fields(testcmd.Read(file("turns"))); len(turns) != 1 || len(l.steps()) != 1 {
+		t.Errorf("prompts = %q, steps = %+v", turns, l.steps())
+	}
+	l.wantCalls("agy", "agy")
+}
+
+func TestQuotaOfAnOmittedModelBlocksItsEarlyAttempt(t *testing.T) {
+	for name, actions := range map[string][]string{"fresh session": {liveQuota}, "retained session": {liveEdit, liveQuota}} {
+		actions := actions
+		t.Run(name, func(t *testing.T) {
+			l := newLiveChecks(t, acpCoder())
+			l.plan("agy", actions...)
+			l.start()
+			l.asleep()
+			calls := testcmd.Read(filepath.Join(l.liveCoder.bin, "calls"))
+			l.use("agy", "acp", "test")
+			time.Sleep(20 * time.Millisecond)
+			l.asleep()
+			l.wantProbes()
+			if got := testcmd.Read(filepath.Join(l.liveCoder.bin, "calls")); got != calls {
+				t.Fatalf("calls = %q, want %q", got, calls)
+			}
+			if l.gate.pauses.AvailableCall(runner.PauseCall{Provider: "antigravity", Agent: config.AgentCoder, Model: "test"}) {
+				t.Fatal("the exhausted model got an early attempt")
+			}
+			l.clock.advance(l.clock.Now().Add(time.Hour))
+			l.finish(ResultCanceled)
+			l.published()
+		})
 	}
 }

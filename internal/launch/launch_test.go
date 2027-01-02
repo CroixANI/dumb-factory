@@ -140,18 +140,22 @@ func TestAdmitRunsTheStartInsideTheGuard(t *testing.T) {
 func TestCallIsReportedAtTheProviderBoundary(t *testing.T) {
 	refused := errors.New("refused")
 	prompt := func(ctx context.Context, _ Process) error { Called(ctx); return nil }
+	missing := filepath.Join(t.TempDir(), "missing")
 	for _, tc := range []struct {
-		name  string
-		start func(context.Context, Process) error
-		guard error
-		fail  error
-		want  bool
+		name    string
+		start   func(context.Context, Process) error
+		program string
+		guard   error
+		attach  error
+		want    bool
 	}{
-		{"started program", Start, nil, nil, true},
-		{"refused program", Start, refused, nil, false},
-		{"failed program", Start, nil, refused, false},
-		{"session without a prompt", StartSession, nil, nil, false},
-		{"prompt", prompt, nil, nil, true},
+		{"started program", Start, os.Args[0], nil, nil, true},
+		{"refused program", Start, os.Args[0], refused, nil, false},
+		{"missing program", Start, missing, nil, nil, false},
+		{"program without its job", Start, os.Args[0], nil, refused, true},
+		{"session without a prompt", StartSession, os.Args[0], nil, nil, false},
+		{"session without its job", StartSession, os.Args[0], nil, refused, false},
+		{"prompt", prompt, os.Args[0], nil, nil, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, called := TrackCall(context.Background())
@@ -161,8 +165,8 @@ func TestCallIsReportedAtTheProviderBoundary(t *testing.T) {
 				}
 				return start()
 			})
-			err := tc.start(ctx, fakeProcess{cmd: exec.Command(os.Args[0], "-test.run=^$"), attach: tc.fail})
-			if called.Load() != tc.want || (err == nil) != (tc.guard == nil && tc.fail == nil) {
+			err := tc.start(ctx, fakeProcess{cmd: exec.Command(tc.program, "-test.run=^$"), attach: tc.attach})
+			if called.Load() != tc.want || (err == nil) != (tc.guard == nil && tc.attach == nil && tc.program != missing) {
 				t.Fatalf("called = %t, err = %v", called.Load(), err)
 			}
 		})

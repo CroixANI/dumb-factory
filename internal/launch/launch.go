@@ -66,7 +66,7 @@ func Admit(ctx context.Context, start func() error) error {
 
 func Start(ctx context.Context, process Process) error {
 	err := StartSession(ctx, process)
-	if err == nil {
+	if process.Command().Process != nil {
 		Called(ctx)
 	}
 	return err

@@ -635,7 +635,7 @@ func TestPauseWakeKeepsTheDeadline(t *testing.T) {
 	c, _, _ := newTestCoordinator(t)
 	pause(t, c, time.Time{})
 	before, changes := c.Status(ProviderClaude), c.Changes()
-	c.Wake()
+	c.SelectModels(nil)
 	select {
 	case <-changes:
 	default:

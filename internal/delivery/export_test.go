@@ -33,6 +33,8 @@ func (g *ProviderGate) Invoke(ctx context.Context, provider, role string, call f
 
 func (g *ProviderGate) Follow(agents *config.LiveAgents) { g.follow(agents) }
 
+func (d *Delivery) Gate() *ProviderGate { return d.gate }
+
 func (g *ProviderGate) Pauses() *runner.PauseCoordinator { return g.pauses }
 
 func RunGatedCoder(ctx context.Context, gate *ProviderGate, inner runner.Coder, provider, role, prompt, dir string) (*runner.CoderResult, error) {

@@ -27,6 +27,8 @@ type coderPeerFrame struct {
 	Params struct {
 		SessionID  string
 		MCPServers []acp.MCPServer
+		ConfigID   string
+		Value      string
 		Prompt     []struct{ Text string }
 	}
 	Result struct{ Outcome struct{ OptionID string } }
@@ -38,6 +40,9 @@ func retainedCoderPeer(c testcmd.Command) int {
 	var server acp.MCPServer
 	var endpoint runner.SubmissionEndpoint
 	var previous json.RawMessage
+	settings := []map[string]string{
+		{"id": "mode", "currentValue": "accept-edits"}, {"id": "model", "currentValue": "test"}, {"id": "effort", "currentValue": "high"},
+	}
 	for {
 		var f coderPeerFrame
 		err := in.Decode(&f)
@@ -53,6 +58,10 @@ func retainedCoderPeer(c testcmd.Command) int {
 		switch f.Method {
 		case "initialize":
 			testcmd.Append(c.File("starts"), "start\n")
+			if testcmd.Exists(c.File("hold-handshake")) {
+				testcmd.Must(os.Remove(c.File("hold-handshake")))
+				holdFixture(c)
+			}
 			result = map[string]int{"protocolVersion": 1}
 		case "session/new":
 			server = f.Params.MCPServers[0]
@@ -62,9 +71,14 @@ func retainedCoderPeer(c testcmd.Command) int {
 			scope := store.AttemptScope{Repository: args.Option("--repo"), Issue: issue, Role: "coder", Run: args.Option("--run"), Edit: true}
 			endpoint, err = store.OpenTurnEndpoint(args.Option("--coder-session-dir"), scope)
 			testcmd.Must(err)
-			result = map[string]any{"sessionId": "issue-coder", "configOptions": []map[string]string{
-				{"id": "mode", "currentValue": "accept-edits"}, {"id": "model", "currentValue": "test"}, {"id": "effort", "currentValue": "high"},
-			}}
+			result = map[string]any{"sessionId": "issue-coder", "configOptions": settings}
+		case "session/set_config_option":
+			for _, option := range settings {
+				if option["id"] == f.Params.ConfigID {
+					option["currentValue"] = f.Params.Value
+				}
+			}
+			result = map[string]any{"configOptions": settings}
 		case "session/prompt":
 			if f.Params.SessionID != "issue-coder" || len(f.Params.Prompt) != 1 {
 				return 2

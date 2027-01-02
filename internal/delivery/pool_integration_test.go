@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"reflect"
@@ -562,5 +563,75 @@ func TestPoolStopsDispatchOnMissingWorkflowSkill(t *testing.T) {
 	}
 	if strings.Count(out, "level=ERROR") != 1 || !strings.Contains(out, "dispatch stopped until restart") || !strings.Contains(out, "read skill file") {
 		t.Errorf("want one stop error with its cause:\n%s", out)
+	}
+}
+
+type labelledIssues []github.Issue
+
+func (l labelledIssues) OpenIssues(context.Context) ([]github.Issue, error) {
+	return append([]github.Issue(nil), l...), nil
+}
+
+func (labelledIssues) BlockingIssues(context.Context, github.Issue, map[int]bool, *slog.Logger) ([]string, string, error) {
+	return nil, "", nil
+}
+
+func (labelledIssues) DispatchState(context.Context, int) (int, bool, error) { return 0, true, nil }
+
+func TestPoolPassesOverIssuesPinnedToAPausedModel(t *testing.T) {
+	for _, slots := range []int{1, 2, 3} {
+		slots := slots
+		t.Run(fmt.Sprintf("slots=%d", slots), func(t *testing.T) {
+			cfg := &config.Config{Repo: "o/r", Coder: config.AgentConfig{Provider: "claude", Model: "m1"},
+				CoderLabelPairs: []config.CoderPair{{Model: "m1"}, {Model: "m2"}}}
+			live := config.NewLiveAgents(cfg)
+			d := delivery.New(delivery.Options{Config: cfg, Owner: "o", Repo: "r", Logger: discardLogger(), Agents: live})
+			pauses := d.Gate().Pauses()
+			pauseProvider(t, pauses, time.Now().Add(time.Hour))
+			pinned := []github.Label{{Name: "model:m1"}}
+			source := labelledIssues{{Number: 1, Labels: pinned}, {Number: 2, Labels: pinned}, {Number: 3, Labels: pinned}, {Number: 4}}
+			started := make(chan int, len(source))
+			p := newTestPool(&fakeGitHub{}, slots, false, func(ctx context.Context, _ int, issue github.Issue, _ func(string)) factory.WorkResult {
+				started <- issue.Number
+				<-ctx.Done()
+				return factory.WorkCanceled
+			})
+			p.Gate = d
+			p.FetchIssues = func(ctx context.Context, exclude map[int]bool, limit int) ([]github.Issue, error) {
+				return factory.SelectIssues(ctx, source, factory.SelectOptions{Logger: discardLogger(), Exclude: exclude, CoderReady: d.CoderReady}, limit)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := runPool(ctx, t, p)
+			next := func() int {
+				t.Helper()
+				select {
+				case n := <-started:
+					return n
+				case <-time.After(5 * time.Second):
+					t.Fatal("no issue was dispatched")
+					return 0
+				}
+			}
+			quiet := func() {
+				t.Helper()
+				select {
+				case n := <-started:
+					t.Fatalf("dispatched #%d, whose model is paused", n)
+				case <-time.After(50 * time.Millisecond):
+				}
+			}
+			quiet()
+			model := "m2"
+			if _, err := live.Switch(config.AgentCoder, config.AgentChange{Model: &model}); err != nil {
+				t.Fatal(err)
+			}
+			if n := next(); n != 4 {
+				t.Fatalf("dispatched #%d, want the issue without coder labels", n)
+			}
+			quiet()
+			cancel()
+			waitDone(t, done)
+		})
 	}
 }

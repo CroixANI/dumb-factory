@@ -17,6 +17,10 @@ func settingsChanged(err error) bool {
 	return errors.Is(err, errReviewerChanged) || errors.Is(err, errCoderChanged)
 }
 
+func refusedBeforeCall(err error) bool {
+	return settingsChanged(err) || errors.Is(err, errProviderPaused)
+}
+
 type agentSelection struct {
 	agent      config.AgentConfig
 	generation uint64

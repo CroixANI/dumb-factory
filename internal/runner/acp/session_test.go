@@ -9,10 +9,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	agentlaunch "dumb-factory/internal/launch"
+	"dumb-factory/internal/runner"
+	"dumb-factory/internal/store"
 	"dumb-factory/internal/testcmd"
 )
 
@@ -68,6 +71,17 @@ func runSessionPeer(c testcmd.Command) int {
 			testcmd.Write(c.File("prompt"), p.Prompt[0].Text)
 			if mode == "turn-exit" {
 				return 7
+			}
+			if strings.HasSuffix(mode, "quota") && turns == 2 {
+				if mode == "changed-quota" {
+					testcmd.Must(out.Encode(object{"jsonrpc": "2.0", "method": "session/update", "params": object{"sessionId": "retained", "update": object{
+						"sessionUpdate": "config_option_update", "configOptions": []object{{"id": "mode", "currentValue": "plan"}, {"id": "model", "currentValue": "other"}, {"id": "effort", "currentValue": "high"}},
+					}}}))
+				}
+				testcmd.Must(out.Encode(object{"jsonrpc": "2.0", "id": f.ID, "error": object{"code": -32603, "message": "provider failure", "data": object{"error": object{
+					"code": 429, "status": "RESOURCE_EXHAUSTED", "details": []object{{"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": []object{{"subject": "project"}}}},
+				}}}}))
+				continue
 			}
 			switch mode {
 			case "wait":
@@ -294,5 +308,90 @@ func TestRefusedStartClosesEveryPipe(t *testing.T) {
 		if err := end.(io.Closer).Close(); !errors.Is(err, os.ErrClosed) {
 			t.Errorf("child %s pipe was left open: %v", name, err)
 		}
+	}
+}
+
+func TestHandshakeChangeWithholdsThePrompt(t *testing.T) {
+	refused := errors.New("settings changed")
+	newRoot := func(t *testing.T) string {
+		t.Helper()
+		root, err := filepath.EvalSymlinks(t.TempDir())
+		testcmd.Must(err)
+		testcmd.Must(os.Chmod(root, store.DirPerm))
+		return root
+	}
+	guarded := func(allowed int) (context.Context, func() bool) {
+		ctx, called := agentlaunch.TrackCall(context.Background())
+		return agentlaunch.Guard(ctx, func(start func() error) error {
+			if allowed--; allowed < 0 {
+				return refused
+			}
+			return start()
+		}), called.Load
+	}
+	for _, role := range []string{"reviewer", "coder"} {
+		t.Run(role, func(t *testing.T) {
+			ctx, called := guarded(1)
+			ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			a := fixture(t.TempDir())
+			var err error
+			if role == "reviewer" {
+				a.Binary = testcmd.Install(t, filepath.Join(a.Dir, "agy"), "session", "reuse")
+				scope := store.AttemptScope{Repository: "owner/repo", Issue: 7, Run: "run-1", Role: role, Round: 1, Base: a.MergeBase, Head: a.Head}
+				_, _, err = ReviewMeasured(ctx, newRoot(t), scope, a, NativeCommand, &testInventory{})
+			} else {
+				a.Binary = testcmd.Install(t, filepath.Join(a.Dir, "agy"), "coder", "allowed")
+				scope := store.AttemptScope{Repository: "owner/repo", Issue: 7, Run: "run-1", Role: role, Edit: true}
+				begin := func(context.Context, string) (string, func(context.Context, []string, string) error, error) {
+					return "work/issue-7-a", func(context.Context, []string, string) error { t.Error("committed a withheld turn"); return nil }, nil
+				}
+				session := NewCoderSession(newRoot(t), scope, a, NativeCommand)
+				_, _, err = session.Code(ctx, "edit", begin)
+			}
+			if !errors.Is(err, refused) || called() || testcmd.Exists(filepath.Join(a.Dir, "prompt")) {
+				t.Fatalf("err = %v, called = %t, prompt received = %t", err, called(), testcmd.Exists(filepath.Join(a.Dir, "prompt")))
+			}
+		})
+	}
+	t.Run("retained session after its handoff", func(t *testing.T) {
+		s, cmd, err := openTestSession(context.Background(), t, "reuse", &Report{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.prompt(context.Background(), "1", nil, &Report{}); err != nil {
+			t.Fatal(err)
+		}
+		ctx, called := guarded(1)
+		admit := func(submit func() error) error { return agentlaunch.Admit(ctx, submit) }
+		if err := s.promptAdmitted(ctx, "2", nil, &Report{}, admit); !errors.Is(err, refused) || called() {
+			t.Fatalf("withheld prompt = %v, called = %t", err, called())
+		}
+		if got := testcmd.Read(filepath.Join(cmd.Dir, "prompt")); got != "1" {
+			t.Fatalf("last prompt = %q", got)
+		}
+	})
+}
+
+func TestQuotaNamesTheModelOfTheSession(t *testing.T) {
+	for name, tc := range map[string]struct{ mode, model string }{
+		"reviewer": {"quota", "test"}, "changed reviewer default": {"changed-quota", "other"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := fixture(t.TempDir())
+			a.Model = ""
+			a.Binary = testcmd.Install(t, filepath.Join(a.Dir, "agy"), "session", tc.mode)
+			s, err := openSession(context.Background(), a, reviewPolicy, NativeCommand, &Report{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.prompt(context.Background(), "1", nil, &Report{}); err != nil {
+				t.Fatal(err)
+			}
+			quota, ok := runner.AsQuotaError(s.prompt(context.Background(), "2", nil, &Report{}))
+			if !ok || quota.Model != tc.model {
+				t.Fatalf("quota = %+v, want model %q", quota, tc.model)
+			}
+		})
 	}
 }

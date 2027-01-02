@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -585,7 +586,9 @@ func (tr *runTrace) startStepAtLaunch(ctx context.Context, kind stepKind, provid
 		return ctx, func(error) *stepRun { return nil }
 	}
 	prepared := tr.t.w.Now()
+	var begun atomic.Bool
 	begin := sync.OnceValue(func() *stepRun {
+		begun.Store(true)
 		return tr.startStepAt(prepared, kind, provider, model, round, settings)
 	})
 	ctx = launch.Guard(ctx, func(start func() error) error {
@@ -593,11 +596,31 @@ func (tr *runTrace) startStepAtLaunch(ctx context.Context, kind stepKind, provid
 		return start()
 	})
 	return ctx, func(err error) *stepRun {
-		if settingsChanged(err) {
+		if refusedBeforeCall(err) {
+			if begun.Load() {
+				tr.discardStep(begin())
+			}
 			return nil
 		}
 		return begin()
 	}
+}
+
+func (tr *runTrace) discardStep(sr *stepRun) {
+	if sr == nil {
+		return
+	}
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	if tr.finished || sr.finished {
+		return
+	}
+	sr.finished = true
+	tr.pendingWait += sr.wait
+	if tr.active == sr {
+		tr.active, tr.sum.ActiveStep = nil, nil
+	}
+	tr.send(nil)
 }
 
 func (tr *runTrace) startStepAt(started time.Time, kind stepKind, provider, model string, round int, settings *store.AgentSettings) *stepRun {

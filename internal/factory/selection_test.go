@@ -339,3 +339,18 @@ func TestApprovalBeforeAllocation(t *testing.T) {
 		t.Fatalf("selection %v calls %v err %v", got, src.calls, err)
 	}
 }
+
+func TestSelectIssuesPassesOverIssuesWhoseCoderWaits(t *testing.T) {
+	src := &fakeSource{issues: []github.Issue{labeled(1, "", "model:m1"), labeled(2, "", "model:m1"), labeled(3, ""), labeled(4, "", "model:m1"), labeled(5, "")}}
+	ready := func(issue github.Issue) bool { return !issue.HasLabel("model:m1") }
+	for limit, want := range map[int][]int{1: {3}, 2: {3, 5}, 3: {3, 5}} {
+		search := &discovery{}
+		got, err := SelectIssues(context.WithValue(context.Background(), discoveryKey{}, search), src, SelectOptions{Logger: quietLogger(), CoderReady: ready}, limit)
+		if err != nil || !slices.Equal(issueNumbers(got), want) {
+			t.Fatalf("limit %d: selected %v, error %v, want %v", limit, issueNumbers(got), err, want)
+		}
+		if reason := search.reason(nil); reason != "paused" {
+			t.Errorf("limit %d: free slot reason = %q", limit, reason)
+		}
+	}
+}

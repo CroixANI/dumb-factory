@@ -3,6 +3,7 @@ package delivery
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
 	"slices"
 	"sync/atomic"
@@ -60,15 +61,24 @@ func (r *liveReviewer) available(turn *agentTurn) bool {
 	return r.pauses.AvailableCall(r.gate.pauseCall(turn, turn.current(), turn.provider(""), ""))
 }
 
-type fakeLaunch struct{ err error }
+type fakeLaunch struct {
+	err     error
+	spawned bool
+	cmd     exec.Cmd
+}
 
-func (fakeLaunch) Command() *exec.Cmd { return &exec.Cmd{} }
+func (f *fakeLaunch) Command() *exec.Cmd { return &f.cmd }
 
-func (f fakeLaunch) Start() error { return f.err }
+func (f *fakeLaunch) Start() error {
+	if f.err == nil || f.spawned {
+		f.cmd.Process = &os.Process{}
+	}
+	return f.err
+}
 
 func startedCall(result error) func(context.Context) error {
 	return func(ctx context.Context) error {
-		if err := launch.Start(ctx, fakeLaunch{}); err != nil {
+		if err := launch.Start(ctx, &fakeLaunch{}); err != nil {
 			return err
 		}
 		return result
@@ -147,8 +157,11 @@ func TestEarlyAttemptSurvivesEverythingBeforeTheProviderCall(t *testing.T) {
 			}
 		}, want: errReviewerChanged, kept: true},
 		{name: "program did not start", call: func(*liveReviewer, context.CancelFunc) func(context.Context) error {
-			return func(ctx context.Context) error { return launch.Start(ctx, fakeLaunch{err: refused}) }
+			return func(ctx context.Context) error { return launch.Start(ctx, &fakeLaunch{err: refused}) }
 		}, want: refused, kept: true},
+		{name: "program without its job", call: func(*liveReviewer, context.CancelFunc) func(context.Context) error {
+			return func(ctx context.Context) error { return launch.Start(ctx, &fakeLaunch{err: refused, spawned: true}) }
+		}, want: refused},
 		{name: "canceled before the start", call: func(_ *liveReviewer, cancel context.CancelFunc) func(context.Context) error {
 			return func(ctx context.Context) error { cancel(); return ctx.Err() }
 		}, want: context.Canceled, kept: true},
@@ -256,13 +269,68 @@ func TestAcceptedChangesDecideTheEarlyAttempt(t *testing.T) {
 	}
 }
 
-func TestLaterSettingsKeepOneEarlyAttempt(t *testing.T) {
+const borrowedAgy = "custom-agy"
+
+func laterChanges() (*config.Config, map[string]config.AgentChange) {
 	cfg := liveReviewerConfig()
-	cfg.Coder = config.AgentConfig{Provider: "antigravity", Binary: "/opt/agy", Model: "c"}
+	cfg.Coder = config.AgentConfig{Provider: "antigravity", Binary: borrowedAgy, Model: "c"}
 	cfg.Reviewer.AgentConfig = config.AgentConfig{Provider: "antigravity", Model: "m1"}
-	for name, change := range map[string]config.AgentChange{
-		"effort": {Effort: strPtr("low")}, "binary": {Binary: strPtr("/opt/agy")}, "transport": {Transport: strPtr("acp")},
-	} {
+	return cfg, map[string]config.AgentChange{
+		"effort": {Effort: strPtr("low")}, "binary": {Binary: strPtr(borrowedAgy)}, "transport": {Transport: strPtr("acp")},
+	}
+}
+
+func (r *liveReviewer) rearmed(change func()) {
+	r.t.Helper()
+	before := r.clock.registrations()
+	change()
+	waitFor(r.t, "the wait to arm a fresh timer", func() bool { return r.clock.registrations() > before })
+	if got := r.clock.registrations(); got != before+1 {
+		r.t.Fatalf("the change armed %d timers, want one", got-before)
+	}
+}
+
+func TestLaterSettingsAfterTheEarlyAttemptAddNoSecondOne(t *testing.T) {
+	failed := errors.New("exit status 1")
+	cfg, changes := laterChanges()
+	for name, change := range changes {
+		change := change
+		t.Run(name, func(t *testing.T) {
+			r := newLiveReviewer(t, cfg)
+			deadline := r.clock.Now().Add(time.Hour)
+			permit, ok := r.pauses.TryAcquire("antigravity", roleReview)
+			if !ok {
+				t.Fatal("antigravity is not available")
+			}
+			permit.Done(&runner.QuotaError{Provider: "antigravity", ResetAt: deadline})
+			r.set(config.AgentReviewer, "", "m2")
+			if err := r.invoke(context.Background(), r.reviewerTurn(), roleReview, startedCall(failed)); !errors.Is(err, failed) {
+				t.Fatalf("early attempt = %v", err)
+			}
+			before := r.live.Snapshot().Reviewer.Settings
+			r.change(config.AgentReviewer, change)
+			if r.live.Snapshot().Reviewer.Settings == before {
+				t.Fatal("the later request changed nothing")
+			}
+			call := startedCall(nil)
+			if err := r.invoke(context.Background(), r.reviewerTurn(), roleReview, func(context.Context) error {
+				t.Error("a second attempt started before the recovery")
+				return nil
+			}); !errors.Is(err, errProviderPaused) {
+				t.Fatalf("attempt after the later change = %v", err)
+			}
+			r.clock.advance(deadline)
+			if err := r.invoke(context.Background(), r.reviewerTurn(), roleReview, call); err != nil || r.pauses.Status("antigravity").Paused {
+				t.Fatalf("recovery = %v, pause = %+v", err, r.pauses.Status("antigravity"))
+			}
+		})
+	}
+}
+
+func TestLaterSettingsKeepOneEarlyAttempt(t *testing.T) {
+	cfg, changes := laterChanges()
+	for name, change := range changes {
+		change := change
 		t.Run(name, func(t *testing.T) {
 			r := newLiveReviewer(t, cfg)
 			deadline := r.clock.Now().Add(time.Hour)
@@ -297,8 +365,7 @@ func TestLaterSettingsKeepOneEarlyAttempt(t *testing.T) {
 			if got := r.calls[1].agent; got != latest || authorized != 3 {
 				t.Fatalf("early attempt = %+v after %d authorizations, want %+v", got, authorized, latest)
 			}
-			r.change(config.AgentReviewer, config.AgentChange{Effort: strPtr("high")})
-			time.Sleep(20 * time.Millisecond)
+			r.rearmed(func() { r.change(config.AgentReviewer, config.AgentChange{Effort: strPtr("high")}) })
 			r.asleepUntil(1, deadline)
 			r.wantRan("antigravity/m1 antigravity/m2")
 			r.clock.advance(deadline)
@@ -404,14 +471,24 @@ func TestModelResetWakesItsWorkAfterTheProviderRecovered(t *testing.T) {
 	r.asleepUntil(1, reset)
 	r.wantPausedUntil(deadline)
 
-	r.set(config.AgentCoder, "", "m2")
+	r.rearmed(func() { r.set(config.AgentCoder, "", "m2") })
 	if ready, _, next := r.gate.DispatchReady(); ready || !next.Equal(reset) {
 		t.Fatalf("dispatch of the limited model = %t, next %v", ready, next)
 	}
 	r.clock.advance(deadline)
 	pin := config.AgentConfig{Provider: "claude", Model: "other"}
 	pinned := r.gate.coderTurn(withPinnedCoder(context.Background(), &pin))
-	if err := r.invoke(context.Background(), pinned, roleFix, startedCall(nil)); err != nil || r.pauses.Status("claude").Paused {
+	release, recovered := make(chan struct{}), make(chan error, 1)
+	r.rearmed(func() {
+		go func() {
+			recovered <- r.invoke(context.Background(), pinned, roleFix, func(ctx context.Context) error {
+				<-release
+				return startedCall(nil)(ctx)
+			})
+		}()
+	})
+	r.rearmed(func() { close(release) })
+	if err := receiveOutcome(t, recovered); err != nil || r.pauses.Status("claude").Paused {
 		t.Fatalf("recovery = %v, pause = %+v", err, r.pauses.Status("claude"))
 	}
 	ready, changed, next := r.gate.DispatchReady()
@@ -478,4 +555,123 @@ func TestPinnedCoderDoesNotTakeTheEarlyAttempt(t *testing.T) {
 		t.Fatalf("calls = %q", ran)
 	}
 	r.wantPausedUntil(deadline)
+}
+
+func TestLateQuotaBeforeTheLaunchReturnsTheWorkToItsWait(t *testing.T) {
+	for _, role := range []string{"reviewer", "coder"} {
+		t.Run(role, func(t *testing.T) {
+			r := newLiveReviewer(t, liveReviewerConfig())
+			late, ok := r.pauses.TryAcquireCall(runner.PauseCall{Provider: "claude", Role: roleFix, Model: "m2"})
+			if !ok {
+				t.Fatal("the pinned call is not available")
+			}
+			deadline := r.pauseClaude()
+			reset := deadline.Add(time.Hour)
+			authorized := 0
+			r.gate.authorize = func(context.Context, github.Issue) error {
+				if authorized++; authorized == 1 {
+					late.Done(quotaErr(reset))
+				}
+				return nil
+			}
+			calls := func() int { r.mu.Lock(); defer r.mu.Unlock(); return len(r.calls) }
+			var finished func()
+			if role == "reviewer" {
+				done := startReview(t, r.loop(&fakeGH{}).reviewLoop)
+				finished = func() {
+					if got := receiveOutcome(t, done); got != reviewApproved {
+						t.Errorf("outcome = %v", got)
+					}
+				}
+			} else {
+				var started atomic.Int32
+				calls = func() int { return int(started.Load()) }
+				coder := turnCoder(func(ctx context.Context, _, _ string) (*runner.CoderResult, error) {
+					err := launch.Start(ctx, &fakeLaunch{})
+					if err != nil {
+						return nil, err
+					}
+					started.Add(1)
+					return success()
+				})
+				done := make(chan error, 1)
+				dir := t.TempDir()
+				ctx, cancel := context.WithCancel(context.Background())
+				t.Cleanup(cancel)
+				go func() {
+					_, err := (&issueWorker{gate: r.gate}).implement(r.gate.coderTurn(ctx).enter(ctx), discardLogger(), &github.Issue{Number: 4}, "p", dir, coder, "claude", fakeImplementationSnapshot)
+					done <- err
+				}()
+				finished = func() {
+					if err := receiveOutcome(t, done); err != nil {
+						t.Errorf("implementation = %v", err)
+					}
+				}
+			}
+			r.asleepUntil(1, deadline)
+			r.set(config.AgentRole(role), "", "m2")
+			r.asleepUntil(1, reset)
+			if calls() != 0 || authorized != 1 {
+				t.Fatalf("calls = %d, authorizations = %d; want the early attempt withheld", calls(), authorized)
+			}
+			r.wantPausedUntil(reset)
+			r.clock.advance(reset)
+			finished()
+			if calls() != 1 || authorized != 2 || r.pauses.Status("claude").Paused {
+				t.Fatalf("calls = %d, authorizations = %d, pause = %+v", calls(), authorized, r.pauses.Status("claude"))
+			}
+		})
+	}
+}
+
+func TestReloadDecidesBothRolesAtOneMoment(t *testing.T) {
+	reloaded := liveReviewerConfig()
+	reloaded.Coder.Model, reloaded.Reviewer.Model = "c2", "m2"
+	r := newLiveReviewer(t, liveReviewerConfig())
+	start, deadline := r.clock.Now(), r.pauseClaude()
+	r.clock.passAfterRead(deadline)
+	if _, err := r.live.Reload(reloaded); err != nil {
+		t.Fatal(err)
+	}
+	if !r.clock.Now().Equal(deadline) {
+		t.Fatal("the reload did not read the clock")
+	}
+	r.clock.advance(start)
+	if coder, reviewer := r.available(r.gate.coderTurn(context.Background())), r.available(r.reviewerTurn()); !coder || !reviewer {
+		t.Fatalf("early coder = %t, early reviewer = %t; want both decided before the deadline", coder, reviewer)
+	}
+}
+
+func TestPinnedIssuesWaitForTheirOwnCoder(t *testing.T) {
+	cfg := liveReviewerConfig()
+	cfg.Coder = config.AgentConfig{Provider: "claude", Model: "m1"}
+	cfg.CoderLabelPairs = []config.CoderPair{{Model: "m1"}, {Model: "m2"}}
+	r := newLiveReviewer(t, cfg)
+	d := &Delivery{cfg: cfg, gate: r.gate, worker: &issueWorker{cfg: cfg, gate: r.gate}}
+	plain, first, second := issueWithLabels(1), issueWithLabels(2, "model:m1"), issueWithLabels(3, "model:m2")
+	want := func(step string, ready ...bool) {
+		t.Helper()
+		if got := []bool{d.CoderReady(plain), d.CoderReady(first), d.CoderReady(second)}; !slices.Equal(got, ready) {
+			t.Fatalf("%s: ready = %v, want %v", step, got, ready)
+		}
+	}
+	want("available", true, true, true)
+	deadline := r.pauseClaude()
+	want("paused", false, false, false)
+	r.set(config.AgentCoder, "", "m2")
+	want("early attempt", true, false, false)
+	if err := r.invoke(context.Background(), r.gate.coderTurn(context.Background()), roleFix, func(ctx context.Context) error {
+		want("early attempt running", false, false, false)
+		return startedCall(nil)(ctx)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want("proven model", true, false, true)
+	r.set(config.AgentCoder, "codex", "")
+	want("another provider", true, true, true)
+	if _, err := r.live.Reset(config.AgentCoder); err != nil {
+		t.Fatal(err)
+	}
+	r.clock.advance(deadline)
+	want("deadline", true, true, true)
 }

@@ -168,6 +168,8 @@ func runDeliveryCommand(c testcmd.Command) int {
 		c.Input()
 		fmt.Printf(`{"type":"result","structured_output":{"verdict":"request_changes","summary":"%s","comments":[]}}`+"\n", strings.Repeat(" ", (1<<24)-7)+"changes")
 		fmt.Print(`{"type":"result","structured_output":{"verdict":"approve","summary":"ok","comments":[]}}`)
+	case "acp-handshake":
+		return handshakeReviewerPeer(c)
 	case "acp":
 		dir, err := os.Getwd()
 		testcmd.Must(err)

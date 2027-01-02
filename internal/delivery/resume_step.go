@@ -424,7 +424,7 @@ func (s *ResumeStep) harness(ctx context.Context, logger *slog.Logger, in Resume
 		case errors.Is(err, git.ErrCheckoutMoved) && ctx.Err() == nil:
 			res.stop(ResumeStepRefused, ResumeStepCheckout, fmt.Errorf("%w: %w", errCoderHandoff, err))
 			return false
-		case runner.IsNotStarted(err):
+		case runner.IsNotStarted(err) && !errors.Is(err, errProviderPaused):
 			if ctx.Err() != nil {
 				res.stop(ResumeStepCanceled, ResumeStepStopRequested, err)
 			} else {

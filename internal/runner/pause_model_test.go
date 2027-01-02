@@ -581,3 +581,94 @@ func TestEarlyAttemptCanceledWaiterKeepsGrant(t *testing.T) {
 	}
 	admit(t, c, reviewCall(newModel), true).Done(nil)
 }
+
+func TestPermitLosesItsValidityBeforeLaunch(t *testing.T) {
+	late := func(t *testing.T, c *PauseCoordinator, model string) *Permit {
+		return admit(t, c, fixCall(model), false)
+	}
+	for _, tc := range []struct {
+		name    string
+		prepare func(*testing.T, *PauseCoordinator, *fakeClock) (*Permit, func())
+		valid   bool
+	}{
+		{"early attempt", func(t *testing.T, c *PauseCoordinator, _ *fakeClock) (*Permit, func()) {
+			return admit(t, c, reviewCall(newModel), true), func() {}
+		}, true},
+		{"early attempt after a quota of its model", func(t *testing.T, c *PauseCoordinator, _ *fakeClock) (*Permit, func()) {
+			same := &Permit{c: c, call: fixCall(newModel)}
+			return admit(t, c, reviewCall(newModel), true), func() { same.Done(quotaErr(pauseStart.Add(3 * time.Hour))) }
+		}, false},
+		{"early attempt after a quota of another model", func(t *testing.T, c *PauseCoordinator, _ *fakeClock) (*Permit, func()) {
+			other := &Permit{c: c, call: fixCall(thirdModel)}
+			return admit(t, c, reviewCall(newModel), true), func() { other.Done(quotaErr(time.Time{})) }
+		}, true},
+		{"early attempt at the deadline", func(t *testing.T, c *PauseCoordinator, clk *fakeClock) (*Permit, func()) {
+			return admit(t, c, reviewCall(newModel), true), func() { clk.Advance(time.Hour) }
+		}, false},
+		{"proven model after its quota", func(t *testing.T, c *PauseCoordinator, _ *fakeClock) (*Permit, func()) {
+			admit(t, c, reviewCall(newModel), true).Done(nil)
+			same := admit(t, c, reviewCall(newModel), false)
+			return late(t, c, newModel), func() { same.Done(quotaErr(time.Time{})) }
+		}, false},
+		{"recovery", func(t *testing.T, c *PauseCoordinator, clk *fakeClock) (*Permit, func()) {
+			clk.Advance(time.Hour)
+			return admit(t, c, fixCall(oldModel), true), func() {}
+		}, true},
+		{"recovery after an extended pause", func(t *testing.T, c *PauseCoordinator, clk *fakeClock) (*Permit, func()) {
+			clk.Advance(time.Hour)
+			other := &Permit{c: c, call: fixCall(thirdModel)}
+			return admit(t, c, fixCall(oldModel), true), func() { other.Done(quotaErr(pauseStart.Add(3 * time.Hour))) }
+		}, false},
+		{"ordinary call after a new pause", func(t *testing.T, c *PauseCoordinator, clk *fakeClock) (*Permit, func()) {
+			clk.Advance(time.Hour)
+			admit(t, c, fixCall(oldModel), true).Done(nil)
+			other := late(t, c, thirdModel)
+			return late(t, c, oldModel), func() { other.Done(quotaErr(time.Time{})) }
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, clk, _ := modelPause(t)
+			c.SelectModel(config.AgentReviewer, ProviderClaude, newModel)
+			p, change := tc.prepare(t, c, clk)
+			change()
+			before := c.Status(ProviderClaude)
+			for i := 0; i < 2; i++ {
+				if got := p.Valid(); got != tc.valid {
+					t.Fatalf("valid = %t, want %t", got, tc.valid)
+				}
+			}
+			if after := c.Status(ProviderClaude); after != before {
+				t.Fatalf("status = %+v, want %+v", after, before)
+			}
+		})
+	}
+}
+
+func TestQuotaCountsForTheReportedModel(t *testing.T) {
+	c, clk, _ := newTestCoordinator(t)
+	c.SelectModel(config.AgentReviewer, ProviderClaude, "")
+	reset := pauseStart.Add(2 * time.Hour)
+	admit(t, c, reviewCall(""), false).Done(&QuotaError{Provider: ProviderClaude, Model: newModel, ResetAt: reset})
+	c.SelectModel(config.AgentReviewer, ProviderClaude, newModel)
+	refuse(t, c, reviewCall(newModel), reviewCall(""))
+	c.SelectModel(config.AgentReviewer, ProviderClaude, thirdModel)
+	admit(t, c, reviewCall(thirdModel), true).Release()
+	clk.Advance(2 * time.Hour)
+	admit(t, c, reviewCall(newModel), true).Done(nil)
+}
+
+func TestModelsOfOneChangeAreStoredBeforeTheWakeUp(t *testing.T) {
+	c, _, _ := modelPause(t)
+	changes := c.Changes()
+	seen := make(chan [2]bool, 1)
+	go func() {
+		<-changes
+		seen <- [2]bool{c.AvailableCall(fixCall(newModel)), c.AvailableCall(reviewCall(thirdModel))}
+	}()
+	c.SelectModels(map[config.AgentRole]ModelSelection{
+		config.AgentCoder: {Provider: "claude", Model: newModel}, config.AgentReviewer: {Provider: "claude", Model: thirdModel},
+	})
+	if got := <-seen; got != [2]bool{true, true} {
+		t.Fatalf("grants at the wake-up = %v", got)
+	}
+}

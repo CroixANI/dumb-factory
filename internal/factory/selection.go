@@ -38,6 +38,7 @@ type SelectOptions struct {
 	RequiredLabel string
 	Approve       func(context.Context, github.Issue) error
 	CoderLabels   func(github.Issue) error
+	CoderReady    func(github.Issue) bool
 	Logger        *slog.Logger
 	Exclude       map[int]bool
 	Merged        map[int]int
@@ -165,6 +166,13 @@ func SelectIssues(ctx context.Context, src IssueSource, opts SelectOptions, limi
 				logger.Warn("skipping issue with invalid coder labels", "issue", iss.Number, "err", err)
 				continue
 			}
+		}
+		if opts.CoderReady != nil && !opts.CoderReady(iss) {
+			if search != nil {
+				search.paused = true
+			}
+			logger.Info("skipping issue while its coder waits for a provider quota", "issue", iss.Number, "labels", iss.LabelNames())
+			continue
 		}
 		logger.Debug("selected workable issue",
 			"issue", iss.Number,

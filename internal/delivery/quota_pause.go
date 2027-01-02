@@ -82,11 +82,13 @@ func (g *providerGate) follow(agents *config.LiveAgents) {
 		return
 	}
 	agents.Notify(func(snapshot config.AgentSnapshot) {
-		g.pauses.SelectModel(config.AgentCoder, snapshot.Coder.Settings.Provider, snapshot.Coder.Settings.Model)
-		if snapshot.Reviewer.Enabled {
-			g.pauses.SelectModel(config.AgentReviewer, snapshot.Reviewer.Settings.Provider, snapshot.Reviewer.Settings.Model)
+		selections := map[config.AgentRole]runner.ModelSelection{
+			config.AgentCoder: {Provider: snapshot.Coder.Settings.Provider, Model: snapshot.Coder.Settings.Model},
 		}
-		g.pauses.Wake()
+		if snapshot.Reviewer.Enabled {
+			selections[config.AgentReviewer] = runner.ModelSelection{Provider: snapshot.Reviewer.Settings.Provider, Model: snapshot.Reviewer.Settings.Model}
+		}
+		g.pauses.SelectModels(selections)
 	})
 }
 
@@ -120,6 +122,12 @@ func (g *providerGate) runAdmitted(ctx context.Context, permit *runner.Permit, r
 		return err
 	}
 	ctx, called := launch.TrackCall(ctx)
+	ctx = launch.Guard(ctx, func(start func() error) error {
+		if !called.Load() && !permit.Valid() {
+			return skipped(permit.Provider(), nil)
+		}
+		return start()
+	})
 	err := call(ctx)
 	if _, quota := runner.AsQuotaError(err); err == nil || quota || called.Load() {
 		permit.Done(err)
@@ -246,6 +254,17 @@ func (g *providerGate) DispatchReady() (bool, <-chan struct{}, time.Time) {
 		return true, nil, time.Time{}
 	}
 	return false, changes, st.RetryAt
+}
+
+func (g *providerGate) canStart(pinned *config.AgentConfig) bool {
+	if g == nil || g.once {
+		return true
+	}
+	if pinned == nil {
+		ready, _, _ := g.DispatchReady()
+		return ready
+	}
+	return g.pauses.AvailableCall(runner.PauseCall{Provider: pinned.Provider, Model: strings.TrimSpace(pinned.Model)})
 }
 
 func (g *providerGate) waitAvailable(ctx context.Context, provider string) error {
@@ -479,6 +498,11 @@ func (w *issueWorker) implementVerified(ctx context.Context, logger *slog.Logger
 		})
 		if errors.Is(err, errCoderChanged) {
 			logger.Info("coder settings changed before launch; rechecking the implementation", "worktree", dir)
+			waited = true
+			continue
+		}
+		if errors.Is(err, errProviderPaused) {
+			logger.Info("provider quota changed before launch; implementation waits again", "attempt", attempt, "worktree", dir)
 			waited = true
 			continue
 		}
