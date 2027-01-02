@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"io"
 	"path/filepath"
 	"testing"
@@ -96,4 +97,88 @@ func TestHeartbeatIsWrittenWhileStateReaderIsOpen(t *testing.T) {
 	if health := w.Snapshot().Health; health.StorageErrors != 0 || health.LastError != "" {
 		t.Fatalf("heartbeat with an open reader reported %+v", health)
 	}
+}
+
+func TestMailboxOwnersReplaceWhileReaderIsOpen(t *testing.T) {
+	readOpen := func(t *testing.T, reader io.Reader, value any, fields string) {
+		t.Helper()
+		raw, err := io.ReadAll(reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := decodeResumeJSON(raw, value, fields); err != nil {
+			t.Fatalf("open reader sees %q: %v", raw, err)
+		}
+	}
+	t.Run(controlMailboxDir, func(t *testing.T) {
+		c := newControlTest(t)
+		_, m := c.start(t, "repo", "sonnet")
+		reader, err := openResumeFile(filepath.Join(m.dir.path, resumeOwnerFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = reader.Close() }()
+
+		ticket := c.submit(t, "repo", "coder")
+		agents := controlTestAgents("opus")
+		if handled := c.poll(t, m, ControlResult{Outcome: ControlApplied, Agents: &agents}); len(handled) != 1 {
+			t.Fatalf("handled = %+v", handled)
+		}
+		if got, err := ticket.Wait(context.Background()); err != nil || got.Outcome != ControlApplied {
+			t.Fatalf("wait = %+v, %v", got, err)
+		}
+		if m.unpublished {
+			t.Fatal("switch left the advertised settings unpublished")
+		}
+		if live := c.list(t, "owner/repo"); live[0].ControlAgents != agents {
+			t.Fatalf("new reader sees %+v, want %+v", live[0].ControlAgents, agents)
+		}
+		var old controlOwner
+		readOpen(t, reader, &old, controlOwnerFields)
+		if old.Generation != m.owner.Generation || old.Coder.Model != "sonnet" {
+			t.Fatalf("open reader sees %+v, want the settings before the switch", old)
+		}
+	})
+	t.Run(resumeMailboxDir, func(t *testing.T) {
+		lock, err := AcquireRepoLock(t.TempDir(), "Owner", "Repo")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := lock.Release(); err != nil {
+				t.Error(err)
+			}
+		})
+		dir, err := openResumeDir(filepath.Dir(lock.path), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		generation, err := newResumeToken()
+		if err != nil {
+			t.Fatal(err)
+		}
+		stale := resumeOwner{resumeVersion, lock.repo, generation}
+		if err := dir.write(context.Background(), resumeOwnerFile, stale, true); err != nil {
+			t.Fatal(err)
+		}
+		reader, err := openResumeFile(filepath.Join(dir.path, resumeOwnerFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = reader.Close() }()
+
+		m, err := lock.StartResumeMailbox()
+		if err != nil {
+			t.Fatalf("start with a stale owner marker open: %v", err)
+		}
+		var current resumeOwner
+		if err := dir.read(resumeOwnerFile, &current, resumeOwnerFields); err != nil || current != m.owner || current == stale {
+			t.Fatalf("new reader sees %+v, %v, want %+v", current, err, m.owner)
+		}
+		var old resumeOwner
+		readOpen(t, reader, &old, resumeOwnerFields)
+		if old != stale {
+			t.Fatalf("open reader sees %+v, want %+v", old, stale)
+		}
+	})
 }
