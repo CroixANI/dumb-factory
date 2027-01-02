@@ -123,10 +123,7 @@ func (r Runner) execute(ctx context.Context, res *Result) bool {
 		}
 		return err
 	}
-	err := tree.Run()
-	if errors.Is(err, exec.ErrWaitDelay) {
-		_ = tree.Kill()
-	}
+	err := runAndStopOutputHolders(tree)
 	res.Output, res.OmittedBytes = output.tail()
 	started := cmd.ProcessState != nil
 	if started {
@@ -150,6 +147,18 @@ func (r Runner) execute(ctx context.Context, res *Result) bool {
 		res.Outcome, res.Cause = Failed, fmt.Errorf("wait for %s: %w", res.Args[0], err)
 	}
 	return started
+}
+
+func runAndStopOutputHolders(tree *hostcmd.ProcessTree) error {
+	if err := tree.Start(); err != nil {
+		return err
+	}
+	defer tree.Close()
+	err := tree.Command().Wait()
+	if errors.Is(err, exec.ErrWaitDelay) {
+		_ = tree.Kill()
+	}
+	return err
 }
 
 func (res *Result) cancel(ctx context.Context) {
