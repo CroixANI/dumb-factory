@@ -1,6 +1,8 @@
 name: Nightly integration
 
 on:
+  schedule:
+    - cron: '17 2 * * *'
   workflow_dispatch:
 
 permissions:
@@ -11,24 +13,39 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  diagnose:
-    name: diagnose (${{ matrix.os }}, ${{ matrix.shard }}/${{ matrix.total }})
+  integration:
+    runs-on: ubuntu-latest
+    outputs:
+      failed_tests: ${{ steps.suite.outputs.failed_tests }}
+      test_outcome: ${{ steps.suite.outcome }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: '1.27'
+          cache-dependency-path: |
+            go.mod
+            .github/workflows/ci.yml
+      - name: Full race and E2E suite
+        id: suite
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/nightly.log"
+          if ! go test -race -count=1 ./... 2>&1 | tee "$log"; then
+            names=$(sed -nE 's/^--- FAIL: (Test[A-Za-z0-9_]+) .*/\1/p' "$log" | sort -u | sed -n '1,20p' | paste -sd, -)
+            echo "failed_tests=${names:0:1024}" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+
+  # Measures macOS and Windows without a required check or an incident report.
+  platform-suite:
+    name: full suite (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {os: macos-latest, shard: 1, total: 3}
-          - {os: macos-latest, shard: 2, total: 3}
-          - {os: macos-latest, shard: 3, total: 3}
-          - {os: windows-latest, shard: 1, total: 9}
-          - {os: windows-latest, shard: 2, total: 9}
-          - {os: windows-latest, shard: 3, total: 9}
-          - {os: windows-latest, shard: 4, total: 9}
-          - {os: windows-latest, shard: 5, total: 9}
-          - {os: windows-latest, shard: 6, total: 9}
-          - {os: windows-latest, shard: 7, total: 9}
-          - {os: windows-latest, shard: 8, total: 9}
-          - {os: windows-latest, shard: 9, total: 9}
+        os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -40,19 +57,64 @@ jobs:
           cache-dependency-path: |
             go.mod
             .github/workflows/nightly.yml
-      - name: Delivery suite
+      - name: Full suite
         shell: bash
         run: |
-          log="$RUNNER_TEMP/delivery.log"
-          start=$(date +%s)
-          status=0
-          go run ./scripts/testshard delivery ${{ matrix.shard }}/${{ matrix.total }} -count=1 -v > "$log" 2>&1 || status=$?
-          echo "elapsed $(( $(date +%s) - start ))s status $status"
-          echo "=== failures"
-          grep -E '^\s*--- FAIL|_test\.go:[0-9]+:' "$log" | sed -n '1,300p' || true
-          echo "=== panic"
-          grep -n -A40 '^panic:' "$log" | sed -n '1,120p' || true
-          echo "=== top-level durations"
-          sed -nE 's/^--- (PASS|FAIL|SKIP): ([^ ]+) \(([0-9.]+)s\)$/\3 \2 \1/p' "$log" | sort -rn || true
-          echo "=== tail"
-          tail -n 5 "$log"
+          log="$RUNNER_TEMP/full-suite.log"
+          if go test -count=1 ./... 2>&1 | tee "$log"; then
+            echo "No tests failed on $RUNNER_OS." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          tests=$(sed -nE 's/^[[:space:]]*--- FAIL: ([^[:space:]]+).*/\1/p' "$log" | sort -u | sed -n '1,200p')
+          packages=$(sed -nE 's/^FAIL[[:space:]]+([^[:space:]]+)[[:space:]].*/\1/p' "$log" | sort -u | sed -n '1,200p')
+          {
+            echo "### Failing tests on $RUNNER_OS"
+            echo
+            if [[ -n "$tests" ]]; then
+              sed 's/.*/- `&`/' <<< "$tests"
+            else
+              echo "No failing test names found. See the run log."
+            fi
+            if [[ -n "$packages" ]]; then
+              echo
+              echo "#### Failing packages"
+              echo
+              sed 's/.*/- `&`/' <<< "$packages"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+
+  report:
+    needs: integration
+    if: failure() && github.event_name == 'schedule' && needs.integration.outputs.test_outcome == 'failure'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      # No checkout or raw test logs in the job with write access.
+      - name: Report one open incident
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FAILED_TESTS: ${{ needs.integration.outputs.failed_tests }}
+          VISIBILITY: ${{ github.event.repository.visibility }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          marker='<!-- dumb-factory:nightly-integration -->'
+          run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+          failure="Full suite failed on $GITHUB_SHA. [View run]($run)"
+          failure+=" Failing tests: ${FAILED_TESTS:-see run log}."
+          issues="repos/$GITHUB_REPOSITORY/issues"
+          number=$(gh api --paginate --slurp "$issues?state=open&per_page=100" |
+            jq -r --arg marker "$marker" 'first(.[][] | select(.pull_request == null and .user.login == "github-actions[bot]" and ((.body // "") | startswith($marker))) | .number) // empty')
+          if [[ -n "$number" ]]; then
+            gh api "$issues/$number/comments" -f body="$failure" --silent
+            exit 0
+          fi
+          labels=(-F 'labels[]=type:bug')
+          if [[ "$VISIBILITY" == private ]]; then
+            labels+=(-F 'labels[]=agent:ready')
+          fi
+          body=$(printf '%s\n\n%s\n\n%s' "$marker" "$failure" \
+            'Reproduce with `go test -race -count=1 ./...`. Fix the cause, preserve coverage and verify the full suite. Report infrastructure blockers without weakening checks.')
+          gh api "$issues" -f title='Nightly integration tests failed' -f body="$body" "${labels[@]}" --silent
