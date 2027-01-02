@@ -386,6 +386,8 @@ func TestLiveAgentsNotifyAfterAcceptedChanges(t *testing.T) {
 	live := NewLiveAgents(loadFromString(t, liveAgentsJSON))
 	calls := 0
 	live.Notify(func(AgentSnapshot) { calls++ })
+	var observed AgentSnapshot
+	live.Notify(func(snapshot AgentSnapshot) { observed = snapshot })
 	if calls != 1 {
 		t.Fatalf("baseline notifications = %d", calls)
 	}
@@ -394,6 +396,9 @@ func TestLiveAgentsNotifyAfterAcceptedChanges(t *testing.T) {
 	mustSwitch(t, live, AgentCoder, AgentChange{Model: set("haiku")})
 	if _, err := live.Switch(AgentCoder, AgentChange{Provider: set("unknown")}); err == nil || calls != 1 {
 		t.Fatalf("notifications = %d, %v", calls, err)
+	}
+	if observed != live.Snapshot() || !observed.Coder.Temporary {
+		t.Fatalf("second observer = %+v, want %+v", observed, live.Snapshot())
 	}
 	if _, err := live.Reset(AgentCoder); err != nil || calls != 2 {
 		t.Fatalf("notifications after the reset = %d, %v", calls, err)

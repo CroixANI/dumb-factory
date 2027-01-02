@@ -71,6 +71,7 @@ type WriterOptions struct {
 	Reviews              *ReviewObservation
 	Limits               []ProviderLimits
 	OwnerPRs             *OwnerPRs
+	Agents               *ControlAgents
 }
 
 type TelemetryHealth struct {
@@ -95,6 +96,7 @@ type Snapshot struct {
 	Tasks         TaskSummary            `json:"tasks"`
 	Releases      *ReleaseOutcomes       `json:"releases,omitempty"`
 	OwnerPRs      *OwnerPRs              `json:"owner_prs,omitempty"`
+	Agents        *ControlAgents         `json:"agents,omitempty"`
 
 	ProviderLimits []ProviderLimits `json:"provider_limits"`
 }
@@ -178,6 +180,7 @@ type Writer struct {
 	progMu        sync.Mutex
 	progress      map[string]progressUpdate
 	pendingLimits []pendingLimitReading
+	pendingAgents *ControlAgents
 
 	dropped         atomic.Int64
 	droppedTerminal atomic.Int64
@@ -203,6 +206,7 @@ type Writer struct {
 	releaseOutcomes *ReleaseOutcomes
 	limits          []ProviderLimits
 	ownerPRs        *OwnerPRs
+	agents          *ControlAgents
 	daily           dailyHistory
 	taskRecords     taskHistory
 	unresolved      []UnresolvedDelivery
@@ -332,6 +336,7 @@ func newWriter(st *Store, be backend, ids []string, runs []RunSummary, opts Writ
 	}
 	w.limits = normalizeLimits(opts.Limits)
 	w.ownerPRs = opts.OwnerPRs.Clone()
+	w.agents = clonePtr(opts.Agents)
 	w.ticker = opts.NewTicker(opts.HeartbeatInterval)
 	for _, id := range ids {
 		w.reserved[id] = struct{}{}
@@ -537,6 +542,18 @@ func (w *Writer) RecordLimits(provider string, observedAt time.Time, entries []P
 	w.progMu.Unlock()
 	w.signal()
 	return true
+}
+
+func (w *Writer) SetAgents(agents ControlAgents) {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	if w.closed {
+		return
+	}
+	w.progMu.Lock()
+	w.pendingAgents = &agents
+	w.progMu.Unlock()
+	w.signal()
 }
 
 func (w *Writer) Refresh() { w.signal() }
@@ -754,9 +771,9 @@ func (w *Writer) loop() {
 			continue
 		}
 		w.progMu.Lock()
-		pending, limits := w.progress, w.pendingLimits
+		pending, limits, agents := w.progress, w.pendingLimits, w.pendingAgents
 		w.progress = make(map[string]progressUpdate)
-		w.pendingLimits = nil
+		w.pendingLimits, w.pendingAgents = nil, nil
 		w.progMu.Unlock()
 		for n := len(w.ch); n > 0; n-- {
 			u := <-w.ch
@@ -766,6 +783,7 @@ func (w *Writer) loop() {
 		w.flushFreeSlotReasons()
 		w.applyProgress(pending)
 		w.applyLimits(limits)
+		w.applyAgents(agents)
 		w.reportDrops()
 		if !open {
 			w.advanceSlotTime(w.closedAt)
@@ -1170,6 +1188,13 @@ func (w *Writer) applyLimits(pending []pendingLimitReading) {
 	w.storageOK()
 }
 
+func (w *Writer) applyAgents(agents *ControlAgents) {
+	if agents == nil || w.agents != nil && *w.agents == *agents {
+		return
+	}
+	w.agents, w.changed = agents, true
+}
+
 func (w *Writer) applyProgress(pending map[string]progressUpdate) {
 	ids := make([]string, 0, len(pending))
 	for id := range pending {
@@ -1284,6 +1309,7 @@ func (w *Writer) publish() {
 		Tasks:         cloneTaskSummary(w.tasks),
 		Releases:      w.releaseOutcomes,
 		OwnerPRs:      projectOwnerPRs(w.ownerPRs, w.runs, now),
+		Agents:        clonePtr(w.agents),
 
 		ProviderLimits: CloneProviderLimits(w.limits),
 	}

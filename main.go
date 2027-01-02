@@ -295,6 +295,7 @@ func runWithIntervals(intervals cliIntervals) int {
 	var live *config.LiveAgents
 	if !*onceFlag {
 		live = config.NewLiveAgents(cfg)
+		tele.follow(live)
 	}
 	d := delivery.New(delivery.Options{
 		Config:        cfg,
@@ -563,7 +564,8 @@ func startTelemetry(logger *slog.Logger, stateRoot func() (string, error), owner
 		logger.Info("recovered interrupted runs from a previous process", "count", len(rec.Interrupted), "runs", rec.Interrupted)
 	}
 	displayName := owner + "/" + repo
-	dash := newDashboardFeed(logger, dashboard.Path(st.Dir()), displayName, slots, dashboardAgents(cfg))
+	dash := newDashboardFeed(logger, dashboard.Path(st.Dir()), displayName, slots)
+	agents := controlAgents(config.NewLiveAgents(cfg).Snapshot())
 	boundAddr := ""
 	if uiAddr != "" {
 		boundAddr = dash.listen(uiAddr, displayName, slots)
@@ -574,6 +576,7 @@ func startTelemetry(logger *slog.Logger, stateRoot func() (string, error), owner
 		Slots:         slots,
 		Continuous:    continuous,
 		Providers:     cfg.RoleProviders(),
+		Agents:        &agents,
 		DashboardAddr: boundAddr,
 		ToolVersions:  tools,
 		Now:           now,
@@ -601,6 +604,13 @@ type telemetry struct {
 	w      *store.Writer
 	logger *slog.Logger
 	dash   *dashboardFeed
+}
+
+func (t *telemetry) follow(live *config.LiveAgents) {
+	if t == nil {
+		return
+	}
+	live.Notify(func(snap config.AgentSnapshot) { t.w.SetAgents(controlAgents(snap)) })
 }
 
 func (t *telemetry) drainOnShutdown(ctx context.Context) func() {

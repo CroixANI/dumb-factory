@@ -29,19 +29,7 @@ var assetFingerprint = panel.AssetFingerprint(panel.Files, pageFiles)
 
 func Path(repoDir string) string { return filepath.Join(repoDir, FileName) }
 
-type Agent struct {
-	Provider string
-	Model    string
-	Effort   string
-}
-
-type AgentRoles struct {
-	Coder    Agent
-	Reviewer Agent
-}
-
 type Input struct {
-	Agents       AgentRoles
 	Repository   string
 	Slots        int
 	Snapshot     *store.Snapshot
@@ -149,7 +137,7 @@ func newUsage(key string, u store.Usage) usageView {
 }
 
 type page struct {
-	Agents      AgentRoles
+	Agents      *store.ControlAgents
 	Favicon     template.URL
 	Repository  string
 	GeneratedAt panel.Time
@@ -192,7 +180,7 @@ func buildPage(in Input) page {
 	}
 	entries := providerEntries(in)
 	p := page{
-		Agents:      in.Agents,
+		Agents:      snap.Agents,
 		Live:        in.live,
 		Favicon:     panel.FaviconURL,
 		Repository:  in.Repository,
