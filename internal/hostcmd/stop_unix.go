@@ -26,6 +26,8 @@ func isolateProcessGroup(cmd *exec.Cmd) {
 	cmd.SysProcAttr.Setpgid, cmd.SysProcAttr.Pgid = true, 0
 }
 
+func startSuspended(*exec.Cmd) {}
+
 type processJob struct{}
 
 func newProcessJob() (processJob, error) { return processJob{}, nil }

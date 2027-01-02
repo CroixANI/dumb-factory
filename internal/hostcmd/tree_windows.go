@@ -10,6 +10,8 @@ import (
 
 const (
 	processSetQuota                     = 0x0100
+	processSuspendResume                = 0x0800
+	createSuspended                     = 0x00000004
 	jobObjectBasicAccountingInformation = 1
 )
 
@@ -19,6 +21,7 @@ var (
 	assignProcessToJobObject  = kernel32.NewProc("AssignProcessToJobObject")
 	terminateJobObject        = kernel32.NewProc("TerminateJobObject")
 	queryInformationJobObject = kernel32.NewProc("QueryInformationJobObject")
+	ntResumeProcess           = syscall.NewLazyDLL("ntdll.dll").NewProc("NtResumeProcess")
 
 	errClosedJob = errors.New("closed job object")
 )
@@ -41,6 +44,13 @@ func isolateProcessGroup(cmd *exec.Cmd) {
 	cmd.SysProcAttr.CreationFlags |= syscall.CREATE_NEW_PROCESS_GROUP
 }
 
+func startSuspended(cmd *exec.Cmd) {
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.CreationFlags |= createSuspended
+}
+
 type processJob struct{ handle uintptr }
 
 func newProcessJob() (processJob, error) {
@@ -52,13 +62,16 @@ func newProcessJob() (processJob, error) {
 }
 
 func (j processJob) assign(pid int) error {
-	process, err := syscall.OpenProcess(processSetQuota|syscall.PROCESS_TERMINATE, false, uint32(pid))
+	process, err := syscall.OpenProcess(processSetQuota|syscall.PROCESS_TERMINATE|processSuspendResume, false, uint32(pid))
 	if err != nil {
 		return fmt.Errorf("open process for job object: %w", err)
 	}
 	defer func() { _ = syscall.CloseHandle(process) }()
 	if ok, _, callErr := assignProcessToJobObject.Call(j.handle, uintptr(process)); ok == 0 {
 		return fmt.Errorf("assign process to job object: %w", callErr)
+	}
+	if status, _, _ := ntResumeProcess.Call(uintptr(process)); status != 0 {
+		return fmt.Errorf("resume process: NTSTATUS %#x", status)
 	}
 	return nil
 }
