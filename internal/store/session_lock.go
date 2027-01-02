@@ -99,9 +99,23 @@ func ensureSessionsDir(stateRoot, dir string) error {
 		return fmt.Errorf("session directory %s is not a directory", dir)
 	}
 	for _, d := range []string{filepath.Join(stateRoot, AppDirName), dir} {
-		if err := os.Chmod(d, DirPerm); err != nil {
-			return fmt.Errorf("set permissions on %s: %w", d, err)
+		if err := restrictSessionDir(d); err != nil {
+			return err
 		}
+	}
+	return nil
+}
+
+func restrictSessionDir(dir string) error {
+	info, err := os.Stat(dir)
+	if err != nil {
+		return fmt.Errorf("inspect %s: %w", dir, err)
+	}
+	if info.Mode().Perm() == DirPerm {
+		return nil
+	}
+	if err := os.Chmod(dir, DirPerm); err != nil {
+		return fmt.Errorf("set permissions on %s: %w", dir, err)
 	}
 	return nil
 }

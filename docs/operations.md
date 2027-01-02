@@ -618,7 +618,7 @@ The command never replaces a closed archive PR.
 
 ## Record a session outside factories
 
-`dumb-factory session record` stores the token usage and reported cost of the current Claude Code or Codex session. The hub shows the records in [Sessions outside factories](statistics.md#sessions-outside-factories). Run the command from inside the session, for example as a shell command of the agent. With `--cwd` it records the sessions that started in a folder instead.
+`dumb-factory session record` stores the token usage and reported cost of the current Claude Code or Codex session. The hub shows the records in [Sessions outside factories](statistics.md#sessions-outside-factories). Run the command from inside the session, for example as a shell command of the agent. With `--cwd` it records the sessions that started in a folder instead. The [session skill](tool-setup.md#session-skill) tells an agent how to run it, and the setup guide lists the [sandbox permissions](tool-setup.md#sandbox-permissions) it needs.
 
 ```sh
 dumb-factory session record --provider claude --category planning

@@ -381,6 +381,38 @@ func TestSessionLockUnwritableDirectory(t *testing.T) {
 	})
 }
 
+func TestSessionLockRestrictsLooseDirectories(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires POSIX permissions")
+	}
+	root := t.TempDir()
+	app := filepath.Join(root, AppDirName)
+	sessions := filepath.Join(app, SessionsDirName)
+	if err := os.MkdirAll(sessions, DirPerm); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{app, sessions} {
+		if err := os.Chmod(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for attempt := 1; attempt <= 2; attempt++ {
+		l := mustAcquireSession(t, root, SessionProviderClaude, "abc")
+		if err := l.Release(); err != nil {
+			t.Fatal(err)
+		}
+		for _, dir := range []string{app, sessions} {
+			info, err := os.Stat(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := info.Mode().Perm(); got != DirPerm {
+				t.Fatalf("attempt %d: %s mode = %o, want %o", attempt, dir, got, DirPerm)
+			}
+		}
+	}
+}
+
 func TestSessionLockRejectsLinkedSessionsDirectory(t *testing.T) {
 	root := t.TempDir()
 	target := t.TempDir()
