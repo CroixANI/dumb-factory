@@ -49,10 +49,10 @@ jobs:
           go run ./scripts/testshard delivery ${{ matrix.shard }}/${{ matrix.total }} -count=1 -v > "$log" 2>&1 || status=$?
           echo "elapsed $(( $(date +%s) - start ))s status $status"
           echo "=== failures"
-          grep -E '^\s*--- FAIL|_test\.go:[0-9]+:' "$log" | sed -n '1,300p'
+          grep -E '^\s*--- FAIL|_test\.go:[0-9]+:' "$log" | sed -n '1,300p' || true
           echo "=== panic"
-          grep -n -A40 '^panic:' "$log" | sed -n '1,120p'
+          grep -n -A40 '^panic:' "$log" | sed -n '1,120p' || true
           echo "=== top-level durations"
-          sed -nE 's/^--- (PASS|FAIL|SKIP): ([^ ]+) \(([0-9.]+)s\)$/\3 \2 \1/p' "$log" | sort -rn
+          sed -nE 's/^--- (PASS|FAIL|SKIP): ([^ ]+) \(([0-9.]+)s\)$/\3 \2 \1/p' "$log" | sort -rn || true
           echo "=== tail"
           tail -n 5 "$log"

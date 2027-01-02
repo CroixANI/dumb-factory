@@ -11,7 +11,10 @@ import (
 
 func isolateUserCache(t *testing.T) {
 	t.Helper()
-	dir := t.TempDir()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, key := range []string{"XDG_CACHE_HOME", "LocalAppData", "HOME"} {
 		t.Setenv(key, dir)
 	}
@@ -28,6 +31,9 @@ func TestIsolatedUserCacheIsPrivateToTheTest(t *testing.T) {
 		t.Fatal(err)
 	}
 	home := os.Getenv("XDG_CACHE_HOME")
+	if resolved, err := filepath.EvalSymlinks(home); err != nil || resolved != home {
+		t.Fatalf("isolated cache root %q resolves to %q, %v", home, resolved, err)
+	}
 	if rel, err := filepath.Rel(home, cache); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		t.Fatalf("user cache %q is outside the test directory %q", cache, home)
 	}
