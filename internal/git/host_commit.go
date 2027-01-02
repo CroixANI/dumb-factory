@@ -69,7 +69,7 @@ func (s *EditSession) Begin(ctx context.Context, dir string) (string, func(conte
 	}
 	checker := NewChecker(m.runGit)
 	root, err := checker.VerifyRepository(ctx, dir, repo)
-	if err != nil || !samePath(root, dir) {
+	if err != nil || !m.managedRoot(root, dir) {
 		return "", nil, errors.New("unverified edit workspace")
 	}
 	if err = checkEditHooks(ctx, m, dir); err != nil {
@@ -211,7 +211,7 @@ func (s *EditSession) commit(ctx context.Context, files []string, title string) 
 	run := func(args ...string) (string, error) { return m.runGit(ctx, dir, args...) }
 	checker := NewChecker(m.runGit)
 	root, err := checker.VerifyRepository(ctx, dir, repo)
-	if err != nil || !samePath(root, dir) {
+	if err != nil || !m.managedRoot(root, dir) {
 		return errors.New("edit workspace identity changed")
 	}
 	if err = s.verifyBase(ctx); err != nil {
@@ -350,6 +350,23 @@ func (m *WorktreeManager) releaseEditsLocked(ctx context.Context, dir string) er
 	}
 	delete(m.editDirs, dir)
 	return nil
+}
+
+func (m *WorktreeManager) managedRoot(root, dir string) bool {
+	entry, err := os.Lstat(dir)
+	if err != nil || entry.Mode().Type() != fs.ModeDir {
+		return false
+	}
+	physical := filepath.Clean(filepath.FromSlash(root))
+	if filepath.Base(physical) != filepath.Base(dir) {
+		return false
+	}
+	parent, parentErr := os.Stat(filepath.Dir(physical))
+	managed, managedErr := os.Stat(m.WorktreesDir())
+	if parentErr != nil || managedErr != nil || !os.SameFile(parent, managed) {
+		return false
+	}
+	return samePath(physical, dir)
 }
 
 func checkEditHooks(ctx context.Context, m *WorktreeManager, dir string) error {

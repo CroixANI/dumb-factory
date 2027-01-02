@@ -36,12 +36,16 @@ func UseTemplates(root string) {
 
 func FromTemplate[V any](t *testing.T, name string, build func(t *testing.T, root string) (V, []Origin)) (string, V) {
 	t.Helper()
+	key := name
+	if format := os.Getenv("GIT_DEFAULT_REF_FORMAT"); format != "" {
+		key += "@" + format
+	}
 	templateMu.Lock()
 	base := templateRoot
-	tmpl := templates[name]
+	tmpl := templates[key]
 	if tmpl == nil && base != "" {
 		tmpl = &template{}
-		templates[name] = tmpl
+		templates[key] = tmpl
 	}
 	templateMu.Unlock()
 	if base == "" {
