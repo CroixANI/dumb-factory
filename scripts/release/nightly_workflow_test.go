@@ -124,7 +124,7 @@ func TestNightlyPlatformSuite(t *testing.T) {
 			t.Errorf("platform-suite job contains %q", forbidden)
 		}
 	}
-	deliveryParts := map[string]int{"macos-latest": 4, "windows-latest": 9}
+	deliveryParts := map[string]int{"macos-latest": 4, "windows-latest": 12}
 	parts := platformParts(t, platform)
 	if len(parts) != len(deliveryParts) {
 		t.Errorf("platform-suite runs on %q, want %d systems", parts, len(deliveryParts))
