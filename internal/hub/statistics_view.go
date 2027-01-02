@@ -132,6 +132,7 @@ type rowCells struct {
 	Key      string
 	Name     string
 	Sub      string
+	Labels   []string
 	Href     string
 	Nested   bool
 	Swatch   string
