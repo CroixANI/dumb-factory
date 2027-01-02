@@ -12,3 +12,9 @@ type PinnedReview struct {
 }
 
 func (p PinnedReview) Render() string { return render("pinned-review", p) }
+
+type AppServerReview struct {
+	Assignment, MergeBase, Head string
+}
+
+func (r AppServerReview) Render() string { return render("app-server-review", r) }

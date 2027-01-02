@@ -48,14 +48,16 @@ var (
 )
 
 type Attempt struct {
-	Executable string
-	Dir        string
-	Root       string
-	Child      string
-	Scope      store.AttemptScope
-	Settings   Settings
-	OnProgress runner.ProgressFunc
-	OnReport   func(Report)
+	Executable  string
+	Dir         string
+	Root        string
+	Child       string
+	Scope       store.AttemptScope
+	Settings    Settings
+	SkillDigest string
+	OnProgress  runner.ProgressFunc
+	OnReport    func(Report)
+	BeforeTurn  func(context.Context) error
 }
 
 func startAttempt(ctx context.Context, a Attempt) (*server, *store.Attempt, error) {

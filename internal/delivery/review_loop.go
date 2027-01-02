@@ -1060,15 +1060,20 @@ func (l *reviewLoop) handedOff() bool {
 }
 
 func buildReviewPrompt(logger *slog.Logger, repoRoot string, ref config.SkillRef, issue *github.Issue, prURL, branch string, round, maxRounds int) (string, error) {
+	prompt, _, err := resolveReviewPrompt(logger, repoRoot, ref, issue, prURL, branch, round, maxRounds)
+	return prompt, err
+}
+
+func resolveReviewPrompt(logger *slog.Logger, repoRoot string, ref config.SkillRef, issue *github.Issue, prURL, branch string, round, maxRounds int) (prompt, procedure string, err error) {
 	if issue == nil {
-		return "", errors.New("build review prompt: nil issue")
+		return "", "", errors.New("build review prompt: nil issue")
 	}
 	skill, err := skills.Resolve(logger, repoRoot, skills.Name(ref.Name), ref.Path)
 	if err != nil {
-		return "", fmt.Errorf("read review skill file: %w", err)
+		return "", "", fmt.Errorf("read review skill file: %w", err)
 	}
-
-	return prompts.Review{Issue: promptIssue(skill.Content, issue), PR: prURL, Branch: branch, Round: round, MaxRounds: maxRounds}.Render(), nil
+	prompt = prompts.Review{Issue: promptIssue(skill.Content, issue), PR: prURL, Branch: branch, Round: round, MaxRounds: maxRounds}.Render()
+	return prompt, skill.Content, nil
 }
 
 func buildReviewFixPrompt(workflowPrompt, branch, prURL string, round, maxRounds int, res *runner.ReviewResult) string {

@@ -54,44 +54,52 @@ func verifyPinnedReviewCheckout(ctx context.Context, dir, branch, head string) e
 }
 
 func (a reviewAssignment) preparePinnedReview(ctx context.Context, prompt string) (preparedReview, error) {
+	assignment, err := a.pinReview(ctx, prompt)
+	if err != nil {
+		return preparedReview{}, err
+	}
+	return preparedReview{prompt: assignment.Render(), head: assignment.Head, base: assignment.Base}, nil
+}
+
+func (a reviewAssignment) pinReview(ctx context.Context, prompt string) (prompts.PinnedReview, error) {
 	ctx, cancel := context.WithTimeout(ctx, reviewGitTimeout)
 	defer cancel()
 	if !git.IsFullCommitSHA(a.head) || a.branch == "" || a.workDir == "" {
-		return preparedReview{}, errors.New("missing pinned review checkout identity")
+		return prompts.PinnedReview{}, errors.New("missing pinned review checkout identity")
 	}
 	head := strings.ToLower(a.head)
 	if err := verifyPinnedReviewCheckout(ctx, a.workDir, a.branch, head); err != nil {
-		return preparedReview{}, err
+		return prompts.PinnedReview{}, err
 	}
 	base, err := git.NewChecker(pinnedReviewGitOutput).ResolveCommit(ctx, a.workDir, reviewBaseRef)
 	if err != nil {
-		return preparedReview{}, err
+		return prompts.PinnedReview{}, err
 	}
 	mergeBase, err := pinnedReviewGitOutput(ctx, a.workDir, "merge-base", "--all", base, head)
 	if err != nil {
-		return preparedReview{}, err
+		return prompts.PinnedReview{}, err
 	}
 	if !git.IsCommitID(mergeBase) {
-		return preparedReview{}, errors.New("missing unique review merge base")
+		return prompts.PinnedReview{}, errors.New("missing unique review merge base")
 	}
 	count, err := pinnedReviewGitOutput(ctx, a.workDir, "rev-list", "--count", base+".."+head, "--")
 	if err != nil {
-		return preparedReview{}, err
+		return prompts.PinnedReview{}, err
 	}
 	commits, err := strconv.Atoi(count)
 	if err != nil || commits < 0 {
-		return preparedReview{}, errors.New("invalid review commit count")
+		return prompts.PinnedReview{}, errors.New("invalid review commit count")
 	}
 	assignment := prompts.PinnedReview{Prompt: prompt, Base: base, Head: head, MergeBase: mergeBase, Commits: commits}
 	var output reviewPathOutput
 	if err := readLocalGit(ctx, a.workDir, &output, "diff", "--name-status", "-z", "--no-color", "--no-ext-diff", "--no-textconv", "--no-relative", "--ignore-submodules=none", "--find-renames=50%", mergeBase, head, "--"); err != nil {
-		return preparedReview{}, fmt.Errorf("collect pinned review paths: %w", err)
+		return prompts.PinnedReview{}, fmt.Errorf("collect pinned review paths: %w", err)
 	}
 	assignment.Changes, assignment.Incomplete, err = reviewPaths(output.data.String(), output.overflow)
 	if err != nil {
-		return preparedReview{}, err
+		return prompts.PinnedReview{}, err
 	}
-	return preparedReview{prompt: assignment.Render(), head: head, base: base}, ctx.Err()
+	return assignment, ctx.Err()
 }
 
 type reviewPathOutput struct {

@@ -25,7 +25,7 @@ Dependencies use task IDs until the release graph assigns issue numbers. Keep th
 
 ## 3. Read-only review
 
-- [ ] 3.1 Blocked by 2.5. Adapt the pinned assignment and reviewer instructions for `submit_review`. Test procedure selection, truncated path lists, a dirty checkout, mismatched head, malformed findings, request for changes and approval with no coder authority. Estimate 300 lines.
+- [x] 3.1 Blocked by 2.5. Adapt the pinned assignment and reviewer instructions for `submit_review`. Test procedure selection, truncated path lists, a dirty checkout, mismatched head, malformed findings, request for changes and approval with no coder authority. Estimate 300 lines.
 - [ ] 3.2 Blocked by 3.1. Route initial review, re-review and authorized resume through the adapter. Recheck checkout and PR revisions before acting. Test a moved base, changed head, closed PR, uncertain readback, preserved round budget and no headless replay. Estimate 350 lines.
 - [ ] 3.3 Blocked by 3.2. Enable reviewer selection at startup and resume. Test legacy settings, wrong providers, a headless coder, ACP compatibility and CLI rollback. Document a working configuration, isolation prerequisites, timeout and supervised review trial in the setup and operations guides. Estimate 260 lines.
 - [ ] 3.4 Blocked by 3.3. Maintainer only. Qualify a disposable read-only review on the installed CLI. Check effective settings, tool isolation, read-only enforcement, a submitted verdict, reported usage and interruption. Record version, platform and outcome without session contents. Stop on any unverified boundary.
