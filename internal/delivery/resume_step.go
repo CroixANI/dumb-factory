@@ -94,6 +94,7 @@ type ResumeStep struct {
 	openSession    func(ctx context.Context, agent config.AgentConfig, issue int, dir string) *issueCoderSession
 	coderTurn      func(context.Context) *agentTurn
 	reviewACP      acpReviewer
+	appServer      appServerReviewer
 	snapshot       snapshotReader
 	approve        func(ctx context.Context, role string) error
 	newChecks      func(logger *slog.Logger, issue *github.Issue, workflow, dir, branch string, session *issueCoderSession, round int) *issueChecks
@@ -657,7 +658,8 @@ func (s *ResumeStep) review(ctx context.Context, logger *slog.Logger, in ResumeS
 					return &runner.NotStartedError{Err: errors.Join(err, ctx.Err())}
 				}
 			}
-			if verdict, err = prepared.run(ctx, assignment, s.snapshot, s.reviewACP, s.NewReviewer); err != nil {
+			routes := reviewRoutes{snapshot: s.snapshot, acp: s.reviewACP, appServer: s.appServer, headless: s.NewReviewer}
+			if verdict, err = prepared.run(ctx, assignment, routes); err != nil {
 				return err
 			}
 			return verdict.ValidateVerdict()
@@ -666,6 +668,11 @@ func (s *ResumeStep) review(ctx context.Context, logger *slog.Logger, in ResumeS
 		})
 	}
 	ok := ask()
+	if !ok && errors.Is(res.Err, errAppServerRevision) {
+		logger.Warn("discarding the resumed App Server review verdict: the reviewed revision changed or could not be verified", "err", res.Err)
+		res.stopFor(ctx, res.Err)
+		return
+	}
 	if !ok && res.Reason == ResumeStepBadResult && runner.IsRejectedAnswer(res.Err) {
 		if err := s.strict(ctx, in, wt, d.HeadSHA); err != nil {
 			res.stop(ResumeStepRefused, ResumeStepCheckout, err)
@@ -758,6 +765,7 @@ func (w *issueWorker) resumeStep(logger *slog.Logger) *ResumeStep {
 		RepoRoot:      w.repoRoot,
 		Worktrees:     w.wm,
 		reviewACP:     w.reviewACP,
+		appServer:     w.reviewAppServer,
 		snapshot:      github.FetchPRSnapshot,
 		CoderProvider: w.cfg.Coder.ResolvedCoder().Provider,
 		RetryDelay:    w.poll,
