@@ -22,14 +22,16 @@ const (
 
 var setFileInformationByHandle = syscall.NewLazyDLL("kernel32.dll").NewProc("SetFileInformationByHandle")
 
-func writeSharedFileAtomic(path string, data []byte) error {
-	return atomicfile.Write(path, data, func(temp, target string) error {
-		err := replaceFileByHandle(temp, target)
-		if errors.Is(err, errorInvalidFunction) || errors.Is(err, errorNotSupported) || errors.Is(err, errorInvalidParameter) {
-			return os.Rename(temp, target)
-		}
-		return err
-	})
+func WriteSharedFileAtomic(path string, data []byte) error {
+	return atomicfile.Write(path, data, replaceSharedFile)
+}
+
+func replaceSharedFile(temp, target string) error {
+	err := replaceFileByHandle(temp, target)
+	if errors.Is(err, errorInvalidFunction) || errors.Is(err, errorNotSupported) || errors.Is(err, errorInvalidParameter) {
+		return os.Rename(temp, target)
+	}
+	return err
 }
 
 func replaceFileByHandle(temp, target string) error {

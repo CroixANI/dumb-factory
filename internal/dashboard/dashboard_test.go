@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -383,6 +384,40 @@ func TestWriteFileReplacesAtomically(t *testing.T) {
 		if fi.Mode().Perm() != store.FilePerm {
 			t.Fatalf("mode = %v, want %v", fi.Mode().Perm(), store.FilePerm)
 		}
+	}
+}
+
+func TestWriteFileReplacesWhileReaderIsOpen(t *testing.T) {
+	path := Path(t.TempDir())
+	page := func(repository string) Input {
+		return Input{Repository: repository, Snapshot: &store.Snapshot{GeneratedAt: t0}}
+	}
+	if err := WriteFile(path, page("o/first-page")); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := openSharedReader(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = reader.Close() }()
+
+	if err := WriteFile(path, page("o/second-page")); err != nil {
+		t.Fatalf("replace while a reader is open: %v", err)
+	}
+	current, err := store.ReadSharedFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(current, []byte("o/second-page")) || bytes.Contains(current, []byte("o/first-page")) {
+		t.Fatal("a new reader does not see the second page")
+	}
+	old, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(old, []byte("o/first-page")) || bytes.Contains(old, []byte("o/second-page")) ||
+		!bytes.HasSuffix(bytes.TrimSpace(old), []byte("</html>")) {
+		t.Fatal("the open reader does not see the whole first page")
 	}
 }
 
