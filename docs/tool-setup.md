@@ -368,8 +368,8 @@ Existing configs with `"coder": "claude"` keep working without migration: the st
 | `binary` | `coder`, `reviewer` | from `provider` | Optional executable name or path override. When omitted, `claude` → `claude`, `antigravity`/`agy` → `agy`, `codex` → `codex`. An explicit `binary` (e.g. `/custom/bin/agy`) always wins, while `provider` still selects CLI flags. |
 | `model` | `coder`, `reviewer` | `""` | Optional model passed to the harness CLI. |
 | `effort` | `coder`, `reviewer` | `""` | Optional reasoning effort passed to the harness CLI. |
-| `transport` | `coder`, `reviewer` | `headless` | Each role selects its own transport. Only Antigravity accepts `acp`. Unsupported selections fail configuration validation before dispatch. |
-| `skill` | headless `reviewer` | omitted | Relative path inside the target repo to the `review-pr` skill. Empty means no configured path. See [Skill resolution](#skill-resolution). |
+| `transport` | `coder`, `reviewer` | `headless` | Each role selects its own transport. Only Antigravity accepts `acp`. Only a Codex `reviewer` accepts `app-server`. Unsupported selections fail configuration validation before dispatch. |
+| `skill` | headless and `app-server` `reviewer` | omitted | Relative path inside the target repo to the `review-pr` skill. Empty means no configured path. See [Skill resolution](#skill-resolution). |
 | `max_rounds` | `reviewer` | `3` | Maximum review/fix rounds before escalating to a human. Values `<= 0` fall back to `3`. |
 
 The `coder` provider is used for issue implementation, review fixes, conflict fixes and Milestone archive runs. An unknown provider fails before any process starts. See the [coder adapters](./architecture.md#coder-harness-adapters) and [reviewer adapters](./architecture.md#reviewer-interface--harness-adapters) for headless invocations and output handling.
@@ -406,6 +406,37 @@ Set this reviewer object. The host launches `agy acp --sandbox --include-default
 ```
 
 Omitting `transport` selects headless review. Omitting the reviewer disables automated review. See [recovery and rollback](operations.md#acp-review-recovery-and-rollback).
+
+#### Opt-in Codex App Server review
+
+This configuration runs each review as a Codex App Server attempt. The coder keeps its own transport, here headless Claude.
+
+```json
+{
+  "coder": { "provider": "claude" },
+  "reviewer": {
+    "provider": "codex",
+    "transport": "app-server",
+    "model": "<model>",
+    "effort": "high",
+    "max_rounds": 3
+  }
+}
+```
+
+Only a Codex reviewer accepts `app-server`. App Server coding is planned, so a coder with `app-server` fails validation. A reviewer of another provider with `app-server` also fails. Validation applies at startup, in `resume` and in `switch` and `reload`. Legacy `"reviewer": "codex"` and objects without `transport` select headless review. A headless or ACP coder makes the review fixes.
+
+For each review attempt the host starts `codex` with `-c` overrides and `app-server` directly in the PR worktree. It uses one ephemeral thread and one turn. The assignment holds the [review skill](#skill-resolution), pinned to the reviewed head and merge base. The reviewer returns its verdict only through the attempt's `submit_review` tool. Each attempt, startup included, has the 15-minute reviewer limit. A failed or timed-out attempt never falls back to headless review.
+
+The host checks these prerequisites before it sends the assignment. Any mismatch stops the attempt:
+
+- **Version.** The server reports Codex CLI 0.177.3 during initialization. Other versions are refused.
+- **Sign-in.** The CLI is signed in. The factory uses the existing login and copies no credentials.
+- **No other MCP servers.** The host reads `config.toml` in `CODEX_HOME` (default `~/.codex`), `/etc/codex/config.toml` and `/etc/codex/managed_config.toml` outside Windows, and `.codex/config.toml` in the worktree and each parent directory. It refuses the attempt if one of these files contains `mcp_servers` or a `\u` or `\U` escape, is not a regular file or is larger than 1 MiB. A `.codex` directory or project `config.toml` that is a symbolic link is also refused. `CODEX_HOME` must be an absolute path.
+- **Session settings.** The overrides register only the attempt's submission server and disable notifications, web search, history persistence, apps, hooks, multi-agent and plugins.
+- **Effective thread.** The server confirms the worktree, a read-only sandbox without network access, approval policy `never` and the requested model and effort. Omitted model and effort use the values that the server reports. Its MCP inventory lists only the attempt's server with `submit_review`.
+
+Qualify the installed CLI with the [supervised review trial](operations.md#qualify-a-codex-app-server-reviewer) before you opt in. See [recovery and rollback](operations.md#app-server-review-recovery-and-rollback).
 
 #### Host-managed commits
 
