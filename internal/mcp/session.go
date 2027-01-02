@@ -12,7 +12,7 @@ const (
 	prefix        = "io.modelcontextprotocol/"
 
 	SubmissionAccepted = "Submission accepted"
-	submissionRejected = "Submission rejected"
+	SubmissionRejected = "Submission rejected"
 	TextContent        = "text"
 )
 
@@ -132,7 +132,7 @@ func (s *session) call(p fields) (object, *rpcError) {
 		return nil, badParams
 	}
 	if err := s.endpoint.Submit(p["arguments"]); err != nil {
-		return toolResult(submissionRejected, true), nil
+		return toolResult(SubmissionRejected, true), nil
 	}
 	return toolResult(SubmissionAccepted, false), nil
 }

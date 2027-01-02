@@ -57,6 +57,8 @@ A Codex reviewer can [opt in to App Server](tool-setup.md#opt-in-codex-app-serve
 
 To check the fixture against an installed CLI, run `CODEX_APP_SERVER_CLI=codex go test -run TestFixtureMatchesInstalledSchema ./internal/testcmd/codexpeer`. The test requires the fixture version from `codex --version`. It runs `codex app-server generate-json-schema` in a temporary directory and starts no thread or turn, so it makes no model call. It fails on undeclared methods or fields, type and enum mismatches and a stale `contract.json`. Add `CODEX_APP_SERVER_UPDATE=1` to rewrite `contract.json`. For a new CLI version, copy the fixture directory to the new version, update the version constant in the package and edit the frames until the check passes. Keep paths, IDs, prompts and user agents synthetic.
 
+To run one turn through an installed CLI, run `CODEX_APP_SERVER_CLI=codex go test -run TestInstalledCodex ./internal/runner/codex`. The test uses a temporary `CODEX_HOME` and a local synthetic model provider, so it makes no model call and needs no sign-in. It requires a verified `submit_review` result and a clean server exit. Run it for each new CLI version.
+
 ## Measurements from the first adapter
 
 For an ACP review, the run history records the logical round and a separate attempt with the effective settings, instruction digest, session and turn IDs when available, prompt size, permission counts and failure phase. Use those fields to diagnose a stopped review. The headless transcript format applies only to headless invocations. ACP keeps raw protocol frames and tool arguments out of shared history.

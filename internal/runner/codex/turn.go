@@ -58,10 +58,11 @@ type turnInterruptParams struct {
 }
 
 type turnInfo struct {
-	Items  json.RawMessage `json:"items"`
-	ID     string          `json:"id"`
-	Status string          `json:"status"`
-	Error  json.RawMessage `json:"error"`
+	Items     json.RawMessage `json:"items"`
+	ID        string          `json:"id"`
+	ItemsView string          `json:"itemsView"`
+	Status    string          `json:"status"`
+	Error     json.RawMessage `json:"error"`
 }
 
 func (t turnInfo) hasItemsArray() bool {
@@ -134,7 +135,7 @@ func (s *session) runTurn(ctx context.Context, prompt string) (Turn, error) {
 	s.server.watch(ctx)
 	err := t.run(ctx, prompt, s.thread.Effort)
 	if err == nil {
-		s.server.abort()
+		s.server.finish()
 		err = t.outcome
 		if drainErr := t.conn.drain(ctx, t.handle); drainErr != nil {
 			err = errors.Join(err, fmt.Errorf("finish Codex App Server turn: %w", drainErr))
@@ -374,7 +375,7 @@ func (t *turnState) complete(turn *turnInfo) error {
 	failed := turn.Error != nil && string(turn.Error) != "null"
 	switch {
 	case turn.Status == completedStatus && !failed:
-		t.outcome = t.gate.finish(turn.Items)
+		t.outcome = t.gate.finish(*turn)
 	case turn.Status == completedStatus || turn.Status == failedStatus:
 		t.outcome = errTurnFailed
 	case turn.Status == interruptedStatus:

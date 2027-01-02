@@ -24,8 +24,9 @@ import (
 const concurrentAttempts = 4
 
 type registration struct {
-	Command string
-	Args    []string
+	Command  string
+	Args     []string
+	Approved string
 }
 
 func resolvedTempDir(t *testing.T) string {
@@ -159,7 +160,13 @@ func registrations(t *testing.T, args []string) map[string]registration {
 				break
 			}
 		}
-		expect("}")
+		expect(",", "tools", "=", "{")
+		r.Approved = next()
+		expect("=", "{", "approval_mode", "=")
+		if mode := unquote(); mode != "approve" {
+			t.Fatalf("server configuration %q: approval mode %q", value, mode)
+		}
+		expect("}", "}", "}")
 		servers[name] = r
 		if !more("}") {
 			break
@@ -173,7 +180,7 @@ func registrations(t *testing.T, args []string) map[string]registration {
 
 func assertOnlyChild(t *testing.T, a Attempt, attempt *store.Attempt, record launchRecord) {
 	t.Helper()
-	want := map[string]registration{serverPrefix + attempt.ID(): {Command: a.Child, Args: attempt.ServerArgs(a.Scope)}}
+	want := map[string]registration{serverPrefix + attempt.ID(): {Command: a.Child, Args: attempt.ServerArgs(a.Scope), Approved: attempt.Tool().Name()}}
 	got := registrations(t, record.Args)
 	for _, name := range record.Loaded {
 		got[name] = registration{Command: "loaded from configuration"}
@@ -529,20 +536,20 @@ func TestStartAttemptRejectsIsolationBeforeLaunch(t *testing.T) {
 func TestAttemptConfigQuotesEveryValue(t *testing.T) {
 	command := `C:\Program Files\dumb "factory"`
 	args := []string{"mcp", `a},evil={command="sh"}`, "--attempt-dir", "/runtime root/attempt-1"}
-	config, err := attemptConfig("attempt_1", command, args)
+	config, err := attemptConfig("attempt_1", "submit_review", command, args)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `mcp_servers={attempt_1={command="C:\\Program Files\\dumb \"factory\"",args=["mcp","a},evil={command=\"sh\"}","--attempt-dir","/runtime root/attempt-1"]}}`
+	want := `mcp_servers={attempt_1={command="C:\\Program Files\\dumb \"factory\"",args=["mcp","a},evil={command=\"sh\"}","--attempt-dir","/runtime root/attempt-1"],tools={submit_review={approval_mode="approve"}}}}`
 	if config[0] != want {
 		t.Errorf("server configuration = %s, want %s", config[0], want)
 	}
 	got := registrations(t, append([]string{configFlag, config[0]}, appServerArg))
-	if !reflect.DeepEqual(got, map[string]registration{"attempt_1": {Command: command, Args: args}}) {
+	if !reflect.DeepEqual(got, map[string]registration{"attempt_1": {Command: command, Args: args, Approved: "submit_review"}}) {
 		t.Errorf("decoded servers = %q", got)
 	}
 	for _, unsafe := range []string{"line\nbreak", "nul\x00", "delete\x7f", "invalid\xff"} {
-		if _, err := attemptConfig("attempt_1", command, []string{unsafe}); !errors.Is(err, errIsolation) {
+		if _, err := attemptConfig("attempt_1", "submit_review", command, []string{unsafe}); !errors.Is(err, errIsolation) {
 			t.Errorf("attemptConfig(%q) = %v, want an isolation failure", unsafe, err)
 		}
 	}

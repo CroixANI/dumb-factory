@@ -5,22 +5,34 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"regexp"
+	"strings"
 
 	"dumb-factory/internal/mcp"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
 )
 
-const mcpToolCallItem = "mcpToolCall"
+const (
+	mcpToolCallItem     = "mcpToolCall"
+	summaryView         = "summary"
+	approvalRefusalText = "requires approval"
+)
 
 var (
 	errSubmission     = errors.New("unverified Codex App Server submission")
 	errUnassignedTool = errors.New("tool call outside the Codex App Server attempt")
+
+	mcpErrorCode = regexp.MustCompile(`Mcp error: (-[0-9]{1,10}):`)
 )
 
 type toolCallContent struct {
 	Type string `json:"type"`
 	Text string `json:"text"`
+}
+
+type toolCallError struct {
+	Message string `json:"message"`
 }
 
 type toolCallResult struct {
@@ -87,25 +99,63 @@ func (g *submissionGate) verify(item itemInfo) error {
 	if item.Type != g.item.Type || item.Server != g.item.Server || item.Tool != g.item.Tool || !sameJSON(item.Arguments, g.item.Arguments) {
 		return fmt.Errorf("%w: changed tool call", errSubmission)
 	}
-	if item.Status != completedStatus || !isNull(item.Error) || !successfulResult(item.Result) {
-		return fmt.Errorf("%w: failed tool call", errSubmission)
+	if problem := toolCallProblem(item); problem != "" {
+		return fmt.Errorf("%w: failed tool call: %s", errSubmission, problem)
 	}
 	return nil
 }
 
-func (g *submissionGate) finish(terminalItems json.RawMessage) error {
+func toolCallProblem(item itemInfo) string {
+	var result toolCallResult
+	readable := isObject(item.Result) && json.Unmarshal(item.Result, &result) == nil
+	switch {
+	case !isNull(item.Error):
+		return callErrorCategory(item.Error)
+	case item.Status == failedStatus && readable && result.says(mcp.SubmissionRejected):
+		return "submission rejected by the MCP server"
+	case item.Status != completedStatus:
+		return "no successful completion status"
+	case !readable || result.failed() || !result.says(mcp.SubmissionAccepted):
+		return "unexpected acknowledgement"
+	}
+	return ""
+}
+
+func (r toolCallResult) failed() bool {
+	return r.IsError != nil && *r.IsError
+}
+
+func (r toolCallResult) says(text string) bool {
+	return len(r.Content) == 1 && r.Content[0] == toolCallContent{Type: mcp.TextContent, Text: text}
+}
+
+func callErrorCategory(raw json.RawMessage) string {
+	var failure toolCallError
+	if json.Unmarshal(raw, &failure) != nil {
+		return "unclassified call error"
+	}
+	if strings.Contains(failure.Message, approvalRefusalText) {
+		return "approval required"
+	}
+	if match := mcpErrorCode.FindStringSubmatch(failure.Message); match != nil {
+		return "MCP error " + match[1]
+	}
+	return "unclassified call error"
+}
+
+func (g *submissionGate) finish(turn turnInfo) error {
 	switch {
 	case g.item == nil:
 		return fmt.Errorf("%w: missing submission", errSubmission)
 	case !g.confirmed:
 		return fmt.Errorf("%w: unfinished submission", errSubmission)
 	}
-	return g.reconcile(terminalItems)
+	return g.reconcile(turn)
 }
 
-func (g *submissionGate) reconcile(terminalItems json.RawMessage) error {
+func (g *submissionGate) reconcile(turn turnInfo) error {
 	var items []itemInfo
-	if json.Unmarshal(terminalItems, &items) != nil {
+	if json.Unmarshal(turn.Items, &items) != nil {
 		return errMalformed
 	}
 	reported := false
@@ -124,7 +174,7 @@ func (g *submissionGate) reconcile(terminalItems json.RawMessage) error {
 			return fmt.Errorf("%w: additional tool call in the completed turn", errSubmission)
 		}
 	}
-	if len(items) > 0 && !reported {
+	if len(items) > 0 && !reported && turn.ItemsView != summaryView {
 		return fmt.Errorf("%w: completed turn omits the submission", errSubmission)
 	}
 	return nil
@@ -139,15 +189,6 @@ func (g *submissionGate) consume() (runner.Submission, error) {
 		return runner.Submission{}, fmt.Errorf("%w: changed after the turn", errSubmission)
 	}
 	return submission, nil
-}
-
-func successfulResult(raw json.RawMessage) bool {
-	var result toolCallResult
-	if !isObject(raw) || json.Unmarshal(raw, &result) != nil || (result.IsError != nil && *result.IsError) {
-		return false
-	}
-	accepted := toolCallContent{Type: mcp.TextContent, Text: mcp.SubmissionAccepted}
-	return len(result.Content) == 1 && result.Content[0] == accepted
 }
 
 func isNull(raw json.RawMessage) bool {
