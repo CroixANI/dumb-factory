@@ -179,7 +179,7 @@ func TestAppServerReviewLoopReviewsTheFixInTheNextRound(t *testing.T) {
 	}
 	l.newCoder = func(int) runner.Coder { return fixCoder{inner: coder, gh: gh} }
 	calls := &appServerCalls{}
-	l.reviewAppServer = calls.reviewer(func(call int, p preparedReview) (*runner.ReviewResult, error) {
+	l.reviewAppServer = calls.reviewer(func(call int, _ preparedReview) (*runner.ReviewResult, error) {
 		if call == 1 {
 			return requestChanges(), nil
 		}
