@@ -59,7 +59,7 @@ jobs:
             .github/workflows/nightly.yml
       - name: Focused tests
         shell: bash
-        run: go test -count=5 -v -run '^(TestDocumentedProviderLimitsExample|TestLoadSaveRoundTrip|TestCodexReadsLimits|TestCodexProcessEndsWithTheRead|TestAgentControlValidatesAtTheOwner|TestAgentControlReloadsBothRolesTogether|TestAgentControlChecksTheRequestAfterWaitingForTheSettings|TestRunPublishesUntilCanceled|TestStatisticsListingFailure|TestClientThatStopsReadingIsDropped|TestFirstSignalPublishesDrainingUntilTheWorkersStop)$' . ./internal/config ./internal/limits ./internal/fleet ./internal/hub
+        run: go test -count=10 -v -run '^(TestDocumentedProviderLimitsExample|TestLoadSaveRoundTrip|TestCodexReadsLimits|TestCodexProcessEndsWithTheRead|TestAgentControlValidatesAtTheOwner|TestAgentControlReloadsBothRolesTogether|TestAgentControlChecksTheRequestAfterWaitingForTheSettings|TestRunPublishesUntilCanceled|TestStatisticsListingFailure|TestClientThatStopsReadingIsDropped|TestFirstSignalPublishesDrainingUntilTheWorkersStop)$' . ./internal/config ./internal/limits ./internal/fleet ./internal/hub
       - name: Owned packages
         if: always()
         shell: bash
