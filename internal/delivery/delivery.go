@@ -89,10 +89,7 @@ func New(opts Options) *Delivery {
 	}
 	registry := newPRRegistry()
 	gate := newConfiguredProviderGate(cfg.Coder, opts.Once, logger, opts.Telemetry.observePause)
-	gate.agents = opts.Agents
-	if gate.agents != nil && gate.pauses != nil {
-		gate.agents.Notify(gate.pauses.Wake)
-	}
+	gate.follow(opts.Agents)
 	gate.authorize = func(ctx context.Context, issue github.Issue) error {
 		return github.NewClient(nil).AuthorizeLaunch(ctx, owner, repo, issue)
 	}
@@ -188,6 +185,14 @@ func (d *Delivery) RunArchive(ctx context.Context, ms github.MilestoneInfo, chan
 
 func (d *Delivery) DispatchReady() (bool, <-chan struct{}, time.Time) {
 	return d.gate.DispatchReady()
+}
+
+func (d *Delivery) CoderReady(issue github.Issue) (bool, time.Time) {
+	assigned, err := d.worker.assign(issue)
+	if err != nil {
+		return true, time.Time{}
+	}
+	return d.gate.canStart(assigned.pinned)
 }
 
 func (d *Delivery) ExhaustedProviders() []string {

@@ -28,6 +28,8 @@ type firingClock struct {
 	mu     sync.Mutex
 	now    time.Time
 	timers []*firingTimer
+	armed  int
+	passes time.Time
 }
 
 type firingTimer struct {
@@ -58,10 +60,26 @@ func (c *firingClock) timerCount() int {
 	return n
 }
 
+func (c *firingClock) registrations() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.armed
+}
+
 func (c *firingClock) Now() time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.now
+	now := c.now
+	if !c.passes.IsZero() {
+		c.now, c.passes = c.passes, time.Time{}
+	}
+	return now
+}
+
+func (c *firingClock) passAfterRead(at time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.passes = at
 }
 
 func (c *firingClock) NewTimer(d time.Duration) runner.Timer {
@@ -73,6 +91,7 @@ func (c *firingClock) NewTimer(d time.Duration) runner.Timer {
 		return t
 	}
 	c.timers = append(c.timers, t)
+	c.armed++
 	return t
 }
 

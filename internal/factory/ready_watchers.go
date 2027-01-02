@@ -236,13 +236,25 @@ func (w *readyWatchers) holdSlot(ctx context.Context, watch *readyWatch, logger 
 	return true
 }
 
-func (w *readyWatchers) nextRepair() *readyWatch {
+type pausedRepairs struct {
+	waiting bool
+	retryAt time.Time
+}
+
+func (w *readyWatchers) nextRepair() (*readyWatch, pausedRepairs) {
+	var paused pausedRepairs
 	for _, watch := range w.queue {
-		if w.claims == nil || !w.claims.keepSlots || w.claims.slotOf(watch.owner) != 0 {
-			return watch
+		if w.claims != nil && w.claims.keepSlots && w.claims.slotOf(watch.owner) == 0 {
+			continue
 		}
+		ready, retryAt := watch.monitor.CoderReady()
+		if ready {
+			return watch, pausedRepairs{}
+		}
+		paused.waiting = true
+		paused.retryAt = earlierRetry(paused.retryAt, retryAt)
 	}
-	return nil
+	return nil, paused
 }
 
 func (w *readyWatchers) remove(watch *readyWatch) {
@@ -258,7 +270,7 @@ func (w *readyWatchers) finish(watch *readyWatch, outcome readypr.Outcome) *clai
 
 func (p *Pool) admitRepair(ctx, sched context.Context, run *poolRun, logger *slog.Logger, now func() time.Time, done chan<- claimCompletion) bool {
 	w := &run.watchers
-	watch := w.nextRepair()
+	watch, _ := w.nextRepair()
 	if watch == nil {
 		return false
 	}
@@ -271,6 +283,9 @@ func (p *Pool) admitRepair(ctx, sched context.Context, run *poolRun, logger *slo
 		return false
 	}
 	if ready, _, _ := p.dispatchReady(); !ready {
+		return false
+	}
+	if ready, _ := watch.monitor.CoderReady(); !ready {
 		return false
 	}
 	slot, owner := run.claims.slotOf(watch.owner), watch.owner

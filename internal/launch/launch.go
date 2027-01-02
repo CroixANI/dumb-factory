@@ -4,7 +4,11 @@ import (
 	"context"
 	"os/exec"
 	"sync"
+	"sync/atomic"
+	"time"
 )
+
+const submitWait = 100 * time.Millisecond
 
 type attemptKey struct{}
 
@@ -19,6 +23,19 @@ type Attempt struct {
 func Track(ctx context.Context, onStart func()) (context.Context, *Attempt) {
 	attempt := &Attempt{parent: fromContext(ctx), onStart: onStart}
 	return context.WithValue(ctx, attemptKey{}, attempt), attempt
+}
+
+type callKey struct{}
+
+func TrackCall(ctx context.Context) (context.Context, *atomic.Bool) {
+	called := new(atomic.Bool)
+	return context.WithValue(ctx, callKey{}, called), called
+}
+
+func Called(ctx context.Context) {
+	if called, _ := ctx.Value(callKey{}).(*atomic.Bool); called != nil {
+		called.Store(true)
+	}
 }
 
 type guardKey struct{}
@@ -38,6 +55,55 @@ func guardFrom(ctx context.Context) func(func() error) error {
 	return guard
 }
 
+type modelKey struct{}
+
+func CheckModel(ctx context.Context, check func(model string) error) context.Context {
+	return context.WithValue(ctx, modelKey{}, check)
+}
+
+func checkModel(ctx context.Context, model string) error {
+	if check, _ := ctx.Value(modelKey{}).(func(string) error); check != nil {
+		return check(model)
+	}
+	return nil
+}
+
+func Submit(ctx context.Context, model string, send func() error) error {
+	sent := make(chan error, 1)
+	err := Admit(ctx, func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := checkModel(ctx, model); err != nil {
+			return err
+		}
+		startWithin(submitWait, send, sent)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if err := <-sent; err != nil {
+		return err
+	}
+	Called(ctx)
+	return nil
+}
+
+func startWithin(wait time.Duration, send func() error, sent chan<- error) {
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		sent <- send()
+	}()
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-finished:
+	case <-timer.C:
+	}
+}
+
 type Process interface {
 	Command() *exec.Cmd
 	Start() error
@@ -51,6 +117,14 @@ func Admit(ctx context.Context, start func() error) error {
 }
 
 func Start(ctx context.Context, process Process) error {
+	err := StartSession(ctx, process)
+	if process.Command().Process != nil {
+		Called(ctx)
+	}
+	return err
+}
+
+func StartSession(ctx context.Context, process Process) error {
 	err := Admit(ctx, func() error {
 		if err := ctx.Err(); err != nil {
 			return err

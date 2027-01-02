@@ -70,20 +70,67 @@ type PauseStatus struct {
 	Probing     bool
 }
 
+type PauseCallStatus struct {
+	Available bool
+	RetryAt   time.Time
+}
+
 type PauseCall struct {
 	Provider string
 	Role     string
 	Agent    config.AgentRole
 	Model    string
+
+	Transport string
+	Binary    string
 }
 
-type agentSelection struct {
-	provider string
-	model    string
+func (call PauseCall) resolvesModel() bool { return call.Transport == "acp" }
+
+type ModelSelection struct {
+	Provider  string
+	Model     string
+	Transport string
+	Binary    string
+}
+
+func (s ModelSelection) call() PauseCall {
+	return PauseCall{Provider: s.Provider, Model: s.Model, Transport: s.Transport, Binary: s.Binary}
 }
 
 type earlyGrant struct {
-	model string
+	model    string
+	verified string
+}
+
+func (g *earlyGrant) covers(model string) bool { return g.verified == "" || g.verified == model }
+
+func (g *earlyGrant) rename(name, model string) {
+	switch {
+	case name != "":
+		g.verified = ""
+	case g.verified == "":
+		g.verified = model
+	}
+	g.model = name
+}
+
+type modelName struct {
+	binary string
+	name   string
+}
+
+func (call PauseCall) modelName() modelName {
+	return modelName{binary: call.Binary, name: call.Model}
+}
+
+type sessionName struct {
+	agent config.AgentRole
+	modelName
+}
+
+func (call PauseCall) sessionName() sessionName {
+	return sessionName{agent: call.Agent, modelName: call.modelName()}
 }
 
 type providerPause struct {
@@ -99,7 +146,11 @@ type providerPause struct {
 	grants      map[config.AgentRole]*earlyGrant
 	admitted    map[string]bool
 	limited     map[string]bool
+	provenNames map[string]bool
+	provenCalls map[modelName]bool
+	unconfirmed map[sessionName]bool
 	modelResets map[string]time.Time
+	resolved    map[modelName]string
 }
 
 type PauseCoordinator struct {
@@ -111,7 +162,7 @@ type PauseCoordinator struct {
 
 	mu        sync.Mutex
 	providers map[string]*providerPause
-	selected  map[config.AgentRole]agentSelection
+	selected  map[config.AgentRole]ModelSelection
 	changed   chan struct{}
 	tokens    uint64
 }
@@ -124,7 +175,7 @@ func NewPauseCoordinator(opts PauseOptions) *PauseCoordinator {
 		initial:   opts.InitialBackoff,
 		max:       opts.MaxBackoff,
 		providers: map[string]*providerPause{},
-		selected:  map[config.AgentRole]agentSelection{},
+		selected:  map[config.AgentRole]ModelSelection{},
 		changed:   make(chan struct{}),
 	}
 	if c.clock == nil {
@@ -152,7 +203,7 @@ func canonicalPauseProvider(p string) string {
 func (c *PauseCoordinator) state(provider string) *providerPause {
 	st := c.providers[provider]
 	if st == nil {
-		st = &providerPause{modelResets: map[string]time.Time{}}
+		st = &providerPause{modelResets: map[string]time.Time{}, resolved: map[modelName]string{}}
 		c.providers[provider] = st
 	}
 	return st
@@ -161,12 +212,6 @@ func (c *PauseCoordinator) state(provider string) *providerPause {
 func (c *PauseCoordinator) broadcast() {
 	close(c.changed)
 	c.changed = make(chan struct{})
-}
-
-func (c *PauseCoordinator) Wake() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.broadcast()
 }
 
 func (c *PauseCoordinator) Changes() <-chan struct{} {
@@ -190,41 +235,126 @@ func (c *PauseCoordinator) Available(provider string) bool {
 }
 
 func (c *PauseCoordinator) AvailableCall(call PauseCall) bool {
+	return c.CallStatus(call).Available
+}
+
+func (c *PauseCoordinator) CallStatus(call PauseCall) PauseCallStatus {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	st := c.providers[canonicalPauseProvider(call.Provider)]
 	if st == nil {
-		return true
+		return PauseCallStatus{Available: true}
 	}
-	kind, _ := st.admission(call, c.clock.Now())
-	return kind != admitNone
+	kind, retryAt := st.admission(call, c.clock.Now())
+	return PauseCallStatus{Available: kind != admitNone, RetryAt: retryAt}
 }
 
 func (c *PauseCoordinator) SelectModel(agent config.AgentRole, provider, model string) {
+	c.SelectModels(map[config.AgentRole]ModelSelection{agent: {Provider: provider, Model: model}})
+}
+
+func (c *PauseCoordinator) SelectModels(selections map[config.AgentRole]ModelSelection) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	next := agentSelection{provider: canonicalPauseProvider(provider), model: model}
-	previous, known := c.selected[agent]
-	c.selected[agent] = next
-	if !known || previous == next {
-		return
-	}
-	delete(c.state(previous.provider).grants, agent)
-	st := c.state(next.provider)
-	if previous.provider == next.provider && st.acceptsGrant(model, c.clock.Now()) {
-		st.grants[agent] = &earlyGrant{model: model}
+	now := c.clock.Now()
+	for agent, next := range selections {
+		next.Provider = canonicalPauseProvider(next.Provider)
+		c.selectModel(agent, next, now)
 	}
 	c.broadcast()
 }
 
-func (st *providerPause) acceptsGrant(model string, now time.Time) bool {
-	return st.paused && now.Before(st.deadline) && model != "" &&
-		!st.limited[model] && !st.admitted[model]
+func (c *PauseCoordinator) selectModel(agent config.AgentRole, next ModelSelection, now time.Time) {
+	previous, known := c.selected[agent]
+	c.selected[agent] = next
+	if !known {
+		return
+	}
+	st := c.state(next.Provider)
+	grant := st.grants[agent]
+	if previous.Provider == next.Provider && st.sameModel(previous, next, grant) {
+		if grant != nil {
+			model, _ := st.modelOf(next.call())
+			grant.rename(next.Model, model)
+		}
+		return
+	}
+	delete(c.state(previous.Provider).grants, agent)
+	if previous.Provider == next.Provider && st.acceptsGrant(next, now) {
+		st.grants[agent] = &earlyGrant{model: next.Model}
+	}
+}
+
+func (st *providerPause) sameModel(previous, next ModelSelection, grant *earlyGrant) bool {
+	if previous.Model == next.Model {
+		return true
+	}
+	former, formerKnown := st.modelOf(previous.call())
+	if grant != nil && grant.verified != "" {
+		former, formerKnown = grant.verified, true
+	}
+	model, known := st.modelOf(next.call())
+	return formerKnown && known && former == model
+}
+
+func (st *providerPause) acceptsGrant(next ModelSelection, now time.Time) bool {
+	if next.Model == "" || !st.paused || !now.Before(st.deadline) {
+		return false
+	}
+	model, known := st.modelOf(next.call())
+	_, decided := st.provenNames[next.Model]
+	return (known || !decided) && !st.limited[model] && !st.admitted[model]
+}
+
+func (st *providerPause) modelOf(call PauseCall) (model string, known bool) {
+	if call.Model != "" || call.resolvesModel() {
+		if model := st.resolved[call.modelName()]; model != "" {
+			return model, true
+		}
+	}
+	return call.Model, call.Model != "" && st.verifiedModel(call)
+}
+
+func (st *providerPause) verifiedModel(call PauseCall) bool {
+	for name, model := range st.resolved {
+		if name.binary == call.Binary && model == call.Model {
+			return true
+		}
+	}
+	return false
+}
+
+func (st *providerPause) resolvedName(name string) bool {
+	for resolved := range st.resolved {
+		if resolved.name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func (st *providerPause) withheld(call PauseCall) bool {
+	return call.resolvesModel() && st.unconfirmed[call.sessionName()]
+}
+
+func (st *providerPause) proven(call PauseCall) bool {
+	if st.withheld(call) {
+		return false
+	}
+	model, known := st.modelOf(call)
+	switch {
+	case known:
+		return st.admitted[model]
+	case call.resolvesModel():
+		return st.admitted[model] || st.provenNames[model]
+	}
+	return st.admitted[model] && (st.provenCalls[call.modelName()] || !st.resolvedName(model))
 }
 
 func (st *providerPause) granted(call PauseCall) bool {
 	grant := st.grants[call.Agent]
-	return grant != nil && grant.model == call.Model
+	model, _ := st.modelOf(call)
+	return grant != nil && grant.model == call.Model && grant.covers(model) && !st.limited[model] && !st.withheld(call)
 }
 
 type admissionKind int
@@ -237,44 +367,113 @@ const (
 	admitEarly
 )
 
-func (st *providerPause) admission(call PauseCall, now time.Time) (admissionKind, time.Duration) {
-	if reset := st.modelResets[call.Model]; now.Before(reset) {
+func (st *providerPause) admission(call PauseCall, now time.Time) (admissionKind, time.Time) {
+	model, _ := st.modelOf(call)
+	if reset := st.modelResets[model]; now.Before(reset) {
 		if st.paused && st.deadline.After(reset) && !st.granted(call) {
 			reset = st.deadline
 		}
-		return admitNone, reset.Sub(now)
+		return admitNone, reset
 	}
 	if !st.paused {
-		return admitOpen, 0
+		return admitOpen, time.Time{}
 	}
 	if st.probe == 0 && !now.Before(st.deadline) {
-		return admitRecovery, 0
+		return admitRecovery, time.Time{}
 	}
-	if st.admitted[call.Model] {
-		return admitModel, 0
+	if st.proven(call) {
+		return admitModel, time.Time{}
 	}
 	if st.probe != 0 {
-		return admitNone, 0
+		return admitNone, time.Time{}
 	}
 	if st.granted(call) {
-		return admitEarly, 0
+		return admitEarly, time.Time{}
 	}
-	return admitNone, st.deadline.Sub(now)
+	return admitNone, st.deadline
 }
 
 type Permit struct {
 	c       *PauseCoordinator
 	call    PauseCall
+	kind    admissionKind
 	gen     uint64
 	episode uint64
 	token   uint64
 	grant   *earlyGrant
+	covered earlyGrant
+	model   string
 	once    sync.Once
+
+	unconfirmed bool
 }
 
 func (p *Permit) Probe() bool { return p.token != 0 }
 
 func (p *Permit) Provider() string { return p.call.Provider }
+
+func (p *Permit) Valid() bool {
+	p.c.mu.Lock()
+	defer p.c.mu.Unlock()
+	return p.valid(p.c.clock.Now())
+}
+
+func (p *Permit) valid(now time.Time) bool {
+	return p.admission(now) == p.kind
+}
+
+func (p *Permit) admission(now time.Time) admissionKind {
+	st := *p.c.state(p.call.Provider)
+	st.unconfirmed = nil
+	if p.token != 0 && st.probe == p.token {
+		st.probe = 0
+	}
+	if p.grant != nil && st.grants[p.call.Agent] == p.grant {
+		st.grants = map[config.AgentRole]*earlyGrant{p.call.Agent: &p.covered}
+	}
+	kind, _ := st.admission(p.call, now)
+	return kind
+}
+
+func (p *Permit) ValidFor(model string) bool {
+	p.c.mu.Lock()
+	defer p.c.mu.Unlock()
+	now := p.c.clock.Now()
+	if !p.call.resolvesModel() {
+		return p.valid(now)
+	}
+	if model == "" {
+		return p.validUnconfirmed(now)
+	}
+	st := p.c.state(p.call.Provider)
+	p.model = model
+	if name := p.call.modelName(); st.resolved[name] != model || st.withheld(p.call) {
+		st.resolved[name] = model
+		delete(st.unconfirmed, p.call.sessionName())
+		p.c.broadcast()
+	}
+	kind := p.admission(now)
+	if kind == p.kind || p.kind == admitEarly && kind == admitModel {
+		return true
+	}
+	if p.grant != nil && st.limited[model] {
+		st.provenNames[p.call.Model] = false
+		st.retire(p)
+	}
+	return false
+}
+
+func (p *Permit) validUnconfirmed(now time.Time) bool {
+	p.unconfirmed = true
+	if !p.valid(now) {
+		return false
+	}
+	if p.kind == admitEarly || p.kind == admitModel {
+		p.c.state(p.call.Provider).unconfirmed[p.call.sessionName()] = true
+		return false
+	}
+	return true
+}
 
 func (c *PauseCoordinator) Acquire(ctx context.Context, provider, role string) (*Permit, error) {
 	return c.AcquireCall(ctx, PauseCall{Provider: provider, Role: role})
@@ -322,19 +521,24 @@ func (c *PauseCoordinator) tryAcquire(call PauseCall) (*Permit, <-chan struct{},
 	c.mu.Lock()
 	st := c.state(call.Provider)
 	now := c.clock.Now()
-	kind, wait := st.admission(call, now)
+	kind, retryAt := st.admission(call, now)
 	if kind == admitNone {
+		var wait time.Duration
+		if !retryAt.IsZero() {
+			wait = retryAt.Sub(now)
+		}
 		changed := c.changed
 		c.mu.Unlock()
 		return nil, changed, wait
 	}
-	p := &Permit{c: c, call: call, gen: st.gen}
+	p := &Permit{c: c, call: call, kind: kind, gen: st.gen}
 	switch kind {
 	case admitModel:
 		p.episode = st.episode
 	case admitEarly:
 		p.episode = st.episode
 		p.grant = st.grants[call.Agent]
+		p.covered = *p.grant
 	}
 	if kind == admitOpen || kind == admitModel {
 		c.mu.Unlock()
@@ -371,8 +575,8 @@ func (p *Permit) Done(err error) {
 func (c *PauseCoordinator) release(p *Permit, used bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if grants := c.state(p.call.Provider).grants; used && p.grant != nil && grants[p.call.Agent] == p.grant {
-		delete(grants, p.call.Agent)
+	if used {
+		c.state(p.call.Provider).retire(p)
 	}
 	if c.endProbe(p) {
 		c.broadcast()
@@ -393,10 +597,14 @@ func (c *PauseCoordinator) success(p *Permit) {
 	st := c.state(p.call.Provider)
 	ended := c.endProbe(p)
 	if p.grant != nil {
-		if !st.limited[p.call.Model] {
-			st.admitted[p.call.Model] = true
-			st.retireGrants(p.call.Model)
+		model := st.calledModel(p)
+		proven := !st.limited[model]
+		if proven {
+			st.admitted[model] = true
+			st.provenCalls[p.call.modelName()] = true
 		}
+		st.provenNames[p.call.Model] = proven
+		st.retire(p)
 		c.broadcast()
 		c.mu.Unlock()
 		return
@@ -410,38 +618,56 @@ func (c *PauseCoordinator) success(p *Permit) {
 	}
 	now := c.clock.Now()
 	ev := PauseEvent{Kind: PauseEventRecovered, Time: now.UTC(), Provider: p.call.Provider, Role: p.call.Role, Reason: st.reason}
-	*st = providerPause{gen: st.gen + 1, episode: st.episode, modelResets: st.modelResets}
+	*st = providerPause{gen: st.gen + 1, episode: st.episode, modelResets: st.modelResets, resolved: st.resolved}
 	c.broadcast()
 	c.mu.Unlock()
 	c.emit(ev)
 }
 
-func (st *providerPause) retireGrants(model string) {
-	for agent, grant := range st.grants {
-		if grant.model == model {
-			delete(st.grants, agent)
-		}
+func (st *providerPause) calledModel(p *Permit) string {
+	if p.model != "" {
+		return p.model
+	}
+	if p.unconfirmed {
+		return p.call.Model
+	}
+	model, _ := st.modelOf(p.call)
+	return model
+}
+
+func (st *providerPause) retire(p *Permit) {
+	if p.grant != nil && st.grants[p.call.Agent] == p.grant && p.covered.covers(st.calledModel(p)) {
+		delete(st.grants, p.call.Agent)
 	}
 }
 
-func (st *providerPause) recordQuota(model string, resetAt, now time.Time) {
+func (st *providerPause) limit(model string, resetAt, now time.Time) {
+	st.limited[model] = true
+	delete(st.admitted, model)
+	if resetAt.After(now) && resetAt.After(st.modelResets[model]) {
+		st.modelResets[model] = resetAt
+	}
+}
+
+func (st *providerPause) recordQuota(p *Permit, qe *QuotaError, now time.Time) {
 	if !st.paused {
 		st.episode++
 		st.grants = map[config.AgentRole]*earlyGrant{}
 		st.admitted = map[string]bool{}
 		st.limited = map[string]bool{}
+		st.provenNames = map[string]bool{}
+		st.provenCalls = map[modelName]bool{}
+		st.unconfirmed = map[sessionName]bool{}
 	}
 	if !now.Before(st.deadline) {
 		clear(st.grants)
 	}
-	if model == "" {
-		return
-	}
-	st.limited[model] = true
-	delete(st.admitted, model)
-	st.retireGrants(model)
-	if resetAt.After(now) && resetAt.After(st.modelResets[model]) {
-		st.modelResets[model] = resetAt
+	st.provenNames[p.call.Model] = false
+	st.retire(p)
+	for _, model := range []string{st.calledModel(p), qe.Model} {
+		if model != "" {
+			st.limit(model, qe.ResetAt, now)
+		}
 	}
 }
 
@@ -461,7 +687,7 @@ func (c *PauseCoordinator) quota(p *Permit, qe *QuotaError) {
 	currentProbe := ended && st.paused && st.gen == p.gen
 	knownReset := qe.ResetKnown() && qe.ResetAt.After(now)
 	modelOnly := st.paused && p.episode != 0 && p.episode == st.episode
-	st.recordQuota(p.call.Model, qe.ResetAt, now)
+	st.recordQuota(p, qe, now)
 	if modelOnly {
 		c.broadcast()
 		c.mu.Unlock()

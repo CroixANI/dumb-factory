@@ -26,6 +26,7 @@ const (
 type QuotaError struct {
 	Provider   string
 	Role       string
+	Model      string
 	Reason     string
 	ResetAt    time.Time
 	ObservedAt time.Time

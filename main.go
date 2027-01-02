@@ -343,6 +343,7 @@ func runWithIntervals(intervals cliIntervals) int {
 				RequiredLabel: cfg.IssueLabel,
 				Approve:       approve,
 				CoderLabels:   coderLabelCheck(cfg, live),
+				CoderReady:    d.CoderReady,
 				Merged:        merged,
 				Logger:        logger,
 				Exclude:       exclude,

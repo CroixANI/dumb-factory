@@ -91,7 +91,7 @@ func openSession(ctx context.Context, a Attempt, policy sessionPolicy, launch La
 	}
 	cmd.Stderr = nil
 	tree := hostcmd.NewProcessTree(cmd)
-	if err := agentlaunch.Start(ctx, tree); err != nil {
+	if err := agentlaunch.StartSession(ctx, tree); err != nil {
 		_ = input.Close()
 		_ = output.Close()
 		return nil, fmt.Errorf("start ACP: %w", err)
@@ -261,24 +261,21 @@ func (s *session) promptAdmitted(ctx context.Context, assignment string, gate tu
 	if err := shutdown.Admit(ctx); err != nil {
 		return err
 	}
-	turn := turnRequest{ctx: ctx, assignment: assignment, gate: gate, report: report, result: make(chan error)}
-	err := admit(func() error {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-s.done:
-			if s.err != nil {
-				return s.err
-			}
-			return errSessionClosed
-		case s.turns <- turn:
-			return nil
-		}
-	})
-	if err != nil {
+	if err := admit(func() error { return nil }); err != nil {
 		return err
 	}
-	return <-turn.result
+	turn := turnRequest{ctx: ctx, assignment: assignment, gate: gate, report: report, result: make(chan error)}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-s.done:
+		if s.err != nil {
+			return s.err
+		}
+		return errSessionClosed
+	case s.turns <- turn:
+		return <-turn.result
+	}
 }
 
 func (s *session) close() error {

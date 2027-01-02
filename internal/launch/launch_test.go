@@ -9,7 +9,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestFailureBeforeStart(t *testing.T) {
@@ -198,5 +200,125 @@ func TestAdmitRunsTheStartInsideTheGuard(t *testing.T) {
 	closed := Guard(context.Background(), func(func() error) error { return refused })
 	if err := Admit(closed, start); !errors.Is(err, refused) || starts != 2 {
 		t.Fatalf("refused start = %v, starts %d", err, starts)
+	}
+}
+
+func TestCallIsReportedAtTheProviderBoundary(t *testing.T) {
+	refused := errors.New("refused")
+	prompt := func(ctx context.Context, _ Process) error { Called(ctx); return nil }
+	missing := filepath.Join(t.TempDir(), "missing")
+	for _, tc := range []struct {
+		name    string
+		start   func(context.Context, Process) error
+		program string
+		guard   error
+		attach  error
+		want    bool
+	}{
+		{"started program", Start, os.Args[0], nil, nil, true},
+		{"refused program", Start, os.Args[0], refused, nil, false},
+		{"missing program", Start, missing, nil, nil, false},
+		{"program without its job", Start, os.Args[0], nil, refused, true},
+		{"session without a prompt", StartSession, os.Args[0], nil, nil, false},
+		{"session without its job", StartSession, os.Args[0], nil, refused, false},
+		{"prompt", prompt, os.Args[0], nil, nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, called := TrackCall(context.Background())
+			ctx = Guard(ctx, func(start func() error) error {
+				if tc.guard != nil {
+					return tc.guard
+				}
+				return start()
+			})
+			err := tc.start(ctx, fakeProcess{cmd: exec.Command(tc.program, "-test.run=^$"), attach: tc.attach})
+			if called.Load() != tc.want || (err == nil) != (tc.guard == nil && tc.attach == nil && tc.program != missing) {
+				t.Fatalf("called = %t, err = %v", called.Load(), err)
+			}
+		})
+	}
+	Called(context.Background())
+}
+
+func TestSubmitOrdersTheCallBeforeLaterChanges(t *testing.T) {
+	var mu sync.Mutex
+	changed := make(chan struct{})
+	written := false
+	ctx, called := TrackCall(context.Background())
+	ctx = Guard(ctx, func(start func() error) error {
+		mu.Lock()
+		defer mu.Unlock()
+		go func() {
+			defer close(changed)
+			mu.Lock()
+			defer mu.Unlock()
+			if !written {
+				t.Error("the change came between the decision and the write")
+			}
+		}()
+		return start()
+	})
+	if err := Submit(ctx, "m", func() error { written = true; return nil }); err != nil || !called.Load() {
+		t.Fatalf("submit = %v, called = %t", err, called.Load())
+	}
+	<-changed
+}
+
+func TestSubmitDoesNotHoldTheGuardDuringABlockedWrite(t *testing.T) {
+	broken := errors.New("broken pipe")
+	for _, failure := range []error{nil, broken} {
+		ctx, called := TrackCall(context.Background())
+		released, release := make(chan struct{}), make(chan struct{})
+		ctx = Guard(ctx, func(start func() error) error {
+			defer close(released)
+			return start()
+		})
+		done := make(chan error, 1)
+		go func() { done <- Submit(ctx, "m", func() error { <-release; return failure }) }()
+		select {
+		case <-released:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the guard waits for the blocked write")
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("submit returned before its write: %v", err)
+		default:
+		}
+		close(release)
+		if err := <-done; !errors.Is(err, failure) || called.Load() != (failure == nil) {
+			t.Fatalf("submit = %v, called = %t", err, called.Load())
+		}
+	}
+}
+
+func TestSubmitRefusesInsideTheGuard(t *testing.T) {
+	refused := errors.New("model is paused")
+	for name, tc := range map[string]struct {
+		cancel bool
+		check  error
+		want   error
+	}{"canceled": {cancel: true, want: context.Canceled}, "model": {check: refused, want: refused}} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			ctx, called := TrackCall(ctx)
+			ctx = Guard(ctx, func(start func() error) error {
+				if tc.cancel {
+					cancel()
+				}
+				return start()
+			})
+			ctx = CheckModel(ctx, func(model string) error {
+				if model != "verified" {
+					t.Errorf("checked model %q", model)
+				}
+				return tc.check
+			})
+			err := Submit(ctx, "verified", func() error { t.Error("the refused call was sent"); return nil })
+			if !errors.Is(err, tc.want) || called.Load() {
+				t.Fatalf("submit = %v, called = %t", err, called.Load())
+			}
+		})
 	}
 }

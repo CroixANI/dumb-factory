@@ -2,6 +2,9 @@ package delivery
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -248,5 +251,63 @@ func TestAdmittedResumeSwitchedDuringPreparationStartsOnlyTheNewReviewer(t *test
 			}
 			r.wantNoSubmissions()
 		})
+	}
+}
+
+func handshakeReviewerPeer(c testcmd.Command) int {
+	testcmd.Write(c.Path+".args", "")
+	in, out := json.NewDecoder(os.Stdin), json.NewEncoder(os.Stdout)
+	for {
+		var f coderPeerFrame
+		err := in.Decode(&f)
+		if errors.Is(err, io.EOF) {
+			return 0
+		}
+		testcmd.Must(err)
+		var result any
+		switch f.Method {
+		case "initialize":
+			holdFixture(c)
+			result = map[string]int{"protocolVersion": 1}
+		case "session/new":
+			result = map[string]any{"sessionId": "review", "configOptions": []map[string]string{
+				{"id": "mode", "currentValue": "plan"}, {"id": "model", "currentValue": "m1"}, {"id": "effort", "currentValue": "high"},
+			}}
+		case "session/prompt":
+			testcmd.Write(c.File("prompted"), "")
+			return 1
+		default:
+			continue
+		}
+		testcmd.Must(out.Encode(map[string]any{"jsonrpc": "2.0", "id": f.ID, "result": result}))
+	}
+}
+
+func TestSwitchDuringTheReviewHandshakeStartsTheNewReviewer(t *testing.T) {
+	r, l, gh := launchRaceLoop(t, "acp")
+	dir := filepath.Dir(r.programs["antigravity"])
+	r.programs["antigravity"] = testcmd.Install(t, r.programs["antigravity"], "acp-handshake")
+	env := startTeleEnv(t, 1, nil)
+	tr := env.tele.beginIssue(1, &github.Issue{Number: 7})
+	tr.noteWait(time.Minute)
+	done := make(chan reviewOutcome, 1)
+	go func() { done <- l.run(withTrace(context.Background(), tr)) }()
+	waitFor(t, "the handshake", func() bool { return testcmd.Exists(filepath.Join(dir, "holding")) })
+	r.set(config.AgentReviewer, "claude", "m2")
+	testcmd.Write(filepath.Join(dir, "release"), "")
+	if got := receiveOutcome(t, done); got != reviewApproved {
+		t.Fatalf("outcome = %v (%s)", got, l.escalation)
+	}
+	if testcmd.Exists(filepath.Join(dir, "prompted")) || !r.started("claude") || r.authorized != 2 {
+		t.Errorf("former reviewer prompted = %t, new reviewer started = %t, authorizations = %d", testcmd.Exists(filepath.Join(dir, "prompted")), r.started("claude"), r.authorized)
+	}
+	if len(gh.comments) != 1 || !strings.Contains(gh.comments[0], "round 1/3") || !strings.Contains(gh.comments[0], "claude (m2)") {
+		t.Errorf("comments = %q", gh.comments)
+	}
+	r.wantNoSubmissions()
+	tr.finishIssue(ResultHandoff)
+	steps := env.runs()[0].Steps
+	if len(steps) != 1 || steps[0].Provider != "claude" || steps[0].Attempt != 1 || steps[0].WaitMS != time.Minute.Milliseconds() {
+		t.Errorf("steps = %+v, want one review by the new reviewer", steps)
 	}
 }

@@ -14,7 +14,13 @@ const (
 	oldModel   = "sonnet"
 	newModel   = "opus"
 	thirdModel = "haiku"
+	aliasModel = newModel + "-high"
 )
+
+func onBinary(call PauseCall, binary string) PauseCall {
+	call.Transport, call.Binary = "acp", binary
+	return call
+}
 
 func reviewCall(model string) PauseCall {
 	return PauseCall{Provider: ProviderClaude, Role: "review", Agent: config.AgentReviewer, Model: model}
@@ -416,6 +422,79 @@ func TestEarlyAttemptWaitsForResetOfFormerPause(t *testing.T) {
 		})
 	}
 
+	for _, tc := range []struct {
+		name   string
+		result error
+	}{
+		{"alias succeeds", nil},
+		{"alias fails", errors.New("exit status 1")},
+		{"alias reaches the quota", quotaErr(pauseStart.Add(3 * time.Hour))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, clk, reset := secondPause(t, 4*time.Hour)
+			before := c.Status(ProviderClaude)
+			alias := onBinary(reviewCall(aliasModel), "agy")
+			c.SelectModel(config.AgentReviewer, ProviderClaude, aliasModel)
+			c.SelectModel(config.AgentCoder, ProviderClaude, thirdModel)
+			p := admit(t, c, alias, true)
+			if p.ValidFor(newModel) {
+				t.Fatal("the alias reached a model before its reset")
+			}
+			p.Release()
+			if st := c.CallStatus(alias); st.Available || !st.RetryAt.Equal(reset) {
+				t.Fatalf("alias = %+v, want it to wait for %v", st, reset)
+			}
+			admit(t, c, fixCall(thirdModel), true).Release()
+			results := startCalls(context.Background(), c, alias, alias)
+			rearmed(t, c, clk, reset, reset)
+			noResult(t, results)
+			advanceTo(clk, reset)
+			early := receive(t, results)
+			if early.err != nil || !early.p.Probe() || early.p.grant == nil || !early.p.ValidFor(newModel) {
+				t.Fatalf("alias at the reset = %+v", early)
+			}
+			noResult(t, results)
+			early.p.Done(tc.result)
+			if after := c.Status(ProviderClaude); after != before {
+				t.Fatalf("status = %+v, want %+v", after, before)
+			}
+			if tc.result == nil {
+				if r := receive(t, results); r.err != nil || r.p.Probe() || !r.p.ValidFor(newModel) {
+					t.Fatalf("admission after the early success = %+v", r)
+				}
+				return
+			}
+			rearmed(t, c, clk, before.NextAttempt)
+			noResult(t, results)
+			refuse(t, c, alias)
+			advanceTo(clk, before.NextAttempt)
+			if r := receive(t, results); r.err != nil || !r.p.Probe() || r.p.grant != nil {
+				t.Fatalf("recovery = %+v", r)
+			}
+		})
+	}
+
+	t.Run("alias reset at the deadline", func(t *testing.T) {
+		c, clk, reset := secondPause(t, 2*time.Hour)
+		alias := onBinary(reviewCall(aliasModel), "agy")
+		c.SelectModel(config.AgentReviewer, ProviderClaude, aliasModel)
+		p := admit(t, c, alias, true)
+		if p.ValidFor(newModel) {
+			t.Fatal("the alias reached a model before its reset")
+		}
+		p.Release()
+		refuse(t, c, alias)
+		advanceTo(clk, reset)
+		recovery := admit(t, c, alias, true)
+		if recovery.grant != nil || !recovery.ValidFor(newModel) {
+			t.Fatalf("recovery = %+v", recovery)
+		}
+		recovery.Done(nil)
+		if c.Status(ProviderClaude).Paused {
+			t.Fatal("the recovery did not end the pause")
+		}
+	})
+
 	t.Run("another early attempt runs at the reset", func(t *testing.T) {
 		c, clk, reset := secondPause(t, 4*time.Hour)
 		c.SelectModel(config.AgentReviewer, ProviderClaude, newModel)
@@ -458,6 +537,108 @@ func TestEarlyAttemptWaitsForResetOfFormerPause(t *testing.T) {
 		admit(t, c, fixCall(oldModel), true).Done(quotaErr(pauseStart.Add(3 * time.Hour)))
 		advanceTo(clk, reset)
 		refuse(t, c, reviewCall(newModel))
+	})
+}
+
+func TestProvenNameDoesNotAdmitAnotherModelOfAnotherBinary(t *testing.T) {
+	proven := func(t *testing.T, model string) (*PauseCoordinator, *fakeClock, PauseCall) {
+		t.Helper()
+		c, clk, _ := modelPause(t)
+		first := onBinary(fixCall(aliasModel), "first")
+		c.SelectModel(config.AgentCoder, ProviderClaude, aliasModel)
+		p := admit(t, c, first, true)
+		if !p.ValidFor(model) {
+			t.Fatalf("the early attempt with %s was withheld", model)
+		}
+		p.Done(nil)
+		return c, clk, first
+	}
+	for _, tc := range []struct{ name, first, second string }{
+		{"independent model, then its family", aliasModel, newModel},
+		{"family, then an independent model", newModel, aliasModel},
+	} {
+		for _, result := range []error{nil, errors.New("exit status 1"), quotaErr(time.Time{})} {
+			t.Run(tc.name, func(t *testing.T) {
+				c, clk, first := proven(t, tc.first)
+				before := c.Status(ProviderClaude)
+				second := onBinary(fixCall(aliasModel), "second")
+				p := admit(t, c, second, false)
+				third := onBinary(reviewCall(thirdModel), "third")
+				c.SelectModel(config.AgentReviewer, ProviderClaude, thirdModel)
+				probe := admit(t, c, third, true)
+				if !probe.ValidFor(tc.second) || p.ValidFor(tc.second) {
+					t.Fatal("the unproven model was not left to its probe")
+				}
+				p.Release()
+				results := startCalls(context.Background(), c, second)
+				noResult(t, results)
+				refuse(t, c, second)
+				if other := admit(t, c, first, false); !other.ValidFor(tc.first) {
+					t.Fatal("the refusal blocked the proven model")
+				}
+				probe.Done(result)
+				if after := c.Status(ProviderClaude); after != before {
+					t.Fatalf("status = %+v, want %+v", after, before)
+				}
+				if result == nil {
+					if r := receive(t, results); r.err != nil || r.p.Probe() || !r.p.ValidFor(tc.second) {
+						t.Fatalf("admission after the probe = %+v", r)
+					}
+				} else {
+					rearmed(t, c, clk, before.NextAttempt)
+					noResult(t, results)
+					refuse(t, c, second)
+				}
+				if other := admit(t, c, first, false); !other.ValidFor(tc.first) {
+					t.Fatal("the result of the probe blocked the proven model")
+				}
+				if result == nil {
+					return
+				}
+				advanceTo(clk, before.NextAttempt)
+				if r := receive(t, results); r.err != nil || !r.p.Probe() || !r.p.ValidFor(tc.second) {
+					t.Fatalf("recovery = %+v", r)
+				}
+			})
+		}
+	}
+
+	t.Run("unused attempt of another role", func(t *testing.T) {
+		c, _, _ := modelPause(t)
+		c.SelectModel(config.AgentCoder, ProviderClaude, aliasModel)
+		c.SelectModel(config.AgentReviewer, ProviderClaude, aliasModel)
+		p := admit(t, c, onBinary(fixCall(aliasModel), "first"), true)
+		if !p.ValidFor(aliasModel) {
+			t.Fatal("the early attempt was withheld")
+		}
+		p.Done(nil)
+		second := onBinary(reviewCall(aliasModel), "second")
+		p = admit(t, c, second, false)
+		if p.ValidFor(newModel) {
+			t.Fatal("the proven name admitted another model")
+		}
+		p.Release()
+		p = admit(t, c, second, true)
+		if !p.ValidFor(newModel) {
+			t.Fatal("the unused early attempt was withheld")
+		}
+		p.Done(errors.New("exit status 1"))
+		refuse(t, c, second)
+	})
+	t.Run("same binary after an update", func(t *testing.T) {
+		c, _, first := proven(t, aliasModel)
+		if admit(t, c, first, false).ValidFor(newModel) {
+			t.Fatal("the proven name admitted another model")
+		}
+		refuse(t, c, first)
+	})
+	t.Run("headless call of another binary", func(t *testing.T) {
+		c, _, _ := proven(t, newModel)
+		headless := fixCall(aliasModel)
+		headless.Binary = "second"
+		refuse(t, c, headless)
+		headless.Binary = "first"
+		admit(t, c, headless, false).Release()
 	})
 }
 
@@ -580,4 +761,301 @@ func TestEarlyAttemptCanceledWaiterKeepsGrant(t *testing.T) {
 		t.Fatalf("canceled admission = %v", err)
 	}
 	admit(t, c, reviewCall(newModel), true).Done(nil)
+}
+
+func TestPermitLosesItsValidityBeforeLaunch(t *testing.T) {
+	late := func(t *testing.T, c *PauseCoordinator, model string) *Permit {
+		return admit(t, c, fixCall(model), false)
+	}
+	for _, tc := range []struct {
+		name    string
+		prepare func(*testing.T, *PauseCoordinator, *fakeClock) (*Permit, func())
+		valid   bool
+	}{
+		{"early attempt", func(t *testing.T, c *PauseCoordinator, _ *fakeClock) (*Permit, func()) {
+			return admit(t, c, reviewCall(newModel), true), func() {}
+		}, true},
+		{"early attempt after a quota of its model", func(t *testing.T, c *PauseCoordinator, _ *fakeClock) (*Permit, func()) {
+			same := &Permit{c: c, call: fixCall(newModel)}
+			return admit(t, c, reviewCall(newModel), true), func() { same.Done(quotaErr(pauseStart.Add(3 * time.Hour))) }
+		}, false},
+		{"early attempt after a quota of another model", func(t *testing.T, c *PauseCoordinator, _ *fakeClock) (*Permit, func()) {
+			other := &Permit{c: c, call: fixCall(thirdModel)}
+			return admit(t, c, reviewCall(newModel), true), func() { other.Done(quotaErr(time.Time{})) }
+		}, true},
+		{"early attempt at the deadline", func(t *testing.T, c *PauseCoordinator, clk *fakeClock) (*Permit, func()) {
+			return admit(t, c, reviewCall(newModel), true), func() { clk.Advance(time.Hour) }
+		}, false},
+		{"proven model after its quota", func(t *testing.T, c *PauseCoordinator, _ *fakeClock) (*Permit, func()) {
+			admit(t, c, reviewCall(newModel), true).Done(nil)
+			same := admit(t, c, reviewCall(newModel), false)
+			return late(t, c, newModel), func() { same.Done(quotaErr(time.Time{})) }
+		}, false},
+		{"recovery", func(t *testing.T, c *PauseCoordinator, clk *fakeClock) (*Permit, func()) {
+			clk.Advance(time.Hour)
+			return admit(t, c, fixCall(oldModel), true), func() {}
+		}, true},
+		{"recovery after an extended pause", func(t *testing.T, c *PauseCoordinator, clk *fakeClock) (*Permit, func()) {
+			clk.Advance(time.Hour)
+			other := &Permit{c: c, call: fixCall(thirdModel)}
+			return admit(t, c, fixCall(oldModel), true), func() { other.Done(quotaErr(pauseStart.Add(3 * time.Hour))) }
+		}, false},
+		{"ordinary call after a new pause", func(t *testing.T, c *PauseCoordinator, clk *fakeClock) (*Permit, func()) {
+			clk.Advance(time.Hour)
+			admit(t, c, fixCall(oldModel), true).Done(nil)
+			other := late(t, c, thirdModel)
+			return late(t, c, oldModel), func() { other.Done(quotaErr(time.Time{})) }
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, clk, _ := modelPause(t)
+			c.SelectModel(config.AgentReviewer, ProviderClaude, newModel)
+			p, change := tc.prepare(t, c, clk)
+			change()
+			before := c.Status(ProviderClaude)
+			for i := 0; i < 2; i++ {
+				if got := p.Valid(); got != tc.valid {
+					t.Fatalf("valid = %t, want %t", got, tc.valid)
+				}
+			}
+			if after := c.Status(ProviderClaude); after != before {
+				t.Fatalf("status = %+v, want %+v", after, before)
+			}
+		})
+	}
+}
+
+func TestQuotaCountsForTheReportedModel(t *testing.T) {
+	c, clk, _ := newTestCoordinator(t)
+	c.SelectModel(config.AgentReviewer, ProviderClaude, "")
+	reset := pauseStart.Add(2 * time.Hour)
+	admit(t, c, reviewCall(""), false).Done(&QuotaError{Provider: ProviderClaude, Model: newModel, ResetAt: reset})
+	c.SelectModel(config.AgentReviewer, ProviderClaude, newModel)
+	refuse(t, c, reviewCall(newModel), reviewCall(""))
+	c.SelectModel(config.AgentReviewer, ProviderClaude, thirdModel)
+	admit(t, c, reviewCall(thirdModel), true).Release()
+	clk.Advance(2 * time.Hour)
+	admit(t, c, reviewCall(newModel), true).Done(nil)
+}
+
+func TestModelsOfOneChangeAreStoredBeforeTheWakeUp(t *testing.T) {
+	c, _, _ := modelPause(t)
+	changes := c.Changes()
+	seen := make(chan [2]bool, 1)
+	go func() {
+		<-changes
+		seen <- [2]bool{c.AvailableCall(fixCall(newModel)), c.AvailableCall(reviewCall(thirdModel))}
+	}()
+	c.SelectModels(map[config.AgentRole]ModelSelection{
+		config.AgentCoder: {Provider: "claude", Model: newModel}, config.AgentReviewer: {Provider: "claude", Model: thirdModel},
+	})
+	if got := <-seen; got != [2]bool{true, true} {
+		t.Fatalf("grants at the wake-up = %v", got)
+	}
+}
+
+func TestPermitChecksTheModelTheSessionUses(t *testing.T) {
+	const alias = aliasModel
+	resolved := func(call PauseCall) PauseCall { call.Transport = "acp"; return call }
+	submitted := func(t *testing.T, p *Permit, model string, want bool) {
+		t.Helper()
+		if got := p.ValidFor(model); got != want {
+			t.Fatalf("permit valid for %q = %t, want %t", model, got, want)
+		}
+	}
+	exhausted := func(t *testing.T, c *PauseCoordinator, resetAt time.Time) {
+		t.Helper()
+		c.SelectModel(config.AgentReviewer, ProviderClaude, newModel)
+		admit(t, c, reviewCall(newModel), true).Done(quotaErr(resetAt))
+		c.SelectModel(config.AgentReviewer, ProviderClaude, alias)
+	}
+	t.Run("another name of the exhausted model", func(t *testing.T) {
+		c, clk, _ := modelPause(t)
+		exhausted(t, c, time.Time{})
+		before, changes := c.Status(ProviderClaude), c.Changes()
+		p := admit(t, c, resolved(reviewCall(alias)), true)
+		submitted(t, p, newModel, false)
+		p.Release()
+		select {
+		case <-changes:
+		default:
+			t.Fatal("the refusal did not wake waiters")
+		}
+		if after := c.Status(ProviderClaude); after != before {
+			t.Fatalf("status = %+v, want %+v", after, before)
+		}
+		if st := c.CallStatus(resolved(reviewCall(alias))); st.Available || !st.RetryAt.Equal(before.NextAttempt) {
+			t.Fatalf("refused name = %+v, want it to wait for the deadline", st)
+		}
+		c.SelectModel(config.AgentReviewer, ProviderClaude, oldModel)
+		c.SelectModel(config.AgentReviewer, ProviderClaude, alias)
+		refuse(t, c, resolved(reviewCall(alias)))
+		clk.Advance(time.Hour)
+		p = admit(t, c, resolved(reviewCall(alias)), true)
+		submitted(t, p, newModel, true)
+		p.Done(nil)
+		if c.Status(ProviderClaude).Paused {
+			t.Fatal("the recovery did not end the pause")
+		}
+	})
+	t.Run("full name is its own model", func(t *testing.T) {
+		c, _, _ := modelPause(t)
+		exhausted(t, c, time.Time{})
+		p := admit(t, c, resolved(reviewCall(alias)), true)
+		submitted(t, p, alias, true)
+		p.Done(nil)
+		admit(t, c, resolved(reviewCall(alias)), false).Release()
+		refuse(t, c, reviewCall(newModel))
+	})
+	t.Run("success counts for both names", func(t *testing.T) {
+		c, _, _ := modelPause(t)
+		c.SelectModel(config.AgentReviewer, ProviderClaude, alias)
+		p := admit(t, c, resolved(reviewCall(alias)), true)
+		submitted(t, p, newModel, true)
+		p.Done(nil)
+		elsewhere := resolved(fixCall(alias))
+		elsewhere.Binary = "another"
+		p = admit(t, c, elsewhere, false)
+		admit(t, c, fixCall(newModel), false).Done(quotaErr(time.Time{}))
+		submitted(t, p, newModel, false)
+		p.Release()
+		refuse(t, c, elsewhere)
+		refuse(t, c, resolved(fixCall(alias)), fixCall(newModel))
+	})
+	t.Run("late quota of the session model", func(t *testing.T) {
+		c, _, _ := modelPause(t)
+		c.SelectModel(config.AgentReviewer, ProviderClaude, alias)
+		late := &Permit{c: c, call: fixCall(newModel)}
+		p := admit(t, c, resolved(reviewCall(alias)), true)
+		submitted(t, p, newModel, true)
+		late.Done(quotaErr(time.Time{}))
+		p.Done(nil)
+		refuse(t, c, resolved(reviewCall(alias)), fixCall(newModel))
+	})
+	for _, requested := range []string{alias, ""} {
+		t.Run("model reset after the deadline for "+requested, func(t *testing.T) {
+			c, clk, _ := modelPause(t)
+			reset := pauseStart.Add(3 * time.Hour)
+			exhausted(t, c, reset)
+			clk.Advance(time.Hour)
+			for _, recovered := range []bool{false, true} {
+				if recovered {
+					admit(t, c, fixCall(oldModel), true).Done(nil)
+				}
+				call := resolved(reviewCall(requested))
+				if !recovered {
+					p := admit(t, c, call, true)
+					submitted(t, p, newModel, false)
+					p.Release()
+				}
+				if st := c.CallStatus(call); st.Available || !st.RetryAt.Equal(reset) {
+					t.Fatalf("recovered = %t: refused call = %+v, want it to wait for %v", recovered, st, reset)
+				}
+			}
+			if requested == "" && !c.Available(ProviderClaude) {
+				t.Fatal("the refused default of ACP blocks headless calls")
+			}
+			clk.Advance(2 * time.Hour)
+			p := admit(t, c, resolved(reviewCall(requested)), false)
+			submitted(t, p, newModel, true)
+		})
+	}
+}
+
+func TestKnownMappingDecidesTheGrantOfAnExplicitModelChange(t *testing.T) {
+	exhaustedAlias := func(t *testing.T) (*PauseCoordinator, func(binary, model string)) {
+		t.Helper()
+		c, _, _ := newTestCoordinator(t)
+		selectOn := func(binary, model string) {
+			c.SelectModels(map[config.AgentRole]ModelSelection{config.AgentCoder: {Provider: "claude", Model: model, Binary: binary}})
+		}
+		selectOn("first", aliasModel)
+		p := admit(t, c, onBinary(fixCall(aliasModel), "first"), false)
+		if !p.ValidFor(aliasModel) {
+			t.Fatal("the independent model was withheld")
+		}
+		p.Done(nil)
+		selectOn("second", aliasModel)
+		p = admit(t, c, onBinary(fixCall(aliasModel), "second"), false)
+		if !p.ValidFor(newModel) {
+			t.Fatal("the family was withheld")
+		}
+		p.Done(quotaErr(pauseStart.Add(time.Hour)))
+		return c, selectOn
+	}
+	call := func(binary string) PauseCall { return onBinary(fixCall(aliasModel), binary) }
+
+	t.Run("binary only", func(t *testing.T) {
+		c, selectOn := exhaustedAlias(t)
+		selectOn("first", aliasModel)
+		refuse(t, c, call("first"))
+	})
+	t.Run("unknown mapping", func(t *testing.T) {
+		c, selectOn := exhaustedAlias(t)
+		selectOn("second", thirdModel)
+		selectOn("third", aliasModel)
+		refuse(t, c, call("third"))
+	})
+	t.Run("known exhausted model", func(t *testing.T) {
+		c, selectOn := exhaustedAlias(t)
+		selectOn("second", thirdModel)
+		selectOn("second", aliasModel)
+		refuse(t, c, call("second"))
+		selectOn("first", aliasModel)
+		refuse(t, c, call("first"))
+	})
+	for name, result := range map[string]error{"success": nil, "error": errors.New("exit status 1"), "quota": quotaErr(time.Time{})} {
+		t.Run("known independent model, "+name, func(t *testing.T) {
+			c, selectOn := exhaustedAlias(t)
+			selectOn("second", thirdModel)
+			selectOn("first", aliasModel)
+			selectOn("second", aliasModel)
+			refuse(t, c, call("second"))
+			selectOn("first", aliasModel)
+			p := admit(t, c, call("first"), true)
+			refuse(t, c, call("first"))
+			if !p.ValidFor(aliasModel) {
+				t.Fatal("the known model was withheld")
+			}
+			p.Done(result)
+			selectOn("second", aliasModel)
+			selectOn("first", aliasModel)
+			refuse(t, c, call("second"))
+			if result == nil {
+				admit(t, c, call("first"), false).Release()
+			} else {
+				refuse(t, c, call("first"))
+			}
+		})
+	}
+}
+
+func TestHeadlessCallNeedsProofOfItsOwnBinaryForAResolvedName(t *testing.T) {
+	c, _, _ := modelPause(t)
+	headless := func(binary string) PauseCall {
+		call := fixCall(aliasModel)
+		call.Binary = binary
+		return call
+	}
+	c.SelectModel(config.AgentCoder, ProviderClaude, aliasModel)
+	p := admit(t, c, onBinary(fixCall(aliasModel), "first"), true)
+	if !p.ValidFor(aliasModel) {
+		t.Fatal("the early attempt was withheld")
+	}
+	p.Done(nil)
+	admit(t, c, headless("first"), false).Release()
+	admit(t, c, onBinary(fixCall(aliasModel), "second"), false).Release()
+	refuse(t, c, headless("second"))
+
+	c, _, _ = modelPause(t)
+	c.SelectModel(config.AgentCoder, ProviderClaude, aliasModel)
+	admit(t, c, headless("second"), true).Done(nil)
+	admit(t, c, headless("third"), false).Release()
+	p = admit(t, c, onBinary(fixCall(aliasModel), "first"), false)
+	if !p.ValidFor(aliasModel) {
+		t.Fatal("the proven model was withheld")
+	}
+	p.Release()
+	admit(t, c, headless("second"), false).Release()
+	refuse(t, c, headless("third"))
 }

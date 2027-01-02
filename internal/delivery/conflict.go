@@ -820,7 +820,7 @@ func (r *conflictRepairer) resumeAfterPause(g *providerGate, revalidate func(ctx
 		return r
 	}
 	r.provider = g.provider
-	r.coderTurn = g.coderTurn
+	r.coderTurn = g.headlessCoderTurn
 	r.waitProvider = g.waitAvailable
 	r.revalidate = revalidate
 	r.authorizeRepair = func(ctx context.Context) error { return g.authorizeLaunch(ctx, roleFix) }

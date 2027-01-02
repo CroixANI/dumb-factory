@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"reflect"
@@ -317,6 +318,57 @@ func TestPoolNoPollingWhileFullyPaused(t *testing.T) {
 	}
 }
 
+func TestPoolDispatchesTheEarlyAttemptOfAModelSwitch(t *testing.T) {
+	clock := &manualClock{now: time.Date(2026, 12, 16, 21, 37, 0, 0, time.UTC)}
+	pc := runner.NewPauseCoordinator(runner.PauseOptions{Clock: clock, Logger: discardLogger()})
+	live := config.NewLiveAgents(&config.Config{Repo: "o/r", Coder: config.AgentConfig{Provider: "claude", Model: "m1"}})
+	gate := delivery.NewProviderGate(pc, clock, false, "claude", discardLogger())
+	gate.Follow(live)
+	deadline := clock.Now().Add(time.Hour)
+	pauseProvider(t, pc, deadline)
+
+	gh := &fakeGitHub{issues: []int{7}}
+	started := make(chan int, 1)
+	p := newTestPool(gh, 1, false, func(ctx context.Context, _ int, issue github.Issue, _ func(string)) factory.WorkResult {
+		started <- issue.Number
+		<-ctx.Done()
+		return factory.WorkCanceled
+	})
+	p.Now, p.Gate = clock.Now, gate
+	buf, _ := capturePool(p)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := runPool(ctx, t, p)
+	waitFor(t, "dispatch pause", func() bool { return strings.Contains(logText(buf), "dispatch paused") })
+
+	change := func(next config.AgentChange) {
+		t.Helper()
+		if _, err := live.Switch(config.AgentCoder, next); err != nil {
+			t.Fatal(err)
+		}
+	}
+	effort, model := "low", "m2"
+	change(config.AgentChange{Effort: &effort})
+	time.Sleep(50 * time.Millisecond)
+	if fetches, claims, _ := gh.snapshot(); fetches != 0 || claims != 0 {
+		t.Fatalf("an effort change resumed dispatch: issues=%d claims=%d", fetches, claims)
+	}
+	change(config.AgentChange{Model: &model})
+	select {
+	case n := <-started:
+		if n != 7 {
+			t.Errorf("dispatched #%d, want #7", n)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the model switch did not resume dispatch")
+	}
+	if st := pc.Status("claude"); !st.Paused || !st.NextAttempt.Equal(deadline) {
+		t.Errorf("pause = %+v, want it until %v", st, deadline)
+	}
+	cancel()
+	waitDone(t, done)
+}
+
 func TestPoolPauseKeepsMonitoringActiveWorkers(t *testing.T) {
 	pc := runner.NewPauseCoordinator(runner.PauseOptions{Logger: discardLogger()})
 	gate := delivery.NewProviderGate(pc, nil, false, "claude", discardLogger())
@@ -511,5 +563,154 @@ func TestPoolStopsDispatchOnMissingWorkflowSkill(t *testing.T) {
 	}
 	if strings.Count(out, "level=ERROR") != 1 || !strings.Contains(out, "dispatch stopped until restart") || !strings.Contains(out, "read skill file") {
 		t.Errorf("want one stop error with its cause:\n%s", out)
+	}
+}
+
+type labelledIssues []github.Issue
+
+func (l labelledIssues) OpenIssues(context.Context) ([]github.Issue, error) {
+	return append([]github.Issue(nil), l...), nil
+}
+
+func (labelledIssues) BlockingIssues(context.Context, github.Issue, map[int]bool, *slog.Logger) ([]string, string, error) {
+	return nil, "", nil
+}
+
+func (labelledIssues) DispatchState(context.Context, int) (int, bool, error) { return 0, true, nil }
+
+func TestPoolPassesOverIssuesPinnedToAPausedModel(t *testing.T) {
+	for _, slots := range []int{1, 2, 3} {
+		slots := slots
+		t.Run(fmt.Sprintf("slots=%d", slots), func(t *testing.T) {
+			cfg := &config.Config{Repo: "o/r", Coder: config.AgentConfig{Provider: "claude", Model: "m1"},
+				CoderLabelPairs: []config.CoderPair{{Model: "m1"}, {Model: "m2"}}}
+			live := config.NewLiveAgents(cfg)
+			d := delivery.New(delivery.Options{Config: cfg, Owner: "o", Repo: "r", Logger: discardLogger(), Agents: live})
+			pauses := d.Gate().Pauses()
+			pauseProvider(t, pauses, time.Now().Add(time.Hour))
+			pinned := []github.Label{{Name: "model:m1"}}
+			source := labelledIssues{{Number: 1, Labels: pinned}, {Number: 2, Labels: pinned}, {Number: 3, Labels: pinned}, {Number: 4}}
+			started := make(chan int, len(source))
+			p := newTestPool(&fakeGitHub{}, slots, false, func(ctx context.Context, _ int, issue github.Issue, _ func(string)) factory.WorkResult {
+				started <- issue.Number
+				<-ctx.Done()
+				return factory.WorkCanceled
+			})
+			p.Gate = d
+			p.FetchIssues = func(ctx context.Context, exclude map[int]bool, limit int) ([]github.Issue, error) {
+				return factory.SelectIssues(ctx, source, factory.SelectOptions{Logger: discardLogger(), Exclude: exclude, CoderReady: d.CoderReady}, limit)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := runPool(ctx, t, p)
+			next := func() int {
+				t.Helper()
+				select {
+				case n := <-started:
+					return n
+				case <-time.After(5 * time.Second):
+					t.Fatal("no issue was dispatched")
+					return 0
+				}
+			}
+			quiet := func() {
+				t.Helper()
+				select {
+				case n := <-started:
+					t.Fatalf("dispatched #%d, whose model is paused", n)
+				case <-time.After(50 * time.Millisecond):
+				}
+			}
+			quiet()
+			model := "m2"
+			if _, err := live.Switch(config.AgentCoder, config.AgentChange{Model: &model}); err != nil {
+				t.Fatal(err)
+			}
+			if n := next(); n != 4 {
+				t.Fatalf("dispatched #%d, want the issue without coder labels", n)
+			}
+			quiet()
+			cancel()
+			waitDone(t, done)
+		})
+	}
+}
+
+func TestPoolWakesForAPinnedIssueThatItPassedOver(t *testing.T) {
+	for _, wake := range []string{"model reset", "reviewer success"} {
+		t.Run(wake, func(t *testing.T) {
+			cfg := &config.Config{Repo: "o/r", Coder: config.AgentConfig{Provider: "claude", Model: "m1"},
+				Reviewer:        &config.ReviewerConfig{AgentConfig: config.AgentConfig{Provider: "claude", Model: "m1"}, MaxRounds: 1},
+				CoderLabelPairs: []config.CoderPair{{Model: "m1"}, {Model: "m2"}, {Model: "m3"}}}
+			live := config.NewLiveAgents(cfg)
+			clock := &manualClock{now: time.Now()}
+			pauses := runner.NewPauseCoordinator(runner.PauseOptions{Clock: clock, Logger: discardLogger()})
+			d := delivery.New(delivery.Options{Config: cfg, Owner: "o", Repo: "r", Logger: discardLogger(), Agents: live})
+			d.Gate().UsePauses(pauses)
+			d.Gate().Follow(live)
+			model := func(role config.AgentRole, model string) {
+				t.Helper()
+				if _, err := live.Switch(role, config.AgentChange{Model: &model}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			finish := func(role config.AgentRole, model string, result error) {
+				t.Helper()
+				permit, ok := pauses.TryAcquireCall(runner.PauseCall{Provider: "claude", Agent: role, Model: model})
+				if !ok {
+					t.Fatalf("%s cannot use %s", role, model)
+				}
+				permit.Done(result)
+			}
+			deadline := clock.Now().Add(time.Hour)
+			reset := deadline.Add(time.Hour)
+			pauseProvider(t, pauses, deadline)
+			if wake == "model reset" {
+				model(config.AgentReviewer, "m3")
+				finish(config.AgentReviewer, "m3", quotaErr(reset))
+				clock.set(deadline)
+				finish(config.AgentCoder, "m1", nil)
+				clock.set(reset.Add(-20 * time.Millisecond))
+			} else {
+				model(config.AgentCoder, "m2")
+				finish(config.AgentCoder, "m2", nil)
+			}
+			source := labelledIssues{{Number: 1, Labels: []github.Label{{Name: "model:m3"}}}}
+			var searches atomic.Int32
+			searched, started := make(chan struct{}, 64), make(chan struct{})
+			p := newTestPool(&fakeGitHub{}, 1, false, func(ctx context.Context, _ int, _ github.Issue, _ func(string)) factory.WorkResult {
+				close(started)
+				<-ctx.Done()
+				return factory.WorkCanceled
+			})
+			p.Gate, p.Now, p.Poll = d, clock.Now, 24*time.Hour
+			p.FetchIssues = func(ctx context.Context, exclude map[int]bool, limit int) ([]github.Issue, error) {
+				searches.Add(1)
+				defer func() { searched <- struct{}{} }()
+				return factory.SelectIssues(ctx, source, factory.SelectOptions{Logger: discardLogger(), Exclude: exclude, CoderReady: d.CoderReady}, limit)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := runPool(ctx, t, p)
+			<-searched
+			if wake == "reviewer success" {
+				model(config.AgentReviewer, "m3")
+			}
+			time.Sleep(100 * time.Millisecond)
+			if got := searches.Load(); got != 1 {
+				t.Fatalf("searched %d times while the pinned model is paused", got)
+			}
+			if wake == "model reset" {
+				clock.set(reset)
+			} else {
+				finish(config.AgentReviewer, "m3", nil)
+			}
+			waitDone(t, started)
+			if got := searches.Load(); got != 2 {
+				t.Errorf("searched %d times, want one more after the wake-up", got)
+			}
+			cancel()
+			waitDone(t, done)
+		})
 	}
 }

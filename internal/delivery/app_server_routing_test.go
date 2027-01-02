@@ -617,3 +617,34 @@ func TestWorkerRoutesAppServerReviews(t *testing.T) {
 		t.Fatalf("review without a runtime directory = %+v, %v", result, err)
 	}
 }
+
+func TestAppServerReviewRefusedByAPauseAtLaunchWaitsAgain(t *testing.T) {
+	refuseFirst := func(call int, _ preparedReview) (*runner.ReviewResult, error) {
+		if call == 1 {
+			return nil, &runner.NotStartedError{Err: skipped(runner.ProviderCodex, nil)}
+		}
+		return approve(), nil
+	}
+	t.Run("review loop", func(t *testing.T) {
+		l, gh, headless, _ := appServerLoop(t, 2)
+		calls, waits := &appServerCalls{}, 0
+		l.reviewAppServer = calls.reviewer(refuseFirst)
+		l.waitProvider = func(context.Context, string) error { waits++; return nil }
+		if got := l.run(context.Background()); got != reviewApproved || gh.readies != 1 {
+			t.Fatalf("outcome %v, Ready %d, escalation %q", got, gh.readies, l.escalation)
+		}
+		if waits != 1 || len(calls.prepared) != 2 || headless.calls != 0 {
+			t.Fatalf("waits %d, App Server attempts %d, headless reviews %d", waits, len(calls.prepared), headless.calls)
+		}
+	})
+	t.Run("resumed step", func(t *testing.T) {
+		f, _ := newResumeAppServerFixture(t)
+		calls := &appServerCalls{}
+		f.step.appServer = calls.reviewer(refuseFirst)
+		f.step.WaitProvider = func(context.Context, string) error { return nil }
+		res := f.run(context.Background())
+		if res.Outcome != ResumeStepDone || res.Waits != 1 || len(calls.prepared) != 2 || f.reviewer.calls != 0 {
+			t.Fatalf("resumed review: %+v, App Server attempts %d", res, len(calls.prepared))
+		}
+	})
+}

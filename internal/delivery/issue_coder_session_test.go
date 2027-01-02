@@ -27,6 +27,8 @@ type coderPeerFrame struct {
 	Params struct {
 		SessionID  string
 		MCPServers []acp.MCPServer
+		ConfigID   string
+		Value      string
 		Prompt     []struct{ Text string }
 	}
 	Result struct{ Outcome struct{ OptionID string } }
@@ -38,6 +40,21 @@ func retainedCoderPeer(c testcmd.Command) int {
 	var server acp.MCPServer
 	var endpoint runner.SubmissionEndpoint
 	var previous json.RawMessage
+	settings := []map[string]any{
+		{"id": "mode", "currentValue": "accept-edits"}, {"id": "model", "currentValue": "test"}, {"id": "effort", "currentValue": "high"},
+	}
+	if testcmd.Exists(c.File("offered-models")) {
+		options := func(values ...string) []map[string]string {
+			var offered []map[string]string
+			for _, value := range values {
+				offered = append(offered, map[string]string{"value": value})
+			}
+			return offered
+		}
+		models := strings.Fields(testcmd.Read(c.File("offered-models")))
+		settings[1]["currentValue"], settings[1]["options"] = models[0], options(models...)
+		settings[2]["id"], settings[2]["options"] = "thought_level", options("low", "high")
+	}
 	for {
 		var f coderPeerFrame
 		err := in.Decode(&f)
@@ -53,6 +70,10 @@ func retainedCoderPeer(c testcmd.Command) int {
 		switch f.Method {
 		case "initialize":
 			testcmd.Append(c.File("starts"), "start\n")
+			if testcmd.Exists(c.File("hold-handshake")) {
+				testcmd.Must(os.Remove(c.File("hold-handshake")))
+				holdFixture(c)
+			}
 			result = map[string]int{"protocolVersion": 1}
 		case "session/new":
 			server = f.Params.MCPServers[0]
@@ -62,9 +83,14 @@ func retainedCoderPeer(c testcmd.Command) int {
 			scope := store.AttemptScope{Repository: args.Option("--repo"), Issue: issue, Role: "coder", Run: args.Option("--run"), Edit: true}
 			endpoint, err = store.OpenTurnEndpoint(args.Option("--coder-session-dir"), scope)
 			testcmd.Must(err)
-			result = map[string]any{"sessionId": "issue-coder", "configOptions": []map[string]string{
-				{"id": "mode", "currentValue": "accept-edits"}, {"id": "model", "currentValue": "test"}, {"id": "effort", "currentValue": "high"},
-			}}
+			result = map[string]any{"sessionId": "issue-coder", "configOptions": settings}
+		case "session/set_config_option":
+			for _, option := range settings {
+				if option["id"] == f.Params.ConfigID {
+					option["currentValue"] = f.Params.Value
+				}
+			}
+			result = map[string]any{"configOptions": settings}
 		case "session/prompt":
 			if f.Params.SessionID != "issue-coder" || len(f.Params.Prompt) != 1 {
 				return 2
@@ -79,6 +105,7 @@ func retainedCoderPeer(c testcmd.Command) int {
 				testcmd.Write(events+".branch", branch)
 			}
 			testcmd.Append(c.File("turns"), id+"\n")
+			testcmd.Append(c.File("prompted-models"), settings[1]["currentValue"].(string)+"\n")
 			if len(c.Data) > 0 {
 				switch c.Data[0] {
 				case "quota", "dirty quota":
@@ -97,6 +124,9 @@ func retainedCoderPeer(c testcmd.Command) int {
 					action := nextLiveAction(c, "agy")
 					if action == liveHold {
 						holdFixture(c)
+					} else if action == liveIncomplete {
+						send(map[string]any{"id": f.ID, "result": map[string]string{"stopReason": "max_tokens"}})
+						continue
 					} else if action != liveEdit {
 						if action == liveEditQuota {
 							testcmd.Write("partial.txt", "unfinished")

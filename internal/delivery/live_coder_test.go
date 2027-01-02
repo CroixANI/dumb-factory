@@ -28,6 +28,8 @@ const (
 	liveEditQuota = "edit then quota"
 	liveEditMerge = "edit then merge"
 	liveHold      = "hold then edit"
+
+	liveIncomplete = "incomplete"
 )
 
 func nextLiveAction(c testcmd.Command, name string) string {
@@ -53,6 +55,7 @@ func runLiveCoder(c testcmd.Command) int {
 		c.Data = []string{"planned"}
 		return retainedCoderPeer(c)
 	}
+	testcmd.Append(c.File("headless-models"), c.Option("--model")+"\n")
 	action := nextLiveAction(c, name)
 	prompt := c.Input()
 	for _, arg := range c.Args {
@@ -74,6 +77,9 @@ func runLiveCoder(c testcmd.Command) int {
 		}
 		git("merge", "-q", "--no-ff", "--no-commit", git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "someone else"))
 	}
+	if action == liveIncomplete {
+		return 1
+	}
 	if action != liveQuota {
 		testcmd.Append(name+".txt", name+"\n")
 	}
@@ -81,6 +87,10 @@ func runLiveCoder(c testcmd.Command) int {
 		startLateWriter(c)
 	}
 	if action == liveQuota || action == liveEditQuota || action == liveWriterQuota {
+		if name == "agy" {
+			fmt.Fprint(os.Stderr, agyQuotaStderr)
+			return 1
+		}
 		fmt.Println(limitEnvelope)
 		return 1
 	}
@@ -153,8 +163,7 @@ func newLiveCoder(t *testing.T, cfg *config.Config) *liveCoder {
 	c.live = config.NewLiveAgents(cfg)
 	pauses := runner.NewPauseCoordinator(runner.PauseOptions{Clock: c.clock, Logger: discardLogger(), Observer: c.observe})
 	c.gate = newProviderGate(pauses, c.clock, false, cfg.Coder.ResolvedCoder().Provider, discardLogger())
-	c.gate.agents = c.live
-	c.live.Notify(pauses.Wake)
+	c.gate.follow(c.live)
 	return c
 }
 

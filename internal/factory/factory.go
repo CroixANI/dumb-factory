@@ -141,6 +141,7 @@ type poolRun struct {
 	claims    *slotClaims
 	cooldowns map[int]time.Time
 	report    Report
+	paused    pausedIssues
 }
 
 type Pool struct {
@@ -178,6 +179,20 @@ func (p *Pool) dispatchReady() (bool, <-chan struct{}, time.Time) {
 		return true, nil, time.Time{}
 	}
 	return p.Gate.DispatchReady()
+}
+
+type gateNotifier interface{ DispatchChanges() <-chan struct{} }
+
+func (p *Pool) reportsGateChanges() bool {
+	_, ok := p.Gate.(gateNotifier)
+	return ok
+}
+
+func (p *Pool) gateChanges() <-chan struct{} {
+	if gate, ok := p.Gate.(gateNotifier); ok {
+		return gate.DispatchChanges()
+	}
+	return nil
 }
 
 func (p *Pool) exhaustedProviders() []string {
@@ -311,7 +326,14 @@ func (p *Pool) Run(ctx context.Context) Result {
 		var pauseUntil time.Time
 		paused := false
 		canDispatch := !stopping && !blocked && !batchDone && claims.active() < slots
-		repairDue := !stopping && (canDispatch || claims.keepSlots) && run.watchers.nextRepair() != nil
+		gateChanged := p.gateChanges()
+		var repairDue bool
+		var repairWait pausedRepairs
+		if !stopping && (canDispatch || claims.keepSlots) {
+			var repair *readyWatch
+			repair, repairWait = run.watchers.nextRepair()
+			repairDue = repair != nil
+		}
 		if canDispatch || repairDue {
 			var ready bool
 			ready, pauseChanged, pauseUntil = p.observeGate(claims)
@@ -335,6 +357,9 @@ func (p *Pool) Run(ctx context.Context) Result {
 				nextDiscovery = time.Time{}
 			}
 			continue
+		}
+		if canDispatch && run.paused.release() {
+			nextDiscovery = time.Time{}
 		}
 		if canDispatch && !now().Before(nextDiscovery) {
 			dispatched, ok := p.dispatch(ctx, sched, logger, now(), &run, doneCh)
@@ -392,6 +417,19 @@ func (p *Pool) Run(ctx context.Context) Result {
 		if updatesArchives() {
 			wakeAt(nextArchives)
 		}
+		var skippedChanged <-chan struct{}
+		if canDispatch && len(run.paused) != 0 {
+			skippedChanged = gateChanged
+			if retryAt := run.paused.retryAt(); !retryAt.IsZero() {
+				wakeAt(retryAt)
+			}
+		}
+		if repairWait.waiting {
+			skippedChanged = gateChanged
+			if !repairWait.retryAt.IsZero() {
+				wakeAt(repairWait.retryAt)
+			}
+		}
 		if timed {
 			timer = time.NewTimer(delay)
 			tick = timer.C
@@ -402,6 +440,7 @@ func (p *Pool) Run(ctx context.Context) Result {
 			nextDiscovery = time.Time{}
 		case <-pauseChanged:
 			nextDiscovery = time.Time{}
+		case <-skippedChanged:
 		case <-tick:
 		case <-ctxDone:
 			logger.Info("shutdown requested; waiting for active workers", "active", claims.active())
@@ -630,11 +669,7 @@ func (p *Pool) dispatch(
 	}
 
 	var search discovery
-	readCtx := sched
-	if slots.freeSlots.report != nil {
-		readCtx = context.WithValue(sched, discoveryKey{}, &search)
-	}
-	issues, err := p.FetchIssues(readCtx, exclude, free)
+	issues, err := p.FetchIssues(context.WithValue(sched, discoveryKey{}, &search), exclude, free)
 	if stopped() {
 		logger.Info("discovery canceled; dispatching no work")
 		return 0, false
@@ -646,6 +681,7 @@ func (p *Pool) dispatch(
 	}
 
 	slots.discovered(&search)
+	run.paused = search.pausedIssues
 	started := 0
 	for _, issue := range issues {
 		if started >= free || stopped() {

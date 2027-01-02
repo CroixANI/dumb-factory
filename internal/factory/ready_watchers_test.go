@@ -17,11 +17,18 @@ type testReadyMonitor struct {
 	repair  func(context.Context, int, readypr.Repair) readypr.Outcome
 	finish  func(readypr.Outcome)
 	assign  func(int)
+	ready   func() (bool, time.Time)
 }
 
 func (m *testReadyMonitor) Observe(ctx context.Context) readypr.Observation { return m.observe(ctx) }
 func (m *testReadyMonitor) Repair(ctx context.Context, slot int, request readypr.Repair) readypr.Outcome {
 	return m.repair(ctx, slot, request)
+}
+func (m *testReadyMonitor) CoderReady() (bool, time.Time) {
+	if m.ready == nil {
+		return true, time.Time{}
+	}
+	return m.ready()
 }
 func (m *testReadyMonitor) Assign(slot int) {
 	if m.assign != nil {
@@ -422,5 +429,138 @@ func TestMonitorAdmissionRejectsDuplicatePR(t *testing.T) {
 	pending, ok := claims.transferToPending(first, pr)
 	if !ok || claims.acceptReady(pending, pr) || claims.acceptReady(first, pr) || claims.acceptReady(second, pr) {
 		t.Fatal("pending PR accepted another transfer")
+	}
+}
+
+func TestPinnedRepairWaitsWithoutASlot(t *testing.T) {
+	for _, wake := range []string{"signal", "deadline"} {
+		t.Run(wake, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			gh := &fakeGitHub{issues: []int{1, 2}}
+			gate := newFakeGate(true)
+			var observed, retryAt atomic.Int64
+			var open, quiet atomic.Bool
+			repaired, working, release, idle := make(chan int, 1), make(chan struct{}), make(chan struct{}), make(chan struct{}, 8)
+			monitor := &testReadyMonitor{
+				observe: func(context.Context) readypr.Observation {
+					observed.Add(1)
+					o := readypr.Observation{After: time.Millisecond, Repair: readypr.Repair{Head: "current", Conflict: true}}
+					if quiet.Load() {
+						o.After = time.Hour
+					}
+					return o
+				},
+				ready: func() (bool, time.Time) {
+					at := retryAt.Load()
+					if open.Load() || at != 0 && time.Now().UnixNano() >= at {
+						return true, time.Time{}
+					}
+					if at == 0 {
+						return false, time.Time{}
+					}
+					return false, time.Unix(0, at)
+				},
+				repair: func(_ context.Context, slot int, _ readypr.Repair) readypr.Outcome {
+					repaired <- slot
+					return readypr.Merged
+				},
+				finish: func(readypr.Outcome) {},
+			}
+			p := newTestPool(gh, 1, false, func(ctx context.Context, _ int, issue github.Issue, _ func(string)) WorkResult {
+				gh.closeIssue(issue.Number)
+				if issue.Number == 1 {
+					h := readypr.FromContext(ctx)
+					h.PR, h.Monitor = readypr.Identify("o/r", 10), monitor
+					if !h.Accept(h.PR) {
+						t.Error("handoff refused")
+					}
+					return WorkTransferred
+				}
+				close(working)
+				<-release
+				return WorkMerged
+			})
+			p.Gate, p.MaxOpenIssuePRs, p.Poll = notifyingGate{gate}, 2, time.Hour
+			p.FetchIssues = func(ctx context.Context, exclude map[int]bool, limit int) ([]github.Issue, error) {
+				issues, err := gh.fetchIssues(ctx, exclude, limit)
+				if len(issues) == 0 {
+					idle <- struct{}{}
+				}
+				return issues, err
+			}
+			done := runPool(ctx, t, p)
+			defer func() { cancel(); waitDone(t, done) }()
+			waitDone(t, working)
+			for before := observed.Load(); observed.Load() < before+3; time.Sleep(time.Millisecond) {
+				if ctx.Err() != nil {
+					t.Fatal("the PR of the paused coder is not observed")
+				}
+			}
+			quiet.Store(true)
+			if wake == "deadline" {
+				retryAt.Store(time.Now().Add(300 * time.Millisecond).UnixNano())
+			}
+			close(release)
+			waitDone(t, idle)
+			select {
+			case slot := <-repaired:
+				if wake != "deadline" {
+					t.Fatalf("a paused repair took slot %d", slot)
+				}
+				return
+			case <-time.After(50 * time.Millisecond):
+			}
+			if wake == "signal" {
+				open.Store(true)
+				gate.resume()
+			}
+			select {
+			case <-repaired:
+			case <-ctx.Done():
+				t.Fatal("the repair did not start when its coder became available")
+			}
+		})
+	}
+}
+
+func TestPausedRepairDoesNotHideALaterOne(t *testing.T) {
+	ctx := context.Background()
+	run := poolRun{claims: newSlotClaims(2)}
+	run.watchers.claims = run.claims
+	early, late := time.Now().Add(time.Hour), time.Now().Add(2*time.Hour)
+	var open bool
+	repaired := make(chan int, 1)
+	for i, ready := range []func() (bool, time.Time){
+		func() (bool, time.Time) { return false, late },
+		func() (bool, time.Time) { return false, early },
+		func() (bool, time.Time) { return open, time.Time{} },
+	} {
+		pr := readypr.Identify("o/r", i+1)
+		owner, _ := run.claims.reservePending(ctx, github.Issue{Number: i + 1}, pr)
+		number := i + 1
+		run.watchers.queue = append(run.watchers.queue, run.watchers.add(owner, pr, &testReadyMonitor{
+			ready: ready,
+			observe: func(context.Context) readypr.Observation {
+				return readypr.Observation{Repair: readypr.Repair{Head: "h"}}
+			},
+			repair: func(context.Context, int, readypr.Repair) readypr.Outcome { repaired <- number; return readypr.Merged },
+			finish: func(readypr.Outcome) {},
+		}))
+	}
+	if watch, wait := run.watchers.nextRepair(); watch != nil || !wait.waiting || !wait.retryAt.Equal(early) {
+		t.Fatalf("next repair = %v, wait %+v; want the earliest known time", watch, wait)
+	}
+	p, done := Pool{Gate: newFakeGate(true)}, make(chan claimCompletion, 1)
+	if p.admitRepair(ctx, ctx, &run, discardLogger(), time.Now, done) || run.claims.active() != 0 {
+		t.Fatal("a paused repair was admitted")
+	}
+	open = true
+	if !p.admitRepair(ctx, ctx, &run, discardLogger(), time.Now, done) || <-repaired != 3 {
+		t.Fatal("the available repair did not start")
+	}
+	<-done
+	if len(run.watchers.rotation) != 2 || len(run.watchers.queue) != 2 {
+		t.Fatalf("watching %d, queued %d; want both paused repairs", len(run.watchers.rotation), len(run.watchers.queue))
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/testcmd"
@@ -337,5 +338,27 @@ func TestApprovalBeforeAllocation(t *testing.T) {
 	got, err := SelectIssues(context.Background(), src, opts, 1)
 	if err != nil || !slices.Equal(issueNumbers(got), []int{3}) || !slices.Equal(src.calls, []string{"list", "blockers 3"}) {
 		t.Fatalf("selection %v calls %v err %v", got, src.calls, err)
+	}
+}
+
+func TestSelectIssuesPassesOverIssuesWhoseCoderWaits(t *testing.T) {
+	src := &fakeSource{issues: []github.Issue{labeled(1, "", "model:m1"), labeled(2, "", "model:m1"), labeled(3, ""), labeled(4, "", "model:m1"), labeled(5, "")}}
+	early, late := time.Now().Add(time.Hour), time.Now().Add(2*time.Hour)
+	retries := map[int]time.Time{1: late, 2: early}
+	ready := func(issue github.Issue) (bool, time.Time) {
+		return !issue.HasLabel("model:m1"), retries[issue.Number]
+	}
+	for limit, want := range map[int][]int{1: {3}, 2: {3, 5}, 3: {3, 5}} {
+		search := &discovery{}
+		got, err := SelectIssues(context.WithValue(context.Background(), discoveryKey{}, search), src, SelectOptions{Logger: quietLogger(), CoderReady: ready}, limit)
+		if err != nil || !slices.Equal(issueNumbers(got), want) {
+			t.Fatalf("limit %d: selected %v, error %v, want %v", limit, issueNumbers(got), err, want)
+		}
+		if reason := search.reason(nil); reason != "paused" {
+			t.Errorf("limit %d: free slot reason = %q", limit, reason)
+		}
+		if got := search.pausedIssues.retryAt(); !got.Equal(early) {
+			t.Errorf("limit %d: retry at %v, want the earliest known time %v", limit, got, early)
+		}
 	}
 }

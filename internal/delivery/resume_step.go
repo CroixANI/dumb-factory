@@ -433,7 +433,7 @@ func (s *ResumeStep) harness(ctx context.Context, logger *slog.Logger, in Resume
 			logger.Warn("discarding the resumed App Server review verdict: the reviewed revision changed or could not be verified", "err", err)
 			res.stopFor(ctx, err)
 			return false
-		case runner.IsNotStarted(err):
+		case runner.IsNotStarted(err) && !errors.Is(err, errProviderPaused):
 			if ctx.Err() != nil {
 				res.stop(ResumeStepCanceled, ResumeStepStopRequested, err)
 			} else {

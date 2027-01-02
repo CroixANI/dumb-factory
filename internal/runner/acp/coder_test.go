@@ -186,7 +186,7 @@ func TestScopedCoderTurn(t *testing.T) {
 				t.Fatalf("handoff %+v, report %+v", result, report)
 			}
 			q, quota := runner.AsQuotaError(err)
-			if quota != (mode == "quota") || (quota && (q.Role != "coder" || q.Provider != runner.ProviderAntigravity || report.Metrics.InputTokens == nil || *report.Metrics.InputTokens != 7)) {
+			if quota != (mode == "quota") || (quota && (q.Role != "coder" || q.Model != "test" || q.Provider != runner.ProviderAntigravity || report.Metrics.InputTokens == nil || *report.Metrics.InputTokens != 7)) {
 				t.Fatalf("quota classification: %v, %+v", err, report)
 			}
 			if mode == "cancel" && !errors.Is(err, context.Canceled) {

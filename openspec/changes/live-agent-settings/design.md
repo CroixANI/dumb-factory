@@ -146,7 +146,9 @@ Quota windows can differ by model, but a pause covers a provider. An accepted ch
 
 After success, attempts with that model can run during the pause. Other models still wait for the deadline. After a quota failure the pause and its deadline stay. The model waits for the later of that deadline and its own reported reset. Any other failure uses the grant and changes nothing in the pause. Results count for the model of their attempt, so a late result of the former model cannot use or clear a grant.
 
-The scheduler uses the current coder to decide whether it can dispatch. The change signal is raised after the new settings and the grant are stored, so a waiting worker cannot miss it.
+An ACP session can resolve the selected name to another model. Just before the prompt, the factory checks the model that the session reports. If this model is exhausted or not admitted by the pause, the factory sends no prompt and the selected name waits with it. The factory keeps the verified model for each binary and name, so the same name can mean another model on another binary. If only the reset of a former pause blocks the model, the early attempt stays unused and waits for that reset.
+
+The scheduler uses the current coder to decide whether it can dispatch. An issue or a Ready PR repair with a pinned coder also waits for its own call, without a slot. The change signal is raised after the new settings and the grant are stored, so a waiting worker cannot miss it.
 
 ### Status in the existing row
 

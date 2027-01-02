@@ -13,8 +13,14 @@ var (
 	errCoderChanged    = errors.New("coder settings changed before launch")
 )
 
+const headlessTransport = "headless"
+
 func settingsChanged(err error) bool {
 	return errors.Is(err, errReviewerChanged) || errors.Is(err, errCoderChanged)
+}
+
+func refusedBeforeCall(err error) bool {
+	return settingsChanged(err) || errors.Is(err, errProviderPaused)
 }
 
 type agentSelection struct {
@@ -27,6 +33,8 @@ type agentTurn struct {
 	role    config.AgentRole
 	startup config.AgentConfig
 	live    *config.LiveAgents
+
+	headless bool
 }
 
 func newReviewerTurn(startup *config.ReviewerConfig, live *config.LiveAgents) *agentTurn {
@@ -93,12 +101,15 @@ func (t *agentTurn) guardStart(start func() error) error {
 	})
 }
 
-func (t *agentTurn) leftProvider(provider string) (bool, <-chan struct{}) {
-	if t == nil || t.live == nil {
-		return false, nil
+func (t *agentTurn) watch() (agentSelection, <-chan struct{}) {
+	if t == nil {
+		return agentSelection{}, nil
 	}
-	changes := t.live.Changes()
-	return canonicalProvider(t.current().agent.Provider) != provider, changes
+	var changes <-chan struct{}
+	if t.live != nil {
+		changes = t.live.Changes()
+	}
+	return t.current(), changes
 }
 
 func (t *agentTurn) provider(otherwise string) string {
@@ -108,8 +119,22 @@ func (t *agentTurn) provider(otherwise string) string {
 	return canonicalProvider(t.agent.Provider)
 }
 
+func (t *agentTurn) withSessions(open sessionOpener) *agentTurn {
+	if t != nil {
+		t.headless = open == nil
+	}
+	return t
+}
+
+func (t *agentTurn) transport(agent config.AgentConfig) string {
+	if t.headless {
+		return headlessTransport
+	}
+	return agent.EffectiveTransport()
+}
+
 func (t *agentTurn) usesACP() bool {
-	return t != nil && t.agent.EffectiveTransport() == "acp"
+	return t != nil && t.transport(t.agent) == "acp"
 }
 
 type agentTurnKey struct{}
@@ -155,4 +180,8 @@ func (g *providerGate) coderTurn(ctx context.Context) *agentTurn {
 		return nil
 	}
 	return newCoderTurn(ctx, g.agents)
+}
+
+func (g *providerGate) headlessCoderTurn(ctx context.Context) *agentTurn {
+	return g.coderTurn(ctx).withSessions(nil)
 }

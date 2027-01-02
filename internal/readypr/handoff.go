@@ -55,6 +55,7 @@ type Observation struct {
 
 type Monitor interface {
 	Observe(context.Context) Observation
+	CoderReady() (bool, time.Time)
 	Assign(slot int)
 	Repair(context.Context, int, Repair) Outcome
 	Finish(Outcome)

@@ -13,11 +13,16 @@ type discoveryKey struct{}
 type discovery struct {
 	incomplete bool
 	blockers   [][]string
+
+	pausedIssues pausedIssues
 }
 
 func (d *discovery) reason(issues map[int]issueClaim) string {
 	if d == nil {
 		return "unknown"
+	}
+	if len(d.pausedIssues) != 0 {
+		return "paused"
 	}
 	watched := make(map[string]readypr.WatchState)
 	for n, claim := range issues {
@@ -148,8 +153,7 @@ func (p *Pool) observeGate(s *slotClaims) (bool, <-chan struct{}, time.Time) {
 }
 
 func (p *Pool) trackGate(ctx context.Context, s *slotClaims, now func() time.Time) func() {
-	gate, ok := p.Gate.(interface{ DispatchChanges() <-chan struct{} })
-	if !ok || s.freeSlots.report == nil {
+	if !p.reportsGateChanges() || s.freeSlots.report == nil {
 		return func() {}
 	}
 	ctx, cancel := context.WithCancel(ctx)
@@ -157,7 +161,7 @@ func (p *Pool) trackGate(ctx context.Context, s *slotClaims, now func() time.Tim
 	go func() {
 		defer close(done)
 		for ctx.Err() == nil {
-			changed := gate.DispatchChanges()
+			changed := p.gateChanges()
 			_, _, next := p.observeGate(s)
 			var tick <-chan time.Time
 			var timer *time.Timer

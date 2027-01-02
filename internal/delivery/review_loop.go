@@ -714,7 +714,7 @@ func (l *reviewLoop) runFix(ctx context.Context, logger *slog.Logger, maxRounds 
 	round, publishedSHA := evidence.round, evidence.head
 	var coder runner.Coder
 	prompt := fixPrompt
-	turn := newCoderTurn(ctx, l.agents)
+	turn := newCoderTurn(ctx, l.agents).withSessions(l.openSession)
 	var resp *runner.CoderResult
 	resumed, edited := false, false
 	revalidate := func(moved escalationReason) (reviewOutcome, bool) {
