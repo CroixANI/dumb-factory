@@ -28,7 +28,7 @@ func newRetryWorktree(t *testing.T) (*git.WorktreeManager, string, string, strin
 	gittest.WriteFile(t, clone, "base.txt", "another commit on main")
 	head := gittest.CommitAll(t, clone, "advance main")
 	gittest.Git(t, clone, false, "push", remote, "main")
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	isolateUserCache(t)
 	wm, err := git.NewWorktreeManager(clone, "o", "r")
 	if err != nil {
 		t.Fatal(err)
@@ -183,7 +183,7 @@ func TestArchiveRunnerCollectsQuotaSnapshot(t *testing.T) {
 	useLocalGitTransport(t, remote)
 	gittest.Git(t, clone, false, "remote", "set-url", "origin", resumeFixtureURL)
 	gittest.WriteFile(t, clone, skill, "ARCHIVE SKILL")
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	isolateUserCache(t)
 	wm, err := git.NewWorktreeManager(clone, "o", "r")
 	if err != nil {
 		t.Fatal(err)

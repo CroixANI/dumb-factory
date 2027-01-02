@@ -58,7 +58,7 @@ func newImplementationCheckout(t *testing.T) (string, *git.EditSession) {
 	t.Helper()
 	requireProcessTier(t)
 	clone, _ := gittest.NewOriginClone(t)
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	isolateUserCache(t)
 	wm, err := git.NewWorktreeManager(clone, "o", "r")
 	if err != nil {
 		t.Fatal(err)

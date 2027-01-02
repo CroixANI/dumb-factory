@@ -121,7 +121,7 @@ func TestWorkerACPUsesConfiguredHarness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	isolateUserCache(t)
 	wm, err := git.NewWorktreeManager(dir, "o", "r")
 	if err != nil {
 		t.Fatal(err)
@@ -140,7 +140,7 @@ func TestWorkerACPUsesConfiguredHarness(t *testing.T) {
 
 func TestIndependentDeliveryTransports(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	isolateUserCache(t)
 	wm, err := git.NewWorktreeManager(dir, "o", "r")
 	if err != nil {
 		t.Fatal(err)

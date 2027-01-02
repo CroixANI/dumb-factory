@@ -41,7 +41,7 @@ func (l *liveIssue) wantHeldConflict(dir, before, index string) {
 	if got := gitFixture(t, dir, "ls-files", "--stage"); got != index {
 		t.Errorf("held index = %s, want %s", got, index)
 	}
-	if err := l.wm.Close(); err == nil || !strings.Contains(err.Error(), dir) {
+	if err := l.wm.Close(); !namesPath(err, dir) {
 		t.Fatalf("close = %v, want the held path", err)
 	}
 }

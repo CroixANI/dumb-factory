@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -21,6 +22,19 @@ import (
 )
 
 const resumeFixtureURL = "git@github.com:o/r.git"
+
+func ignoreHook(t *testing.T, hook string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		if err := os.Remove(hook + ".exe"); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if err := os.Chmod(hook, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func useResumePushTransport(t *testing.T, f *resumeStepFixture) {
 	t.Helper()
@@ -520,9 +534,7 @@ func TestResumePushRefusesChangedEvidenceBeforeDispatch(t *testing.T) {
 					if name == "ignored hook" {
 						for _, arg := range args {
 							if hooks, ok := strings.CutPrefix(arg, "core.hooksPath="); ok {
-								if err := os.Chmod(filepath.Join(hooks, "pre-push"), 0o600); err != nil {
-									t.Fatal(err)
-								}
+								ignoreHook(t, filepath.Join(hooks, "pre-push"))
 							}
 						}
 					}

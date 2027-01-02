@@ -53,7 +53,7 @@ func (r *liveResume) wantRetained(before string) {
 	if res.FixSHA != "" || res.Retained == nil || res.Retained.Path != r.dir() || !errors.Is(res.Err, errCoderHandoff) {
 		t.Fatalf("refused resume = %+v", res)
 	}
-	if err := r.f.wm.Close(); err == nil || !strings.Contains(err.Error(), r.dir()) {
+	if err := r.f.wm.Close(); !namesPath(err, r.dir()) {
 		t.Fatalf("close = %v, want the retained path", err)
 	}
 	if after := checkoutState(t, r.dir()); after != before {
@@ -189,7 +189,7 @@ func (a *liveArchive) wantKept(before string) {
 	if _, err := a.wm.PrepareNamed(context.Background(), archiveWorktreeName(matrixMilestone)); !errors.Is(err, git.ErrWorktreeRetained) {
 		t.Fatalf("prepare = %v", err)
 	}
-	if err := a.wm.Close(); err == nil || !strings.Contains(err.Error(), a.dir) {
+	if err := a.wm.Close(); !namesPath(err, a.dir) {
 		t.Fatalf("close = %v, want the held path", err)
 	}
 	if after := checkoutState(t, a.dir); after != before {

@@ -131,7 +131,7 @@ func requireHeldIssue(l *liveIssue, calls ...string) {
 		t.Fatal("the unfinished work was published")
 	}
 	l.requireLog(dir, "stay for inspection", errWritersMayRun.Error())
-	if err := l.wm.Close(); err == nil || !strings.Contains(err.Error(), dir) {
+	if err := l.wm.Close(); !namesPath(err, dir) {
 		t.Fatalf("close = %v, want the held path", err)
 	}
 }
@@ -179,7 +179,7 @@ func TestHeadlessReviewCoderWithARunningChildKeepsTheCheckout(t *testing.T) {
 			t.Fatalf("resume = %+v", res)
 		}
 		state := r.lateState(r.dir())
-		if err := r.f.wm.Close(); err == nil || !strings.Contains(err.Error(), r.dir()) || checkoutState(t, r.dir()) != state {
+		if err := r.f.wm.Close(); !namesPath(err, r.dir()) || checkoutState(t, r.dir()) != state {
 			t.Fatalf("close = %v, want the retained path", err)
 		}
 	})
@@ -228,7 +228,7 @@ func TestHeadlessArchiveCoderWithARunningChildKeepsTheCheckout(t *testing.T) {
 		if _, err := a.wm.PrepareNamed(context.Background(), featureArchiveWorktreeName(9)); !errors.Is(err, git.ErrWorktreeRetained) {
 			t.Fatalf("prepare = %v", err)
 		}
-		if err := a.wm.Close(); err == nil || !strings.Contains(err.Error(), dir) || checkoutState(t, dir) != state {
+		if err := a.wm.Close(); !namesPath(err, dir) || checkoutState(t, dir) != state {
 			t.Fatalf("close = %v, want the held path", err)
 		}
 	})

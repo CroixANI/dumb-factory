@@ -41,11 +41,34 @@ jobs:
 
   # Measures macOS and Windows without a required check or an incident report.
   platform-suite:
-    name: full suite (${{ matrix.os }})
+    name: full suite (${{ matrix.os }}, ${{ matrix.part }})
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        include:
+          - {os: macos-latest, part: other packages}
+          - {os: macos-latest, part: delivery 1/5}
+          - {os: macos-latest, part: delivery 2/5}
+          - {os: macos-latest, part: delivery 3/5}
+          - {os: macos-latest, part: delivery 4/5}
+          - {os: macos-latest, part: delivery 5/5}
+          - {os: windows-latest, part: other packages}
+          - {os: windows-latest, part: delivery 1/16}
+          - {os: windows-latest, part: delivery 2/16}
+          - {os: windows-latest, part: delivery 3/16}
+          - {os: windows-latest, part: delivery 4/16}
+          - {os: windows-latest, part: delivery 5/16}
+          - {os: windows-latest, part: delivery 6/16}
+          - {os: windows-latest, part: delivery 7/16}
+          - {os: windows-latest, part: delivery 8/16}
+          - {os: windows-latest, part: delivery 9/16}
+          - {os: windows-latest, part: delivery 10/16}
+          - {os: windows-latest, part: delivery 11/16}
+          - {os: windows-latest, part: delivery 12/16}
+          - {os: windows-latest, part: delivery 13/16}
+          - {os: windows-latest, part: delivery 14/16}
+          - {os: windows-latest, part: delivery 15/16}
+          - {os: windows-latest, part: delivery 16/16}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -59,16 +82,27 @@ jobs:
             .github/workflows/nightly.yml
       - name: Full suite
         shell: bash
+        env:
+          PART: ${{ matrix.part }}
         run: |
           log="$RUNNER_TEMP/full-suite.log"
-          if go test -count=1 ./... 2>&1 | tee "$log"; then
-            echo "No tests failed on $RUNNER_OS." >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$PART" == 'other packages' ]]; then
+            listed=$(go list ./...)
+            grep -qx 'dumb-factory/internal/delivery' <<< "$listed"
+            others=$(grep -vx 'dumb-factory/internal/delivery' <<< "$listed")
+            command=(go test -count=1 $others)
+          else
+            read -r suite shard <<< "$PART"
+            command=(go run ./scripts/testshard "$suite" "$shard" -count=1)
+          fi
+          if "${command[@]}" 2>&1 | tee "$log"; then
+            echo "No tests failed on $RUNNER_OS ($PART)." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           tests=$(sed -nE 's/^[[:space:]]*--- FAIL: ([^[:space:]]+).*/\1/p' "$log" | sort -u | sed -n '1,200p')
           packages=$(sed -nE 's/^FAIL[[:space:]]+([^[:space:]]+)[[:space:]].*/\1/p' "$log" | sort -u | sed -n '1,200p')
           {
-            echo "### Failing tests on $RUNNER_OS"
+            echo "### Failing tests on $RUNNER_OS ($PART)"
             echo
             if [[ -n "$tests" ]]; then
               sed 's/.*/- `&`/' <<< "$tests"

@@ -281,7 +281,7 @@ func (l *liveIssue) wantHeld(files ...string) {
 	if _, _, err := l.wm.PrepareIssue(context.Background(), matrixIssue); err == nil {
 		t.Fatal("the held worktree was prepared again")
 	}
-	if err := l.wm.Close(); err == nil || !strings.Contains(err.Error(), dir) {
+	if err := l.wm.Close(); !namesPath(err, dir) {
 		t.Fatalf("close = %v, want the held path", err)
 	}
 	if after := state(); after != before {
