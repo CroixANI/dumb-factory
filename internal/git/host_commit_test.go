@@ -437,3 +437,103 @@ func TestEditSessionRefusesACommitAfterTheWorktreeMovedBehindALink(t *testing.T)
 		t.Fatalf("moved worktree advanced to %s", got)
 	}
 }
+
+func TestEditSessionRefusesAWorktreesDirectoryReplacedByALink(t *testing.T) {
+	t.Parallel()
+	clone, _ := gittest.NewOriginClone(t)
+	m, err := newWorktreeManager(clone, t.TempDir(), "o", "r", time.Now(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	dir, err := m.Prepare(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gittest.Git(t, clone, false, "remote", "set-url", "origin", "https://github.com/o/r.git")
+	base := gittest.Git(t, dir, false, "rev-parse", "HEAD")
+	elsewhere := filepath.Join(t.TempDir(), "worktrees")
+	other := filepath.Join(elsewhere, filepath.Base(dir))
+	gittest.Git(t, clone, false, "worktree", "add", "-q", "--detach", other, base)
+	gittest.Git(t, clone, false, "worktree", "remove", "--force", dir)
+	if err := os.Remove(m.WorktreesDir()); err != nil {
+		t.Fatal(err)
+	}
+	linkDir(t, elsewhere, m.WorktreesDir())
+	session := m.EditSession("o/r", "work/issue-1-", "codex")
+	session.Expect("", base)
+	if _, _, err := session.Begin(ctx, dir); err == nil {
+		t.Fatal("began an edit session behind a linked worktrees directory")
+	}
+	if ref := gittest.Git(t, other, false, "rev-parse", "--abbrev-ref", "HEAD"); ref != "HEAD" {
+		t.Fatalf("created branch %q in the linked worktree", ref)
+	}
+}
+
+func TestEditSessionRefusesACommitAfterTheWorktreesDirectoryMovedBehindALink(t *testing.T) {
+	t.Parallel()
+	clone, _ := gittest.NewOriginClone(t)
+	m, err := newWorktreeManager(clone, t.TempDir(), "o", "r", time.Now(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	dir, err := m.Prepare(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gittest.Git(t, clone, false, "remote", "set-url", "origin", "https://github.com/o/r.git")
+	session := m.EditSession("o/r", "work/issue-1-", "codex")
+	_, commit, err := session.Begin(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gittest.WriteFile(t, dir, "README.md", "edited\n")
+	head := gittest.Git(t, dir, false, "rev-parse", "HEAD")
+	moved := filepath.Join(t.TempDir(), "worktrees")
+	if err := os.Rename(m.WorktreesDir(), moved); err != nil {
+		t.Fatal(err)
+	}
+	linkDir(t, moved, m.WorktreesDir())
+	if commit(ctx, []string{"README.md"}, "") == nil {
+		t.Fatal("committed in a worktrees directory moved behind a link")
+	}
+	movedDir := filepath.Join(moved, filepath.Base(dir))
+	if got := gittest.Git(t, movedDir, false, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("moved worktree advanced to %s", got)
+	}
+	if _, err := session.ImplementationSnapshot(ctx, dir); err == nil {
+		t.Fatal("took a retry snapshot of a worktree moved behind a link")
+	}
+}
+
+func TestImplementationSnapshotRefusesAWorktreeMovedBehindALink(t *testing.T) {
+	t.Parallel()
+	clone, _ := gittest.NewOriginClone(t)
+	m, err := newWorktreeManager(clone, t.TempDir(), "o", "r", time.Now(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	dir, err := m.Prepare(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gittest.Git(t, clone, false, "remote", "set-url", "origin", "https://github.com/o/r.git")
+	session := m.EditSession("o/r", "work/issue-1-", "codex")
+	if _, _, err := session.Begin(ctx, dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.ImplementationSnapshot(ctx, dir); err != nil {
+		t.Fatal(err)
+	}
+	moved := filepath.Join(t.TempDir(), "moved")
+	if err := os.Rename(dir, moved); err != nil {
+		t.Fatal(err)
+	}
+	linkDir(t, moved, dir)
+	gittest.WriteFile(t, moved, "untracked.txt", "outside\n")
+	if snapshot, err := session.ImplementationSnapshot(ctx, dir); err == nil {
+		t.Fatalf("took a retry snapshot of a moved worktree: %+v", snapshot)
+	}
+}

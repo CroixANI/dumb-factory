@@ -361,12 +361,26 @@ func (m *WorktreeManager) managedRoot(root, dir string) bool {
 	if filepath.Base(physical) != filepath.Base(dir) {
 		return false
 	}
-	parent, parentErr := os.Stat(filepath.Dir(physical))
-	managed, managedErr := os.Stat(m.WorktreesDir())
-	if parentErr != nil || managedErr != nil || !os.SameFile(parent, managed) {
+	return m.isWorktreesDir(filepath.Dir(physical)) && samePath(physical, dir)
+}
+
+func (m *WorktreeManager) isWorktreesDir(dir string) bool {
+	if m.worktreesID == nil {
 		return false
 	}
-	return samePath(physical, dir)
+	info, err := os.Stat(dir)
+	if err != nil || !os.SameFile(info, m.worktreesID) {
+		return false
+	}
+	if sameSpelling(dir, m.worktreesReal) {
+		return true
+	}
+	resolved, err := filepath.EvalSymlinks(dir)
+	return err == nil && sameSpelling(resolved, m.worktreesReal)
+}
+
+func sameSpelling(a, b string) bool {
+	return a == b || (strings.EqualFold(a, b) && caseInsensitivePath(b))
 }
 
 func checkEditHooks(ctx context.Context, m *WorktreeManager, dir string) error {
