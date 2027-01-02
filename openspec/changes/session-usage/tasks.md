@@ -48,5 +48,5 @@ Dependencies use task IDs until the release graph assigns issue numbers. The rec
 
 ## 6. Integration
 
-- [ ] 6.1 Blocked by 4.6 and 5.5. Exercise both harnesses from synthetic logs to the page with one orchestrator of two PRs and their authors and reviewers recorded by folder. Verify local-only reporting, update the architecture guide and check all five release builds. If cloud publishing has shipped, verify that it omits sessions. Otherwise that change owns the test. Estimate 330 lines.
+- [x] 6.1 Blocked by 4.6 and 5.5. Exercise both harnesses from synthetic logs to the page with one orchestrator of two PRs and their authors and reviewers recorded by folder. Verify local-only reporting, update the architecture guide and check all five release builds. If cloud publishing has shipped, verify that it omits sessions. Otherwise that change owns the test. Estimate 330 lines.
 - [ ] 6.2 Blocked by 4.7 and 6.1. Maintainer only. Record sessions of both harnesses for one week. Compare the totals with each harness, review the categories and document discrepancies before acceptance.

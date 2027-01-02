@@ -32,17 +32,22 @@ func (s *sessionTest) writeCodexLog(id, parent, started, cwd string, calls ...co
 
 func (s *sessionTest) writeCodexLogAs(name, id, parent, started, cwd string, calls ...codexCLICall) {
 	s.t.Helper()
+	s.writeCodexLogFrom(sessionTestLogHour, name, id, parent, started, cwd, calls...)
+}
+
+func (s *sessionTest) writeCodexLogFrom(hour time.Time, name, id, parent, started, cwd string, calls ...codexCLICall) {
+	s.t.Helper()
 	payload := map[string]any{"id": id, "cwd": cwd, "originator": "synthetic", "source": "cli"}
 	if parent != "" {
 		payload["source"] = map[string]any{"subagent": map[string]any{"thread_spawn": map[string]any{"parent_thread_id": parent, "depth": 1}}}
 	}
 	lines := []string{
-		sessionTestLine(s.t, map[string]any{"timestamp": "2027-01-01T09:00:00Z", "type": "session_meta", "payload": payload}),
+		sessionTestLine(s.t, map[string]any{"timestamp": hour.Format(time.RFC3339), "type": "session_meta", "payload": payload}),
 		sessionTestLine(s.t, map[string]any{"type": "response_item", "payload": map[string]any{"text": sessionTestSecret}}),
 	}
 	for _, call := range calls {
 		lines = append(lines, sessionTestLine(s.t, map[string]any{
-			"timestamp": time.Date(2027, 1, 1, 9, call.minute, 0, 0, time.UTC).Format(time.RFC3339),
+			"timestamp": hour.Add(time.Duration(call.minute) * time.Minute).Format(time.RFC3339),
 			"type":      "token_usage_record",
 			"payload": map[string]any{
 				"thread_id":          call.thread,
@@ -53,11 +58,11 @@ func (s *sessionTest) writeCodexLogAs(name, id, parent, started, cwd string, cal
 			},
 		}))
 	}
-	dir := filepath.Join(s.codexHome, "sessions", "2027", "01", "01")
+	dir := filepath.Join(s.codexHome, "sessions", hour.Format("2006"), hour.Format("01"), hour.Format("02"))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		s.t.Fatal(err)
 	}
-	path := filepath.Join(dir, "rollout-2027-01-01T"+started+"-"+name+".jsonl")
+	path := filepath.Join(dir, "rollout-"+hour.Format("2006-01-02")+"T"+started+"-"+name+".jsonl")
 	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
 		s.t.Fatal(err)
 	}
