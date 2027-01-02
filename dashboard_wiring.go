@@ -83,12 +83,13 @@ func userHome() string {
 	return filepath.Clean(home)
 }
 
-func (d *dashboardFeed) listen(addr, repository string, slots int) string {
+func (d *dashboardFeed) listen(addr, repository string, slots int, agents store.ControlAgents) string {
 	srv := dashboard.NewServer(dashboard.ServerOptions{
-		Repository: repository,
-		Slots:      slots,
-		Home:       userHome(),
-		Warn:       func(err error) { d.logger.Warn("dashboard", "err", err) },
+		StartupAgents: &agents,
+		Repository:    repository,
+		Slots:         slots,
+		Home:          userHome(),
+		Warn:          func(err error) { d.logger.Warn("dashboard", "err", err) },
 	})
 	if err := srv.Start(addr); err != nil {
 		d.logger.Error("live dashboard not started; continuing with the offline dashboard only", "addr", addr, "err", err)

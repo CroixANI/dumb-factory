@@ -37,6 +37,15 @@ type Input struct {
 	HistoryLimit int
 	Home         string
 	live         bool
+
+	startupAgents *store.ControlAgents
+}
+
+func (in Input) agents() *store.ControlAgents {
+	if in.Snapshot == nil {
+		return in.startupAgents
+	}
+	return in.Snapshot.Agents
 }
 
 func Render(w io.Writer, in Input) error {
@@ -180,7 +189,7 @@ func buildPage(in Input) page {
 	}
 	entries := providerEntries(in)
 	p := page{
-		Agents:      snap.Agents,
+		Agents:      in.agents(),
 		Live:        in.live,
 		Favicon:     panel.FaviconURL,
 		Repository:  in.Repository,

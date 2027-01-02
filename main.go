@@ -568,7 +568,7 @@ func startTelemetry(logger *slog.Logger, stateRoot func() (string, error), owner
 	agents := controlAgents(config.NewLiveAgents(cfg).Snapshot())
 	boundAddr := ""
 	if uiAddr != "" {
-		boundAddr = dash.listen(uiAddr, displayName, slots)
+		boundAddr = dash.listen(uiAddr, displayName, slots, agents)
 	}
 	w, err := store.NewWriter(st, rec, store.WriterOptions{
 		Repository:    strings.ToLower(displayName),

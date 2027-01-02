@@ -20,6 +20,7 @@ import (
 var (
 	agentRowPattern = regexp.MustCompile(`<p class="agent-role"><strong>(\w+)</strong> (.*)</p>`)
 	markupPattern   = regexp.MustCompile(`<[^>]*>`)
+	liveAddrPattern = regexp.MustCompile(`msg="live dashboard listening" addr=(\S+)`)
 )
 
 func dashboardAgentRows(page string) string {
@@ -132,6 +133,50 @@ func visibleConfig(reviewer bool) *config.Config {
 
 func switchCommand(role string, change store.ControlChange) store.ControlCommand {
 	return store.ControlCommand{Name: store.ControlSwitch, Role: role, Change: &change}
+}
+
+func TestFirstLiveResponseShowsStartupAgents(t *testing.T) {
+	testnet.RequireLoopback(t)
+	for name, tc := range map[string]struct {
+		reviewer bool
+		row      string
+	}{
+		"enabled reviewer":  {true, "antigravity · model gemini · effort high"},
+		"disabled reviewer": {false, "Disabled"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			lock := ownRepo(t, root)
+			t.Cleanup(func() { _ = lock.Release() })
+			cfg := visibleConfig(tc.reviewer)
+			logs := &syncBuffer{}
+			var status dashboard.Status
+			var page string
+			beforeFirstSnapshot := func(time.Duration) store.Ticker {
+				match := liveAddrPattern.FindStringSubmatch(logText(logs))
+				if match == nil {
+					t.Fatalf("the live dashboard did not start:\n%s", logText(logs))
+				}
+				status = liveStatus(t, match[1])
+				_, page = get(t, "http://"+match[1]+"/")
+				return newManualTicker()
+			}
+			tele := startTelemetry(textLogger(logs), stateRootFunc(root), "o", "r", testFolder, 1, true, cfg, nil, "127.0.0.1:0", time.Now, beforeFirstSnapshot)
+			if tele == nil {
+				t.Fatalf("telemetry did not start:\n%s", logText(logs))
+			}
+			t.Cleanup(func() { tele.close(5 * time.Second) })
+			if status.Version != 1 || status.GeneratedAt != nil {
+				t.Fatalf("status version %d generated at %v, want the response before the first snapshot", status.Version, status.GeneratedAt)
+			}
+			if want := controlAgents(config.NewLiveAgents(cfg).Snapshot()); status.Agents == nil || *status.Agents != want {
+				t.Errorf("first status agents = %+v, want %+v", status.Agents, want)
+			}
+			if got, want := dashboardAgentRows(page), "Coder claude · model opus · effort CLI default\nReviewer "+tc.row; got != want {
+				t.Errorf("first page agents =\n%s\nwant\n%s", got, want)
+			}
+		})
+	}
 }
 
 func TestEffectiveAgentsAgreeInEveryView(t *testing.T) {

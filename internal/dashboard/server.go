@@ -24,6 +24,7 @@ const DefaultRefreshInterval = 5 * time.Second
 const readHeaderTimeout = 10 * time.Second
 
 type ServerOptions struct {
+	StartupAgents   *store.ControlAgents
 	Repository      string
 	Slots           int
 	HistoryLimit    int
@@ -145,6 +146,8 @@ func (s *Server) render(version uint64) (*liveState, error) {
 		HistoryLimit: s.opts.HistoryLimit,
 		Home:         s.opts.Home,
 		live:         true,
+
+		startupAgents: s.opts.StartupAgents,
 	}
 	p := buildPage(in)
 	p.InstanceID = s.instanceID
@@ -177,6 +180,7 @@ func newStatus(in Input, instanceID string, version uint64) Status {
 		Tasks:      statusTasks(store.TaskSummary{}, in.HistoryLimit),
 		Releases:   statusReleases(nil, in.HistoryLimit),
 		Providers:  []ProviderStatus{},
+		Agents:     in.agents(),
 
 		ProviderLimits: []store.ProviderLimits{},
 	}
@@ -196,7 +200,6 @@ func newStatus(in Input, instanceID string, version uint64) Status {
 		}
 		st.Recent = append(st.Recent, recent...)
 		st.OwnerPRs = snap.OwnerPRs.Clone()
-		st.Agents = snap.Agents
 		st.Aggregates = snap.Aggregates
 		st.Telemetry = snap.Health
 		st.ProviderLimits = store.CloneProviderLimits(snap.ProviderLimits)
