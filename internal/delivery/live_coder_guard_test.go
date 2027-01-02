@@ -154,7 +154,11 @@ type liveArchive struct {
 
 func newLiveArchive(t *testing.T) *liveArchive {
 	t.Helper()
-	l := newLiveIssue(t, config.AgentConfig{Provider: "claude"})
+	return newLiveArchiveOn(t, newLiveIssue(t, config.AgentConfig{Provider: "claude"}))
+}
+
+func newLiveArchiveOn(t *testing.T, l *liveIssue) *liveArchive {
+	t.Helper()
 	t.Setenv("FIXTURE_BRANCH", github.ArchiveBranchName(matrixMilestone))
 	t.Setenv("FIXTURE_MILESTONE", fmt.Sprintf(`{"number":%d}`, matrixMilestone))
 	return &liveArchive{

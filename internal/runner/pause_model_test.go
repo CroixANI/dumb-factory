@@ -961,3 +961,101 @@ func TestPermitChecksTheModelTheSessionUses(t *testing.T) {
 		})
 	}
 }
+
+func TestKnownMappingDecidesTheGrantOfAnExplicitModelChange(t *testing.T) {
+	exhaustedAlias := func(t *testing.T) (*PauseCoordinator, func(binary, model string)) {
+		t.Helper()
+		c, _, _ := newTestCoordinator(t)
+		selectOn := func(binary, model string) {
+			c.SelectModels(map[config.AgentRole]ModelSelection{config.AgentCoder: {Provider: "claude", Model: model, Binary: binary}})
+		}
+		selectOn("first", aliasModel)
+		p := admit(t, c, onBinary(fixCall(aliasModel), "first"), false)
+		if !p.ValidFor(aliasModel) {
+			t.Fatal("the independent model was withheld")
+		}
+		p.Done(nil)
+		selectOn("second", aliasModel)
+		p = admit(t, c, onBinary(fixCall(aliasModel), "second"), false)
+		if !p.ValidFor(newModel) {
+			t.Fatal("the family was withheld")
+		}
+		p.Done(quotaErr(pauseStart.Add(time.Hour)))
+		return c, selectOn
+	}
+	call := func(binary string) PauseCall { return onBinary(fixCall(aliasModel), binary) }
+
+	t.Run("binary only", func(t *testing.T) {
+		c, selectOn := exhaustedAlias(t)
+		selectOn("first", aliasModel)
+		refuse(t, c, call("first"))
+	})
+	t.Run("unknown mapping", func(t *testing.T) {
+		c, selectOn := exhaustedAlias(t)
+		selectOn("second", thirdModel)
+		selectOn("third", aliasModel)
+		refuse(t, c, call("third"))
+	})
+	t.Run("known exhausted model", func(t *testing.T) {
+		c, selectOn := exhaustedAlias(t)
+		selectOn("second", thirdModel)
+		selectOn("second", aliasModel)
+		refuse(t, c, call("second"))
+		selectOn("first", aliasModel)
+		refuse(t, c, call("first"))
+	})
+	for name, result := range map[string]error{"success": nil, "error": errors.New("exit status 1"), "quota": quotaErr(time.Time{})} {
+		t.Run("known independent model, "+name, func(t *testing.T) {
+			c, selectOn := exhaustedAlias(t)
+			selectOn("second", thirdModel)
+			selectOn("first", aliasModel)
+			selectOn("second", aliasModel)
+			refuse(t, c, call("second"))
+			selectOn("first", aliasModel)
+			p := admit(t, c, call("first"), true)
+			refuse(t, c, call("first"))
+			if !p.ValidFor(aliasModel) {
+				t.Fatal("the known model was withheld")
+			}
+			p.Done(result)
+			selectOn("second", aliasModel)
+			selectOn("first", aliasModel)
+			refuse(t, c, call("second"))
+			if result == nil {
+				admit(t, c, call("first"), false).Release()
+			} else {
+				refuse(t, c, call("first"))
+			}
+		})
+	}
+}
+
+func TestHeadlessCallNeedsProofOfItsOwnBinaryForAResolvedName(t *testing.T) {
+	c, _, _ := modelPause(t)
+	headless := func(binary string) PauseCall {
+		call := fixCall(aliasModel)
+		call.Binary = binary
+		return call
+	}
+	c.SelectModel(config.AgentCoder, ProviderClaude, aliasModel)
+	p := admit(t, c, onBinary(fixCall(aliasModel), "first"), true)
+	if !p.ValidFor(aliasModel) {
+		t.Fatal("the early attempt was withheld")
+	}
+	p.Done(nil)
+	admit(t, c, headless("first"), false).Release()
+	admit(t, c, onBinary(fixCall(aliasModel), "second"), false).Release()
+	refuse(t, c, headless("second"))
+
+	c, _, _ = modelPause(t)
+	c.SelectModel(config.AgentCoder, ProviderClaude, aliasModel)
+	admit(t, c, headless("second"), true).Done(nil)
+	admit(t, c, headless("third"), false).Release()
+	p = admit(t, c, onBinary(fixCall(aliasModel), "first"), false)
+	if !p.ValidFor(aliasModel) {
+		t.Fatal("the proven model was withheld")
+	}
+	p.Release()
+	admit(t, c, headless("second"), false).Release()
+	refuse(t, c, headless("third"))
+}

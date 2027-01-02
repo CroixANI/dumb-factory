@@ -452,7 +452,7 @@ func (l archiveCoderLoop) run(ctx context.Context, changes []string) (archiveCod
 			_ = l.verifyFresh()
 		}
 	}()
-	turn := l.gate.coderTurn(ctx)
+	turn := l.gate.headlessCoderTurn(ctx)
 	for attempt := 1; ; attempt++ {
 		if turn.refresh() {
 			logCoderChange(logger, turn.agent, l.dir)

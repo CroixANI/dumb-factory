@@ -54,10 +54,7 @@ func (p *PendingReadyPR) Observe(ctx context.Context) readypr.Observation {
 }
 
 func (p *PendingReadyPR) CoderReady() (bool, time.Time) {
-	if p.coder == nil {
-		return true, time.Time{}
-	}
-	return p.gate.canStart(p.coder)
+	return p.gate.canRepair(p.coder)
 }
 
 func (p *PendingReadyPR) Assign(slot int) {

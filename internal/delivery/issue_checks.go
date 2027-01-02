@@ -270,7 +270,7 @@ func (c *issueChecks) repair(ctx context.Context, head string, failure checkFail
 }
 
 func (c *issueChecks) runRepairCoder(ctx context.Context, head, prompt string) (*runner.CoderResult, error) {
-	turn := c.w.gate.coderTurn(ctx)
+	turn := c.w.gate.coderTurn(ctx).withSessions(c.openSession)
 	interrupted := false
 	for attempt := 1; ; attempt++ {
 		resp, provider, err := c.runRepairTurn(ctx, turn, head, prompt, attempt > 1)

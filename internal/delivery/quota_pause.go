@@ -83,13 +83,18 @@ func (g *providerGate) follow(agents *config.LiveAgents) {
 	}
 	agents.Notify(func(snapshot config.AgentSnapshot) {
 		selections := map[config.AgentRole]runner.ModelSelection{
-			config.AgentCoder: {Provider: snapshot.Coder.Settings.Provider, Model: snapshot.Coder.Settings.Model},
+			config.AgentCoder: modelSelection(snapshot.Coder.Settings.AgentConfig()),
 		}
 		if snapshot.Reviewer.Enabled {
-			selections[config.AgentReviewer] = runner.ModelSelection{Provider: snapshot.Reviewer.Settings.Provider, Model: snapshot.Reviewer.Settings.Model}
+			selections[config.AgentReviewer] = modelSelection(snapshot.Reviewer.Settings.AgentConfig())
 		}
 		g.pauses.SelectModels(selections)
 	})
+}
+
+func modelSelection(agent config.AgentConfig) runner.ModelSelection {
+	call := agentCall(agent, agent.Provider, "")
+	return runner.ModelSelection{Provider: call.Provider, Model: call.Model, Binary: call.Binary}
 }
 
 func (g *providerGate) pauseCall(turn *agentTurn, selection agentSelection, provider, role string) runner.PauseCall {
@@ -98,6 +103,7 @@ func (g *providerGate) pauseCall(turn *agentTurn, selection agentSelection, prov
 		return call
 	}
 	call = agentCall(selection.agent, provider, role)
+	call.Transport = turn.transport(selection.agent)
 	if turn.live != nil {
 		call.Agent = turn.role
 	}
@@ -257,17 +263,34 @@ func (g *providerGate) DispatchReady() (bool, <-chan struct{}, time.Time) {
 		return true, nil, time.Time{}
 	}
 	changes := g.pauses.Changes()
-	call := runner.PauseCall{Provider: g.provider}
-	if g.agents != nil {
-		coder := g.agents.Snapshot().Coder.Settings.AgentConfig()
-		call = agentCall(coder, coder.Provider, "")
-		call.Agent = config.AgentCoder
-	}
-	st := g.pauses.CallStatus(call)
+	st := g.pauses.CallStatus(g.coderCall(nil))
 	if st.Available {
 		return true, nil, time.Time{}
 	}
 	return false, changes, st.RetryAt
+}
+
+func (g *providerGate) coderCall(pinned *config.AgentConfig) runner.PauseCall {
+	if pinned != nil {
+		return agentCall(*pinned, pinned.Provider, "")
+	}
+	if g.agents == nil {
+		return runner.PauseCall{Provider: g.provider}
+	}
+	coder := g.agents.Snapshot().Coder.Settings.AgentConfig()
+	call := agentCall(coder, coder.Provider, "")
+	call.Agent = config.AgentCoder
+	return call
+}
+
+func (g *providerGate) canRepair(pinned *config.AgentConfig) (bool, time.Time) {
+	if g == nil || g.once {
+		return true, time.Time{}
+	}
+	call := g.coderCall(pinned)
+	call.Transport = headlessTransport
+	st := g.pauses.CallStatus(call)
+	return st.Available, st.RetryAt
 }
 
 func (g *providerGate) canStart(pinned *config.AgentConfig) (bool, time.Time) {
@@ -278,7 +301,7 @@ func (g *providerGate) canStart(pinned *config.AgentConfig) (bool, time.Time) {
 		ready, _, next := g.DispatchReady()
 		return ready, next
 	}
-	st := g.pauses.CallStatus(agentCall(*pinned, pinned.Provider, ""))
+	st := g.pauses.CallStatus(g.coderCall(pinned))
 	return st.Available, st.RetryAt
 }
 

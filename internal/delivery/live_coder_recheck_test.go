@@ -361,9 +361,14 @@ type liveCI struct {
 func newLiveCI(t *testing.T, checks ...[2]string) *liveCI {
 	t.Helper()
 	e := newCICheckFixture(t, checks...)
+	e.step.Config.Coder = config.AgentConfig{Provider: "claude"}
+	return newLiveCIOn(t, e, newLiveCoder(t, e.step.Config))
+}
+
+func newLiveCIOn(t *testing.T, e *ciCheckFixture, l *liveCoder) *liveCI {
+	t.Helper()
 	cfg := e.step.Config
-	cfg.Coder = config.AgentConfig{Provider: "claude"}
-	c := &liveCI{ciCheckFixture: e, liveCoder: newLiveCoder(t, cfg), dir: e.wm.NamedWorktreePath("repair-pr-116"), done: make(chan readypr.Outcome, 1)}
+	c := &liveCI{ciCheckFixture: e, liveCoder: l, dir: e.wm.NamedWorktreePath("repair-pr-116"), done: make(chan readypr.Outcome, 1)}
 	repair := newPublishedRepair(cfg, "o", "r", e.clone, t.TempDir(), 2, e.wm, discardLogger(), c.gate, nil)
 	repair.issue, repair.reviewEnabled = e.worker.issue, false
 	e.worker.publishedRepair = repair
