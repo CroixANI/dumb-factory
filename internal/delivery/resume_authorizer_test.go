@@ -1144,7 +1144,7 @@ func TestEvidenceAuthorizerCancellationLeavesTheRunAlone(t *testing.T) {
 
 func TestResumeRejectsMovedACPBase(t *testing.T) {
 	in := atVerdict(t)
-	in.Record.Verdict.BaseSHA = publishedSHA(5)
+	reviewedBy(t, &in, runner.ProviderAntigravity, publishedSHA(5))
 	in.Candidate.Evidence.BaseSHA = in.Record.Verdict.BaseSHA
 	e := newAuthEnv(t, in)
 	if _, err := e.auth.Authorize(context.Background()); err != nil {
@@ -1153,4 +1153,15 @@ func TestResumeRejectsMovedACPBase(t *testing.T) {
 	e.gh.set(func(g *authGH) { g.base = publishedSHA(4) })
 	_, err := e.auth.Authorize(context.Background())
 	wantAuthRefusal(t, err, ResumeRefusedBase)
+}
+
+func TestResumeOfAHeadlessReviewAllowsAnAdvancedBase(t *testing.T) {
+	for _, provider := range []string{runner.ProviderClaude, runner.ProviderCodex} {
+		in := atVerdict(t)
+		reviewedBy(t, &in, provider, publishedSHA(5))
+		in.Candidate.Evidence.BaseSHA = publishedSHA(4)
+		if _, err := newAuthEnv(t, in).auth.Authorize(context.Background()); err != nil {
+			t.Errorf("%s: %v", provider, err)
+		}
+	}
 }

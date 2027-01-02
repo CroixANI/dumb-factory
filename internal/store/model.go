@@ -91,6 +91,7 @@ type CodexAttempt struct {
 	TurnID       string      `json:"turn_id,omitempty"`
 	Version      string      `json:"version,omitempty"`
 	Effort       string      `json:"effort,omitempty"`
+	SkillDigest  string      `json:"skill_digest,omitempty"`
 	PromptBytes  int         `json:"prompt_bytes"`
 	FailurePhase string      `json:"failure_phase,omitempty"`
 	Tools        []CodexTool `json:"tools,omitempty"`

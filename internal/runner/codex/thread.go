@@ -104,6 +104,9 @@ func openRecordedSession(ctx context.Context, a Attempt, rec *recorder) (*sessio
 		rec.phase(phaseInventory)
 		err = s.verifyInventory(ctx, thread.ID, serverName(attempt), attempt.Tool())
 	}
+	if err == nil && a.BeforeTurn != nil {
+		err = a.BeforeTurn(ctx)
+	}
 	if err == nil {
 		rec.phase(phaseTurn)
 		rec.usage = newUsageMeter(true)

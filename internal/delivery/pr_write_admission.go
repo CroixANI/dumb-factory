@@ -13,6 +13,17 @@ import (
 
 var errPRWriteBlocked = errors.New("published PR is not eligible for automated writes")
 
+var errPRUnread = fmt.Errorf("%w: published PR could not be read", errPRWriteBlocked)
+
+var errCheckoutUnverified = fmt.Errorf("%w: local checkout could not be verified", errPRWriteBlocked)
+
+func unreadPR(err error) bool {
+	var moved *github.HeadMismatchError
+	var ended *github.PRNotOpenError
+	return !errors.As(err, &moved) && !errors.As(err, &ended) && !errors.Is(err, errPRWriteBlocked) &&
+		!errors.Is(err, github.ErrUnverifiedClaim) && !errors.Is(err, github.ErrApprovalRefused)
+}
+
 type publishedPR struct {
 	repo, url, branch string
 	draft             bool

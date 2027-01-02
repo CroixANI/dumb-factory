@@ -48,7 +48,7 @@
 {{with .Title}}<p class="text-2 owner-title">{{.}}</p>
 {{end}}{{template "owner-advice" .}}</article>{{end}}
 {{define "owner-advice"}}<p class="owner-reason">Reason: {{if .Reason}}{{.Reason}}{{else}}<span class="unknown">unknown</span>{{end}}</p>
-<p class="owner-hint">{{if .Resumable}}Run <code>dumb-factory resume --pr {{.Number}}</code> to continue the automated review, or fix the PR by hand.{{else}}Fix the PR by hand.{{end}}</p>{{end}}
+<p class="owner-hint">{{if .Resumable}}Run <code>dumb-factory resume --pr {{.Number}}</code> to continue the automated review, or fix the PR by hand.{{else if .Approved}}Check the PR on GitHub. Mark it ready for review by hand only if its head and base are still the reviewed ones and it is a Draft without a hold label or a merge conflict.{{else}}Check the PR on GitHub, then fix or finish it by hand.{{end}}</p>{{end}}
 {{define "slot-hold"}}<div class="owner-pr slot-hold" data-owner-pr="{{.Number}}" data-status="{{.Status}}">
 <p class="owner-status"><span class="chip is-escalated"><span aria-hidden="true">!</span>{{.StatusLabel}}</span></p>
 {{template "owner-advice" .}}</div>{{end}}

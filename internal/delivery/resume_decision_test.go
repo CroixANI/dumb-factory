@@ -65,6 +65,17 @@ func decisionInputAt(t *testing.T, phase store.ReviewPhase, verdict string, roun
 	return in
 }
 
+func reviewedBy(t *testing.T, in *ResumeInput, provider, base string) {
+	t.Helper()
+	comment := &in.History.Comments[0]
+	body := strings.Replace(comment.Body, in.Record.Verdict.Provider, provider, 1)
+	if provider != in.Record.Verdict.Provider && body == comment.Body {
+		t.Fatal("the review comment does not name its provider")
+	}
+	comment.Body = body
+	in.Record.Verdict.Provider, in.Record.Verdict.BaseSHA = provider, base
+}
+
 func phaseInput(phase store.ReviewPhase, verdict string) func(*testing.T) ResumeInput {
 	return func(t *testing.T) ResumeInput { return decisionInput(t, phase, verdict, 1) }
 }

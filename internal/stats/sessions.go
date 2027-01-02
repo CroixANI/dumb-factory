@@ -3,6 +3,7 @@ package stats
 import (
 	"cmp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,10 +17,12 @@ type SessionReport struct {
 	Total      SessionRow
 	Categories []SessionRow
 	Models     []SessionRow
+	Tasks      []SessionRow
 }
 
 type SessionRow struct {
 	Category, Provider, Model string
+	Tasks                     []string
 	Sessions                  int
 	InputTokens, OutputTokens store.Metric[int64]
 	CostUSD                   store.Metric[float64]
@@ -27,7 +30,7 @@ type SessionRow struct {
 }
 
 type sessionKey struct {
-	category, provider, model string
+	category, provider, model, tasks string
 }
 
 type knownSum[T int64 | float64] struct {
@@ -62,6 +65,7 @@ func CalculateSessions(records fleet.SessionRecords, q Query) SessionReport {
 	var total sessionTotals
 	categories := make(map[sessionKey]*sessionTotals)
 	models := make(map[sessionKey]*sessionTotals)
+	tasks := make(map[sessionKey]*sessionTotals)
 	for _, record := range records.Records {
 		if q.Repository != "" && !strings.EqualFold(record.Repository, q.Repository) {
 			continue
@@ -76,6 +80,10 @@ func CalculateSessions(records fleet.SessionRecords, q Query) SessionReport {
 		for key, modelShare := range byModel {
 			sessionTotalsFor(models, key).add(record, *modelShare)
 		}
+		labels := sessionTaskSet(record.Tasks)
+		taskTotals := sessionTotalsFor(tasks, sessionKey{tasks: sessionTaskKey(labels)})
+		taskTotals.row.Tasks = labels
+		taskTotals.add(record, *share)
 	}
 	report.Total = total.result()
 	report.Categories = sortedSessionRows(categories, func(a, b SessionRow) int {
@@ -87,7 +95,40 @@ func CalculateSessions(records fleet.SessionRecords, q Query) SessionReport {
 		}
 		return cmp.Compare(a.Model, b.Model)
 	})
+	report.Tasks = sortedSessionRows(tasks, compareTaskRows)
 	return report
+}
+
+func sessionTaskSet(tasks []string) []string {
+	labels := append([]string{}, tasks...)
+	slices.Sort(labels)
+	return slices.Compact(labels)
+}
+
+func sessionTaskKey(labels []string) string {
+	quoted := make([]string, len(labels))
+	for i, label := range labels {
+		quoted[i] = strconv.Quote(label)
+	}
+	return strings.Join(quoted, ",")
+}
+
+func compareTaskRows(a, b SessionRow) int {
+	if order := cmp.Compare(taskRowGroup(a.Tasks), taskRowGroup(b.Tasks)); order != 0 {
+		return order
+	}
+	return slices.Compare(a.Tasks, b.Tasks)
+}
+
+func taskRowGroup(labels []string) int {
+	switch len(labels) {
+	case 0:
+		return 2
+	case 1:
+		return 0
+	default:
+		return 1
+	}
 }
 
 func periodBounds(q Query) (time.Time, time.Time) {

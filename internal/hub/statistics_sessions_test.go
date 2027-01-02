@@ -191,14 +191,14 @@ func TestSessionsFitANarrowScreen(t *testing.T) {
 	section := sessionSection(t, page)
 	requireAll(t, "tables", section, `<table class="facts facts-4" role="table" aria-labelledby="session-categories-title"`, `aria-labelledby="session-models-title"`, strings.Repeat("m", maxLabelLength)+"…")
 	requireNone(t, "long model", plainText(section), strings.Repeat("m", maxLabelLength+1))
-	for _, id := range []string{"sessions-title", "session-categories-title", "session-models-title"} {
+	for _, id := range []string{"sessions-title", "session-categories-title", "session-models-title", "session-tasks-title"} {
 		if strings.Count(page, ` id="`+id+`"`) != 1 {
 			t.Errorf("label %s does not name one element", id)
 		}
 	}
 	cells := regexp.MustCompile(`<td role="cell"(?: class="is-absent")?>(<span class="fact-name">[^<]+</span>)?`).FindAllStringSubmatch(section, -1)
-	if len(cells) != 4*7 {
-		t.Fatalf("cells = %d, want %d", len(cells), 4*7)
+	if len(cells) != 4*8 {
+		t.Fatalf("cells = %d, want %d", len(cells), 4*8)
 	}
 	for _, cell := range cells {
 		if cell[1] == "" {

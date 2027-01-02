@@ -86,7 +86,7 @@
 .fact-name{display:none}
 .row-name{display:flex;gap:var(--s-2);align-items:baseline}
 .row-name>:last-child{min-width:0}
-.row-sub{display:block}
+.row-sub,.row-labels,.row-labels>span{display:block}
 .row-links{display:flex;flex-wrap:wrap;gap:0 var(--s-4)}
 .excluded{color:var(--warn-text)}
 .share-bar{display:block;width:100%;height:14px}

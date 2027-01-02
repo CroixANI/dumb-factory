@@ -381,6 +381,91 @@ func TestSessionLockUnwritableDirectory(t *testing.T) {
 	})
 }
 
+func TestSessionLockRestrictsLooseDirectories(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires POSIX permissions")
+	}
+	root := t.TempDir()
+	app := filepath.Join(root, AppDirName)
+	sessions := filepath.Join(app, SessionsDirName)
+	if err := os.MkdirAll(sessions, DirPerm); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{app, sessions} {
+		if err := os.Chmod(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for attempt := 1; attempt <= 2; attempt++ {
+		l := mustAcquireSession(t, root, SessionProviderClaude, "abc")
+		if err := l.Release(); err != nil {
+			t.Fatal(err)
+		}
+		for _, dir := range []string{app, sessions} {
+			info, err := os.Stat(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := info.Mode().Perm(); got != DirPerm {
+				t.Fatalf("attempt %d: %s mode = %o, want %o", attempt, dir, got, DirPerm)
+			}
+		}
+	}
+}
+
+func TestSessionDirRestricted(t *testing.T) {
+	for _, tc := range []struct {
+		goos string
+		mode os.FileMode
+		want bool
+	}{
+		{"linux", os.ModeDir | 0o700, true},
+		{"linux", os.ModeDir | 0o755, false},
+		{"darwin", os.ModeDir | 0o555, false},
+		{"windows", os.ModeDir | 0o777, true},
+		{"windows", os.ModeDir | 0o555, true},
+	} {
+		if got := sessionDirRestricted(tc.goos, tc.mode); got != tc.want {
+			t.Errorf("sessionDirRestricted(%s, %v) = %v, want %v", tc.goos, tc.mode, got, tc.want)
+		}
+	}
+}
+
+func TestRestrictSessionDirWritesOnlyLoosePermissions(t *testing.T) {
+	var chmodded []string
+	chmod := func(dir string, mode os.FileMode) error {
+		if mode != DirPerm {
+			t.Errorf("chmod %s to %o, want %o", dir, mode, DirPerm)
+		}
+		chmodded = append(chmodded, dir)
+		return nil
+	}
+	dir := t.TempDir()
+	if err := restrictSessionDir(dir, "windows", chmod); err != nil || len(chmodded) != 0 {
+		t.Fatalf("restrictSessionDir on windows = %v, chmod calls %q, want none", err, chmodded)
+	}
+	if runtime.GOOS == "windows" {
+		return
+	}
+	if err := os.Chmod(dir, DirPerm); err != nil {
+		t.Fatal(err)
+	}
+	if err := restrictSessionDir(dir, runtime.GOOS, chmod); err != nil || len(chmodded) != 0 {
+		t.Fatalf("restrictSessionDir on a private folder = %v, chmod calls %q, want none", err, chmodded)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := restrictSessionDir(dir, runtime.GOOS, chmod); err != nil || !slices.Equal(chmodded, []string{dir}) {
+		t.Fatalf("restrictSessionDir on a loose folder = %v, chmod calls %q, want %q", err, chmodded, dir)
+	}
+	denied := errors.New("denied")
+	err := restrictSessionDir(dir, runtime.GOOS, func(string, os.FileMode) error { return denied })
+	if !errors.Is(err, denied) {
+		t.Fatalf("restrictSessionDir with a failing chmod = %v, want %v", err, denied)
+	}
+}
+
 func TestSessionLockRejectsLinkedSessionsDirectory(t *testing.T) {
 	root := t.TempDir()
 	target := t.TempDir()
