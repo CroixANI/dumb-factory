@@ -567,7 +567,7 @@ func (w *issueWorker) liveAgents() *config.LiveAgents {
 }
 
 func (w *issueWorker) newCoder(runLabel string, logger *slog.Logger) *runner.SubprocessCoder {
-	coder := runner.NewSubprocessCoder(w.cfg.Coder, runner.SubprocessOptions{
+	coder := w.gate.newSubprocessCoder(w.cfg.Coder, runner.SubprocessOptions{
 		LogDir:         w.logDir,
 		RunLabel:       runLabel,
 		Logger:         logger,
