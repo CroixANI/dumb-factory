@@ -145,7 +145,7 @@ func (c *mergingCoder) Run(_ context.Context, prompt, dir string) (*runner.Coder
 }
 
 func realRepairer(t *testing.T, dir, branch, prURL string, coder runner.Coder, pushes *[]string) *conflictRepairer {
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	isolateUserCache(t)
 	wm, err := git.NewWorktreeManager(dir, "o", "r")
 	if err != nil {
 		t.Fatal(err)
@@ -308,7 +308,7 @@ func newRepairHandoffRepo(t *testing.T, branch string) (string, *git.WorktreeMan
 	bin := t.TempDir()
 	events := filepath.Join(bin, "events")
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	isolateUserCache(t)
 	t.Setenv("REAL_GIT", realGit)
 	t.Setenv("FIXTURE_ROOT", dir)
 	t.Setenv("FIXTURE_BRANCH", branch)
@@ -381,7 +381,7 @@ func TestHostRepairerChecksPinnedMain(t *testing.T) {
 	gitFixture(t, f.Dir, "remote", "add", "origin", remote)
 	gitFixture(t, f.Dir, "push", "origin", "main")
 	gitFixture(t, f.Dir, "checkout", "main")
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	isolateUserCache(t)
 	wm, err := git.NewWorktreeManager(f.Dir, "o", "r")
 	if err != nil {
 		t.Fatal(err)

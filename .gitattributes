@@ -6,3 +6,4 @@ internal/store/testdata/session-record-*.json text eol=lf
 internal/store/testdata/codex-usage/** -text
 internal/testcmd/codexpeer/testdata/** text eol=lf
 agents.txt.tmpl text eol=lf
+internal/skills/*.md text eol=lf

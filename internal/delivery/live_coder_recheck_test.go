@@ -411,7 +411,7 @@ func (c *liveCI) wantQuarantined(before string) {
 	if _, err := c.wm.PrepareVerifiedBranch(context.Background(), "repair-pr-116", rsBranch, c.head); err == nil {
 		t.Fatal("the held worktree was prepared again")
 	}
-	if err := c.wm.Close(); err == nil || !strings.Contains(err.Error(), c.dir) {
+	if err := c.wm.Close(); !namesPath(err, c.dir) {
 		t.Fatalf("close = %v, want the held path", err)
 	}
 	if after := checkoutState(t, c.dir); after != before {

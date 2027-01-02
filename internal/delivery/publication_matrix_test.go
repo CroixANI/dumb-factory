@@ -119,7 +119,7 @@ func newMatrixEnv(t *testing.T, cell matrixCell, coder string, reviewer bool) *m
 		e.cfg.Reviewer = &config.ReviewerConfig{AgentConfig: config.AgentConfig{Provider: "claude"}}
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	isolateUserCache(t)
 	t.Setenv("REAL_GIT", realGit)
 	t.Setenv("FIXTURE_BRANCH", cell.branch())
 	t.Setenv("FIXTURE_REMOTE", remote)

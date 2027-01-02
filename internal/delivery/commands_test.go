@@ -92,6 +92,10 @@ func runDeliveryCommand(c testcmd.Command) int {
 		if len(c.Data) > 0 && c.Data[0] == "hold" {
 			holdFixture(c)
 		}
+		if c.Option("--input-format") == "stream-json" {
+			fmt.Println(`{"event":"result","result":{"status":"SUCCESS","structured_output":{"verdict":"approve","summary":"ok","comments":[]}}}`)
+			return 0
+		}
 		fmt.Println(`{"type":"result","subtype":"success","structured_output":{"verdict":"approve","summary":"ok","comments":[]}}`)
 	case "archive-merged", "archive-escalation-gh", "archive-external-head-gh", "conflict-report-gh":
 		return archiveCommand(c)

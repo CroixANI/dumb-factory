@@ -49,7 +49,7 @@ func TestResumeInterruptedACPFix(t *testing.T) {
 				t.Fatal("fix assignment missing its round or findings")
 			}
 			reopenLegacyRecords(t, k.e)
-			t.Setenv("XDG_CACHE_HOME", t.TempDir())
+			isolateUserCache(t)
 			restarted, err := git.NewWorktreeManager(k.f.clone, "o", "r")
 			if err != nil {
 				t.Fatal(err)

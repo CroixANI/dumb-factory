@@ -85,7 +85,7 @@ func newResumeStepFixture(t *testing.T) *resumeStepFixture {
 	t.Helper()
 	requireProcessTier(t)
 	gittest.Isolate(t)
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	isolateUserCache(t)
 	root := t.TempDir()
 	seed, remote, clone := filepath.Join(root, "seed"), filepath.Join(root, "remote.git"), filepath.Join(root, "clone")
 	if err := os.Mkdir(seed, 0o750); err != nil {
