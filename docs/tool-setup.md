@@ -53,16 +53,23 @@ The `dumb-factory` binary must be on the `PATH` of the session.
 
 #### Sandbox permissions
 
-The command writes its records and locks in `dumb-factory/.sessions/` of the [state directory](operations.md#repository-ownership), for example `~/.local/state/dumb-factory/.sessions/` on Linux. It also reads the logs of the provider: `CLAUDE_CONFIG_DIR` or `~/.claude` for Claude Code, and `CODEX_HOME` or `~/.codex` for Codex. An orchestrator that records threads of the other harness needs read access to the logs of that harness.
+The command writes its records and locks in `dumb-factory/.sessions/` of the [state directory](operations.md#repository-ownership), for example `~/.local/state/dumb-factory/.sessions/` on Linux. It also reads the logs of the provider:
 
-If the sandbox of the harness blocks these folders, the command exits with code `1` and names the directory. Nothing is stored. Allow the folders in the sandbox settings of the harness:
+| Provider | Log folders |
+|---|---|
+| `claude` | `projects/` in `CLAUDE_CONFIG_DIR` or `~/.claude` |
+| `codex` | `sessions/` and `archived_sessions/` in `CODEX_HOME` or `~/.codex` |
+
+An orchestrator that records threads of the other harness needs read access to the log folders of that harness too.
+
+If the sandbox of the harness blocks these folders, the command exits with code `1` and names the directory. Nothing is stored. Allow only these folders in the sandbox settings of the harness, not the whole configuration folder. Keep the rules that deny credential files, such as `~/.claude/.credentials.json` and `~/.codex/auth.json`.
 
 | Harness | Write access | Read access |
 |---|---|---|
-| Claude Code | `sandbox.filesystem.allowWrite` in the settings | `sandbox.filesystem.allowRead` in the settings, if a rule denies the log folder |
+| Claude Code | `sandbox.filesystem.allowWrite` in the settings | `sandbox.filesystem.allowRead` in the settings, if a rule denies a log folder |
 | Codex | `writable_roots` in the `[sandbox_workspace_write]` table of `config.toml` | Allowed by default |
 
-Create `dumb-factory/.sessions/` before you allow it, and give it and `dumb-factory/` mode `0700`. The command changes the mode of both folders only when it differs, so it needs no write access to `dumb-factory/` itself. The skill never asks the agent to bypass the sandbox.
+Create `dumb-factory/.sessions/` before you allow it. On Linux and macOS, give it and `dumb-factory/` mode `0700`. The command changes the mode of these folders only when it differs, so it needs no write access to `dumb-factory/` itself. On Windows the command does not change folder permissions. The skill never asks the agent to bypass the sandbox.
 
 ### Runtime dependencies
 

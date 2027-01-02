@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 )
@@ -99,25 +100,29 @@ func ensureSessionsDir(stateRoot, dir string) error {
 		return fmt.Errorf("session directory %s is not a directory", dir)
 	}
 	for _, d := range []string{filepath.Join(stateRoot, AppDirName), dir} {
-		if err := restrictSessionDir(d); err != nil {
+		if err := restrictSessionDir(d, runtime.GOOS, os.Chmod); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func restrictSessionDir(dir string) error {
+func restrictSessionDir(dir, goos string, chmod func(string, os.FileMode) error) error {
 	info, err := os.Stat(dir)
 	if err != nil {
 		return fmt.Errorf("inspect %s: %w", dir, err)
 	}
-	if info.Mode().Perm() == DirPerm {
+	if sessionDirRestricted(goos, info.Mode()) {
 		return nil
 	}
-	if err := os.Chmod(dir, DirPerm); err != nil {
+	if err := chmod(dir, DirPerm); err != nil {
 		return fmt.Errorf("set permissions on %s: %w", dir, err)
 	}
 	return nil
+}
+
+func sessionDirRestricted(goos string, mode os.FileMode) bool {
+	return goos == "windows" || mode.Perm() == DirPerm
 }
 
 func ReadSessionRecord(path string) (SessionRecord, error) {

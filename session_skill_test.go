@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -17,11 +18,16 @@ type skillTableRow struct{ key, text string }
 
 func readRecordSessionSkill(t *testing.T) string {
 	t.Helper()
-	data, err := os.ReadFile(recordSessionSkillPath)
+	return readSkillFile(t, recordSessionSkillPath)
+}
+
+func readSkillFile(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(data)
+	return strings.ReplaceAll(string(data), "\r\n", "\n")
 }
 
 func skillSection(t *testing.T, skill, heading string) string {
@@ -115,6 +121,25 @@ func substituteSkillPlaceholder(args []string, placeholder, value string) []stri
 	return out
 }
 
+func substituteSkillProviders(args []string, provider string) []string {
+	out := slices.Clone(args)
+	for i, arg := range out {
+		if strings.HasPrefix(arg, "<") && strings.HasSuffix(arg, "provider>") {
+			out[i] = provider
+		}
+	}
+	return out
+}
+
+func skillFlagValue(args []string, flag string) string {
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == flag {
+			return args[i+1]
+		}
+	}
+	return ""
+}
+
 func TestSplitSkillCommand(t *testing.T) {
 	got, err := splitSkillCommand(`dumb-factory session record --task ""  --task "release 0.0.13"`)
 	want := []string{"dumb-factory", "session", "record", "--task", "", "--task", "release 0.0.13"}
@@ -135,7 +160,7 @@ func TestRecordSessionSkillCommandsParse(t *testing.T) {
 	for _, command := range commands {
 		for provider := range sessionProviders {
 			for _, category := range store.SessionCategories() {
-				args := substituteSkillPlaceholder(substituteSkillPlaceholder(command, "<provider>", provider), "<category>", category)
+				args := substituteSkillPlaceholder(substituteSkillProviders(command, provider), "<category>", category)
 				var stderr bytes.Buffer
 				call, code, ok := parseSessionRecord(args, &stderr)
 				if !ok || code != exitOK || stderr.Len() > 0 {
@@ -169,6 +194,38 @@ func TestRecordSessionSkillCommandsParse(t *testing.T) {
 	}
 	if !slices.ContainsFunc(calls, func(c sessionRecordCall) bool { return c.folder == "" && !c.setTasks }) {
 		t.Error("skill has no command for the current session without labels")
+	}
+}
+
+func TestRecordSessionSkillRecordsEveryProviderOfAWorktree(t *testing.T) {
+	providers := map[string][]string{}
+	for _, command := range skillCommands(t, readRecordSessionSkill(t)) {
+		folder := skillFlagValue(command, "--cwd")
+		provider := skillFlagValue(command, "--provider")
+		if folder != "" && !slices.Contains(providers[folder], provider) {
+			providers[folder] = append(providers[folder], provider)
+		}
+	}
+	if got := providers["<author-worktree>"]; len(got) < 2 {
+		t.Errorf("author worktree is recorded for providers %q, want separate calls for the author and a review fix of another provider", got)
+	}
+	if got := providers["<reviewer-worktree>"]; len(got) != 1 {
+		t.Errorf("reviewer worktree is recorded for providers %q, want one", got)
+	}
+}
+
+func TestReadSkillFileAcceptsCRLFCheckout(t *testing.T) {
+	skill := readRecordSessionSkill(t)
+	path := filepath.Join(t.TempDir(), "SKILL.md")
+	if err := os.WriteFile(path, []byte(strings.ReplaceAll(skill, "\n", "\r\n")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := readSkillFile(t, path)
+	if got != skill {
+		t.Fatal("CRLF checkout reads differently from the LF skill")
+	}
+	if len(skillTable(t, got, "Category")) == 0 || len(skillCommands(t, got)) == 0 {
+		t.Fatal("CRLF checkout lost the category table or the commands")
 	}
 }
 
@@ -209,7 +266,9 @@ func TestRecordSessionSkillCoversSafeUse(t *testing.T) {
 		"tool-setup.md#sandbox-permissions",
 		"Record after the work is finished",
 		"Keep the author and each reviewer in separate worktrees",
-		"Wait until the thread has finished",
+		"Wait until every thread that worked in the worktree has finished",
+		"Make one call for each provider that ran a thread in the worktree",
+		"For each call, compare `recorded <n> of <total>` with the number of threads of that provider",
 		"Pass the labels of all tasks that you served so far",
 		"Never pass `--cwd` for the shared checkout of a project",
 	} {

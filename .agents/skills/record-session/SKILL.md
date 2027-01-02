@@ -57,13 +57,14 @@ The output names the root session, its category and its labels, and says if the 
 
 An orchestrator, for example in T3 Code, starts its authors and reviewers as separate threads. Each thread is a session of its own. It counts only if the orchestrator records its folder or the skill runs inside the thread.
 
-1. Start each thread in its own worktree made for one task. Keep the author and each reviewer in separate worktrees. A review fix thread can reuse the author's worktree.
-2. Wait until the thread has finished. A Claude Code turn that still runs has no total yet.
-3. Record each worktree before it is removed, so that the record keeps the repository. Pass the provider of the thread, which can differ from yours. Use one call per worktree. The author's call includes the review fixes made in its worktree.
+1. Start each thread in its own worktree made for one task. Keep the author and each reviewer in separate worktrees. A review fix thread can reuse the author's worktree, even with another provider.
+2. Wait until every thread that worked in the worktree has finished. A Claude Code turn that still runs has no total yet.
+3. Record each worktree before it is removed, so that the record keeps the repository. Pass the provider of the thread, which can differ from yours. A call reads the sessions of one provider only. Make one call for each provider that ran a thread in the worktree, with the same category and labels. When the author and the review fixes used the same provider, one call covers both.
 
    ```sh
-   dumb-factory session record --provider <provider> --category coding --cwd <author-worktree> --task <pull-request-url>
-   dumb-factory session record --provider <provider> --category review --cwd <reviewer-worktree> --task <pull-request-url>
+   dumb-factory session record --provider <author-provider> --category coding --cwd <author-worktree> --task <pull-request-url>
+   dumb-factory session record --provider <fix-provider> --category coding --cwd <author-worktree> --task <pull-request-url>
+   dumb-factory session record --provider <reviewer-provider> --category review --cwd <reviewer-worktree> --task <pull-request-url>
    ```
 
 4. Record yourself last as `orchestration`. Pass the labels of all tasks that you served so far, not only the latest. With one label, all of your usage moves to that task.
@@ -72,6 +73,6 @@ An orchestrator, for example in T3 Code, starts its authors and reviewers as sep
    dumb-factory session record --provider <provider> --category orchestration --task <first-pull-request-url> --task <second-pull-request-url>
    ```
 
-5. Compare `recorded <n> of <total>` with the number of threads that you started in the worktree. Tell the operator about any difference.
+5. For each call, compare `recorded <n> of <total>` with the number of threads of that provider that you started in the worktree. Tell the operator about any difference.
 
 Never pass `--cwd` for the shared checkout of a project, the main checkout or your own folder. The call records every session that ever started in the folder, whatever its age or purpose, with the category and the labels of this call. If a thread worked in such a folder, ask the operator to run this skill inside that thread instead.
