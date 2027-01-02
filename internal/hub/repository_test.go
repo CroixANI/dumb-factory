@@ -403,6 +403,7 @@ func TestClientThatStopsReadingIsDropped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	listener = boundedSendListener{listener}
 	s := newTestServer(t, nil)
 	s.state.Store(&overviewState{html: bytes.Repeat([]byte("a"), size)})
 	s.timeouts.write = time.Second
@@ -426,6 +427,32 @@ func TestClientThatStopsReadingIsDropped(t *testing.T) {
 	if n, err := io.Copy(io.Discard, response.Body); err == nil || n >= size {
 		t.Errorf("a client that stopped reading still received %d bytes, %v", n, err)
 	}
+}
+
+const boundedSendSize = 64 << 10
+
+type boundedSendListener struct{ net.Listener }
+
+func (l boundedSendListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return boundedSendConn{conn}, nil
+}
+
+type boundedSendConn struct{ net.Conn }
+
+func (c boundedSendConn) Write(data []byte) (int, error) {
+	written := 0
+	for written < len(data) {
+		n, err := c.Conn.Write(data[written:min(written+boundedSendSize, len(data))])
+		written += n
+		if err != nil {
+			return written, err
+		}
+	}
+	return written, nil
 }
 
 func TestRepositoryAddressGainsItsTrailingSlash(t *testing.T) {

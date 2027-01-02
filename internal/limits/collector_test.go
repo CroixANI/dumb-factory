@@ -16,6 +16,7 @@ import (
 	"dumb-factory/internal/dashboard"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
+	"dumb-factory/internal/testcmd"
 )
 
 var t0 = time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
@@ -547,14 +548,14 @@ func TestCodexProcessEndsWithTheRead(t *testing.T) {
 			})
 			h.requireWait("reading", readTimeout)
 			deadline := time.Now().Add(patience)
-			for {
-				if _, err := os.Stat(filepath.Join(filepath.Dir(program.Binary), "call.json")); err == nil && recordedCall(t, program).Requests == fixture(t, "codex-requests.jsonl") {
-					break
-				}
+			for !testcmd.Exists(filepath.Join(filepath.Dir(program.Binary), "answered")) {
 				if time.Now().After(deadline) {
 					t.Fatal("codex received no request")
 				}
 				time.Sleep(time.Millisecond)
+			}
+			if got := recordedCall(t, program).Requests; got != fixture(t, "codex-requests.jsonl") {
+				t.Fatalf("codex received %q", got)
 			}
 			begin := time.Now()
 			end(h)
