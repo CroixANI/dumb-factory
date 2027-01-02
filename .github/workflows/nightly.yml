@@ -61,10 +61,7 @@ jobs:
         shell: bash
         run: |
           log="$RUNNER_TEMP/full-suite.log"
-          GIT_TRACE="$RUNNER_TEMP/busy-trace.txt" go test -count=1 -v -run '^TestPrepareVerifiedBranchRefusesBusyBranch$' ./internal/git/ || true
-          grep -E 'trace: (built-in|exec|run_command)' "$RUNNER_TEMP/busy-trace.txt" || true
-          git version
-          if go test -count=1 -v -timeout 40m ./internal/git/ 2>&1 | tee "$log"; then
+          if go test -count=1 ./... 2>&1 | tee "$log"; then
             echo "No tests failed on $RUNNER_OS." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
