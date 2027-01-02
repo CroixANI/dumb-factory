@@ -49,8 +49,9 @@ type Report struct {
 }
 
 type toolItemState struct {
-	kind string
-	done bool
+	kind     string
+	typeHash [sha256.Size]byte
+	done     bool
 }
 
 type recorder struct {
@@ -87,6 +88,7 @@ func Run(ctx context.Context, a Attempt, prompt string) (Turn, Report, error) {
 
 func (r *recorder) phase(phase string) {
 	r.report.Attempt.FailurePhase = phase
+	r.publish()
 }
 
 func (r *recorder) launched(attemptID, version string) {
@@ -98,7 +100,6 @@ func (r *recorder) threadStarted(t Thread) {
 	r.report.Attempt.ThreadID = correlationID(t.ID)
 	r.report.Attempt.Effort = label(t.Effort)
 	r.report.Model = label(t.Model)
-	r.publish()
 }
 
 func (r *recorder) turnStarted(id string) {
@@ -116,7 +117,7 @@ func (r *recorder) itemStarted(item itemInfo, at time.Time) {
 		r.rejectedItem(&item)
 		return
 	}
-	r.items[item.ID] = &toolItemState{kind: kind}
+	r.items[item.ID] = &toolItemState{kind: kind, typeHash: sha256.Sum256([]byte(item.Type))}
 	if kind == commandExecutionItem && r.commands != nil {
 		r.commands.Start(item.ID, jsonString(item.Command), at)
 	}
@@ -128,6 +129,12 @@ func (r *recorder) itemCompleted(item itemInfo, at time.Time) {
 	state, ok := r.items[item.ID]
 	if !ok || state.done {
 		r.rejectedItem(&item)
+		return
+	}
+	if state.typeHash != sha256.Sum256([]byte(item.Type)) {
+		if state.kind == commandExecutionItem || item.Type == commandExecutionItem {
+			r.rejectedItem(nil)
+		}
 		return
 	}
 	state.done = true
@@ -145,6 +152,8 @@ func (r *recorder) itemCompleted(item itemInfo, at time.Time) {
 	case declinedStatus:
 		tool.Declined++
 		outcome = declinedStatus
+	default:
+		tool.UnknownOutcome++
 	}
 	r.emit(state.kind, outcome, at)
 }

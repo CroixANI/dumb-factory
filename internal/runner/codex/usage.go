@@ -74,17 +74,31 @@ func newUsageMeter(zeroBaseline bool) *usageMeter {
 	return u
 }
 
-func (u *usageMeter) observe(params json.RawMessage, thread, turn string) {
+func (u *usageMeter) observe(params json.RawMessage, thread, turn string) bool {
 	var e tokenUsageEvent
 	if json.Unmarshal(params, &e) != nil || e.ThreadID != thread || e.TurnID != turn || e.TokenUsage == nil {
-		return
+		return false
 	}
+	before := *u
 	var observed [usageCounters]bool
 	for i, field := range counterFields {
 		observed[i] = u.counters[i].observe(e.TokenUsage.Total[field])
 	}
 	u.checkSubset(cachedInputCounter, inputCounter, observed[inputCounter])
 	u.checkSubset(reasoningCounter, outputCounter, observed[outputCounter])
+	return before != *u && before.measurements() != u.measurements()
+}
+
+func (u *usageMeter) measurements() [usageCounters]int64 {
+	m := u.metrics()
+	var values [usageCounters]int64
+	for i, value := range [usageCounters]*int64{m.InputTokens, m.CacheReadTokens, m.OutputTokens, m.ReasoningTokens, u.totalTokens()} {
+		values[i] = -1
+		if value != nil {
+			values[i] = *value
+		}
+	}
+	return values
 }
 
 func (u *usageMeter) checkSubset(part, whole int, wholeObserved bool) {

@@ -98,6 +98,7 @@ func runWithIntervals(intervals cliIntervals) int {
 		_, _ = fmt.Fprintln(flag.CommandLine.Output(), "  "+agentsUsage)
 		_, _ = fmt.Fprintln(flag.CommandLine.Output(), "  "+switchUsage)
 		_, _ = fmt.Fprintln(flag.CommandLine.Output(), "  "+reloadUsage)
+		_, _ = fmt.Fprintln(flag.CommandLine.Output(), "  "+sessionUsage)
 	}
 	flag.Parse()
 	if args := flag.Args(); len(args) > 0 {
@@ -108,6 +109,8 @@ func runWithIntervals(intervals cliIntervals) int {
 			return runArchiveCLI(args[1:], *configFlag, *debugFlag)
 		case "hub":
 			return runHubCLI(args[1:], intervals.hub)
+		case sessionCommand:
+			return runSessionCLI(args[1:])
 		case agentsCommand, store.ControlSwitch, store.ControlReload:
 			return runControlCLI(args[0], args[1:])
 		}

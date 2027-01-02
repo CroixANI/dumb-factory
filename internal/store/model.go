@@ -98,11 +98,12 @@ type CodexAttempt struct {
 }
 
 type CodexTool struct {
-	Kind      string `json:"kind"`
-	Started   int    `json:"started"`
-	Completed int    `json:"completed"`
-	Failed    int    `json:"failed"`
-	Declined  int    `json:"declined"`
+	Kind           string `json:"kind"`
+	Started        int    `json:"started"`
+	Completed      int    `json:"completed"`
+	Failed         int    `json:"failed"`
+	Declined       int    `json:"declined"`
+	UnknownOutcome int    `json:"unknown_outcome,omitempty"`
 }
 
 func (a *CodexAttempt) Clone() *CodexAttempt {

@@ -104,44 +104,49 @@ func (l *liveIssue) conflictAfter(message string) {
 	}})
 }
 
-func TestHeadlessCoderWithARunningChildKeepsTheCheckout(t *testing.T) {
-	claude := config.AgentConfig{Provider: "claude"}
-	issue := func(l *liveIssue, calls ...string) {
-		t := l.setupEnv.t
-		t.Helper()
-		l.start()
-		l.switchWhileWriterRuns()
-		l.finish(ResultHeld)
-		l.wantCalls(calls...)
-		dir := l.wm.WorktreePath(matrixIssue)
-		l.wantKept(dir, l.lateState(dir))
-		if l.created() != "" {
-			t.Fatal("the unfinished work was published")
-		}
-		l.requireLog(dir, "stay for inspection", errWritersMayRun.Error())
-		if err := l.wm.Close(); err == nil || !strings.Contains(err.Error(), dir) {
-			t.Fatalf("close = %v, want the held path", err)
-		}
+var headlessClaude = config.AgentConfig{Provider: "claude"}
+
+func requireHeldIssue(l *liveIssue, calls ...string) {
+	t := l.setupEnv.t
+	t.Helper()
+	l.start()
+	l.switchWhileWriterRuns()
+	l.finish(ResultHeld)
+	l.wantCalls(calls...)
+	dir := l.wm.WorktreePath(matrixIssue)
+	l.wantKept(dir, l.lateState(dir))
+	if l.created() != "" {
+		t.Fatal("the unfinished work was published")
 	}
+	l.requireLog(dir, "stay for inspection", errWritersMayRun.Error())
+	if err := l.wm.Close(); err == nil || !strings.Contains(err.Error(), dir) {
+		t.Fatalf("close = %v, want the held path", err)
+	}
+}
+
+func TestHeadlessIssueCoderWithARunningChildKeepsTheCheckout(t *testing.T) {
 	t.Run("implementation", func(t *testing.T) {
-		l := newLiveIssue(t, claude)
+		l := newLiveIssue(t, headlessClaude)
 		l.planWriter()
-		issue(l, "claude")
+		requireHeldIssue(l, "claude")
 	})
 	t.Run("check repair", func(t *testing.T) {
-		l := newLiveChecks(t, claude)
+		l := newLiveChecks(t, headlessClaude)
 		l.planWriter(liveEdit)
-		issue(l, "claude", "claude")
+		requireHeldIssue(l, "claude", "claude")
 	})
 	t.Run("conflict repair", func(t *testing.T) {
-		l := newLiveIssue(t, claude)
+		l := newLiveIssue(t, headlessClaude)
 		l.conflictAfter("coder finished")
 		l.planWriter(liveEdit)
-		issue(l, "claude", "claude")
+		requireHeldIssue(l, "claude", "claude")
 		gitFixture(t, l.wm.WorktreePath(matrixIssue), "rev-parse", "-q", "--verify", "MERGE_HEAD")
 	})
+}
+
+func TestHeadlessReviewCoderWithARunningChildKeepsTheCheckout(t *testing.T) {
 	t.Run("review fix", func(t *testing.T) {
-		f := newLiveFix(t, claude)
+		f := newLiveFix(t, headlessClaude)
 		f.planWriter()
 		f.review()
 		f.switchWhileWriterRuns()
@@ -151,7 +156,7 @@ func TestHeadlessCoderWithARunningChildKeepsTheCheckout(t *testing.T) {
 		f.wantKept(f.dir, f.lateState(f.dir))
 	})
 	t.Run("admitted resume", func(t *testing.T) {
-		r := newLiveResume(t, claude, discardLogger())
+		r := newLiveResume(t, headlessClaude, discardLogger())
 		r.planWriter()
 		r.start()
 		r.switchWhileWriterRuns()
@@ -166,6 +171,9 @@ func TestHeadlessCoderWithARunningChildKeepsTheCheckout(t *testing.T) {
 			t.Fatalf("close = %v, want the retained path", err)
 		}
 	})
+}
+
+func TestHeadlessArchiveCoderWithARunningChildKeepsTheCheckout(t *testing.T) {
 	t.Run("archive", func(t *testing.T) {
 		a := newLiveArchive(t)
 		a.planWriter()
@@ -211,16 +219,17 @@ func TestHeadlessCoderWithARunningChildKeepsTheCheckout(t *testing.T) {
 			t.Fatalf("close = %v, want the held path", err)
 		}
 	})
-	t.Run("CI repair", func(t *testing.T) {
-		recordReadyReportWrites(t)
-		c := newLiveCI(t)
-		c.planWriter()
-		c.start()
-		c.switchWhileWriterRuns()
-		c.want(readypr.Escalated, 0, ciUnsafe)
-		c.wantCalls("claude")
-		c.wantQuarantined(c.lateState(c.dir))
-	})
+}
+
+func TestHeadlessCIRepairCoderWithARunningChildKeepsTheCheckout(t *testing.T) {
+	recordReadyReportWrites(t)
+	c := newLiveCI(t)
+	c.planWriter()
+	c.start()
+	c.switchWhileWriterRuns()
+	c.want(readypr.Escalated, 0, ciUnsafe)
+	c.wantCalls("claude")
+	c.wantQuarantined(c.lateState(c.dir))
 }
 
 func TestStoppedImplementationWithARunningChildKeepsTheCheckout(t *testing.T) {

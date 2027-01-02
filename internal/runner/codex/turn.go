@@ -170,7 +170,7 @@ func (s *session) stopTurn(t *turnState, cause error) error {
 		_ = t.conn.sendUnanswered(turnInterruptMethod, turnInterruptParams{ThreadID: t.thread, TurnID: t.id})
 	}
 	s.server.abort()
-	t.conn.discard()
+	t.conn.drainAfterCancel(t.observeUsage)
 	return err
 }
 
@@ -251,13 +251,16 @@ func (t *turnState) handleAt(m message, at time.Time) error {
 		if (scope.ThreadID != nil && *scope.ThreadID != t.thread) || (scope.TurnID != nil && *scope.TurnID != t.id) {
 			return errTurnIdentity
 		}
-		if m.method == tokenUsageMethod {
-			t.usage.observe(m.params, t.thread, t.id)
-			t.rec.publish()
-		}
+		t.observeUsage(m)
 		return nil
 	}
 	return t.advance(m, at)
+}
+
+func (t *turnState) observeUsage(m message) {
+	if t.id != "" && m.kind == notification && m.method == tokenUsageMethod && t.usage.observe(m.params, t.thread, t.id) {
+		t.rec.publish()
+	}
 }
 
 func (t *turnState) reject(m message) error {

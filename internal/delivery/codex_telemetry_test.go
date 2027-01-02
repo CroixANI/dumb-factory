@@ -229,30 +229,19 @@ func TestCodexRetryStartsWithoutThePreviousProgress(t *testing.T) {
 	}
 }
 
-func TestCodexInterimObservationsSurviveRecovery(t *testing.T) {
+func recoverCodexStep(t *testing.T, reports []codex.Report) store.Step {
+	t.Helper()
 	root := t.TempDir()
 	env := startTeleEnvAt(t, root, 1, nil)
 	issue := github.Issue{Number: 42}
 	tr := env.tele.beginIssue(1, &issue)
 	ctx := withRound(withTrace(context.Background(), tr), 1)
-	command := store.CodexTool{Kind: "commandExecution", Started: 2, Completed: 1}
-	finished := store.CodexTool{Kind: "commandExecution", Started: 2, Completed: 2}
-	commands := runner.CommandTime{TestsMS: 4_000, ChecksMS: 1_000, TestCommands: 1}
 	observed, release := make(chan struct{}), make(chan struct{})
 	run := func(ctx context.Context, a codex.Attempt, _ string) (codex.Turn, codex.Report, error) {
 		launchCodex(ctx, t)
-		first := codexReport("attempt-1", command, codexCount(100), codexCount(60), "turn")
-		first.Metrics.OutputTokens = codexCount(5)
-		a.OnReport(first)
-		regressed := codexReport("attempt-1", command, nil, nil, "turn")
-		regressed.Metrics.OutputTokens = codexCount(9)
-		regressed.Attempt.TotalTokens = codexCount(109)
-		a.OnReport(regressed)
-		completed := regressed
-		completed.Attempt = *regressed.Attempt.Clone()
-		completed.Attempt.Tools = []store.CodexTool{finished}
-		completed.Metrics.CommandTime = &commands
-		a.OnReport(completed)
+		for _, report := range reports {
+			a.OnReport(report)
+		}
 		close(observed)
 		<-release
 		return codex.Turn{}, codex.Report{}, context.Canceled
@@ -263,9 +252,9 @@ func TestCodexInterimObservationsSurviveRecovery(t *testing.T) {
 		_, _ = tracedCodexAttempt(ctx, stepReview, codex.Attempt{}, codexSentinel, run)
 	}()
 	<-observed
-	activeRun(t, env.w, "completed command without a later usage update", func(r store.RunSummary) bool {
-		a := r.ActiveStep
-		return a != nil && a.OutputTokens != nil && *a.OutputTokens == 9 && a.CommandTime != nil && a.Codex != nil && reflect.DeepEqual(a.Codex.Tools, []store.CodexTool{finished})
+	last := reports[len(reports)-1]
+	activeRun(t, env.w, "last Codex report", func(r store.RunSummary) bool {
+		return r.ActiveStep != nil && reflect.DeepEqual(r.ActiveStep.Codex, &last.Attempt) && reflect.DeepEqual(r.ActiveStep.CommandTime, last.Metrics.CommandTime)
 	})
 	env.close(5 * time.Second)
 	close(release)
@@ -277,9 +266,43 @@ func TestCodexInterimObservationsSurviveRecovery(t *testing.T) {
 		t.Fatalf("recovered run = %+v", got)
 	}
 	st := got.Steps[0]
-	if st.Status != store.StepStatusInterrupted || st.Transport != transportAppServer || st.Model != "gpt-fixture" {
+	if st.Status != store.StepStatusInterrupted || st.Transport != transportAppServer || st.Model != last.Model {
 		t.Errorf("recovered step = %+v", st)
 	}
+	assertNoCodexSentinel(t, env)
+	return st
+}
+
+func TestCodexSetupObservationsSurviveRecovery(t *testing.T) {
+	for _, phase := range []string{"thread", "inventory", "turn"} {
+		t.Run(phase, func(t *testing.T) {
+			report := codex.Report{Attempt: store.CodexAttempt{AttemptID: "attempt-1", Version: "0.177.3", FailurePhase: phase}}
+			if phase != "thread" {
+				report.Model = "gpt-fixture"
+				report.Attempt.ThreadID = "thread-hash"
+			}
+			st := recoverCodexStep(t, []codex.Report{report})
+			if !reflect.DeepEqual(st.Codex, &report.Attempt) || st.CommandTime != nil {
+				t.Errorf("recovered step = %+v, attempt = %+v", st, st.Codex)
+			}
+		})
+	}
+}
+
+func TestCodexInterimObservationsSurviveRecovery(t *testing.T) {
+	command := store.CodexTool{Kind: "commandExecution", Started: 2, Completed: 1}
+	finished := store.CodexTool{Kind: "commandExecution", Started: 2, Completed: 1, UnknownOutcome: 1}
+	commands := runner.CommandTime{TestsMS: 4_000, ChecksMS: 1_000, TestCommands: 1}
+	first := codexReport("attempt-1", command, codexCount(100), codexCount(60), "turn")
+	first.Metrics.OutputTokens = codexCount(5)
+	regressed := codexReport("attempt-1", command, nil, nil, "turn")
+	regressed.Metrics.OutputTokens = codexCount(9)
+	regressed.Attempt.TotalTokens = codexCount(109)
+	completed := regressed
+	completed.Attempt = *regressed.Attempt.Clone()
+	completed.Attempt.Tools = []store.CodexTool{finished}
+	completed.Metrics.CommandTime = &commands
+	st := recoverCodexStep(t, []codex.Report{first, regressed, completed})
 	if st.InputTokens != nil || st.CacheReadTokens != nil || st.OutputTokens == nil || *st.OutputTokens != 9 {
 		t.Errorf("recovered usage = input %v cached %v output %v", st.InputTokens, st.CacheReadTokens, st.OutputTokens)
 	}
@@ -289,7 +312,6 @@ func TestCodexInterimObservationsSurviveRecovery(t *testing.T) {
 	if st.CommandTime == nil || *st.CommandTime != commands {
 		t.Errorf("recovered command time = %+v, want %+v", st.CommandTime, commands)
 	}
-	assertNoCodexSentinel(t, env)
 }
 
 func TestCodexRunEndingDuringTurnKeepsObservations(t *testing.T) {

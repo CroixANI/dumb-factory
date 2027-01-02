@@ -102,9 +102,14 @@ func (c *conn) sendUnanswered(method string, params any) error {
 	return err
 }
 
-func (c *conn) discard() {
+func (c *conn) drainAfterCancel(observe func(message)) {
 	for !c.ended {
-		c.ended = (<-c.frames).err != nil
+		f := <-c.frames
+		if f.err != nil {
+			c.ended = true
+			return
+		}
+		observe(f.msg)
 	}
 }
 

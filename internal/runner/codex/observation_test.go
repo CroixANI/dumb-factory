@@ -73,10 +73,13 @@ func assertPrivate(t *testing.T, got observedRun) {
 func TestRunReportsSanitizedToolActivity(t *testing.T) {
 	a, root := turnAttempt(t, func(_ *threadReply, f *turnFrames) {
 		message := toolStart("item-message", "agentMessage")
+		statusless := toolDone("item-search", "webSearch", "")
+		delete(toolItem(statusless), "status")
 		f.frames = []any{
 			f.response, f.started,
 			toolStart("item-file", "fileChange"), toolStart("item-command", "commandExecution"), message,
 			toolDone("item-file", "fileChange", failedStatus), toolDone("item-command", "commandExecution", completedStatus),
+			toolStart("item-search", "webSearch"), statusless,
 			toolStart("item-future", agentMarker), toolDone("item-future", agentMarker, agentMarker),
 			toolStart("item-declined", "commandExecution"), toolDone("item-declined", "commandExecution", declinedStatus),
 			toolDone("item-message", "agentMessage", completedStatus),
@@ -89,7 +92,7 @@ func TestRunReportsSanitizedToolActivity(t *testing.T) {
 	}
 	wantLabels := []string{
 		"fileChange started", "commandExecution started", "fileChange failed", "commandExecution completed",
-		"other started", "other finished", "commandExecution started", "commandExecution declined",
+		"webSearch started", "webSearch finished", "other started", "other finished", "commandExecution started", "commandExecution declined",
 		"mcpToolCall started", "mcpToolCall completed",
 	}
 	if !reflect.DeepEqual(got.labels, wantLabels) {
@@ -99,7 +102,8 @@ func TestRunReportsSanitizedToolActivity(t *testing.T) {
 	wantTools := []store.CodexTool{
 		{Kind: "fileChange", Started: 1, Failed: 1},
 		{Kind: "commandExecution", Started: 2, Completed: 1, Declined: 1},
-		{Kind: otherTool, Started: 1},
+		{Kind: "webSearch", Started: 1, UnknownOutcome: 1},
+		{Kind: otherTool, Started: 1, UnknownOutcome: 1},
 		{Kind: mcpToolCallItem, Started: 1, Completed: 1},
 	}
 	if !reflect.DeepEqual(attempt.Tools, wantTools) {
@@ -349,7 +353,10 @@ func TestRunPublishesInterimReportsBeforeTheFinalOne(t *testing.T) {
 			f.response, f.started, toolStart("item-1", "commandExecution"),
 			usageFrame(t, f, `{"inputTokens":40,"outputTokens":5}`),
 			usageFrame(t, f, `{"inputTokens":100,"outputTokens":7}`),
-			usageFrame(t, f, `{"inputTokens":90,"outputTokens":9}`),
+			usageFrame(t, f, `{"inputTokens":100,"outputTokens":7}`),
+			usageFrame(t, f, `{}`),
+			usageFrame(t, f, `{"inputTokens":90}`),
+			usageFrame(t, f, `{"inputTokens":110,"reasoningOutputTokens":-1}`),
 			toolDone("item-1", "commandExecution", completedStatus),
 			f.itemStarted, f.itemCompleted, f.completed,
 		}
@@ -358,19 +365,24 @@ func TestRunPublishesInterimReportsBeforeTheFinalOne(t *testing.T) {
 	if got.err != nil {
 		t.Fatalf("Run = %v", got.err)
 	}
-	if len(got.interim) != 9 {
-		t.Fatalf("interim reports = %d, want thread, turn, four tool boundaries and three usage updates", len(got.interim))
+	if len(got.interim) != 13 {
+		t.Fatalf("interim reports = %d, want five phases, turn identity, four tool boundaries and three usage updates", len(got.interim))
 	}
-	thread, turn := got.interim[0], got.interim[1]
-	if thread.Model != "gpt-fixture" || thread.Attempt.ThreadID == "" || thread.Attempt.TurnID != "" || thread.Attempt.FailurePhase != phaseThread || thread.Metrics.CommandTime != nil {
-		t.Errorf("thread report = %+v", thread)
+	for i, phase := range []string{phaseThread, phaseInventory, phaseTurn} {
+		if got.interim[i].Attempt.FailurePhase != phase {
+			t.Errorf("setup report %d = %+v, want %s", i, got.interim[i], phase)
+		}
 	}
+	if got.interim[11].Attempt.FailurePhase != phaseShutdown || got.interim[12].Attempt.FailurePhase != phaseSubmission {
+		t.Errorf("last reports = %+v", got.interim[11:])
+	}
+	turn := got.interim[3]
 	if turn.Attempt.TurnID == "" || turn.Attempt.FailurePhase != phaseTurn || turn.Metrics.InputTokens != nil || !reflect.DeepEqual(turn.Metrics.CommandTime, &runner.CommandTime{}) {
 		t.Errorf("turn report = %+v", turn)
 	}
 	running := store.CodexTool{Kind: "commandExecution", Started: 1}
-	for i, want := range []struct{ input, output *int64 }{{nil, nil}, {tokens(40), tokens(5)}, {tokens(100), tokens(7)}, {nil, tokens(9)}} {
-		r := got.interim[i+2]
+	for i, want := range []struct{ input, output *int64 }{{nil, nil}, {tokens(40), tokens(5)}, {tokens(100), tokens(7)}, {nil, tokens(7)}} {
+		r := got.interim[i+4]
 		if !reflect.DeepEqual(r.Metrics.InputTokens, want.input) || !reflect.DeepEqual(r.Metrics.OutputTokens, want.output) {
 			t.Errorf("running report %d = %+v", i, r.Metrics)
 		}
@@ -381,16 +393,16 @@ func TestRunPublishesInterimReportsBeforeTheFinalOne(t *testing.T) {
 			t.Errorf("running report %d tools = %+v", i, tools)
 		}
 	}
-	completed := got.interim[6]
+	completed := got.interim[8]
 	if tools := completed.Attempt.Tools; len(tools) != 1 || tools[0] != (store.CodexTool{Kind: "commandExecution", Started: 1, Completed: 1}) {
 		t.Errorf("completion report tools = %+v", tools)
 	}
-	if ct := completed.Metrics.CommandTime; ct == nil || ct.Partial || completed.Metrics.OutputTokens == nil || *completed.Metrics.OutputTokens != 9 {
+	if ct := completed.Metrics.CommandTime; ct == nil || ct.Partial || completed.Metrics.OutputTokens == nil || *completed.Metrics.OutputTokens != 7 {
 		t.Errorf("completion report = %+v, command time %+v", completed.Metrics, ct)
 	}
-	got.interim[2].Attempt.Tools[0].Started = 99
+	got.interim[4].Attempt.Tools[0].Started = 99
 	m := got.report.Metrics
-	if m.InputTokens != nil || m.OutputTokens == nil || *m.OutputTokens != 9 || got.report.Attempt.Tools[0].Started != 1 {
+	if m.InputTokens != nil || m.OutputTokens == nil || *m.OutputTokens != 7 || got.report.Attempt.Tools[0].Started != 1 {
 		t.Errorf("final report = %+v, tools %+v", m, got.report.Attempt.Tools)
 	}
 	if ct := m.CommandTime; ct == nil || ct.Partial || ct.TestCommands != 0 {
@@ -576,6 +588,90 @@ func TestTurnTimesCommandsFromTheirArrival(t *testing.T) {
 			if got := rec.finish(err).Metrics.CommandTime; got == nil || *got != tc.want {
 				t.Errorf("command time = %+v, want %+v", got, tc.want)
 			}
+		})
+	}
+}
+
+func TestRunReportsSetupBeforeThePeerResponds(t *testing.T) {
+	for _, phase := range []string{phaseThread, phaseInventory, phaseTurn} {
+		t.Run(phase, func(t *testing.T) {
+			a, root := turnAttempt(t, func(r *threadReply, f *turnFrames) {
+				pause := []any{directive(markerDirective)}
+				switch phase {
+				case phaseThread:
+					r.frames = pause
+				case phaseInventory:
+					r.inventory = [][]any{pause}
+				case phaseTurn:
+					f.frames = pause
+				}
+			})
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			reports := make(chan Report, 8)
+			a.OnReport = func(r Report) { reports <- r }
+			prompt := fixturePrompt(t)
+			done := make(chan error, 1)
+			go func() {
+				_, _, err := Run(ctx, a, prompt)
+				done <- err
+			}()
+			testcmd.AwaitFile(t, peerFile(a, markerFile))
+			var last Report
+			for len(reports) > 0 {
+				last = <-reports
+			}
+			cancel()
+			if err := <-done; !errors.Is(err, context.Canceled) {
+				t.Fatalf("Run = %v, want cancellation", err)
+			}
+			wantID, wantModel := "", ""
+			if phase != phaseThread {
+				wantID, wantModel = correlationID(fixtureThread), "gpt-fixture"
+			}
+			attempt := last.Attempt
+			if attempt.FailurePhase != phase || attempt.AttemptID == "" || attempt.Version != "0.177.3" ||
+				attempt.ThreadID != wantID || last.Model != wantModel || attempt.TurnID != "" || last.Metrics.CommandTime != nil {
+				t.Errorf("setup report = %+v", last)
+			}
+			assertEmpty(t, root)
+		})
+	}
+}
+
+func TestMismatchedToolCompletionsPreserveOnlyValidPairs(t *testing.T) {
+	for _, tc := range []struct {
+		start, end, kind string
+		partial          bool
+	}{
+		{commandExecutionItem, "fileChange", commandExecutionItem, true},
+		{"fileChange", commandExecutionItem, "fileChange", true},
+		{agentMarker, "unrelated", otherTool, false},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			var labels []string
+			rec := newRecorder(Attempt{OnProgress: func(p runner.Progress) { labels = append(labels, p.Label) }}, "")
+			rec.turnStarted(fixtureTurn)
+			at := time.Unix(100, 0)
+			bad := commandItem("bad", "go test ./...", inProgressStatus)
+			bad.Type = tc.start
+			rec.itemStarted(bad, at)
+			rec.itemStarted(commandItem("good", "go vet ./...", inProgressStatus), at)
+			rec.itemCompleted(itemInfo{ID: "bad", Type: tc.end, Status: completedStatus}, at.Add(time.Second))
+			rec.itemCompleted(commandItem("good", nil, completedStatus), at.Add(2*time.Second))
+			got := rec.finish(nil)
+			want := &runner.CommandTime{ChecksMS: 2000, Partial: tc.partial}
+			if !reflect.DeepEqual(got.Metrics.CommandTime, want) {
+				t.Errorf("command time = %+v, want %+v", got.Metrics.CommandTime, want)
+			}
+			tools := []store.CodexTool{{Kind: tc.kind, Started: 1}, {Kind: commandExecutionItem, Started: 1, Completed: 1}}
+			if tc.kind == commandExecutionItem {
+				tools = []store.CodexTool{{Kind: commandExecutionItem, Started: 2, Completed: 1}}
+			}
+			if !reflect.DeepEqual(got.Attempt.Tools, tools) || len(labels) != 3 {
+				t.Errorf("tools = %+v, labels = %q", got.Attempt.Tools, labels)
+			}
+			assertPrivate(t, observedRun{report: got, labels: labels})
 		})
 	}
 }
