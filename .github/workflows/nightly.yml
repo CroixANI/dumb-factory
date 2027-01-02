@@ -57,34 +57,7 @@ jobs:
           cache-dependency-path: |
             go.mod
             .github/workflows/nightly.yml
-      - name: Diagnostic flaky tests with the fix
-        if: matrix.os == 'windows-latest'
-        continue-on-error: true
-        shell: bash
-        run: |
-          set +e
-          go test -count=10 -run '^(TestDailySlot.*|TestFreeSlotReasons.*|TestSharedFilesReplaceWhileReaderIsOpen|TestHeartbeatIsWrittenWhileStateReaderIsOpen|TestDailyConcurrentReader)$' ./internal/store/
-          go test -count=10 -v -run '^TestFirstSignalPublishesDrainingUntilTheWorkersStop$' . | grep -E '^(--- |ok|FAIL)'
-      - name: Diagnostic new tests without the fix
-        if: matrix.os == 'windows-latest'
-        continue-on-error: true
-        shell: bash
-        run: |
-          set +e
-          sed -i 's/WriteSharedFileAtomic(s.StatePath()/WriteFileAtomic(s.StatePath()/' internal/store/state.go
-          sed -i 's/WriteSharedFileAtomic(s.LimitsPath()/WriteFileAtomic(s.LimitsPath()/' internal/store/limit_readings.go
-          git diff --stat
-          go test -count=3 -v -run '^(TestSharedFilesReplaceWhileReaderIsOpen|TestHeartbeatIsWrittenWhileStateReaderIsOpen)$' ./internal/store/ | grep -E '^\s*(--- |ok|FAIL|\s+shared_files_test)'
-      - name: Diagnostic flaky tests without the fix
-        if: matrix.os == 'windows-latest'
-        continue-on-error: true
-        shell: bash
-        run: |
-          set +e
-          go test -count=10 -v -run '^(TestDailySlot.*|TestFreeSlotReasons.*)$' ./internal/store/ | grep -E '^(--- FAIL|ok|FAIL)' | sort | uniq -c
-          go test -count=10 -v -run '^TestFirstSignalPublishesDrainingUntilTheWorkersStop$' . | grep -E '^(--- |ok|FAIL)' | sort | uniq -c
       - name: Full suite
-        if: false
         shell: bash
         run: |
           log="$RUNNER_TEMP/full-suite.log"
