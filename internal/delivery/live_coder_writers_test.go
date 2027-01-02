@@ -104,123 +104,129 @@ func (l *liveIssue) conflictAfter(message string) {
 	}})
 }
 
-func TestHeadlessCoderWithARunningChildKeepsTheCheckout(t *testing.T) {
-	claude := config.AgentConfig{Provider: "claude"}
-	issue := func(l *liveIssue, calls ...string) {
-		t := l.setupEnv.t
-		t.Helper()
-		l.start()
-		l.switchWhileWriterRuns()
-		l.finish(ResultHeld)
-		l.wantCalls(calls...)
-		dir := l.wm.WorktreePath(matrixIssue)
-		l.wantKept(dir, l.lateState(dir))
-		if l.created() != "" {
-			t.Fatal("the unfinished work was published")
-		}
-		l.requireLog(dir, "stay for inspection", errWritersMayRun.Error())
-		if err := l.wm.Close(); err == nil || !strings.Contains(err.Error(), dir) {
-			t.Fatalf("close = %v, want the held path", err)
-		}
+func (l *liveIssue) wantCheckoutKeptForWriter(calls ...string) {
+	t := l.setupEnv.t
+	t.Helper()
+	l.start()
+	l.switchWhileWriterRuns()
+	l.finish(ResultHeld)
+	l.wantCalls(calls...)
+	dir := l.wm.WorktreePath(matrixIssue)
+	l.wantKept(dir, l.lateState(dir))
+	if l.created() != "" {
+		t.Fatal("the unfinished work was published")
 	}
-	t.Run("implementation", func(t *testing.T) {
-		l := newLiveIssue(t, claude)
-		l.planWriter()
-		issue(l, "claude")
+	l.requireLog(dir, "stay for inspection", errWritersMayRun.Error())
+	if err := l.wm.Close(); err == nil || !strings.Contains(err.Error(), dir) {
+		t.Fatalf("close = %v, want the held path", err)
+	}
+}
+
+func TestHeadlessImplementationWithARunningChildKeepsTheCheckout(t *testing.T) {
+	l := newLiveIssue(t, config.AgentConfig{Provider: "claude"})
+	l.planWriter()
+	l.wantCheckoutKeptForWriter("claude")
+}
+
+func TestHeadlessCheckRepairWithARunningChildKeepsTheCheckout(t *testing.T) {
+	l := newLiveChecks(t, config.AgentConfig{Provider: "claude"})
+	l.planWriter(liveEdit)
+	l.wantCheckoutKeptForWriter("claude", "claude")
+}
+
+func TestHeadlessConflictRepairWithARunningChildKeepsTheCheckout(t *testing.T) {
+	l := newLiveIssue(t, config.AgentConfig{Provider: "claude"})
+	l.conflictAfter("coder finished")
+	l.planWriter(liveEdit)
+	l.wantCheckoutKeptForWriter("claude", "claude")
+	gitFixture(t, l.wm.WorktreePath(matrixIssue), "rev-parse", "-q", "--verify", "MERGE_HEAD")
+}
+
+func TestHeadlessReviewFixWithARunningChildKeepsTheCheckout(t *testing.T) {
+	f := newLiveFix(t, config.AgentConfig{Provider: "claude"})
+	f.planWriter()
+	f.review()
+	f.switchWhileWriterRuns()
+	f.want(reviewEscalated)
+	f.wantCalls("claude")
+	f.wantRefused("claude.txt")
+	f.wantKept(f.dir, f.lateState(f.dir))
+}
+
+func TestHeadlessAdmittedResumeWithARunningChildKeepsTheCheckout(t *testing.T) {
+	r := newLiveResume(t, config.AgentConfig{Provider: "claude"}, discardLogger())
+	r.planWriter()
+	r.start()
+	r.switchWhileWriterRuns()
+	res := <-r.done
+	r.wantCalls("claude")
+	r.f.assertNothingPublished()
+	if res.FixSHA != "" || res.Retained == nil || res.Retained.Path != r.dir() {
+		t.Fatalf("resume = %+v", res)
+	}
+	state := r.lateState(r.dir())
+	if err := r.f.wm.Close(); err == nil || !strings.Contains(err.Error(), r.dir()) || checkoutState(t, r.dir()) != state {
+		t.Fatalf("close = %v, want the retained path", err)
+	}
+}
+
+func TestHeadlessArchiveWithARunningChildKeepsTheCheckout(t *testing.T) {
+	a := newLiveArchive(t)
+	a.planWriter()
+	a.start(context.Background())
+	a.switchWhileWriterRuns()
+	if got := <-a.done; !errors.Is(got.err, errCoderHandoff) || !errors.Is(got.err, errWritersMayRun) {
+		t.Fatalf("archive = %+v, %v", got.pr, got.err)
+	}
+	a.wantCalls("claude")
+	a.wantKept(a.lateState(a.dir))
+}
+
+func TestHeadlessArchiveConflictRepairWithARunningChildKeepsTheCheckout(t *testing.T) {
+	a := newLiveArchive(t)
+	a.conflictAfter("archive coder finished")
+	a.runner.logger = a.w.logger
+	a.planWriter(liveEdit)
+	a.start(context.Background())
+	a.switchWhileWriterRuns()
+	if got := <-a.done; got.err == nil || !strings.Contains(got.err.Error(), string(coderHandoffRefused)) {
+		t.Fatalf("archive = %+v, %v", got.pr, got.err)
+	}
+	a.wantCalls("claude", "claude")
+	a.wantKept(a.lateState(a.dir))
+}
+
+func TestHeadlessFeatureArchiveWithARunningChildKeepsTheCheckout(t *testing.T) {
+	a := newLiveArchive(t)
+	a.planWriter()
+	t.Setenv("FIXTURE_BRANCH", github.FeatureArchiveBranchName(9))
+	_, err := a.runner.runFeature(context.Background(), FeatureArchiveAssignment{
+		Feature: 9, Changes: []string{"alpha"},
+		Authorize:     func(context.Context) error { return nil },
+		BeforePublish: func(context.Context, string) error { return errors.New("published") },
 	})
-	t.Run("check repair", func(t *testing.T) {
-		l := newLiveChecks(t, claude)
-		l.planWriter(liveEdit)
-		issue(l, "claude", "claude")
-	})
-	t.Run("conflict repair", func(t *testing.T) {
-		l := newLiveIssue(t, claude)
-		l.conflictAfter("coder finished")
-		l.planWriter(liveEdit)
-		issue(l, "claude", "claude")
-		gitFixture(t, l.wm.WorktreePath(matrixIssue), "rev-parse", "-q", "--verify", "MERGE_HEAD")
-	})
-	t.Run("review fix", func(t *testing.T) {
-		f := newLiveFix(t, claude)
-		f.planWriter()
-		f.review()
-		f.switchWhileWriterRuns()
-		f.want(reviewEscalated)
-		f.wantCalls("claude")
-		f.wantRefused("claude.txt")
-		f.wantKept(f.dir, f.lateState(f.dir))
-	})
-	t.Run("admitted resume", func(t *testing.T) {
-		r := newLiveResume(t, claude, discardLogger())
-		r.planWriter()
-		r.start()
-		r.switchWhileWriterRuns()
-		res := <-r.done
-		r.wantCalls("claude")
-		r.f.assertNothingPublished()
-		if res.FixSHA != "" || res.Retained == nil || res.Retained.Path != r.dir() {
-			t.Fatalf("resume = %+v", res)
-		}
-		state := r.lateState(r.dir())
-		if err := r.f.wm.Close(); err == nil || !strings.Contains(err.Error(), r.dir()) || checkoutState(t, r.dir()) != state {
-			t.Fatalf("close = %v, want the retained path", err)
-		}
-	})
-	t.Run("archive", func(t *testing.T) {
-		a := newLiveArchive(t)
-		a.planWriter()
-		a.start(context.Background())
-		a.switchWhileWriterRuns()
-		if got := <-a.done; !errors.Is(got.err, errCoderHandoff) || !errors.Is(got.err, errWritersMayRun) {
-			t.Fatalf("archive = %+v, %v", got.pr, got.err)
-		}
-		a.wantCalls("claude")
-		a.wantKept(a.lateState(a.dir))
-	})
-	t.Run("archive conflict repair", func(t *testing.T) {
-		a := newLiveArchive(t)
-		a.conflictAfter("archive coder finished")
-		a.runner.logger = a.w.logger
-		a.planWriter(liveEdit)
-		a.start(context.Background())
-		a.switchWhileWriterRuns()
-		if got := <-a.done; got.err == nil || !strings.Contains(got.err.Error(), string(coderHandoffRefused)) {
-			t.Fatalf("archive = %+v, %v", got.pr, got.err)
-		}
-		a.wantCalls("claude", "claude")
-		a.wantKept(a.lateState(a.dir))
-	})
-	t.Run("Feature archive", func(t *testing.T) {
-		a := newLiveArchive(t)
-		a.planWriter()
-		t.Setenv("FIXTURE_BRANCH", github.FeatureArchiveBranchName(9))
-		_, err := a.runner.runFeature(context.Background(), FeatureArchiveAssignment{
-			Feature: 9, Changes: []string{"alpha"},
-			Authorize:     func(context.Context) error { return nil },
-			BeforePublish: func(context.Context, string) error { return errors.New("published") },
-		})
-		if !errors.Is(err, ErrFeatureArchiveQuota) || !errors.Is(err, errCoderHandoff) {
-			t.Fatalf("Feature archive = %v", err)
-		}
-		dir := a.wm.NamedWorktreePath(featureArchiveWorktreeName(9))
-		state := a.lateState(dir)
-		if _, err := a.wm.PrepareNamed(context.Background(), featureArchiveWorktreeName(9)); !errors.Is(err, git.ErrWorktreeRetained) {
-			t.Fatalf("prepare = %v", err)
-		}
-		if err := a.wm.Close(); err == nil || !strings.Contains(err.Error(), dir) || checkoutState(t, dir) != state {
-			t.Fatalf("close = %v, want the held path", err)
-		}
-	})
-	t.Run("CI repair", func(t *testing.T) {
-		recordReadyReportWrites(t)
-		c := newLiveCI(t)
-		c.planWriter()
-		c.start()
-		c.switchWhileWriterRuns()
-		c.want(readypr.Escalated, 0, ciUnsafe)
-		c.wantCalls("claude")
-		c.wantQuarantined(c.lateState(c.dir))
-	})
+	if !errors.Is(err, ErrFeatureArchiveQuota) || !errors.Is(err, errCoderHandoff) {
+		t.Fatalf("Feature archive = %v", err)
+	}
+	dir := a.wm.NamedWorktreePath(featureArchiveWorktreeName(9))
+	state := a.lateState(dir)
+	if _, err := a.wm.PrepareNamed(context.Background(), featureArchiveWorktreeName(9)); !errors.Is(err, git.ErrWorktreeRetained) {
+		t.Fatalf("prepare = %v", err)
+	}
+	if err := a.wm.Close(); err == nil || !strings.Contains(err.Error(), dir) || checkoutState(t, dir) != state {
+		t.Fatalf("close = %v, want the held path", err)
+	}
+}
+
+func TestHeadlessCIRepairWithARunningChildKeepsTheCheckout(t *testing.T) {
+	recordReadyReportWrites(t)
+	c := newLiveCI(t)
+	c.planWriter()
+	c.start()
+	c.switchWhileWriterRuns()
+	c.want(readypr.Escalated, 0, ciUnsafe)
+	c.wantCalls("claude")
+	c.wantQuarantined(c.lateState(c.dir))
 }
 
 func TestStoppedImplementationWithARunningChildKeepsTheCheckout(t *testing.T) {
