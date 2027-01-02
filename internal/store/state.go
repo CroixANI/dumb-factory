@@ -110,7 +110,7 @@ func (s *Store) WriteState(st FactoryState) error {
 	if err != nil {
 		return fmt.Errorf("encode factory state: %w", err)
 	}
-	return WriteFileAtomic(s.StatePath(), append(data, '\n'))
+	return WriteSharedFileAtomic(s.StatePath(), append(data, '\n'))
 }
 
 func (s *Store) ReadState() (FactoryState, error) {

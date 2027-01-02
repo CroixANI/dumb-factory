@@ -83,7 +83,7 @@ func AcquireSessionLock(stateRoot, provider, sessionID string) (*SessionLock, er
 		provider:   provider,
 		sessionID:  sessionID,
 		recordPath: filepath.Join(dir, name+SessionRecordFileExt),
-		write:      writeSharedFileAtomic,
+		write:      WriteSharedFileAtomic,
 		f:          f,
 	}, nil
 }
