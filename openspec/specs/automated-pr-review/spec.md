@@ -120,8 +120,14 @@ The host SHALL reject error envelopes, incomplete or malformed verdicts and appr
 The host SHALL bind each round to the clean worktree HEAD matching the verified open Draft and identify the reviewed SHA in the round comment.
 
 #### Scenario: Change during review
-- **WHEN** the worktree becomes dirty, the local branch or HEAD changes, or the remote head differs or cannot be verified immediately before Ready
+- **WHEN** the worktree becomes dirty, the local branch or HEAD changes, or the remote head differs immediately before Ready
 - **THEN** the host withholds promotion and escalates for manual inspection on the verified PR
+
+#### Scenario: PR unreadable after the approval
+- **WHEN** the host has tried to post the approval and the PR cannot be read from GitHub before Ready
+- **THEN** the host SHALL repeat only the reads within a fixed count and time, and forced cancellation SHALL end the wait
+- **AND** a repeated read SHALL permit Ready only for the reviewed head and an eligible Draft without a hold, and only if `main`, fetched again, is still the base that passed the conflict check
+- **AND** if no read succeeds, the host SHALL leave the PR unchanged, keep the recorded approval and report locally that the reviewed commit was not verified, without reporting a changed head
 
 #### Scenario: Fresh review after a fix
 - **WHEN** the host pushes a correction

@@ -90,6 +90,17 @@ The host rejects a reviewer answer that it cannot read or that contradicts itsel
 
 A timeout, a start failure, a failed process, an error that the provider reports, an empty output and a failed cleanup of an ACP attempt are not rejected answers. They stop the review without a new attempt, also when they occur together with an invalid answer.
 
+### Failed GitHub reads after a review
+
+The host reads the PR from GitHub again before it posts a review and before it marks an approved PR Ready. If the read fails, the host repeats its checks of the local checkout, the reviewed base and the PR up to 3 times, with waits that end within 7 seconds of the first failure. It repeats reads only. A successful read that shows another head, a hold or any other ineligible state stops the promotion at once and the log gives that reason. After an approval, the host also fetches `origin/main` before each repeated read. It stops the promotion if `main` moved after the conflict check. A failed fetch counts as a failed read.
+
+- **Recovered.** The review continues in the same round. The reviewer does not run again.
+- **Still unreadable.** The host leaves the PR unchanged. The log gives the reason `the pull request could not be read from GitHub, so the reviewed commit was not verified` and the next step.
+- **Next step after an approval.** This applies once the host has tried to post the approval. The record keeps the approval and `resume` does not apply, even if the comment request failed and the PR shows no review comment. Check the PR on GitHub. Mark it ready for review by hand only if its head and its base on `main` are the reviewed ones and it is a Draft without a hold label or a merge conflict. The log gives the reviewed commit and base. A review that recorded no base, such as a headless Antigravity review, cannot be compared. In that case and in any other case, inspect the PR first.
+- **Next step for reads that failed before the host tried to post the review.** The result is not saved. Run `resume --pr <number>` to repeat the review.
+- **Local checkout.** If the local checkout cannot be verified before a repeated read, the host stops with the reason `the local commit could not be verified as the published Draft head`. It writes nothing to a PR that it did not repair.
+- **Repaired PR.** The factory may have returned a Ready PR to Draft for a repair. Once the host has tried to post the approval, an unreadable PR also stays unchanged, even if the comment request failed. The approval is kept in a local record, and there is no handoff comment or label. If the PR is unreadable before that attempt, the host tries to hand the Draft over with a comment and `automation-stopped`.
+
 ### ACP review recovery and rollback
 
 - **Technical stop.** A permission denial, timeout, missing submission, dirty checkout or revision drift invalidates the attempt. An approval with skipped or truncated evidence fails with `incomplete ACP inspection`. The eligible PR stays in Draft, and the factory can post the reason and apply `automation-stopped`. Inspect the round, attempt and failure phase in run history. See the [qualification results](agy-acp-native-review.md).
@@ -197,7 +208,7 @@ While it waits for a Ready factory PR to merge, the host checks completed `pull_
 - **Infrastructure failures** without a failed step: the host can rerun failed jobs. A billing restriction, or a job that never started and whose annotations cannot be read, needs the operator. The factory never changes billing settings. `gh` needs Actions read access for diagnosis and write access for reruns.
 - **Budget.** Three attempts per PR across pushes and restarts. A coder invocation or a workflow rerun uses one. Review and merge-conflict budgets are separate. The [check repairs](#host-check-step) of a CI fix belong to its attempt and use no other one. When they are spent, the attempt fails and recovery stops.
 - **After the push.** GitHub can show the previous head for a moment after the factory pushed the fix. The factory reads the PR again up to three times and starts the last read about seven seconds after the first unsuccessful one at the latest. The first shutdown signal ends the wait and leaves the Draft for `resume`. The second signal cancels it. If GitHub still shows the previous head, the factory stops without a review of the fix. If someone else moved the head, it stops at once: it no longer pushes, reviews or marks the PR Ready, and writes only the comment and label described below.
-- **Stop after the push.** The factory posts the reason on the Draft and applies `automation-stopped`, so the PR appears in [PRs that need you](dashboard.md). It also does this if a usage limit stops the review of the fix under `--once`, or if the first shutdown signal stops the work and `resume` has no saved state to continue from. A head that someone else moved does not prevent the comment. If the head moves again after the comment, the factory does not add the label. If the PR cannot be read before the comment or before the label, the factory repeats that read within the same limits. It writes nothing to a PR that is closed, merged, held or marked Ready by a person. If the PR has a background monitor, its claim on the issue must also be confirmed. A conflict repair of a Ready PR follows the same rules.
+- **Stop after the push.** The factory posts the reason on the Draft and applies `automation-stopped`, so the PR appears in [PRs that need you](dashboard.md). An approved repair whose PR then stays unreadable is an exception, see [Failed GitHub reads after a review](#failed-github-reads-after-a-review). It also does this if a usage limit stops the review of the fix under `--once`, or if the first shutdown signal stops the work and `resume` has no saved state to continue from. A head that someone else moved does not prevent the comment. If the head moves again after the comment, the factory does not add the label. If the PR cannot be read before the comment or before the label, the factory repeats that read within the same limits. It writes nothing to a PR that is closed, merged, held or marked Ready by a person. If the PR has a background monitor, its claim on the issue must also be confirmed. A conflict repair of a Ready PR follows the same rules.
 
 On exhaustion or unsafe recovery, the factory records a handoff in `ci/pr-<number>.json` next to the repository lock, logs `CI recovery needs managing session`, and tries to comment and apply `automation-stopped` after it rechecks ownership. The record holds the PR, head, run ID, workflow attempt, recovery count and reason, and no CI logs. Removing the label does not reset the local budget. Resolve the cause before you clear the hold.
 
@@ -373,7 +384,7 @@ The writer replaces a damaged file, including a file larger than 4 MiB, and rebu
 |---|---|
 | `draining_since` | UTC time of the first shutdown signal. Kept in the final `stopped` state. |
 | `folder` | Absolute path of the checkout in which the factory runs. |
-| `owner_prs` | Open PRs that a person must continue. `prs` lists them with `number`, `url`, `title`, `issue_number`, `status` (`human_review_required` or `resume_required`), `reason`, `hold_labels`, `resumable`, `checked_at` and `evidence`. `checked_at` is the time of the last completed resume check; `resumable` ends 5 minutes after it. `evidence` is a fingerprint of the PR state that the answer belongs to. `observed_at` is the time of the last successful GitHub read. `failed_at` is present while the latest read failed. An entry without `reason` has an unknown reason. See [Dashboard](dashboard.md). |
+| `owner_prs` | Open PRs that a person must continue. `prs` lists them with `number`, `url`, `title`, `issue_number`, `status` (`human_review_required` or `resume_required`), `reason`, `hold_labels`, `resumable`, `approved`, `checked_at` and `evidence`. `approved` means that the review record holds a posted approval of the current head, its reviewed base is the base that GitHub reports for the PR, the PR targets `main`, and it has no hold label or known merge conflict. A record without the reviewed base does not count. `checked_at` is the time of the last completed resume check; `resumable` ends 5 minutes after it. `evidence` is a fingerprint of the PR state that the answer belongs to. `observed_at` is the time of the last successful GitHub read. `failed_at` is present while the latest read failed. An entry without `reason` has an unknown reason. See [Dashboard](dashboard.md). |
 | `tool_versions` | Versions read at startup, in the order `git`, `gh`, then each distinct coder and reviewer binary. Each entry has `name` (the program as configured) and `version` (the first line of `--version`, or `unknown`). The `resume` and `archive` commands do not write it. See [Tested tool versions](tool-setup.md#tested-tool-versions). |
 | `today.day` | UTC date of the summary, for example `2026-12-27`. |
 | `today.runs` | Runs started that day: `total` and the counts `running`, `succeeded`, `failed`, `escalated`, `interrupted` and `other`. |
@@ -555,7 +566,7 @@ A check repair of a CI fix repeats the PR checks and checks the failed run in th
 
 A CI repair of an issue PR, its first start included, also needs a PR that still claims the issue.
 
-After the PR exists, a check repair, a review fix or a conflict repair continues only if the PR keeps its head, issue and approval and no label holds it. If the factory recorded the review comment that requested a fix, that comment must also still exist unchanged. If the review recorded its base commit, `main` must still be at that commit in the checkout and on GitHub. These two rules also apply to a check repair of that fix. If GitHub cannot be read, the factory repeats all these checks until they succeed or refuse.
+After the PR exists, a check repair, a review fix or a conflict repair continues only if the PR keeps its head, issue and approval and no label holds it. If the factory recorded the review comment that requested a fix, that comment must also still exist unchanged. After an ACP review, `main` must also still be at the commit that the review is bound to, in the checkout and on GitHub. The base that a headless Claude or Codex review records does not add this rule. These two rules also apply to a check repair of that fix. If GitHub cannot be read, the factory repeats all these checks until they succeed or refuse.
 
 When no coder starts, the log line `the coder did not start` gives the worktree path and the reason. The worktree, its edits, branch and commits stay unchanged, also after the factory stops. The attempt uses no review round or repair. An issue without a PR is not started again until the factory restarts. A Draft gets a comment with the reason and the label `automation-stopped`. A later change of settings does not continue this work. Inspect the worktree and keep what you need before you remove it.
 
@@ -618,29 +629,59 @@ The command never replaces a closed archive PR.
 
 ## Record a session outside factories
 
-`dumb-factory session record` stores the token usage and reported cost of the current Claude Code or Codex session. The hub shows the records in [Sessions outside factories](statistics.md#sessions-outside-factories). Run the command from inside the session, for example as a shell command of the agent.
+`dumb-factory session record` stores the token usage and reported cost of the current Claude Code or Codex session. The hub shows the records in [Sessions outside factories](statistics.md#sessions-outside-factories). Run the command from inside the session, for example as a shell command of the agent. With `--cwd` it records the sessions that started in a folder instead. The [session skill](tool-setup.md#session-skill) tells an agent how to run it, and the setup guide lists the [sandbox permissions](tool-setup.md#sandbox-permissions) it needs.
 
 ```sh
 dumb-factory session record --provider claude --category planning
 dumb-factory session record --provider codex --category coding
+dumb-factory session record --provider codex --category coding --cwd ../worktrees/author --task https://github.com/acme/api/pull/7
+dumb-factory session record --provider claude --category orchestration --task https://github.com/acme/api/pull/7 --task https://github.com/acme/api/pull/9
 ```
 
 | Flag | Meaning |
 |---|---|
-| `--provider <claude\|codex>` | Required. The harness of the current session. |
-| `--category <name>` | One of `planning`, `orchestration`, `coding`, `review`, `operations` and `other`. Required for the first recording of a session. A repeat without it keeps the stored category. |
+| `--provider <claude\|codex>` | Required. The harness of the sessions. |
+| `--category <name>` | One of `planning`, `orchestration`, `coding`, `review`, `operations` and `other`. Required for the first recording of a session and for every call with `--cwd`. A repeat of the current session without it keeps the stored category. |
+| `--cwd <folder>` | Records every root session of the provider that started in this folder, each in its own record with the given category. See [Sessions in a folder](#sessions-in-a-folder). |
+| `--task <text>` | Optional and repeatable. Links the session to a task, such as the URL of a pull request or the name of a release. See [Task labels](#task-labels). |
 
-- **Selection.** The command reads the session ID only from the variable of the named provider: `CLAUDE_CODE_SESSION_ID` for `claude` and `CODEX_THREAD_ID` for `codex`. The variable of the other provider does not matter. A Codex session that Claude Code started therefore records only itself with `--provider codex`. There is no flag for the ID. Other sessions of the repository are neither counted nor offered. The [setup guide](tool-setup.md#session-variables) lists the verified harness versions.
+- **Selection.** Without `--cwd`, the command reads the session ID only from the variable of the named provider: `CLAUDE_CODE_SESSION_ID` for `claude` and `CODEX_THREAD_ID` for `codex`. The variable of the other provider does not matter. A Codex session that Claude Code started therefore records only itself with `--provider codex`. There is no flag for the ID. Other sessions of the repository are neither counted nor offered. The [setup guide](tool-setup.md#session-variables) lists the verified harness versions.
 - **Logs.** It opens the logs only for reading. Claude Code logs are under `CLAUDE_CONFIG_DIR`, or `~/.claude` when the variable is unset. Codex logs are in `sessions` and `archived_sessions` under `CODEX_HOME`, or `~/.codex` when the variable is unset. Subagent usage counts in the root session. A run in a subagent updates the record of its root. Codex reports no cost, so the cost of a Codex record is unknown. A compressed Codex log that may belong to the session cannot be read and marks the record partial.
 - **Factory work.** It refuses a session whose working folder is inside the [runtime directory](#runtime-directory-and-worktrees) of a factory, because the factory already counts it.
-- **Record.** It writes `dumb-factory/.sessions/<provider>-<root session ID>.json` in the [state directory](#repository-ownership) and replaces it on each repeat. The record holds the category, the `owner/repo` of the GitHub origin if the working folder still exists, and usage by UTC day and model. A repeat after the folder was removed keeps the stored repository. It holds no prompt, answer, file name or path. A repeat that reads less usage than the record keeps the earlier usage, marks the record partial and prints a warning.
+- **Record.** It writes `dumb-factory/.sessions/<provider>-<root session ID>.json` in the [state directory](#repository-ownership) and replaces it on each repeat. The record holds the category, the task labels, the `owner/repo` of the GitHub origin if the working folder still exists, and usage by UTC day and model. A repeat after the folder was removed keeps the stored repository. It holds no prompt, answer, file name or path. A repeat that reads less usage than the record keeps the earlier usage, marks the record partial and prints a warning.
 - **No remote calls.** The command runs only `git remote get-url` in the working folder. It contacts no service and starts no model.
 
 | Exit code | Meaning |
 |---|---|
-| `0` | The record was stored. The output names the root session and its category, and says if the usage is incomplete. |
-| `1` | Nothing was stored. The session variable of the provider is unset or not a valid ID, no log or a log of another session matches, the parent chain is incomplete, the session belongs to a factory, the logs hold no readable usage, another command records the same session, or the state directory cannot be written. The error names the directory. An earlier record stays unchanged. |
-| `2` | Invalid arguments: a missing or unknown provider, an unknown category, a positional argument, an unknown flag or a factory flag such as `--config` before `session`. A first recording without `--category` also exits with code `2`. |
+| `0` | The record was stored. The output names the root session, its category and its task labels, and says if the usage is incomplete. |
+| `1` | Nothing was stored. Without `--cwd`, the session variable of the provider is unset or not a valid ID, no log or a log of another session matches, the parent chain is incomplete, the session belongs to a factory, the logs hold no readable usage, another command records the same session, or the state directory cannot be written. The error names the directory. An earlier record stays unchanged. |
+| `2` | Invalid arguments: a missing or unknown provider, an unknown category, an empty folder, `--cwd` without `--category`, an empty `--task` next to other labels, a label that is not valid UTF-8, a positional argument, an unknown flag or a factory flag such as `--config` before `session`. A first recording without `--category` also exits with code `2`. Nothing is stored. |
+
+### Sessions in a folder
+
+With `--cwd <folder>` the command needs no session variable, so it also runs in a normal terminal. An orchestrator uses it for the worktree of a thread it started, after the thread has finished.
+
+- **Match.** A session matches if the first working folder in its log equals the folder after links are resolved. A later change of folder does not count, and subfolders do not match. A relative folder starts at the current folder. A folder that no longer exists is compared by its path. Subagents count in their root session, and a subagent whose root started elsewhere is not recorded.
+- **Scope.** The call takes every matching root session, whatever its age or purpose. Use it only for a folder made for one task, never for the shared checkout of a project. Record separate author and reviewer worktrees in separate calls. A later fix thread in the author's worktree is recorded with the author.
+- **Factory folders.** It refuses a folder inside the [runtime directory](#runtime-directory-and-worktrees) of a factory before it reads a log.
+- **Records.** Each root session gets its own record, lock and marks, and the same rules as a single recording apply. A repeated call updates every record and applies the new category.
+- **Compressed Codex logs.** The folder of a session whose only log is compressed is unknown. If such logs or unreadable log folders exist, the command warns that sessions can be missing.
+- **Output.** The command prints one block per recorded session and then `recorded <n> of <total> <harness> sessions`. Each failed session is named with its error on standard error.
+
+| Exit code | Meaning |
+|---|---|
+| `0` | Every matching session was recorded. |
+| `1` | No session of the provider started in the folder, the folder is inside a factory runtime directory or cannot be inspected, or at least one session failed. The other sessions are still recorded, and the output says how many failed. A failed session keeps its earlier record. |
+
+### Task labels
+
+`--task <text>` stores a label of the caller's choice. The command does not check it and contacts no service for it. The text is stored as given, including spaces and line breaks. The output prints each label quoted on its own `task:` line.
+
+- **Several tasks.** Repeat the flag when one session serves several tasks, such as an orchestrator of two pull requests. The record holds each label once, in a fixed order, so the order of the flags does not matter. The usage is not divided between the tasks.
+- **Replace.** A call with `--task` replaces all stored labels. An orchestrator that records itself again must pass the labels of all its pull requests so far.
+- **Keep.** A call without `--task` keeps the stored labels.
+- **Clear.** A single empty label, `--task ""`, removes all labels. An empty label next to other labels exits with code `2`.
+- **Folders.** With `--cwd`, the labels of the call apply to every recorded session. Without `--task`, each session keeps its own labels, even when the category changes.
 
 ## Dashboard and hub
 

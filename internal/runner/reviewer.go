@@ -36,16 +36,24 @@ type ReviewComment struct {
 }
 
 type ReviewResult struct {
-	BaseSHA    string          `json:"-"`
-	Verdict    string          `json:"verdict"`
-	Summary    string          `json:"summary"`
-	Comments   []ReviewComment `json:"comments"`
-	NumTurns   int             `json:"-"`
-	CostUSD    float64         `json:"-"`
-	SessionID  string          `json:"-"`
-	DurationMS int64           `json:"-"`
-	LogFile    string          `json:"-"`
-	Metrics    Metrics         `json:"-"`
+	BaseSHA        string          `json:"-"`
+	BaseMayAdvance bool            `json:"-"`
+	Verdict        string          `json:"verdict"`
+	Summary        string          `json:"summary"`
+	Comments       []ReviewComment `json:"comments"`
+	NumTurns       int             `json:"-"`
+	CostUSD        float64         `json:"-"`
+	SessionID      string          `json:"-"`
+	DurationMS     int64           `json:"-"`
+	LogFile        string          `json:"-"`
+	Metrics        Metrics         `json:"-"`
+}
+
+func (r *ReviewResult) PinnedBase() string {
+	if r.BaseMayAdvance {
+		return ""
+	}
+	return r.BaseSHA
 }
 
 type Reviewer interface {

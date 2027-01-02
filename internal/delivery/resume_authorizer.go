@@ -12,6 +12,7 @@ import (
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/prompts"
 	"dumb-factory/internal/repoid"
+	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
 )
 
@@ -309,13 +310,17 @@ func (a *ResumeEvidenceAuthorizer) read(ctx context.Context, loadRecord func(int
 	if err := a.sameHead(ctx, closing.Evidence.HeadSHA); err != nil {
 		return resumeSnapshot{}, err
 	}
-	if recErr == nil && rec.HeadSHA == t.Head && rec.Verdict != nil && rec.Verdict.BaseSHA != "" && rec.Verdict.BaseSHA != closing.Evidence.BaseSHA {
+	if recErr == nil && rec.HeadSHA == t.Head && rec.Verdict != nil && pinsReviewedBase(*rec.Verdict) && rec.Verdict.BaseSHA != closing.Evidence.BaseSHA {
 		return resumeSnapshot{}, resumeRefuse(ResumeRefusedBase, "the reviewed base revision changed")
 	}
 	if !closingMatches(history, closing, ids) {
 		return resumeSnapshot{}, errResumeUnstable
 	}
 	return resumeSnapshot{ev: closing.Evidence, claim: claim, history: history, record: rec, recErr: recErr, promotionEvents: closing.PromotionEvents}, nil
+}
+
+func pinsReviewedBase(v store.ReviewVerdict) bool {
+	return v.BaseSHA != "" && v.Provider == runner.ProviderAntigravity
 }
 
 func needsRecordedHandoffTimeline(rec store.ReviewRecord) bool {

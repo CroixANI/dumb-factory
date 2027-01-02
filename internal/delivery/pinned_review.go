@@ -58,7 +58,7 @@ func (a reviewAssignment) preparePinnedReview(ctx context.Context, prompt string
 	if err != nil {
 		return preparedReview{}, err
 	}
-	return preparedReview{prompt: assignment.Render(), head: assignment.Head}, nil
+	return preparedReview{prompt: assignment.Render(), head: assignment.Head, base: assignment.Base}, nil
 }
 
 func (a reviewAssignment) pinReview(ctx context.Context, prompt string) (prompts.PinnedReview, error) {

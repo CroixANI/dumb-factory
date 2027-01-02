@@ -132,11 +132,21 @@ Weekly use assumes **one account per provider**. Readings identify the provider 
 
 ## Sessions outside factories
 
-This section shows recorded Claude Code and Codex sessions that ran outside the factories, such as a session that plans a release. The hub reads the records from `.sessions` in the state directory, next to the repository owners, and refreshes them like the factory statistics. It never writes them. [`dumb-factory session record`](operations.md#record-a-session-outside-factories) records a Claude Code or Codex session. Folder selection, task labels and the recording skill are planned in [session usage](../openspec/changes/session-usage/proposal.md).
+This section shows recorded Claude Code and Codex sessions that ran outside the factories, such as a session that plans a release. The hub reads the records from `.sessions` in the state directory, next to the repository owners, and refreshes them like the factory statistics. It never writes them. [`dumb-factory session record`](operations.md#record-a-session-outside-factories) records a Claude Code or Codex session, or all sessions that started in one folder. The [`record-session` skill](tool-setup.md#session-skill) tells an agent how to run it.
 
 The section appears even if no factory is listed or none has usable data. It adds no repository to the selection and does not change the repository count. Its numbers enter no other figure, comparison or signal. A selected repository shows only its sessions. Sessions without a repository count only when all repositories are selected.
 
-Two tables give the sessions, input and output tokens and reported cost. One table is by category, with a row for all sessions. The other is by provider and model. A session counts once in each row where it has usage on a day of the period. Only the usage of these days counts.
+Three tables give the sessions, input and output tokens and reported cost. The first is by category, with a row for all sessions. The second is by provider and model. The third is by [task label](operations.md#task-labels). A session counts once in each row where it has usage on a day of the period. Only the usage of these days counts.
+
+The table by task puts each session in exactly one row, so its rows add up to the row for all sessions:
+
+| Labels of the session | Row |
+| --- | --- |
+| One | The row of this label. It adds up all sessions with this label, such as the orchestrator, the author and the reviewers of one pull request. |
+| Several | A `Shared by` row for this exact set of labels, which lists them all. The usage is not divided and is not part of the rows of single labels. |
+| None | `No task`. |
+
+Single labels come first, then shared rows, then `No task`. Labels are shown as plain text and never as links, because nobody checked them. Two spellings of one label give two rows.
 
 | Text | Meaning |
 | --- | --- |

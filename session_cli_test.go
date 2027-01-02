@@ -23,7 +23,10 @@ const (
 	sessionTestSecret = "sk-synthetic-private-prompt"
 )
 
-var sessionTestTime = time.Date(2027, 1, 2, 10, 0, 0, 0, time.UTC)
+var (
+	sessionTestTime    = time.Date(2027, 1, 2, 10, 0, 0, 0, time.UTC)
+	sessionTestLogHour = time.Date(2027, 1, 1, 9, 0, 0, 0, time.UTC)
+)
 
 type sessionTest struct {
 	t              *testing.T
@@ -112,7 +115,12 @@ func sessionTestLine(t *testing.T, entry map[string]any) string {
 
 func sessionTestHead(t *testing.T, id, cwd string) string {
 	t.Helper()
-	return sessionTestLine(t, map[string]any{"type": "user", "timestamp": "2027-01-01T09:00:00Z", "sessionId": id, "cwd": cwd,
+	return sessionTestHeadAt(t, sessionTestLogHour, id, cwd)
+}
+
+func sessionTestHeadAt(t *testing.T, at time.Time, id, cwd string) string {
+	t.Helper()
+	return sessionTestLine(t, map[string]any{"type": "user", "timestamp": at.Format(time.RFC3339), "sessionId": id, "cwd": cwd,
 		"message": map[string]any{"role": "user", "content": sessionTestSecret}})
 }
 
@@ -163,18 +171,24 @@ func TestSessionRecordOutsideASession(t *testing.T) {
 
 func TestSessionRecordRejectsInvalidArguments(t *testing.T) {
 	for name, args := range map[string][]string{
-		"no command":       {},
-		"unknown command":  {"list"},
-		"no provider":      {"record", "--category", "coding"},
-		"empty provider":   {"record", "--provider=", "--category", "coding"},
-		"unknown provider": {"record", "--provider", "gemini", "--category", "coding"},
-		"codex category":   {"record", "--provider", "codex", "--category", "design"},
-		"unknown category": {"record", "--provider", "claude", "--category", "design"},
-		"empty category":   {"record", "--provider", "claude", "--category", ""},
-		"positional":       {"record", "--provider", "claude", "--category", "coding", "extra"},
-		"folder flag":      {"record", "--provider", "claude", "--category", "coding", "--cwd", "."},
-		"task flag":        {"record", "--provider", "claude", "--category", "coding", "--task", "x"},
-		"session ID flag":  {"record", "--provider", "claude", "--category", "coding", "--session", sessionTestID},
+		"no command":                {},
+		"unknown command":           {"list"},
+		"no provider":               {"record", "--category", "coding"},
+		"empty provider":            {"record", "--provider=", "--category", "coding"},
+		"unknown provider":          {"record", "--provider", "gemini", "--category", "coding"},
+		"codex category":            {"record", "--provider", "codex", "--category", "design"},
+		"unknown category":          {"record", "--provider", "claude", "--category", "design"},
+		"empty category":            {"record", "--provider", "claude", "--category", ""},
+		"positional":                {"record", "--provider", "claude", "--category", "coding", "extra"},
+		"folder without a category": {"record", "--provider", "claude", "--cwd", "."},
+		"empty folder":              {"record", "--provider", "claude", "--category", "coding", "--cwd", ""},
+		"blank folder":              {"record", "--provider", "codex", "--category", "coding", "--cwd", " "},
+		"empty label before others": {"record", "--provider", "claude", "--category", "coding", "--task", "", "--task", "x"},
+		"empty label after others":  {"record", "--provider", "claude", "--category", "coding", "--task", "x", "--task="},
+		"two empty labels":          {"record", "--provider", "claude", "--category", "coding", "--task", "", "--task", ""},
+		"invalid label":             {"record", "--provider", "claude", "--category", "coding", "--task", "bad\xff"},
+		"task without a value":      {"record", "--provider", "claude", "--category", "coding", "--task"},
+		"session ID flag":           {"record", "--provider", "claude", "--category", "coding", "--session", sessionTestID},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newSessionTest(t)
@@ -369,6 +383,7 @@ func TestSessionCLIOutsideASession(t *testing.T) {
 		want string
 	}{
 		"normal terminal": {[]string{"session", "record", "--provider", "claude", "--category", "coding"}, exitFailure, "CLAUDE_CODE_SESSION_ID is not set"},
+		"folder":          {[]string{"session", "record", "--provider", "claude", "--category", "coding", "--cwd", "gone"}, exitFailure, "no Claude Code session started in this folder"},
 		"factory flag":    {[]string{"--once", "session", "record", "--provider", "claude"}, exitUsage, "session cannot follow --once"},
 		"config flag":     {[]string{"--config=x.json", "session", "record", "--provider", "claude"}, exitUsage, "session cannot follow --config"},
 	} {
@@ -437,5 +452,5 @@ func TestUsageNamesSessionRecordAndReload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	requireCLIText(t, string(out), "session record --provider <claude|codex> [--category <name>]", "reload [--repo <owner/repo>]")
+	requireCLIText(t, string(out), "session record --provider <claude|codex> [--category <name>] [--cwd <folder>] [--task <text>]...", "reload [--repo <owner/repo>]")
 }

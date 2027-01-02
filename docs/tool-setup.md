@@ -40,6 +40,37 @@ At startup the factory runs `<tool> --version` for `git`, `gh` and each distinct
 
 T3 Code 0.1.18 also sets `T3CODE_THREAD_ID` for its threads. The command does not use it.
 
+### Session skill
+
+The skill [`record-session`](../.agents/skills/record-session/SKILL.md) tells an agent how to choose the provider, the category and the task labels and how to run `dumb-factory session record`. It also covers an orchestrator that records the worktrees of its threads. The operator invokes it in a personal session, with `/record-session` in Claude Code or `$record-session` in Codex. It is not a factory procedure, and the [skill resolution](#skill-resolution) of the factory never selects it.
+
+The `dumb-factory` binary must be on the `PATH` of the session.
+
+| Harness | In this repository | In other projects |
+|---|---|---|
+| Claude Code | Relative link `.claude/skills/record-session` to `../../.agents/skills/record-session` | Link or copy the folder to `~/.claude/skills/record-session` |
+| Codex | Found in `.agents/skills/` | Link or copy the folder to `~/.agents/skills/record-session` |
+
+#### Sandbox permissions
+
+The command writes its records and locks in `dumb-factory/.sessions/` of the [state directory](operations.md#repository-ownership), for example `~/.local/state/dumb-factory/.sessions/` on Linux. It also reads the logs of the provider:
+
+| Provider | Log folders |
+|---|---|
+| `claude` | `projects/` in `CLAUDE_CONFIG_DIR` or `~/.claude` |
+| `codex` | `sessions/` and `archived_sessions/` in `CODEX_HOME` or `~/.codex` |
+
+An orchestrator that records threads of the other harness needs read access to the log folders of that harness too.
+
+If the sandbox of the harness blocks these folders, the command exits with code `1` and names the directory. Nothing is stored. Allow only these folders in the sandbox settings of the harness, not the whole configuration folder. Keep the rules that deny credential files, such as `~/.claude/.credentials.json` and `~/.codex/auth.json`.
+
+| Harness | Write access | Read access |
+|---|---|---|
+| Claude Code | `sandbox.filesystem.allowWrite` in the settings | `sandbox.filesystem.allowRead` in the settings, if a rule denies a log folder |
+| Codex | `writable_roots` in the `[sandbox_workspace_write]` table of `config.toml` | Allowed by default |
+
+Create `dumb-factory/.sessions/` before you allow it. On Linux and macOS, give it and `dumb-factory/` mode `0700`. The command changes the mode of these folders only when it differs, so it needs no write access to `dumb-factory/` itself. On Windows the command does not change folder permissions. The skill never asks the agent to bypass the sandbox.
+
 ### Runtime dependencies
 
 The installed factory runs directly on Linux, macOS and Windows. It needs a GitHub clone, Git, authenticated `gh` and the configured headless agent executables. An absolute path also works for an agent installed outside `PATH`. On Windows, point it at an executable that can be launched directly.
