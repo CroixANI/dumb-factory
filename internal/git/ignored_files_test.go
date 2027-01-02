@@ -37,6 +37,7 @@ func leaveIgnoredDependency(t *testing.T, common, dir string) {
 }
 
 func TestCheckerAcceptsIgnoredFilesOnlyWhenAsked(t *testing.T) {
+	t.Parallel()
 	for _, accept := range []bool{false, true} {
 		dir, _ := gittest.NewOriginClone(t)
 		leaveIgnoredDependency(t, dir, dir)
@@ -59,6 +60,7 @@ func TestCheckerAcceptsIgnoredFilesOnlyWhenAsked(t *testing.T) {
 }
 
 func TestVerifiedBranchCheckoutAcceptsIgnoredFilesWithDeclaredCommands(t *testing.T) {
+	t.Parallel()
 	for _, accept := range []bool{false, true} {
 		f := newVerifiedFixture(t)
 		f.m.AcceptIgnoredFiles(accept)
@@ -77,6 +79,7 @@ func TestVerifiedBranchCheckoutAcceptsIgnoredFilesWithDeclaredCommands(t *testin
 }
 
 func TestReleaseRemovesIgnoredFilesWithDeclaredCommands(t *testing.T) {
+	t.Parallel()
 	f := newVerifiedFixture(t)
 	f.m.AcceptIgnoredFiles(true)
 	b := mustPrepare(t, f.m, "fix-pr-9", repairBranch, f.head)
@@ -91,6 +94,7 @@ func TestReleaseRemovesIgnoredFilesWithDeclaredCommands(t *testing.T) {
 }
 
 func TestReleaseRetainsIgnoredFilesWithoutDeclaredCommands(t *testing.T) {
+	t.Parallel()
 	f := newVerifiedFixture(t)
 	b := mustPrepare(t, f.m, "fix-pr-9", repairBranch, f.head)
 	leaveIgnoredDependency(t, f.clone, b.Path())
@@ -106,6 +110,7 @@ func TestReleaseRetainsIgnoredFilesWithoutDeclaredCommands(t *testing.T) {
 }
 
 func TestReleaseRetainsUnrelatedEditsNextToIgnoredFiles(t *testing.T) {
+	t.Parallel()
 	for _, edit := range unrelatedEdits(tasksFile) {
 		t.Run(edit.name, func(t *testing.T) {
 			f := newVerifiedFixture(t)
@@ -148,6 +153,7 @@ func newCoderSessionFixture(t *testing.T, accept bool) (*WorktreeManager, string
 }
 
 func TestCoderSessionContinuesOverIgnoredFilesWithDeclaredCommands(t *testing.T) {
+	t.Parallel()
 	m, _, dir := newCoderSessionFixture(t, true)
 	if _, _, err := m.CleanEditSession("o/r", "", "agy").Begin(context.Background(), dir); err != nil {
 		t.Fatalf("next turn over ignored files: %v", err)
@@ -159,6 +165,7 @@ func TestCoderSessionContinuesOverIgnoredFilesWithDeclaredCommands(t *testing.T)
 }
 
 func TestCoderSessionRefusesIgnoredFilesWithoutDeclaredCommands(t *testing.T) {
+	t.Parallel()
 	m, _, dir := newCoderSessionFixture(t, false)
 	if _, _, err := m.CleanEditSession("o/r", "", "agy").Begin(context.Background(), dir); err == nil {
 		t.Fatal("admitted a new turn over ignored files")
@@ -172,6 +179,7 @@ func TestCoderSessionRefusesIgnoredFilesWithoutDeclaredCommands(t *testing.T) {
 }
 
 func TestCoderSessionRetainsUnrelatedEditsNextToIgnoredFiles(t *testing.T) {
+	t.Parallel()
 	for _, edit := range unrelatedEdits("README.md") {
 		t.Run(edit.name, func(t *testing.T) {
 			m, _, dir := newCoderSessionFixture(t, true)
@@ -211,6 +219,7 @@ func beginTestConflict(t *testing.T, accept bool) (*WorktreeManager, *ConflictMe
 }
 
 func TestAbortUntouchedMergeAcceptsIgnoredFilesWithDeclaredCommands(t *testing.T) {
+	t.Parallel()
 	m, merge, _, dir := beginTestConflict(t, true)
 	if err := merge.AbortUntouched(); err != nil {
 		t.Fatalf("AbortUntouched: %v", err)
@@ -222,6 +231,7 @@ func TestAbortUntouchedMergeAcceptsIgnoredFilesWithDeclaredCommands(t *testing.T
 }
 
 func TestAbortUntouchedMergeRefusesIgnoredFilesWithoutDeclaredCommands(t *testing.T) {
+	t.Parallel()
 	_, merge, _, dir := beginTestConflict(t, false)
 	if err := merge.AbortUntouched(); err == nil {
 		t.Fatal("aborted a merge next to ignored files")
@@ -232,6 +242,7 @@ func TestAbortUntouchedMergeRefusesIgnoredFilesWithoutDeclaredCommands(t *testin
 }
 
 func TestAbortUntouchedMergeKeepsUnrelatedEditsNextToIgnoredFiles(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"modified", "staged", "untracked"} {
 		t.Run(name, func(t *testing.T) {
 			_, merge, f, dir := beginTestConflict(t, true)

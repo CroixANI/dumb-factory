@@ -11,6 +11,7 @@ import (
 )
 
 func TestCheckMergeAdjacentTaskCompletionsConflict(t *testing.T) {
+	t.Parallel()
 	f := gittest.NewTaskFixture(t)
 	mc, err := CheckMerge(context.Background(), f.Dir, "refs/heads/"+gittest.Branch)
 	if err != nil {
@@ -28,6 +29,7 @@ func TestCheckMergeAdjacentTaskCompletionsConflict(t *testing.T) {
 }
 
 func TestCheckMergeCleanBehindIsNotAConflict(t *testing.T) {
+	t.Parallel()
 	f := gittest.NewTaskFixture(t)
 	gittest.Git(t, f.Dir, false, "checkout", "-q", "-b", "other", f.Base)
 	gittest.WriteFile(t, f.Dir, "README.md", "hello again\n")
@@ -45,6 +47,7 @@ func TestCheckMergeCleanBehindIsNotAConflict(t *testing.T) {
 }
 
 func TestCheckMergeFailureIsNotAConflict(t *testing.T) {
+	t.Parallel()
 	f := gittest.NewTaskFixture(t)
 	_, err := CheckMerge(context.Background(), f.Dir, "refs/heads/does-not-exist")
 	if !errors.Is(err, ErrMergeCheck) {
@@ -66,6 +69,7 @@ func TestCheckMergeCanceled(t *testing.T) {
 }
 
 func TestIsCommitID(t *testing.T) {
+	t.Parallel()
 	for sha, want := range map[string]bool{
 		strings.Repeat("a", 40): true,
 		strings.Repeat("0", 64): true,
@@ -81,6 +85,7 @@ func TestIsCommitID(t *testing.T) {
 }
 
 func TestResolveCommitAndIsAncestor(t *testing.T) {
+	t.Parallel()
 	f := gittest.NewTaskFixture(t)
 	c := NewChecker(nil)
 	ctx := context.Background()

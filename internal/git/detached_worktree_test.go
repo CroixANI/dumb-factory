@@ -26,6 +26,7 @@ func newDetachedFixFixture(t *testing.T) detachedFixFixture {
 }
 
 func TestPrepareDetachedLeavesTheBranchFreeForDispatch(t *testing.T) {
+	t.Parallel()
 	f := newDetachedFixFixture(t)
 	ctx := context.Background()
 	path, err := f.m.PrepareDetached(ctx, "resume-pr-9-checks", strings.ToUpper(f.fix))
@@ -63,6 +64,7 @@ func TestPrepareDetachedLeavesTheBranchFreeForDispatch(t *testing.T) {
 }
 
 func TestVerifyDetachedWorktreeAcceptsOnlyTheExactCommit(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		change func(t *testing.T, f detachedFixFixture, path string) string
@@ -105,6 +107,7 @@ func TestVerifyDetachedWorktreeAcceptsOnlyTheExactCommit(t *testing.T) {
 }
 
 func TestPrepareDetachedRefusesAnInvalidRequest(t *testing.T) {
+	t.Parallel()
 	f := newDetachedFixFixture(t)
 	for _, tc := range []struct{ name, worktree, commit string }{
 		{"empty name", " ", f.fix},

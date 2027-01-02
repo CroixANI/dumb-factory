@@ -57,6 +57,7 @@ func (f *replaceFixture) resolve(t *testing.T, feature string) string {
 }
 
 func TestReplaceConflictRestoresTheRejectedResolution(t *testing.T) {
+	t.Parallel()
 	f := newReplaceFixture(t)
 	rejected := f.resolve(t, "package demo\n\nvar broken = 1\n")
 	merge, err := f.m.ReplaceConflict(context.Background(), f.dir, "o/r", gittest.Branch, "claude", f.mc, rejected)
@@ -95,6 +96,7 @@ func TestReplaceConflictRestoresTheRejectedResolution(t *testing.T) {
 }
 
 func TestReplaceConflictAppliesTheMergeLimitsAgain(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		edit func(t *testing.T, f *replaceFixture)
@@ -125,6 +127,7 @@ func TestReplaceConflictAppliesTheMergeLimitsAgain(t *testing.T) {
 }
 
 func TestReplaceConflictRefusesAnUnexpectedCheckout(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		prepare func(t *testing.T, f *replaceFixture, rejected string) string

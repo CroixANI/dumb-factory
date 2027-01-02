@@ -13,6 +13,7 @@ import (
 )
 
 func TestHostCommit(t *testing.T) {
+	t.Parallel()
 	clone, _ := gittest.NewOriginClone(t)
 	m, err := newWorktreeManager(clone, t.TempDir(), "o", "r", time.Now(), 1)
 	if err != nil {
@@ -89,6 +90,7 @@ func TestHostCommit(t *testing.T) {
 }
 
 func TestArchiveEditRetry(t *testing.T) {
+	t.Parallel()
 	clone, remote := gittest.NewOriginClone(t)
 	m, err := newWorktreeManager(clone, t.TempDir(), "o", "r", time.Now(), 1)
 	if err != nil {
@@ -184,6 +186,7 @@ func TestArchiveEditRetry(t *testing.T) {
 }
 
 func TestEditSessionVerifiesADataFolderReachedThroughASymlink(t *testing.T) {
+	t.Parallel()
 	clone, _ := gittest.NewOriginClone(t)
 	target := t.TempDir()
 	link := filepath.Join(t.TempDir(), "data")
@@ -225,6 +228,7 @@ func TestEditSessionVerifiesADataFolderReachedThroughASymlink(t *testing.T) {
 }
 
 func TestCleanEditSessionRetainsHiddenPartialWork(t *testing.T) {
+	t.Parallel()
 	clone, _ := gittest.NewOriginClone(t)
 	m, err := newWorktreeManager(clone, t.TempDir(), "o", "r", time.Now(), 1)
 	if err != nil {
@@ -254,6 +258,7 @@ func TestCleanEditSessionRetainsHiddenPartialWork(t *testing.T) {
 }
 
 func TestEditSessionRefusesAnUnexpectedCheckout(t *testing.T) {
+	t.Parallel()
 	clone, _ := gittest.NewOriginClone(t)
 	m, err := newWorktreeManager(clone, t.TempDir(), "o", "r", time.Now(), 1)
 	if err != nil {
@@ -297,6 +302,7 @@ func TestEditSessionRefusesAnUnexpectedCheckout(t *testing.T) {
 }
 
 func TestUnfinishedMergeWithAnUnchangedTreeIsRefusedAndHeld(t *testing.T) {
+	t.Parallel()
 	clone, _ := gittest.NewOriginClone(t)
 	m, err := newWorktreeManager(clone, t.TempDir(), "o", "r", time.Now(), 1)
 	if err != nil {

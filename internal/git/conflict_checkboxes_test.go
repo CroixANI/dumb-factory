@@ -11,6 +11,7 @@ import (
 )
 
 func TestTaskCompletionLines(t *testing.T) {
+	t.Parallel()
 	const base = "# Tasks\n\n- [ ] First\n- [ ] Second\n- [X] Complete\n"
 	head := strings.Replace(base, "- [ ] First", "- [x] First", 1)
 	main := strings.Replace(base, "- [ ] Second", "- [x] Second", 1)
@@ -48,6 +49,7 @@ func TestTaskCompletionLines(t *testing.T) {
 }
 
 func TestReadTaskBlobsRejectsOversizedBlob(t *testing.T) {
+	t.Parallel()
 	gittest.Isolate(t)
 	dir := t.TempDir()
 	runGit(t, dir, "init", "-q")
@@ -59,6 +61,7 @@ func TestReadTaskBlobsRejectsOversizedBlob(t *testing.T) {
 }
 
 func TestTaskCompletionLineLimit(t *testing.T) {
+	t.Parallel()
 	base, head, main := alternatingTaskCompletions(maxTaskResolutionLines + 1)
 	if got := taskCompletionLines(base, head, main); got != nil {
 		t.Fatalf("oversized hint = %v", got)
@@ -76,6 +79,7 @@ func alternatingTaskCompletions(count int) (string, string, string) {
 }
 
 func TestPlanTaskResolutionsTotalLineLimit(t *testing.T) {
+	t.Parallel()
 	const secondPath = "openspec/changes/other/tasks.md"
 	for _, tt := range []struct {
 		name        string
@@ -150,6 +154,7 @@ func TestPlanTaskResolutionsTotalLineLimit(t *testing.T) {
 }
 
 func TestTaskConflictStages(t *testing.T) {
+	t.Parallel()
 	const path = "openspec/changes/demo/tasks.md"
 	first, second, third := strings.Repeat("1", 40), strings.Repeat("2", 40), strings.Repeat("3", 40)
 	entry := func(mode, oid, stage, path string) string {

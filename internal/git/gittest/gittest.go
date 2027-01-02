@@ -18,17 +18,34 @@ const (
 	OriginMainRef      = "refs/remotes/origin/main"
 )
 
+var isolation = [][2]string{
+	{"GIT_CONFIG_GLOBAL", os.DevNull},
+	{"GIT_CONFIG_NOSYSTEM", "1"},
+	{"GIT_AUTHOR_NAME", "Test"},
+	{"GIT_AUTHOR_EMAIL", "test@example.com"},
+	{"GIT_COMMITTER_NAME", "Test"},
+	{"GIT_COMMITTER_EMAIL", "test@example.com"},
+}
+
 func Isolate(t *testing.T) {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git binary not available")
 	}
-	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	t.Setenv("GIT_AUTHOR_NAME", "Test")
-	t.Setenv("GIT_AUTHOR_EMAIL", "test@example.com")
-	t.Setenv("GIT_COMMITTER_NAME", "Test")
-	t.Setenv("GIT_COMMITTER_EMAIL", "test@example.com")
+	for _, kv := range isolation {
+		if value, ok := os.LookupEnv(kv[0]); !ok || value != kv[1] {
+			t.Setenv(kv[0], kv[1])
+		}
+	}
+}
+
+func IsolateProcess() error {
+	for _, kv := range isolation {
+		if err := os.Setenv(kv[0], kv[1]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func DisableAutomaticMaintenance() error {

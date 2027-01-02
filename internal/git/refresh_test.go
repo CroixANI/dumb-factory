@@ -17,6 +17,7 @@ import (
 )
 
 func TestFetchOriginMainRunsPlainFetchAndReturnsErrorUnchanged(t *testing.T) {
+	t.Parallel()
 	cause := errors.New("network down")
 	var gotDir string
 	var gotArgs []string
@@ -63,6 +64,7 @@ func TestRefreshMainRefreshesOriginMain(t *testing.T) {
 }
 
 func TestRefreshMainNilLoggerUsesDefault(t *testing.T) {
+	t.Parallel()
 	clone, remote := gittest.NewOriginClone(t)
 	advanced := gittest.AdvanceOrigin(t, remote)
 	m := newTestManager(t, clone)
@@ -75,6 +77,7 @@ func TestRefreshMainNilLoggerUsesDefault(t *testing.T) {
 }
 
 func TestRefreshMainFailureIsStrict(t *testing.T) {
+	t.Parallel()
 	clone, remote := gittest.NewOriginClone(t)
 	stale := gittest.Git(t, clone, false, "rev-parse", gittest.OriginMainRef)
 	if err := os.RemoveAll(remote); err != nil {
@@ -99,6 +102,7 @@ func TestRefreshMainFailureIsStrict(t *testing.T) {
 }
 
 func TestRefreshMainWithoutOrigin(t *testing.T) {
+	t.Parallel()
 	gittest.Isolate(t)
 	dir := t.TempDir()
 	gittest.Git(t, dir, false, "init", "-q", "-b", "main")
@@ -151,6 +155,7 @@ func TestRefreshMainCancelsStalledFetch(t *testing.T) {
 }
 
 func TestManagerFetchFailureKeepsStrictRefresh(t *testing.T) {
+	t.Parallel()
 	requireGit(t)
 	clone, remote := newRepoWithRemote(t)
 	if err := os.RemoveAll(remote); err != nil {
@@ -171,6 +176,7 @@ func TestManagerFetchFailureKeepsStrictRefresh(t *testing.T) {
 }
 
 func TestRefreshMainRejectsUnmappedTrackingRef(t *testing.T) {
+	t.Parallel()
 	clone, remote := gittest.NewOriginClone(t)
 	stale := gittest.Git(t, clone, false, "rev-parse", originMainRef)
 	advanced := gittest.AdvanceOrigin(t, remote)

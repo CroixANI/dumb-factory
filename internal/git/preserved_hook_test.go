@@ -20,6 +20,9 @@ func TestMain(m *testing.M) {
 	if code, hook := RunPreservedPushHook(); hook {
 		os.Exit(code)
 	}
+	if err := gittest.IsolateProcess(); err != nil {
+		os.Exit(2)
+	}
 	if err := gittest.DisableAutomaticMaintenance(); err != nil {
 		os.Exit(2)
 	}

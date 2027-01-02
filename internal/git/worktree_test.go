@@ -192,6 +192,7 @@ func TestNewWorktreeManagerLayout(t *testing.T) {
 }
 
 func TestRuntimeBaseDir(t *testing.T) {
+	t.Parallel()
 	base := runtimeBaseDir()
 	if base == "" {
 		t.Fatal("runtimeBaseDir() returned empty path")
@@ -220,12 +221,14 @@ func TestNewWorktreeManagerRunDirName(t *testing.T) {
 }
 
 func TestNewWorktreeManagerEmptyRepoDir(t *testing.T) {
+	t.Parallel()
 	if _, err := newWorktreeManager(" ", t.TempDir(), "o", "r", time.Now(), 1); err == nil {
 		t.Fatal("expected error for empty repository directory")
 	}
 }
 
 func TestSanitizeSegment(t *testing.T) {
+	t.Parallel()
 	tests := map[string]string{
 		"CroixANI":     "CroixANI",
 		"dumb-factory": "dumb-factory",
@@ -250,6 +253,7 @@ func TestSanitizeSegment(t *testing.T) {
 }
 
 func TestPrepareUsesLatestOriginMain(t *testing.T) {
+	t.Parallel()
 	requireGit(t)
 	clone, remote := newRepoWithRemote(t)
 	newHead := pushNewCommitToRemote(t, remote)
@@ -278,6 +282,7 @@ func TestPrepareUsesLatestOriginMain(t *testing.T) {
 }
 
 func TestPrepareFallsBackToHeadWithoutOrigin(t *testing.T) {
+	t.Parallel()
 	requireGit(t)
 	repo := filepath.Join(t.TempDir(), "repo")
 	newLocalRepo(t, repo)
@@ -294,6 +299,7 @@ func TestPrepareFallsBackToHeadWithoutOrigin(t *testing.T) {
 }
 
 func TestPrepareFailsWhenFetchFailsWithExistingOriginMain(t *testing.T) {
+	t.Parallel()
 	requireGit(t)
 	clone, remote := newRepoWithRemote(t)
 	if err := os.RemoveAll(remote); err != nil {
@@ -307,6 +313,7 @@ func TestPrepareFailsWhenFetchFailsWithExistingOriginMain(t *testing.T) {
 }
 
 func TestPrepareRejectsInvalidIssueNumber(t *testing.T) {
+	t.Parallel()
 	m := newTestManager(t, t.TempDir())
 	if _, err := m.Prepare(context.Background(), 0); err == nil {
 		t.Fatal("expected error for issue number 0")
@@ -378,6 +385,7 @@ func TestCleanupRunsAfterCancellation(t *testing.T) {
 }
 
 func TestPrepareReplacesExistingWorktree(t *testing.T) {
+	t.Parallel()
 	requireGit(t)
 	clone, _ := newRepoWithRemote(t)
 	m := newTestManager(t, clone)
@@ -454,6 +462,7 @@ func TestPrepareConcurrent(t *testing.T) {
 }
 
 func TestCleanup(t *testing.T) {
+	t.Parallel()
 	requireGit(t)
 	clone, _ := newRepoWithRemote(t)
 	m := newTestManager(t, clone)
@@ -480,6 +489,7 @@ func TestCleanup(t *testing.T) {
 }
 
 func TestCleanupFallbackRemovesBrokenWorktree(t *testing.T) {
+	t.Parallel()
 	requireGit(t)
 	clone, _ := newRepoWithRemote(t)
 	m := newTestManager(t, clone)
@@ -503,6 +513,7 @@ func TestCleanupFallbackRemovesBrokenWorktree(t *testing.T) {
 }
 
 func TestNamedWorktreePath(t *testing.T) {
+	t.Parallel()
 	m := newTestManager(t, t.TempDir())
 	tests := map[string]string{
 		"archive-milestone-2": "archive-milestone-2",
@@ -526,6 +537,7 @@ func TestNamedWorktreePath(t *testing.T) {
 }
 
 func TestPrepareNamedRejectsEmptyName(t *testing.T) {
+	t.Parallel()
 	m := newTestManager(t, t.TempDir())
 	for _, name := range []string{"", "   ", "\t\n"} {
 		if _, err := m.PrepareNamed(context.Background(), name); err == nil {
@@ -545,6 +557,7 @@ func TestPrepareNamedRejectsEmptyName(t *testing.T) {
 }
 
 func TestPrepareNamedAndCleanupNamed(t *testing.T) {
+	t.Parallel()
 	requireGit(t)
 	clone, remote := newRepoWithRemote(t)
 	newHead := pushNewCommitToRemote(t, remote)
@@ -590,6 +603,7 @@ func TestPrepareNamedAndCleanupNamed(t *testing.T) {
 }
 
 func TestPrepareNamedSanitizesName(t *testing.T) {
+	t.Parallel()
 	requireGit(t)
 	clone, _ := newRepoWithRemote(t)
 	m := newTestManager(t, clone)
@@ -681,6 +695,7 @@ func TestPrepareNamedConcurrentWithIssues(t *testing.T) {
 }
 
 func TestPrune(t *testing.T) {
+	t.Parallel()
 	requireGit(t)
 	clone, _ := newRepoWithRemote(t)
 
@@ -704,6 +719,7 @@ func TestPrune(t *testing.T) {
 }
 
 func TestPruneErrorOutsideRepo(t *testing.T) {
+	t.Parallel()
 	requireGit(t)
 	m := newTestManager(t, filepath.Join(t.TempDir(), "missing"))
 	if err := m.Prune(); err == nil {

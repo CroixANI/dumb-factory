@@ -62,6 +62,7 @@ func TestCanceledConflictPreparation(t *testing.T) {
 }
 
 func TestPublishedConflictCleanup(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"ignored output", "commit", "untouched", "edited", "read failure", "startup"} {
 		t.Run(kind, func(t *testing.T) {
 			f := gittest.NewTaskFixture(t)

@@ -28,6 +28,7 @@ func prepareVerifiableBranch(t *testing.T) (*WorktreeManager, string, string, st
 }
 
 func TestVerifyBranchWorktreeAcceptsThePreparedCheckout(t *testing.T) {
+	t.Parallel()
 	m, _, dir, head := prepareVerifiableBranch(t)
 	if err := m.VerifyBranchWorktree(context.Background(), dir, issueWorktreeRepo, verifiedBranch, head); err != nil {
 		t.Fatalf("VerifyBranchWorktree: %v", err)
@@ -38,6 +39,7 @@ func TestVerifyBranchWorktreeAcceptsThePreparedCheckout(t *testing.T) {
 }
 
 func TestVerifyBranchWorktreeAcceptsIgnoredFilesOnlyWhenAllowed(t *testing.T) {
+	t.Parallel()
 	m, clone, dir, head := prepareVerifiableBranch(t)
 	writeTestFile(t, clone, filepath.Join(".git", "info", "exclude"), "node_modules/\n")
 	writeTestFile(t, dir, filepath.Join("node_modules", "dep.js"), "dependency\n")
@@ -51,6 +53,7 @@ func TestVerifyBranchWorktreeAcceptsIgnoredFilesOnlyWhenAllowed(t *testing.T) {
 }
 
 func TestVerifyBranchWorktreeRefusesAnotherState(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		change func(t *testing.T, clone, dir, head string) (string, string, string, string)
