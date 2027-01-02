@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -94,6 +95,25 @@ func preservedRefs(t *testing.T, repo string) []string {
 		return nil
 	}
 	return strings.Split(out, "\n")
+}
+
+func namesWorktree(t *testing.T, repo string, err error, path string) bool {
+	t.Helper()
+	if err == nil {
+		return false
+	}
+	spellings := []string{path}
+	for _, e := range parseWorktreeList(runGit(t, repo, "worktree", "list", "--porcelain")) {
+		if samePath(e.path, path) {
+			spellings = append(spellings, e.path)
+		}
+	}
+	for _, spelling := range spellings {
+		if strings.Contains(err.Error(), strconv.Quote(spelling)) {
+			return true
+		}
+	}
+	return false
 }
 
 func listsWorktree(t *testing.T, repo, path string) bool {
@@ -299,7 +319,7 @@ func TestPrepareVerifiedBranchRefusesBusyBranch(t *testing.T) {
 	first := mustPrepare(t, f.m, "first", repairBranch, f.head)
 	defer releaseQuietly(first)
 	_, err = f.m.PrepareVerifiedBranch(context.Background(), "second", repairBranch, f.head)
-	if !errors.Is(err, ErrBranchBusy) || !strings.Contains(err.Error(), first.Path()) {
+	if !errors.Is(err, ErrBranchBusy) || !namesWorktree(t, f.clone, err, first.Path()) {
 		t.Fatalf("err = %v, want ErrBranchBusy naming %s", err, first.Path())
 	}
 	assertNoPath(t, f.m.NamedWorktreePath("second"))
@@ -468,7 +488,7 @@ func TestReleaseRetainsWorkItCannotProveSafe(t *testing.T) {
 
 			_, err := b.Release()
 			re := retainedOf(t, err)
-			if re.Path != b.Path() || re.Unproven || !strings.Contains(err.Error(), b.Path()) || !strings.Contains(err.Error(), "local ref") {
+			if re.Path != b.Path() || re.Unproven || !namesWorktree(t, f.clone, err, b.Path()) || !strings.Contains(err.Error(), "local ref") {
 				t.Errorf("error is not actionable: %v", err)
 			}
 			if strings.Contains(err.Error(), "git worktree unlock") || strings.Contains(err.Error(), "git worktree remove") {
@@ -1097,7 +1117,7 @@ func TestPrepareVerifiedBranchFindsABranchInTheMiddleOfAnOperation(t *testing.T)
 			writeTestFile(t, gitDir, c.rel, c.content)
 
 			_, err := f.m.PrepareVerifiedBranch(context.Background(), "fix-pr-9", repairBranch, f.head)
-			if !errors.Is(err, ErrBranchBusy) || !strings.Contains(err.Error(), other) {
+			if !errors.Is(err, ErrBranchBusy) || !namesWorktree(t, f.clone, err, other) {
 				t.Fatalf("err = %v, want ErrBranchBusy naming %s", err, other)
 			}
 			if got := refSHA(t, f.clone, "refs/heads/"+repairBranch); got != older {
@@ -1506,7 +1526,7 @@ func TestPrepareBranchNeverAdvancesALeasedBranchInADetachedRebase(t *testing.T) 
 			writeTestFile(t, runGit(t, b.Path(), "rev-parse", "--absolute-git-dir"), c.rel, c.content)
 
 			_, _, err := f.m.PrepareBranch(context.Background(), "second", repairBranch)
-			if !errors.Is(err, ErrBranchBusy) || !strings.Contains(err.Error(), b.Path()) {
+			if !errors.Is(err, ErrBranchBusy) || !namesWorktree(t, f.clone, err, b.Path()) {
 				t.Fatalf("err = %v, want ErrBranchBusy naming %s", err, b.Path())
 			}
 			if got := refSHA(t, f.clone, "refs/heads/"+repairBranch); got != f.head {
@@ -1880,7 +1900,7 @@ func TestABranchReservedByRebaseUpdateRefsIsBusy(t *testing.T) {
 	before := refSHA(t, f.clone, "refs/heads/"+repairBranch)
 
 	_, _, err := f.m.PrepareBranch(context.Background(), "second", repairBranch)
-	if !errors.Is(err, ErrBranchBusy) || !strings.Contains(err.Error(), stack) {
+	if !errors.Is(err, ErrBranchBusy) || !namesWorktree(t, f.clone, err, stack) {
 		t.Fatalf("PrepareBranch = %v, want ErrBranchBusy naming %s", err, stack)
 	}
 	_, err = f.m.PrepareVerifiedBranch(context.Background(), "verified", repairBranch, head)

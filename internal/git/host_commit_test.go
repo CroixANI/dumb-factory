@@ -183,6 +183,42 @@ func TestArchiveEditRetry(t *testing.T) {
 	}
 }
 
+func TestEditSessionAcceptsADataFolderReachedThroughASymlink(t *testing.T) {
+	clone, _ := gittest.NewOriginClone(t)
+	real := t.TempDir()
+	link := filepath.Join(t.TempDir(), "data")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("symbolic links are unavailable: %v", err)
+	}
+	m, err := newWorktreeManager(clone, link, "o", "r", time.Now(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	dir, err := m.Prepare(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	git := func(args ...string) string { return gittest.Git(t, dir, false, args...) }
+	git("remote", "set-url", "origin", "https://github.com/o/r.git")
+	if root := git("rev-parse", "--show-toplevel"); filepath.Clean(root) == dir {
+		t.Fatalf("git reports the symlinked path %q", root)
+	}
+	base := git("rev-parse", "HEAD")
+	session := m.EditSession("o/r", "work/issue-1-", "codex")
+	branch, commit, err := session.Begin(ctx, dir)
+	if err != nil || !strings.HasPrefix(branch, "work/issue-1-") {
+		t.Fatalf("begin %q: %v", branch, err)
+	}
+	gittest.WriteFile(t, dir, "README.md", "edited\n")
+	if err := commit(ctx, []string{"README.md"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if git("rev-parse", "HEAD^") != base || git("status", "--porcelain") != "" {
+		t.Fatal("incorrect commit")
+	}
+}
+
 func TestCleanEditSessionRetainsHiddenPartialWork(t *testing.T) {
 	clone, _ := gittest.NewOriginClone(t)
 	m, err := newWorktreeManager(clone, t.TempDir(), "o", "r", time.Now(), 1)
@@ -316,7 +352,7 @@ func TestUnfinishedMergeWithAnUnchangedTreeIsRefusedAndHeld(t *testing.T) {
 	if err := m.Cleanup(1); !errors.Is(err, ErrWorktreeRetained) {
 		t.Errorf("cleanup = %v", err)
 	}
-	if err := m.Close(); err == nil || !strings.Contains(err.Error(), dir) {
+	if err := m.Close(); !namesWorktree(t, clone, err, dir) {
 		t.Errorf("close = %v", err)
 	}
 	if git("rev-parse", "HEAD") != base || git("rev-parse", "-q", "--verify", "MERGE_HEAD") == "" {

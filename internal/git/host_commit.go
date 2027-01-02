@@ -69,7 +69,7 @@ func (s *EditSession) Begin(ctx context.Context, dir string) (string, func(conte
 	}
 	checker := NewChecker(m.runGit)
 	root, err := checker.VerifyRepository(ctx, dir, repo)
-	if err != nil || filepath.Clean(root) != dir {
+	if err != nil || !samePath(root, dir) {
 		return "", nil, errors.New("unverified edit workspace")
 	}
 	if err = checkEditHooks(ctx, m, dir); err != nil {
@@ -211,7 +211,7 @@ func (s *EditSession) commit(ctx context.Context, files []string, title string) 
 	run := func(args ...string) (string, error) { return m.runGit(ctx, dir, args...) }
 	checker := NewChecker(m.runGit)
 	root, err := checker.VerifyRepository(ctx, dir, repo)
-	if err != nil || filepath.Clean(root) != dir {
+	if err != nil || !samePath(root, dir) {
 		return errors.New("edit workspace identity changed")
 	}
 	if err = s.verifyBase(ctx); err != nil {
