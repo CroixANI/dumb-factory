@@ -35,6 +35,7 @@ func newKnownNames(t *testing.T) (knownNames, time.Time) {
 	k.learn("first", "", newModel)
 	k.learn("first", newModel, newModel)
 	k.learn("first", aliasModel, newModel)
+	k.learn("second", "", newModel)
 	k.learn("second", newModel, newModel)
 	k.learn("second", aliasModel, aliasModel)
 	k.use("first", oldModel)
@@ -115,4 +116,99 @@ func TestNamesOfDifferentModelsGetTheirOwnAttempts(t *testing.T) {
 	}
 	k.use("first", aliasModel)
 	refuse(t, k.PauseCoordinator, onBinary(fixCall(aliasModel), "first"))
+}
+
+func TestVerifiedModelIsKnownByItsOwnName(t *testing.T) {
+	failed := errors.New("exit status 1")
+	headless := func(binary string) PauseCall {
+		call := fixCall(newModel)
+		call.Transport, call.Binary = "headless", binary
+		return call
+	}
+	for name, tc := range map[string]struct {
+		resolved, binary string
+		granted          bool
+	}{
+		"same binary":    {newModel, "first", false},
+		"another binary": {newModel, "second", true},
+		"own full name":  {aliasModel, "first", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, _, _ := newTestCoordinator(t)
+			k := knownNames{c, t}
+			k.learn("first", aliasModel, tc.resolved)
+			k.use("first", oldModel)
+			admit(t, c, reviewCall(oldModel), false).Done(quotaErr(pauseStart.Add(time.Hour)))
+			k.use("first", aliasModel)
+			alias := onBinary(fixCall(aliasModel), "first")
+			p := admit(t, c, alias, true)
+			if !p.ValidFor(tc.resolved) {
+				t.Fatal("the early attempt was withheld")
+			}
+			p.Done(failed)
+			c.SelectModels(map[config.AgentRole]ModelSelection{
+				config.AgentCoder: {Provider: ProviderClaude, Model: newModel, Transport: "headless", Binary: tc.binary},
+			})
+			if !tc.granted {
+				refuse(t, c, headless(tc.binary))
+				k.use("first", aliasModel)
+				refuse(t, c, alias)
+				return
+			}
+			admit(t, c, headless(tc.binary), true).Done(failed)
+			refuse(t, c, headless(tc.binary))
+		})
+	}
+}
+
+func TestKeptAttemptOfTheDefaultCoversOnlyItsVerifiedModel(t *testing.T) {
+	first := onBinary(fixCall(""), "first")
+	kept := func(t *testing.T) knownNames {
+		k, _ := newKnownNames(t)
+		k.use("first", newModel)
+		k.use("first", "")
+		return k
+	}
+	drift := func(k knownNames, model string) *Permit {
+		k.t.Helper()
+		p := admit(k.t, k.PauseCoordinator, first, true)
+		if p.ValidFor(model) || p.Valid() {
+			k.t.Fatalf("the kept attempt admitted %s", model)
+		}
+		return p
+	}
+	t.Run("another model", func(t *testing.T) {
+		k := kept(t)
+		drift(k, thirdModel).Release()
+		refuse(t, k.PauseCoordinator, first, fixCall(thirdModel), reviewCall(thirdModel))
+		k.use("first", newModel)
+		admit(t, k.PauseCoordinator, onBinary(fixCall(newModel), "first"), true).Done(errors.New("exit status 1"))
+		refuse(t, k.PauseCoordinator, onBinary(fixCall(newModel), "first"))
+	})
+	t.Run("another explicit model", func(t *testing.T) {
+		k := kept(t)
+		drift(k, thirdModel).Release()
+		k.use("first", thirdModel)
+		third := onBinary(fixCall(thirdModel), "first")
+		admit(t, k.PauseCoordinator, third, true).Done(errors.New("exit status 1"))
+		refuse(t, k.PauseCoordinator, third)
+	})
+	t.Run("exhausted model keeps the attempt", func(t *testing.T) {
+		k := kept(t)
+		drift(k, oldModel).Release()
+		refuse(t, k.PauseCoordinator, first)
+		k.use("second", "")
+		admit(t, k.PauseCoordinator, onBinary(fixCall(""), "second"), true).Done(errors.New("exit status 1"))
+		refuse(t, k.PauseCoordinator, onBinary(fixCall(""), "second"))
+	})
+	t.Run("renamed while in flight", func(t *testing.T) {
+		k := kept(t)
+		p := admit(t, k.PauseCoordinator, first, true)
+		k.use("first", newModel)
+		if !p.ValidFor(newModel) || p.ValidFor(thirdModel) {
+			t.Fatal("the permit does not keep its verified model")
+		}
+		p.Release()
+		admit(t, k.PauseCoordinator, onBinary(fixCall(newModel), "first"), true).Release()
+	})
 }

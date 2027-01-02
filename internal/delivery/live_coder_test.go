@@ -55,6 +55,7 @@ func runLiveCoder(c testcmd.Command) int {
 		c.Data = []string{"planned"}
 		return retainedCoderPeer(c)
 	}
+	testcmd.Append(c.File("headless-models"), c.Option("--model")+"\n")
 	action := nextLiveAction(c, name)
 	prompt := c.Input()
 	for _, arg := range c.Args {
@@ -75,6 +76,9 @@ func runLiveCoder(c testcmd.Command) int {
 			return strings.TrimSpace(string(out))
 		}
 		git("merge", "-q", "--no-ff", "--no-commit", git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "someone else"))
+	}
+	if action == liveIncomplete {
+		return 1
 	}
 	if action != liveQuota {
 		testcmd.Append(name+".txt", name+"\n")
