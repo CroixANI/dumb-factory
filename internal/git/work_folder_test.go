@@ -336,6 +336,7 @@ func TestWithinComparesFileIdentity(t *testing.T) {
 }
 
 func TestResolveWorkFolderUsesRuntimeRoots(t *testing.T) {
+	t.Parallel()
 	roots := FactoryRuntimeRoots()
 	want := []string{filepath.Join(os.TempDir(), appDirName)}
 	if cache, err := os.UserCacheDir(); err == nil {

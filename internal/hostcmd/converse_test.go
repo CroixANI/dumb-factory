@@ -120,7 +120,7 @@ func TestConverseReportsAMissingProgram(t *testing.T) {
 		t.Error("talked to a program that did not start")
 		return nil
 	}
-	if err := Converse(context.Background(), Options{}, talk, filepath.Join(t.TempDir(), "missing")); !errors.Is(err, fs.ErrNotExist) {
+	if err := Converse(context.Background(), Options{}, talk, filepath.Join(t.TempDir(), "missing.exe")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("err = %v, want fs.ErrNotExist", err)
 	}
 	if err := Converse(context.Background(), Options{}, talk, "dumb-factory-missing-program"); !errors.Is(err, exec.ErrNotFound) {

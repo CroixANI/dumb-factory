@@ -9,6 +9,7 @@ import (
 )
 
 func TestCheckerUncommittedWorkSeesWhatStatusHides(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		change func(t *testing.T, dir string)
 		clean  bool

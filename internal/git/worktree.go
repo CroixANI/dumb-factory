@@ -27,6 +27,8 @@ type WorktreeManager struct {
 	repoDir        string
 	runtimeRoot    string
 	worktreesDir   string
+	worktreesReal  string
+	worktreesID    os.FileInfo
 	runGit         Runner
 	wait           waitFunc
 	cleanupContext func() (context.Context, context.CancelFunc)
@@ -95,11 +97,21 @@ func newWorktreeManager(repoDir, baseDir, owner, repo string, now time.Time, pid
 			return nil, fmt.Errorf("set permissions on %s: %w", dir, err)
 		}
 	}
+	identity, err := os.Lstat(worktrees)
+	if err != nil || !identity.IsDir() {
+		return nil, fmt.Errorf("runtime directory %s is not a directory", worktrees)
+	}
+	resolved, err := filepath.EvalSymlinks(worktrees)
+	if err != nil {
+		return nil, fmt.Errorf("resolve runtime directory %s: %w", worktrees, err)
+	}
 
 	return &WorktreeManager{
 		repoDir:        absRepo,
 		runtimeRoot:    root,
 		worktreesDir:   worktrees,
+		worktreesReal:  resolved,
+		worktreesID:    identity,
 		runGit:         hostcmd.Git,
 		wait:           waitContext,
 		cleanupContext: hostcmd.CleanupContext,

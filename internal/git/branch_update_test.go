@@ -31,6 +31,7 @@ func newBranchUpdate(t *testing.T) (m *WorktreeManager, clone, dev, previous, ma
 }
 
 func TestVerifyBranchUpdate(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		update func(t *testing.T, dev, previous string)
 		want   error
@@ -88,6 +89,7 @@ func TestVerifyBranchUpdate(t *testing.T) {
 }
 
 func TestVerifyBranchUpdateKeepsNewerTrackingRef(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		update    func(t *testing.T, dev string)
 		candidate func(snapshot, live string) string
@@ -161,6 +163,7 @@ func TestVerifyBranchUpdateKeepsNewerTrackingRef(t *testing.T) {
 }
 
 func TestVerifyBranchUpdateAfterTheBranchIsDeleted(t *testing.T) {
+	t.Parallel()
 	m, clone, dev, previous, _ := newBranchUpdate(t)
 	mergeMain(t, dev)
 	updated := gittest.Git(t, dev, false, "rev-parse", "HEAD")
@@ -176,6 +179,7 @@ func TestVerifyBranchUpdateAfterTheBranchIsDeleted(t *testing.T) {
 }
 
 func TestVerifyBranchUpdateLeavesSimilarlyNamedBranches(t *testing.T) {
+	t.Parallel()
 	m, clone, dev, previous, _ := newBranchUpdate(t)
 	moved, deleted := updateBranch+"-backup", updateBranch+"-old"
 	gittest.Git(t, dev, false, "push", "-q", "origin", previous+":refs/heads/"+moved, previous+":refs/heads/"+deleted)
@@ -213,6 +217,7 @@ func TestVerifyBranchUpdateReportsUnreadableCommit(t *testing.T) {
 }
 
 func TestFastForward(t *testing.T) {
+	t.Parallel()
 	m, clone, dev, previous, main := newBranchUpdate(t)
 	gittest.Git(t, dev, false, "merge", "-q", "--no-ff", "--no-edit", "origin/main")
 	gittest.Git(t, dev, false, "push", "-q", "origin", updateBranch)
@@ -236,6 +241,7 @@ func TestFastForward(t *testing.T) {
 }
 
 func TestFastForwardHandlesIgnoredFiles(t *testing.T) {
+	t.Parallel()
 	const tracked, secret = "local.cfg", "local settings\n"
 	for name, tc := range map[string]struct {
 		local               string

@@ -16,6 +16,7 @@ type ConflictMerge struct {
 	ownedSession                               *EditSession
 	manager                                    *WorktreeManager
 	dir, private, repo, branch, trailer, index string
+	root                                       string
 	check                                      MergeCheck
 	files                                      []string
 	mergeable                                  map[string]bool
@@ -204,6 +205,12 @@ func (s *ConflictMerge) identity(ctx context.Context) error {
 	}
 	if err != nil || !samePath(root, s.dir) {
 		return fmt.Errorf("%w: merge workspace changed", ErrUnsafeResolution)
+	}
+	physical := filepath.Clean(filepath.FromSlash(root))
+	if s.root == "" {
+		s.root = physical
+	} else if physical != s.root {
+		return fmt.Errorf("%w: merge workspace moved", ErrUnsafeResolution)
 	}
 	return checkEditHooks(ctx, m, s.dir)
 }

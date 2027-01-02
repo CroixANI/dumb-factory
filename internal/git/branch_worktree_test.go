@@ -8,11 +8,13 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"dumb-factory/internal/git/gittest"
 	"dumb-factory/internal/hostcmd"
 )
 
@@ -24,13 +26,7 @@ const (
 
 func isolateGit(t *testing.T) {
 	t.Helper()
-	requireGit(t)
-	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	t.Setenv("GIT_AUTHOR_NAME", "Test")
-	t.Setenv("GIT_AUTHOR_EMAIL", "test@example.com")
-	t.Setenv("GIT_COMMITTER_NAME", "Test")
-	t.Setenv("GIT_COMMITTER_EMAIL", "test@example.com")
+	gittest.Isolate(t)
 }
 
 func writeTestFile(t *testing.T, dir, rel, content string) {
@@ -96,6 +92,25 @@ func preservedRefs(t *testing.T, repo string) []string {
 	return strings.Split(out, "\n")
 }
 
+func namesWorktree(t *testing.T, repo string, err error, path string) bool {
+	t.Helper()
+	if err == nil {
+		return false
+	}
+	spellings := []string{path}
+	for _, e := range parseWorktreeList(runGit(t, repo, "worktree", "list", "--porcelain")) {
+		if samePath(e.path, path) {
+			spellings = append(spellings, e.path)
+		}
+	}
+	for _, spelling := range spellings {
+		if strings.Contains(err.Error(), strconv.Quote(spelling)) {
+			return true
+		}
+	}
+	return false
+}
+
 func listsWorktree(t *testing.T, repo, path string) bool {
 	t.Helper()
 	for _, e := range parseWorktreeList(runGit(t, repo, "worktree", "list", "--porcelain")) {
@@ -141,12 +156,16 @@ type verifiedFixture struct {
 func newVerifiedFixture(t *testing.T) verifiedFixture {
 	t.Helper()
 	isolateGit(t)
-	clone, remote := newRepoWithRemote(t)
-	head := pushBranchFile(t, remote, repairBranch, tasksFile, tasksOpen)
+	root, head := gittest.FromTemplate(t, "verified", func(t *testing.T, root string) (string, []gittest.Origin) {
+		_, remote := buildRepoWithRemote(t, root)
+		return pushBranchFile(t, remote, repairBranch, tasksFile, tasksOpen), gittest.StandardOrigins
+	})
+	clone, remote := filepath.Join(root, "clone"), filepath.Join(root, "remote.git")
 	return verifiedFixture{clone: clone, remote: remote, head: head, m: newTestManager(t, clone)}
 }
 
 func TestPrepareVerifiedBranchChecksOutExpectedHead(t *testing.T) {
+	t.Parallel()
 	f := newVerifiedFixture(t)
 	b, err := f.m.PrepareVerifiedBranch(context.Background(), "fix-pr-9", repairBranch, strings.ToUpper(f.head))
 	if err != nil {
@@ -192,6 +211,7 @@ func TestPrepareVerifiedBranchChecksOutExpectedHead(t *testing.T) {
 }
 
 func TestPrepareVerifiedBranchMovesLocalBranchOnlyForward(t *testing.T) {
+	t.Parallel()
 	f := newVerifiedFixture(t)
 
 	t.Run("missing", func(t *testing.T) {
@@ -224,6 +244,7 @@ func TestPrepareVerifiedBranchMovesLocalBranchOnlyForward(t *testing.T) {
 }
 
 func TestPrepareVerifiedBranchRefusesAheadAndDiverged(t *testing.T) {
+	t.Parallel()
 	f := newVerifiedFixture(t)
 	runGit(t, f.clone, "fetch", "-q", "origin")
 
@@ -258,6 +279,7 @@ func TestPrepareVerifiedBranchRefusesAheadAndDiverged(t *testing.T) {
 }
 
 func TestPrepareVerifiedBranchRefusesStaleHead(t *testing.T) {
+	t.Parallel()
 	f := newVerifiedFixture(t)
 	runGit(t, f.clone, "fetch", "-q", "origin")
 	runGit(t, f.clone, "branch", repairBranch, f.head)
@@ -282,6 +304,7 @@ func TestPrepareVerifiedBranchRefusesStaleHead(t *testing.T) {
 }
 
 func TestPrepareVerifiedBranchRefusesBusyBranch(t *testing.T) {
+	t.Parallel()
 	f := newVerifiedFixture(t)
 	runGit(t, f.clone, "fetch", "-q", "origin")
 	runGit(t, f.clone, "checkout", "-q", "-b", repairBranch, "main")
@@ -299,13 +322,14 @@ func TestPrepareVerifiedBranchRefusesBusyBranch(t *testing.T) {
 	first := mustPrepare(t, f.m, "first", repairBranch, f.head)
 	defer releaseQuietly(first)
 	_, err = f.m.PrepareVerifiedBranch(context.Background(), "second", repairBranch, f.head)
-	if !errors.Is(err, ErrBranchBusy) || !strings.Contains(err.Error(), first.Path()) {
+	if !errors.Is(err, ErrBranchBusy) || !namesWorktree(t, f.clone, err, first.Path()) {
 		t.Fatalf("err = %v, want ErrBranchBusy naming %s", err, first.Path())
 	}
 	assertNoPath(t, f.m.NamedWorktreePath("second"))
 }
 
 func TestPrepareVerifiedBranchNeverReplacesAnOccupiedPath(t *testing.T) {
+	t.Parallel()
 	f := newVerifiedFixture(t)
 	runGit(t, f.clone, "fetch", "-q", "origin")
 	runGit(t, f.clone, "branch", repairBranch, "main")
@@ -362,6 +386,7 @@ func TestPrepareVerifiedBranchNeverReplacesAnOccupiedPath(t *testing.T) {
 }
 
 func TestPrepareVerifiedBranchRejectsInvalidInput(t *testing.T) {
+	t.Parallel()
 	f := newVerifiedFixture(t)
 	for _, c := range []struct{ name, branch, head string }{
 		{"n", "-x", f.head},
@@ -394,6 +419,7 @@ func TestPrepareVerifiedBranchRejectsInvalidInput(t *testing.T) {
 }
 
 func TestVerifiedBranchKeepsOpenSpecMarksAndLocalWork(t *testing.T) {
+	t.Parallel()
 	f := newVerifiedFixture(t)
 	b := mustPrepare(t, f.m, "fix-pr-9", repairBranch, f.head)
 	ticked := commitIn(t, b.Path(), tasksFile, tasksTicked)
@@ -421,6 +447,7 @@ func TestVerifiedBranchKeepsOpenSpecMarksAndLocalWork(t *testing.T) {
 }
 
 func TestReleaseRetainsWorkItCannotProveSafe(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		work  func(t *testing.T, dir string)
@@ -468,7 +495,7 @@ func TestReleaseRetainsWorkItCannotProveSafe(t *testing.T) {
 
 			_, err := b.Release()
 			re := retainedOf(t, err)
-			if re.Path != b.Path() || re.Unproven || !strings.Contains(err.Error(), b.Path()) || !strings.Contains(err.Error(), "local ref") {
+			if re.Path != b.Path() || re.Unproven || !namesWorktree(t, f.clone, err, b.Path()) || !strings.Contains(err.Error(), "local ref") {
 				t.Errorf("error is not actionable: %v", err)
 			}
 			if strings.Contains(err.Error(), "git worktree unlock") || strings.Contains(err.Error(), "git worktree remove") {
@@ -525,6 +552,7 @@ func TestReleaseRetainsWorkItCannotProveSafe(t *testing.T) {
 }
 
 func TestReleasePreservesUnpublishedCommits(t *testing.T) {
+	t.Parallel()
 	t.Run("clean checkout is removed", func(t *testing.T) {
 		f := newVerifiedFixture(t)
 		b := mustPrepare(t, f.m, "fix-pr-9", repairBranch, f.head)
@@ -585,6 +613,7 @@ func TestReleasePreservesUnpublishedCommits(t *testing.T) {
 }
 
 func TestReleaseRetainsAFolderThatIsNotItsWorktree(t *testing.T) {
+	t.Parallel()
 	f := newVerifiedFixture(t)
 	b := mustPrepare(t, f.m, "fix-pr-9", repairBranch, f.head)
 	runGit(t, f.clone, "worktree", "remove", "-f", "-f", b.Path())
@@ -604,6 +633,7 @@ func TestReleaseRetainsAFolderThatIsNotItsWorktree(t *testing.T) {
 }
 
 func TestReleaseAfterTheDirectoryVanished(t *testing.T) {
+	t.Parallel()
 	f := newVerifiedFixture(t)
 	b := mustPrepare(t, f.m, "fix-pr-9", repairBranch, f.head)
 	fix := commitIn(t, b.Path(), "fix.txt", "fix\n")
@@ -759,6 +789,7 @@ func TestPrepareVerifiedBranchVerifiesTheAttachedBranch(t *testing.T) {
 }
 
 func TestCloseReleasesActiveLeasesAndKeepsRetainedOnes(t *testing.T) {
+	t.Parallel()
 	f := newVerifiedFixture(t)
 	other := pushBranchFile(t, f.remote, "feat/issue-8-y", "y.txt", "y\n")
 
@@ -865,6 +896,7 @@ func TestPrepareVerifiedBranchSlotsRunConcurrently(t *testing.T) {
 }
 
 func TestParseWorktreeList(t *testing.T) {
+	t.Parallel()
 	list := "worktree /repo\nHEAD abc\nbranch refs/heads/main\n\nworktree /w/one\nHEAD def\ndetached\n\nworktree /w/two\r\nbranch refs/heads/feat/x\r\n"
 	got := parseWorktreeList(list)
 	if len(got) != 3 || got[0].branch != "refs/heads/main" || !got[1].detached || got[1].branch != "" ||
@@ -880,6 +912,7 @@ func TestParseWorktreeList(t *testing.T) {
 }
 
 func TestReleaseRetainsIgnoredAndHiddenWork(t *testing.T) {
+	t.Parallel()
 	const secret = "local patch, not in git\n"
 	cases := []struct {
 		name  string
@@ -955,6 +988,7 @@ func TestReleaseRetainsIgnoredAndHiddenWork(t *testing.T) {
 }
 
 func TestProtectedWorktreeIsFoundThroughAnAlias(t *testing.T) {
+	t.Parallel()
 	f := newVerifiedFixture(t)
 	b := mustPrepare(t, f.m, "fix-pr-9", repairBranch, f.head)
 	writeTestFile(t, b.Path(), "work.txt", "in progress\n")
@@ -984,6 +1018,7 @@ func TestProtectedWorktreeIsFoundThroughAnAlias(t *testing.T) {
 }
 
 func TestRemoveTreeExceptRecognizesAliases(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTestFile(t, root, "real/keep/work.txt", "work\n")
 	writeTestFile(t, root, "real/drop.txt", "x\n")
@@ -1080,6 +1115,7 @@ func TestVanishedWorktreeKeepsItsRegisteredDetachedCommit(t *testing.T) {
 }
 
 func TestPrepareVerifiedBranchFindsABranchInTheMiddleOfAnOperation(t *testing.T) {
+	t.Parallel()
 	cases := map[string]struct{ rel, content string }{
 		"rebase":       {"rebase-merge/head-name", "refs/heads/" + repairBranch + "\n"},
 		"patch rebase": {"rebase-apply/head-name", "refs/heads/" + repairBranch + "\n"},
@@ -1097,7 +1133,7 @@ func TestPrepareVerifiedBranchFindsABranchInTheMiddleOfAnOperation(t *testing.T)
 			writeTestFile(t, gitDir, c.rel, c.content)
 
 			_, err := f.m.PrepareVerifiedBranch(context.Background(), "fix-pr-9", repairBranch, f.head)
-			if !errors.Is(err, ErrBranchBusy) || !strings.Contains(err.Error(), other) {
+			if !errors.Is(err, ErrBranchBusy) || !namesWorktree(t, f.clone, err, other) {
 				t.Fatalf("err = %v, want ErrBranchBusy naming %s", err, other)
 			}
 			if got := refSHA(t, f.clone, "refs/heads/"+repairBranch); got != older {
@@ -1156,6 +1192,7 @@ func TestCleanupBudgetStartsAfterTheLockIsHeld(t *testing.T) {
 }
 
 func TestCloseReportsPreservedCommitsOfACleanCheckout(t *testing.T) {
+	t.Parallel()
 	f := newVerifiedFixture(t)
 	b := mustPrepare(t, f.m, "fix-pr-9", repairBranch, f.head)
 	fix := commitIn(t, b.Path(), "fix.txt", "fix\n")
@@ -1253,6 +1290,7 @@ func TestPrepareVerifiedBranchNeverMovesABranchSomeoneJustCheckedOut(t *testing.
 }
 
 func TestPrepareVerifiedBranchRejectsASymbolicBranch(t *testing.T) {
+	t.Parallel()
 	f := newVerifiedFixture(t)
 	runGit(t, f.clone, "fetch", "-q", "origin")
 	main := refSHA(t, f.clone, "refs/heads/main")
@@ -1385,6 +1423,7 @@ func switchedBack(t *testing.T) (verifiedFixture, *BranchWorktree, string) {
 }
 
 func TestUnpublishedDetachedCommitsSurviveSwitchingBack(t *testing.T) {
+	t.Parallel()
 	holds := func(t *testing.T, f verifiedFixture, ref, lost string) {
 		t.Helper()
 		if !strings.HasPrefix(ref, preservedRefPrefix) || refSHA(t, f.clone, ref) != lost {
@@ -1466,6 +1505,7 @@ func TestUnpublishedDetachedCommitsSurviveSwitchingBack(t *testing.T) {
 }
 
 func TestCloseKeepsRetainedWorkAndOnlyReleaseRetries(t *testing.T) {
+	t.Parallel()
 	f := newVerifiedFixture(t)
 	b := mustPrepare(t, f.m, "fix-pr-9", repairBranch, f.head)
 	writeTestFile(t, b.Path(), "scratch.txt", "x\n")
@@ -1491,6 +1531,7 @@ func TestCloseKeepsRetainedWorkAndOnlyReleaseRetries(t *testing.T) {
 }
 
 func TestPrepareBranchNeverAdvancesALeasedBranchInADetachedRebase(t *testing.T) {
+	t.Parallel()
 	cases := map[string]struct{ rel, content string }{
 		"rebase":       {"rebase-merge/head-name", "refs/heads/" + repairBranch + "\n"},
 		"patch rebase": {"rebase-apply/head-name", "refs/heads/" + repairBranch + "\n"},
@@ -1506,7 +1547,7 @@ func TestPrepareBranchNeverAdvancesALeasedBranchInADetachedRebase(t *testing.T) 
 			writeTestFile(t, runGit(t, b.Path(), "rev-parse", "--absolute-git-dir"), c.rel, c.content)
 
 			_, _, err := f.m.PrepareBranch(context.Background(), "second", repairBranch)
-			if !errors.Is(err, ErrBranchBusy) || !strings.Contains(err.Error(), b.Path()) {
+			if !errors.Is(err, ErrBranchBusy) || !namesWorktree(t, f.clone, err, b.Path()) {
 				t.Fatalf("err = %v, want ErrBranchBusy naming %s", err, b.Path())
 			}
 			if got := refSHA(t, f.clone, "refs/heads/"+repairBranch); got != f.head {
@@ -1616,6 +1657,7 @@ func assertReplacementSurvives(t *testing.T, f verifiedFixture, b *BranchWorktre
 }
 
 func TestAnUnlockedReplacementCheckoutSurvivesReleaseAndClose(t *testing.T) {
+	t.Parallel()
 	t.Run("Close", func(t *testing.T) {
 		f := newVerifiedFixture(t)
 		b := mustPrepare(t, f.m, "fix-pr-9", repairBranch, f.head)
@@ -1672,6 +1714,7 @@ func TestReconcileNeverLocksAReplacementRegistration(t *testing.T) {
 }
 
 func TestPrepareBranchIgnoresStaleUnrelatedWorktrees(t *testing.T) {
+	t.Parallel()
 	f := newVerifiedFixture(t)
 	stale := f.m.NamedWorktreePath("unrelated")
 	runGit(t, f.clone, "worktree", "add", "-q", "-b", "unrelated", stale, "main")
@@ -1688,6 +1731,7 @@ func TestPrepareBranchIgnoresStaleUnrelatedWorktrees(t *testing.T) {
 }
 
 func TestPrepareBranchFindsMarkersInAnyRegisteredWorktree(t *testing.T) {
+	t.Parallel()
 	cases := map[string]func(t *testing.T, f verifiedFixture){
 		"attached HEAD (a bisect that outlived its checkout)": func(t *testing.T, f verifiedFixture) {
 			other := f.m.NamedWorktreePath("bisecting")
@@ -1726,6 +1770,7 @@ func TestPrepareBranchFindsMarkersInAnyRegisteredWorktree(t *testing.T) {
 }
 
 func TestLinkedGitDirsResolveARelativeGitdirAgainstItsOwnDirectory(t *testing.T) {
+	t.Parallel()
 	common := filepath.Join(t.TempDir(), "repo", ".git")
 	dir := filepath.Join(common, "worktrees", "wt")
 	writeTestFile(t, dir, "gitdir", filepath.FromSlash("../../../../wt/.git")+"\n")
@@ -1748,6 +1793,7 @@ func TestLinkedGitDirsResolveARelativeGitdirAgainstItsOwnDirectory(t *testing.T)
 }
 
 func TestVerifiedWorktreeWithRelativeGitdirFiles(t *testing.T) {
+	t.Parallel()
 	f := newVerifiedFixture(t)
 	runGit(t, f.clone, "config", "worktree.useRelativePaths", "true")
 	b, err := f.m.PrepareVerifiedBranch(context.Background(), "fix-pr-9", repairBranch, f.head)
@@ -1862,6 +1908,7 @@ func gitMayFail(t *testing.T, dir string, args ...string) error {
 }
 
 func TestABranchReservedByRebaseUpdateRefsIsBusy(t *testing.T) {
+	t.Parallel()
 	f := newVerifiedFixture(t)
 	runGit(t, f.clone, "fetch", "-q", "origin")
 	runGit(t, f.clone, "branch", repairBranch, "refs/remotes/origin/"+repairBranch)
@@ -1880,7 +1927,7 @@ func TestABranchReservedByRebaseUpdateRefsIsBusy(t *testing.T) {
 	before := refSHA(t, f.clone, "refs/heads/"+repairBranch)
 
 	_, _, err := f.m.PrepareBranch(context.Background(), "second", repairBranch)
-	if !errors.Is(err, ErrBranchBusy) || !strings.Contains(err.Error(), stack) {
+	if !errors.Is(err, ErrBranchBusy) || !namesWorktree(t, f.clone, err, stack) {
 		t.Fatalf("PrepareBranch = %v, want ErrBranchBusy naming %s", err, stack)
 	}
 	_, err = f.m.PrepareVerifiedBranch(context.Background(), "verified", repairBranch, head)
@@ -1893,6 +1940,7 @@ func TestABranchReservedByRebaseUpdateRefsIsBusy(t *testing.T) {
 }
 
 func TestACommitOnlyAnOldReflogIdReachesIsPreserved(t *testing.T) {
+	t.Parallel()
 	f, b, lost := switchedBack(t)
 	runGit(t, b.Path(), "reflog", "delete", "HEAD@{1}")
 	if strings.Contains(runGit(t, b.Path(), "reflog", "show", "--format=%H", "HEAD"), lost) {
@@ -1908,6 +1956,7 @@ func TestACommitOnlyAnOldReflogIdReachesIsPreserved(t *testing.T) {
 }
 
 func TestReflogCommitsReadsBothIdsOfEveryEntry(t *testing.T) {
+	t.Parallel()
 	zero := strings.Repeat("0", 40)
 	id := func(c string) string { return strings.Repeat(c, 40) }
 	dir := t.TempDir()
@@ -1934,6 +1983,7 @@ func TestReflogCommitsReadsBothIdsOfEveryEntry(t *testing.T) {
 }
 
 func TestReleaseOfAVanishedWorktreeDoesNotPruneUnrelatedRegistrations(t *testing.T) {
+	t.Parallel()
 	f := newVerifiedFixture(t)
 	b := mustPrepare(t, f.m, "fix-pr-9", repairBranch, f.head)
 	other := f.m.NamedWorktreePath("unrelated")
@@ -1965,6 +2015,7 @@ func TestReleaseOfAVanishedWorktreeDoesNotPruneUnrelatedRegistrations(t *testing
 }
 
 func TestCloseWithoutPruneKeepsUnrelatedMissingRegistration(t *testing.T) {
+	t.Parallel()
 	f := newVerifiedFixture(t)
 	b := mustPrepare(t, f.m, "fix-pr-9", repairBranch, f.head)
 	other := filepath.Join(t.TempDir(), "unrelated")
@@ -1991,6 +2042,7 @@ func TestCloseWithoutPruneKeepsUnrelatedMissingRegistration(t *testing.T) {
 }
 
 func TestCloseDoesNotPruneWhileACheckoutIsKept(t *testing.T) {
+	t.Parallel()
 	f := newVerifiedFixture(t)
 	b := mustPrepare(t, f.m, "fix-pr-9", repairBranch, f.head)
 	replaceCheckout(t, f, b)
@@ -2270,6 +2322,7 @@ func TestAFailedListIsRetainedAsUnproven(t *testing.T) {
 }
 
 func TestAProtectedPathIsCheckedEvenWhenItsDirectoryIsMissing(t *testing.T) {
+	t.Parallel()
 	f := newVerifiedFixture(t)
 	pushBranchFile(t, f.remote, "feat/issue-8-y", "y.txt", "y\n")
 	b := mustPrepare(t, f.m, "fix-pr-9", repairBranch, f.head)
@@ -2297,6 +2350,7 @@ func TestAProtectedPathIsCheckedEvenWhenItsDirectoryIsMissing(t *testing.T) {
 }
 
 func TestRetainKeepsACleanCheckoutThroughClose(t *testing.T) {
+	t.Parallel()
 	f := newVerifiedFixture(t)
 	b := mustPrepare(t, f.m, "fix-pr-9", repairBranch, f.head)
 

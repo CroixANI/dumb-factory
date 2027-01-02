@@ -20,7 +20,22 @@ func TestMain(m *testing.M) {
 	if code, hook := RunPreservedPushHook(); hook {
 		os.Exit(code)
 	}
-	os.Exit(m.Run())
+	if err := gittest.IsolateProcess(); err != nil {
+		os.Exit(2)
+	}
+	if err := gittest.DisableAutomaticMaintenance(); err != nil {
+		os.Exit(2)
+	}
+	templates, err := os.MkdirTemp("", "git-templates-")
+	if err != nil {
+		os.Exit(2)
+	}
+	gittest.UseTemplates(templates)
+	code := m.Run()
+	if err := os.RemoveAll(templates); err != nil && code == 0 {
+		code = 1
+	}
+	os.Exit(code)
 }
 
 func TestNativePreservedPushHook(t *testing.T) {

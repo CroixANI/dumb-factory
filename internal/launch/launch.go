@@ -125,11 +125,26 @@ func Start(ctx context.Context, process Process) error {
 }
 
 func StartSession(ctx context.Context, process Process) error {
-	err := Admit(ctx, process.Start)
-	if process.Command().Process != nil {
+	err := Admit(ctx, func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return process.Start()
+	})
+	cmd := process.Command()
+	if cmd.Process != nil {
 		Started(ctx)
+	} else if err != nil {
+		releaseUnstarted(cmd, err)
 	}
 	return err
+}
+
+func releaseUnstarted(cmd *exec.Cmd, err error) {
+	if cmd.Err == nil {
+		cmd.Err = err
+	}
+	_ = cmd.Start()
 }
 
 func Started(ctx context.Context) {

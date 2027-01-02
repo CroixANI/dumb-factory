@@ -13,6 +13,7 @@ import (
 )
 
 func TestLinkedWorktrees(t *testing.T) {
+	t.Parallel()
 	gittest.Isolate(t)
 	root := t.TempDir()
 	main := filepath.Join(root, "main")
@@ -73,6 +74,7 @@ func sameDir(t *testing.T, want string) func(string) bool {
 }
 
 func TestInLinkedWorktree(t *testing.T) {
+	t.Parallel()
 	gittest.Isolate(t)
 	root := t.TempDir()
 	main := filepath.Join(root, "main")

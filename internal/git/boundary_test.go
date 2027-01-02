@@ -7,6 +7,7 @@ import (
 )
 
 func TestDependencyDirection(t *testing.T) {
+	t.Parallel()
 	testdeps.AllowInternalImports(t,
 		"dumb-factory/internal/config",
 		"dumb-factory/internal/folderpath",

@@ -118,6 +118,10 @@ func (a AgentConfig) validateTransport(role string) error {
 		if a.EffectiveProvider() == ProviderAntigravity {
 			return nil
 		}
+	case "app-server":
+		if role == string(AgentReviewer) && a.EffectiveProvider() == ProviderCodex {
+			return nil
+		}
 	}
 	return fmt.Errorf("unsupported %s transport %q for provider %q", role, a.Transport, a.EffectiveProvider())
 }

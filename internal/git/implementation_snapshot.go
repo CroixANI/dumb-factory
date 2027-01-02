@@ -53,7 +53,7 @@ func (s *EditSession) retrySnapshot(ctx context.Context, dir string, published V
 		return ImplementationSnapshot{}, errors.New("retained edit checkout registration changed")
 	}
 	root, err := NewChecker(implementationRead).VerifyRepository(ctx, dir, s.repo)
-	if err != nil || !samePath(root, dir) {
+	if err != nil || !m.managedRoot(root, dir) {
 		return ImplementationSnapshot{}, errors.New("retained edit checkout identity changed")
 	}
 	if err := s.verifyBaseWith(ctx, implementationRead); err != nil {

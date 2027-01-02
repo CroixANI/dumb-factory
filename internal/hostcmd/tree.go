@@ -12,11 +12,12 @@ const survivorPoll = 10 * time.Millisecond
 var ErrSurvivors = errors.New("processes survived the process tree termination")
 
 type ProcessTree struct {
-	cmd     *exec.Cmd
-	mu      sync.Mutex
-	job     processJob
-	started bool
-	killed  bool
+	cmd          *exec.Cmd
+	mu           sync.Mutex
+	job          processJob
+	started      bool
+	killed       bool
+	beforeAttach func()
 }
 
 func NewProcessTree(cmd *exec.Cmd) *ProcessTree {
@@ -35,9 +36,13 @@ func (t *ProcessTree) Start() error {
 	if err != nil {
 		return err
 	}
+	startSuspended(t.cmd)
 	if err := t.cmd.Start(); err != nil {
 		job.close()
 		return err
+	}
+	if t.beforeAttach != nil {
+		t.beforeAttach()
 	}
 	if err := t.attach(job); err != nil {
 		job.close()
