@@ -14,6 +14,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
 )
 
@@ -53,6 +54,8 @@ type Attempt struct {
 	Child      string
 	Scope      store.AttemptScope
 	Settings   Settings
+	OnProgress runner.ProgressFunc
+	OnReport   func(Report)
 }
 
 func startAttempt(ctx context.Context, a Attempt) (*server, *store.Attempt, error) {

@@ -48,6 +48,24 @@ func settleActiveStep(prev, next *RunSummary) {
 }
 
 func carryActiveObservations(a, p *Step) {
+	if a.Codex == nil {
+		carryActiveUsage(a, p)
+	}
+	if a.StartedAt == nil {
+		a.StartedAt = utcPtr(p.StartedAt)
+	}
+	if a.Provider == "" {
+		a.Provider = p.Provider
+	}
+	if a.Model == "" {
+		a.Model = p.Model
+	}
+	if a.Settings == nil {
+		a.Settings = clonePtr(p.Settings)
+	}
+}
+
+func carryActiveUsage(a, p *Step) {
 	for _, pair := range []struct{ dst, src **int64 }{
 		{&a.InputTokens, &p.InputTokens},
 		{&a.OutputTokens, &p.OutputTokens},
@@ -65,18 +83,10 @@ func carryActiveObservations(a, p *Step) {
 	if a.CostUSD == nil {
 		a.CostUSD = clonePtr(p.CostUSD)
 	}
-	if a.StartedAt == nil {
-		a.StartedAt = utcPtr(p.StartedAt)
-	}
-	if a.Provider == "" {
-		a.Provider = p.Provider
-	}
-	if a.Model == "" {
-		a.Model = p.Model
-	}
-	if a.Settings == nil {
-		a.Settings = clonePtr(p.Settings)
-	}
+}
+
+func startsExecution(prev, next *Step) bool {
+	return next != nil && (prev == nil || prev.ExecutionID != next.ExecutionID)
 }
 
 func hasExecution(steps []Step, id string) bool {

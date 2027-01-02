@@ -79,6 +79,7 @@ func submittedTurn(f *turnFrames) []any {
 }
 
 type canceledTurn struct {
+	report  Report
 	turn    Turn
 	err     error
 	elapsed time.Duration
@@ -98,7 +99,7 @@ func cancelAtMarker(t *testing.T, a Attempt, prompt string, prepare func(*sessio
 	result := make(chan canceledTurn, 1)
 	go func() {
 		turn, err := s.runTurn(ctx, prompt)
-		result <- canceledTurn{turn: turn, err: err}
+		result <- canceledTurn{turn: turn, err: err, report: s.rec.finish(err)}
 	}()
 	testcmd.AwaitFile(t, peerFile(a, markerFile))
 	testcmd.AwaitHeartbeat(t, peerFile(a, heartbeatFile))
@@ -133,15 +134,28 @@ func assertStopped(t *testing.T, got canceledTurn, forced bool) {
 
 func TestCancellationRevokesTheResultAndInterruptsTheTurn(t *testing.T) {
 	for name, tc := range map[string]struct {
-		after  func(*testing.T, *turnFrames) []any
-		forced bool
+		earlyUsage bool
+		wantUsage  bool
+		after      func(*testing.T, *turnFrames) []any
+		forced     bool
 	}{
 		"acknowledged interrupt": {
 			after: func(t *testing.T, f *turnFrames) []any {
 				return []any{directive(probeDirective), acknowledgement(), interrupted(t, f)}
 			},
 		},
+		"higher usage after interruption": {
+			earlyUsage: true, wantUsage: true,
+			after: func(t *testing.T, f *turnFrames) []any {
+				foreign := usageFrame(t, f, `{"inputTokens":999}`)
+				params(foreign)["turnId"] = "other"
+				other := usageFrame(t, f, `{"inputTokens":999}`)
+				params(other)["threadId"] = "other"
+				return []any{directive(probeDirective), acknowledgement(), f.usage, foreign, other, interrupted(t, f)}
+			},
+		},
 		"late success": {
+			wantUsage: true,
 			after: func(_ *testing.T, f *turnFrames) []any {
 				return []any{directive(probeDirective), acknowledgement(), f.usage, f.completed}
 			},
@@ -156,10 +170,16 @@ func TestCancellationRevokesTheResultAndInterruptsTheTurn(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			a, root := turnAttempt(t, func(r *threadReply, f *turnFrames) {
 				f.frames = submittedTurn(f)
+				if tc.earlyUsage {
+					f.frames = append([]any{usageFrame(t, f, `{"inputTokens":40,"totalTokens":45}`)}, f.frames...)
+				}
 				r.after = [][]any{tc.after(t, f)}
 			})
 			got := cancelAtMarker(t, a, fixturePrompt(t), nil)
 			assertStopped(t, got, tc.forced)
+			if tc.wantUsage && (!sameCount(got.report.Metrics.InputTokens, tokens(100)) || !sameCount(got.report.Attempt.TotalTokens, tokens(120))) {
+				t.Errorf("usage after interrupt = %+v, total %v", got.report.Metrics, got.report.Attempt.TotalTokens)
+			}
 			if request := lastRequest(t, a); !codexpeer.SameJSON([]byte(request), []byte(interruptFrame)) {
 				t.Errorf("last request = %s, want %s", request, interruptFrame)
 			}

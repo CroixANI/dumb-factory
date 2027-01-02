@@ -17,6 +17,7 @@ import (
 	"dumb-factory/internal/launch"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/runner/acp"
+	"dumb-factory/internal/runner/codex"
 	"dumb-factory/internal/shutdown"
 	"dumb-factory/internal/store"
 )
@@ -44,6 +45,8 @@ const (
 )
 
 const maxStepSummaryBytes = 512
+
+const transportAppServer = "app-server"
 
 type stepKind struct {
 	stage   store.Stage
@@ -524,6 +527,18 @@ func (tr *runTrace) progress(note string, turn int) {
 	}
 }
 
+func (tr *runTrace) stepProgress(sr *stepRun, note string, turn int) {
+	if tr == nil || sr == nil {
+		return
+	}
+	tr.mu.Lock()
+	id, current := tr.sum.RunID, !tr.finished && !sr.finished && tr.active == sr
+	tr.mu.Unlock()
+	if current {
+		tr.t.w.StepProgress(id, sr.kind.stageID, sr.attempt, note, turn)
+	}
+}
+
 func (tr *runTrace) noteProvider(provider string) {
 	if tr == nil || provider == "" {
 		return
@@ -555,6 +570,7 @@ type stepRun struct {
 	attempt  int
 	wait     time.Duration
 	started  time.Time
+	observed stepOutcome
 }
 
 func (tr *runTrace) startStep(kind stepKind, provider, model string, round int, settings *store.AgentSettings) *stepRun {
@@ -644,6 +660,7 @@ type stepOutcome struct {
 	logFile string
 	metrics runner.Metrics
 	acp     *store.ACPAttempt
+	codex   *store.CodexAttempt
 }
 
 func (sr *stepRun) completedStep(blueprint string, end time.Time, out stepOutcome) store.Step {
@@ -651,13 +668,18 @@ func (sr *stepRun) completedStep(blueprint string, end time.Time, out stepOutcom
 	finished := end
 	step.FinishedAt = &finished
 	step.DurationMS = max(end.Sub(sr.started).Milliseconds(), 0)
+	step.Status = out.status
+	step.LogFile = out.logFile
+	step.Summary = truncateText(out.summary, maxStepSummaryBytes)
+	out.measure(&step)
+	return step
+}
+
+func (out stepOutcome) measure(step *store.Step) {
 	step.NumTurns = out.metrics.NumTurns
 	step.InputTokens = out.metrics.InputTokens
 	step.OutputTokens = out.metrics.OutputTokens
 	step.CostUSD = out.metrics.CostUSD
-	step.Status = out.status
-	step.LogFile = out.logFile
-	step.Summary = truncateText(out.summary, maxStepSummaryBytes)
 	step.CacheReadTokens = out.metrics.CacheReadTokens
 	step.CacheWriteTokens = out.metrics.CacheWriteTokens
 	step.ReasoningTokens = out.metrics.ReasoningTokens
@@ -669,7 +691,10 @@ func (sr *stepRun) completedStep(blueprint string, end time.Time, out stepOutcom
 		step.Transport = "acp"
 		step.ACP = out.acp
 	}
-	return step
+	if out.codex != nil {
+		step.Transport = transportAppServer
+		step.Codex = out.codex.Clone()
+	}
 }
 
 func (tr *runTrace) finishStep(sr *stepRun, out stepOutcome) {
@@ -707,9 +732,32 @@ func (tr *runTrace) stepModel(sr *stepRun, model string) {
 	}
 }
 
+func (tr *runTrace) observeStep(sr *stepRun, model string, observed stepOutcome) {
+	if tr == nil || sr == nil {
+		return
+	}
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	if tr.finished || sr.finished {
+		return
+	}
+	if model != "" {
+		sr.model = model
+	}
+	sr.observed = observed
+	if tr.active == sr {
+		active := sr.activeStep(tr.blueprint)
+		observed.measure(&active)
+		tr.sum.ActiveStep = &active
+		tr.send(nil)
+	}
+}
+
 func (tr *runTrace) interruptActiveLocked(end time.Time) {
 	if sr := tr.active; sr != nil && !sr.finished {
-		tr.completeStepLocked(sr, end, stepOutcome{status: store.StepStatusInterrupted})
+		out := sr.observed
+		out.status = store.StepStatusInterrupted
+		tr.completeStepLocked(sr, end, out)
 	}
 }
 
@@ -948,7 +996,7 @@ func tracedCoderRun(ctx context.Context, c runner.Coder, role, provider, prompt,
 	if subprocess {
 		ctx, step = tr.startStepAtLaunch(ctx, kind, provider, sc.Model, round, &store.AgentSettings{Model: sc.Model, Effort: sc.Effort})
 		cc := *sc
-		cc.OnProgress = func(p runner.Progress) { tr.progress(p.Label, p.Turn) }
+		cc.OnProgress = func(p runner.Progress) { tr.stepProgress(step(nil), p.Label, p.Turn) }
 		cc.OnLimits = tr.t.recordLimits
 		c = &cc
 	} else {
@@ -978,7 +1026,7 @@ func tracedReviewerRun(ctx context.Context, r runner.Reviewer, provider, prompt,
 	if sr, ok := r.(*runner.SubprocessReviewer); ok {
 		ctx, step = tr.startStepAtLaunch(ctx, stepReview, provider, sr.Model, roundFrom(ctx), &store.AgentSettings{Model: sr.Model, Effort: sr.Effort})
 		rc := *sr
-		rc.OnProgress = func(p runner.Progress) { tr.progress(p.Label, p.Turn) }
+		rc.OnProgress = func(p runner.Progress) { tr.stepProgress(step(nil), p.Label, p.Turn) }
 		rc.OnLimits = tr.t.recordLimits
 		r = &rc
 	} else {
@@ -1025,6 +1073,37 @@ func (p preparedReview) reviewACP(ctx context.Context, g *providerGate, runtimeR
 		return err
 	})
 	return result, err
+}
+
+type codexRun func(context.Context, codex.Attempt, string) (codex.Turn, codex.Report, error)
+
+func tracedCodexAttempt(ctx context.Context, kind stepKind, a codex.Attempt, prompt string, run codexRun) (codex.Turn, error) {
+	tr := traceFrom(ctx)
+	settings := &store.AgentSettings{Model: a.Settings.Model, Effort: a.Settings.Effort}
+	ctx, step := tr.startStepAtLaunch(ctx, kind, runner.ProviderCodex, "", roundFrom(ctx), settings)
+	a.OnProgress = func(p runner.Progress) { tr.stepProgress(step(nil), p.Label, p.Turn) }
+	a.OnReport = func(r codex.Report) {
+		tr.observeStep(step(nil), r.Model, stepOutcome{metrics: r.Metrics, codex: &r.Attempt})
+	}
+	turn, report, err := run(ctx, a, prompt)
+	out := stepOutcome{status: outcomeStatus(err), metrics: report.Metrics, codex: &report.Attempt}
+	if err == nil {
+		out.status = submissionStatus(turn.Submission)
+	}
+	started := step(err)
+	tr.stepModel(started, report.Model)
+	tr.finishStep(started, out)
+	return turn, err
+}
+
+func submissionStatus(s runner.Submission) string {
+	switch {
+	case s.Review != nil:
+		return s.Review.Verdict
+	case s.Coder != nil:
+		return s.Coder.Status
+	}
+	return ""
 }
 
 func truncateText(s string, n int) string {
