@@ -45,7 +45,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest]
+        os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -57,20 +57,7 @@ jobs:
           cache-dependency-path: |
             go.mod
             .github/workflows/nightly.yml
-      - name: Diagnostic descendant tests
-        shell: bash
-        run: |
-          tests='^TestRun(FailsWhenADescendantKeepsTheOutputOpen|StopsEveryDescendantWhenOneKeepsTheOutputOpen)$'
-          go test -count=10 -v -run "$tests" ./internal/repocmd/ 2>&1 | tee "$RUNNER_TEMP/fixed.log" || true
-          git fetch -q --depth=1 origin main
-          git checkout FETCH_HEAD -- internal/repocmd/repocmd.go
-          git diff --stat HEAD
-          go test -count=5 -v -run "$tests" ./internal/repocmd/ 2>&1 | tee "$RUNNER_TEMP/baseline.log" || true
-          echo "fixed: pass $(grep -c -- '^--- PASS' "$RUNNER_TEMP/fixed.log") fail $(grep -c -- '^--- FAIL' "$RUNNER_TEMP/fixed.log")"
-          echo "baseline: pass $(grep -c -- '^--- PASS' "$RUNNER_TEMP/baseline.log") fail $(grep -c -- '^--- FAIL' "$RUNNER_TEMP/baseline.log")"
-          git checkout HEAD -- internal/repocmd/repocmd.go
       - name: Full suite
-        if: false
         shell: bash
         run: |
           log="$RUNNER_TEMP/full-suite.log"
