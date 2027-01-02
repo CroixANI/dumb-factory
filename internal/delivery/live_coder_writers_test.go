@@ -35,23 +35,34 @@ func startLateWriter(c testcmd.Command) {
 	child.Stdout, child.Stderr = os.Stdout, os.Stderr
 	testcmd.Must(child.Start())
 	testcmd.Must(child.Process.Release())
+	waitForWriterFile(c.File("writer"))
+	waitForWriterFile(c.File("allow-coder-exit"))
+}
+
+func waitForWriterFile(path string) {
+	for deadline := time.Now().Add(time.Minute); !testcmd.Exists(path); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			panic("timed out waiting for " + path)
+		}
+	}
 }
 
 func runLateWriter(c testcmd.Command) int {
 	testcmd.Write(c.File("writer"), "")
-	for deadline := time.Now().Add(time.Minute); !testcmd.Exists(c.File("release")); time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			return 1
-		}
-	}
+	waitForWriterFile(c.File("release"))
 	testcmd.Write(c.Arg(1), "late\n")
 	testcmd.Write(c.File("late"), "")
 	return 0
 }
 
 func (c *liveCoder) planWriter(before ...string) {
+	c.gate.coderWaitDelay = 200 * time.Millisecond
 	c.plan("claude", append(before, liveWriterQuota)...)
 	c.t.Cleanup(c.releaseWriter)
+}
+
+func (c *liveCoder) allowCoderExit() {
+	testcmd.Write(filepath.Join(c.bin, "allow-coder-exit"), "")
 }
 
 func (c *liveCoder) releaseWriter() {
@@ -69,6 +80,7 @@ func (c *liveCoder) switchWhileWriterRuns() {
 	c.t.Helper()
 	testcmd.AwaitFile(c.t, filepath.Join(c.bin, "writer"))
 	c.use("codex", "", "")
+	c.allowCoderExit()
 }
 
 func (c *liveCoder) lateState(dir string) string {
@@ -201,6 +213,7 @@ func TestHeadlessArchiveCoderWithARunningChildKeepsTheCheckout(t *testing.T) {
 	t.Run("Feature archive", func(t *testing.T) {
 		a := newLiveArchive(t)
 		a.planWriter()
+		a.allowCoderExit()
 		t.Setenv("FIXTURE_BRANCH", github.FeatureArchiveBranchName(9))
 		_, err := a.runner.runFeature(context.Background(), FeatureArchiveAssignment{
 			Feature: 9, Changes: []string{"alpha"},
@@ -235,6 +248,7 @@ func TestHeadlessCIRepairCoderWithARunningChildKeepsTheCheckout(t *testing.T) {
 func TestStoppedImplementationWithARunningChildKeepsTheCheckout(t *testing.T) {
 	l := newLiveIssue(t, config.AgentConfig{Provider: "claude"})
 	l.planWriter()
+	l.allowCoderExit()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	l.w.logger = slog.New(loggedHook{Handler: l.w.logger.Handler(), message: "coder quota reached", run: cancel})

@@ -64,6 +64,7 @@ type harnessInvocation struct {
 	binary    string
 	args      []string
 	agyStream bool
+	waitDelay time.Duration
 	outPath   string
 	tempDir   string
 }
@@ -201,7 +202,10 @@ func harnessCommand(ctx context.Context, inv *harnessInvocation, prompt, workDir
 		cmd.Stdin = strings.NewReader(prompt)
 	}
 	cmd.Dir = workDir
-	cmd.WaitDelay = hostcmd.DefaultWaitDelay
+	cmd.WaitDelay = inv.waitDelay
+	if cmd.WaitDelay <= 0 {
+		cmd.WaitDelay = hostcmd.DefaultWaitDelay
+	}
 	return hostcmd.NewProcessTree(cmd)
 }
 

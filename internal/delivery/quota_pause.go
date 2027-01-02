@@ -38,6 +38,7 @@ type providerGate struct {
 	provider         string
 	logger           *slog.Logger
 	clock            runner.Clock
+	coderWaitDelay   time.Duration
 	observe          runner.PauseObserver
 
 	mu        sync.Mutex
@@ -324,6 +325,14 @@ func (r gatedReviewer) Review(ctx context.Context, prompt, workDir string) (*run
 		return err
 	})
 	return resp, err
+}
+
+func (g *providerGate) newSubprocessCoder(agent config.AgentConfig, opts runner.SubprocessOptions) *runner.SubprocessCoder {
+	coder := runner.NewSubprocessCoder(agent, opts)
+	if g != nil {
+		coder.WaitDelay = g.coderWaitDelay
+	}
+	return coder
 }
 
 func (g *providerGate) gateCoder(c *runner.SubprocessCoder, role string) runner.Coder {

@@ -60,6 +60,7 @@ type SubprocessCoder struct {
 	Logger         *slog.Logger
 	SuppressStderr bool
 	Timeout        time.Duration
+	WaitDelay      time.Duration
 	OnProgress     ProgressFunc
 	OnLimits       LimitsFunc
 
@@ -97,7 +98,7 @@ func (s *SubprocessCoder) buildInvocation(workDir string) (*harnessInvocation, e
 	if !config.IsSupportedProvider(provider) {
 		return nil, fmt.Errorf("unsupported coder provider %q (expected claude, antigravity/agy or codex)", provider)
 	}
-	inv := &harnessInvocation{provider: provider, binary: settings.Binary}
+	inv := &harnessInvocation{provider: provider, binary: settings.Binary, waitDelay: s.WaitDelay}
 
 	switch provider {
 	case ProviderClaude:

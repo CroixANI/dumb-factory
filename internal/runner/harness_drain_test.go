@@ -18,6 +18,26 @@ import (
 
 const reviewApproveJSON = `{"type":"result","subtype":"success","is_error":false,"structured_output":{"verdict":"approve","summary":"ok","comments":[]}}`
 
+func TestCoderCommandWaitDelay(t *testing.T) {
+	for _, tc := range []struct {
+		delay, want time.Duration
+	}{
+		{0, hostcmd.DefaultWaitDelay},
+		{-time.Second, hostcmd.DefaultWaitDelay},
+		{200 * time.Millisecond, 200 * time.Millisecond},
+	} {
+		coder := &SubprocessCoder{Provider: ProviderClaude, WaitDelay: tc.delay}
+		inv, err := coder.buildInvocation(".")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := harnessCommand(context.Background(), inv, "", ".").Command()
+		if cmd.WaitDelay != tc.want {
+			t.Errorf("coder wait delay %v gave %v, want %v", tc.delay, cmd.WaitDelay, tc.want)
+		}
+	}
+}
+
 func harnessCommandWithShortWait(ctx context.Context, inv *harnessInvocation, prompt, workDir string) *hostcmd.ProcessTree {
 	tree := harnessCommand(ctx, inv, prompt, workDir)
 	tree.Command().WaitDelay = 200 * time.Millisecond
