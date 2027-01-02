@@ -2,9 +2,11 @@ package gittest
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -27,6 +29,24 @@ func Isolate(t *testing.T) {
 	t.Setenv("GIT_AUTHOR_EMAIL", "test@example.com")
 	t.Setenv("GIT_COMMITTER_NAME", "Test")
 	t.Setenv("GIT_COMMITTER_EMAIL", "test@example.com")
+}
+
+func DisableAutomaticMaintenance() error {
+	count := 0
+	if value := os.Getenv("GIT_CONFIG_COUNT"); value != "" {
+		n, err := strconv.Atoi(value)
+		if err != nil || n < 0 {
+			return fmt.Errorf("invalid GIT_CONFIG_COUNT %q", value)
+		}
+		count = n
+	}
+	index := strconv.Itoa(count)
+	for _, kv := range [][2]string{{"GIT_CONFIG_KEY_" + index, "maintenance.auto"}, {"GIT_CONFIG_VALUE_" + index, "false"}, {"GIT_CONFIG_COUNT", strconv.Itoa(count + 1)}} {
+		if err := os.Setenv(kv[0], kv[1]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func Git(t *testing.T, dir string, allowFail bool, args ...string) string {
@@ -86,7 +106,15 @@ func NewTaskFixture(t *testing.T) TaskFixture {
 func NewTaskFixtureAt(t *testing.T, checklist string) TaskFixture {
 	t.Helper()
 	Isolate(t)
-	dir := t.TempDir()
+	dir, f := FromTemplate(t, "tasks-"+strings.ReplaceAll(checklist, "/", "-"), func(t *testing.T, root string) (TaskFixture, []Origin) {
+		return buildTaskFixture(t, root, checklist), nil
+	})
+	f.Dir = dir
+	return f
+}
+
+func buildTaskFixture(t *testing.T, dir, checklist string) TaskFixture {
+	t.Helper()
 	Git(t, dir, false, "init", "-q", "-b", "main")
 	WriteFile(t, dir, checklist, Tasks())
 	WriteFile(t, dir, UnchangedTasksPath, Tasks("3.5"))
@@ -118,10 +146,15 @@ func (f TaskFixture) Resolve(t *testing.T, resolved string) string {
 func NewOriginClone(t *testing.T) (clone, remote string) {
 	t.Helper()
 	Isolate(t)
-	root := t.TempDir()
+	root, _ := FromTemplate(t, "origin-clone", buildOriginClone)
+	return filepath.Join(root, "clone"), filepath.Join(root, "remote.git")
+}
+
+func buildOriginClone(t *testing.T, root string) (struct{}, []Origin) {
+	t.Helper()
 	seed := filepath.Join(root, "seed")
-	remote = filepath.Join(root, "remote.git")
-	clone = filepath.Join(root, "clone")
+	remote := filepath.Join(root, "remote.git")
+	clone := filepath.Join(root, "clone")
 	if err := os.Mkdir(seed, 0o750); err != nil {
 		t.Fatal(err)
 	}
@@ -130,8 +163,10 @@ func NewOriginClone(t *testing.T) (clone, remote string) {
 	CommitAll(t, seed, "initial")
 	Git(t, root, false, "clone", "-q", "--bare", seed, remote)
 	Git(t, root, false, "clone", "-q", remote, clone)
-	return clone, remote
+	return struct{}{}, StandardOrigins
 }
+
+var StandardOrigins = []Origin{{Repo: "remote.git", URL: "seed"}, {Repo: filepath.Join("clone", ".git"), URL: "remote.git"}}
 
 func AdvanceOrigin(t *testing.T, remote string) string {
 	t.Helper()

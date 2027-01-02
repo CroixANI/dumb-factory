@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"dumb-factory/internal/git/gittest"
 	"dumb-factory/internal/hostcmd"
 )
 
@@ -161,8 +162,11 @@ type verifiedFixture struct {
 func newVerifiedFixture(t *testing.T) verifiedFixture {
 	t.Helper()
 	isolateGit(t)
-	clone, remote := newRepoWithRemote(t)
-	head := pushBranchFile(t, remote, repairBranch, tasksFile, tasksOpen)
+	root, head := gittest.FromTemplate(t, "verified", func(t *testing.T, root string) (string, []gittest.Origin) {
+		_, remote := buildRepoWithRemote(t, root)
+		return pushBranchFile(t, remote, repairBranch, tasksFile, tasksOpen), gittest.StandardOrigins
+	})
+	clone, remote := filepath.Join(root, "clone"), filepath.Join(root, "remote.git")
 	return verifiedFixture{clone: clone, remote: remote, head: head, m: newTestManager(t, clone)}
 }
 

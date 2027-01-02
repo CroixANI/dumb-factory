@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"dumb-factory/internal/git/gittest"
 )
 
 func testGitEnv() []string {
@@ -62,7 +64,15 @@ func newLocalRepo(t *testing.T, dir string) {
 
 func newRepoWithRemote(t *testing.T) (clone, remote string) {
 	t.Helper()
-	root := t.TempDir()
+	root, _ := gittest.FromTemplate(t, "repo-with-remote", func(t *testing.T, root string) (struct{}, []gittest.Origin) {
+		buildRepoWithRemote(t, root)
+		return struct{}{}, gittest.StandardOrigins
+	})
+	return filepath.Join(root, "clone"), filepath.Join(root, "remote.git")
+}
+
+func buildRepoWithRemote(t *testing.T, root string) (clone, remote string) {
+	t.Helper()
 	seed := filepath.Join(root, "seed")
 	remote = filepath.Join(root, "remote.git")
 	clone = filepath.Join(root, "clone")
