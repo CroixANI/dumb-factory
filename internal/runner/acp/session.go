@@ -94,7 +94,6 @@ func openSession(ctx context.Context, a Attempt, policy sessionPolicy, launch La
 	if err := agentlaunch.Start(ctx, tree); err != nil {
 		_ = input.Close()
 		_ = output.Close()
-		closeChildPipes(cmd)
 		return nil, fmt.Errorf("start ACP: %w", err)
 	}
 	a.Assignment = ""
@@ -115,14 +114,6 @@ func openSession(ctx context.Context, a Attempt, policy sessionPolicy, launch La
 	ctx, s.cancel = context.WithCancelCause(ctx)
 	go s.serve(ctx, *report)
 	return s, nil
-}
-
-func closeChildPipes(cmd *exec.Cmd) {
-	for _, end := range []any{cmd.Stdin, cmd.Stdout} {
-		if pipe, ok := end.(io.Closer); ok {
-			_ = pipe.Close()
-		}
-	}
 }
 
 func (s *session) kill() {

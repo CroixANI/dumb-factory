@@ -57,10 +57,20 @@ func Start(ctx context.Context, process Process) error {
 		}
 		return process.Start()
 	})
-	if process.Command().Process != nil {
+	cmd := process.Command()
+	if cmd.Process != nil {
 		Started(ctx)
+	} else if err != nil {
+		releaseUnstarted(cmd, err)
 	}
 	return err
+}
+
+func releaseUnstarted(cmd *exec.Cmd, err error) {
+	if cmd.Err == nil {
+		cmd.Err = err
+	}
+	_ = cmd.Start()
 }
 
 func Started(ctx context.Context) {

@@ -3,6 +3,7 @@ package launch
 import (
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -111,6 +112,42 @@ func TestStartRefusesAnEndedContext(t *testing.T) {
 			early := Failed(ctx, err)
 			if !errors.Is(err, context.Canceled) || tc.cmd.Process != nil || starts != 0 || guards != 1 || !early || !errors.Is(attempt.FailureBeforeStart(), context.Canceled) {
 				t.Fatalf("err = %v, spawned = %t, starts = %d, guards = %d, before start = %t", err, tc.cmd.Process != nil, starts, guards, early)
+			}
+		})
+	}
+}
+
+func TestStartReleasesThePipesOfAProcessThatNeverStarted(t *testing.T) {
+	refused := errors.New("refused")
+	missing := filepath.Join(t.TempDir(), "missing")
+	for _, tc := range []struct {
+		name    string
+		program string
+		guard   func(cancel context.CancelFunc, start func() error) error
+		want    error
+	}{
+		{"canceled inside the guard", os.Args[0], func(cancel context.CancelFunc, start func() error) error { cancel(); return start() }, context.Canceled},
+		{"missing program canceled inside the guard", missing, func(cancel context.CancelFunc, start func() error) error { cancel(); return start() }, context.Canceled},
+		{"refused by the guard", os.Args[0], func(context.CancelFunc, func() error) error { return refused }, refused},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			ctx = Guard(ctx, func(start func() error) error { return tc.guard(cancel, start) })
+			cmd := exec.Command(tc.program, "-test.run=^$")
+			if _, err := cmd.StdinPipe(); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := cmd.StdoutPipe(); err != nil {
+				t.Fatal(err)
+			}
+			if err := Start(ctx, fakeProcess{cmd: cmd}); !errors.Is(err, tc.want) || cmd.Process != nil {
+				t.Fatalf("err = %v, spawned = %t", err, cmd.Process != nil)
+			}
+			for name, end := range map[string]any{"input": cmd.Stdin, "output": cmd.Stdout} {
+				if err := end.(io.Closer).Close(); !errors.Is(err, os.ErrClosed) {
+					t.Errorf("child %s pipe was left open: %v", name, err)
+				}
 			}
 		})
 	}

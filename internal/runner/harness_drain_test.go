@@ -132,6 +132,7 @@ func TestSubprocessHarnessProvesAProcessThatNeverStarted(t *testing.T) {
 			{"not executable", notExecutable, context.Background(), true},
 			{"a process that started and failed", crash, context.Background(), false},
 			{"a context that ended first", filepath.Join(dir, "missing"), canceled, false},
+			{"a context that ended first with a missing executable in the path", "dumb-factory-no-such-harness", canceled, false},
 		} {
 			t.Run(role+"/"+tc.name, func(t *testing.T) {
 
