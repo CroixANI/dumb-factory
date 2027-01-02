@@ -88,9 +88,14 @@ type PauseCall struct {
 func (call PauseCall) resolvesModel() bool { return call.Transport == "acp" }
 
 type ModelSelection struct {
-	Provider string
-	Model    string
-	Binary   string
+	Provider  string
+	Model     string
+	Transport string
+	Binary    string
+}
+
+func (s ModelSelection) call() PauseCall {
+	return PauseCall{Provider: s.Provider, Model: s.Model, Transport: s.Transport, Binary: s.Binary}
 }
 
 type earlyGrant struct {
@@ -239,21 +244,36 @@ func (c *PauseCoordinator) SelectModels(selections map[config.AgentRole]ModelSel
 func (c *PauseCoordinator) selectModel(agent config.AgentRole, next ModelSelection, now time.Time) {
 	previous, known := c.selected[agent]
 	c.selected[agent] = next
-	if !known || previous.Provider == next.Provider && previous.Model == next.Model {
+	if !known {
+		return
+	}
+	st := c.state(next.Provider)
+	if previous.Provider == next.Provider && st.sameModel(previous, next) {
+		if grant := st.grants[agent]; grant != nil {
+			grant.model = next.Model
+		}
 		return
 	}
 	delete(c.state(previous.Provider).grants, agent)
-	st := c.state(next.Provider)
 	if previous.Provider == next.Provider && st.acceptsGrant(next, now) {
 		st.grants[agent] = &earlyGrant{model: next.Model}
 	}
+}
+
+func (st *providerPause) sameModel(previous, next ModelSelection) bool {
+	if previous.Model == next.Model {
+		return true
+	}
+	former, formerKnown := st.modelOf(previous.call())
+	model, known := st.modelOf(next.call())
+	return formerKnown && known && former == model
 }
 
 func (st *providerPause) acceptsGrant(next ModelSelection, now time.Time) bool {
 	if next.Model == "" || !st.paused || !now.Before(st.deadline) {
 		return false
 	}
-	model, known := st.modelOf(PauseCall{Model: next.Model, Binary: next.Binary})
+	model, known := st.modelOf(next.call())
 	_, decided := st.provenNames[next.Model]
 	return (known || !decided) && !st.limited[model] && !st.admitted[model]
 }
@@ -289,8 +309,8 @@ func (st *providerPause) proven(call PauseCall) bool {
 
 func (st *providerPause) granted(call PauseCall) bool {
 	grant := st.grants[call.Agent]
-	model, _ := st.modelOf(call)
-	return grant != nil && grant.model == call.Model && !st.limited[model]
+	model, known := st.modelOf(call)
+	return grant != nil && grant.model == call.Model && (known || call.Model != "") && !st.limited[model]
 }
 
 type admissionKind int
@@ -359,6 +379,9 @@ func (p *Permit) admission(now time.Time) admissionKind {
 	st := *p.c.state(p.call.Provider)
 	if p.token != 0 && st.probe == p.token {
 		st.probe = 0
+	}
+	if p.grant != nil && st.grants[p.call.Agent] == p.grant {
+		st.grants = map[config.AgentRole]*earlyGrant{p.call.Agent: {model: p.call.Model}}
 	}
 	kind, _ := st.admission(p.call, now)
 	return kind

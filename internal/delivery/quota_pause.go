@@ -94,7 +94,7 @@ func (g *providerGate) follow(agents *config.LiveAgents) {
 
 func modelSelection(agent config.AgentConfig) runner.ModelSelection {
 	call := agentCall(agent, agent.Provider, "")
-	return runner.ModelSelection{Provider: call.Provider, Model: call.Model, Binary: call.Binary}
+	return runner.ModelSelection{Provider: call.Provider, Model: call.Model, Transport: call.Transport, Binary: call.Binary}
 }
 
 func (g *providerGate) pauseCall(turn *agentTurn, selection agentSelection, provider, role string) runner.PauseCall {

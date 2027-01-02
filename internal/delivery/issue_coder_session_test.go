@@ -124,6 +124,9 @@ func retainedCoderPeer(c testcmd.Command) int {
 					action := nextLiveAction(c, "agy")
 					if action == liveHold {
 						holdFixture(c)
+					} else if action == liveIncomplete {
+						send(map[string]any{"id": f.ID, "result": map[string]string{"stopReason": "max_tokens"}})
+						continue
 					} else if action != liveEdit {
 						if action == liveEditQuota {
 							testcmd.Write("partial.txt", "unfinished")
