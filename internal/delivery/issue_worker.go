@@ -40,6 +40,7 @@ type issueWorker struct {
 	records     *store.ReviewRecords
 	updates     *branchUpdater
 	pinned      *config.AgentConfig
+	reviewLimit time.Duration
 }
 
 func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) Result {

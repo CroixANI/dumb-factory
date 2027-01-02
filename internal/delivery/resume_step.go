@@ -425,6 +425,10 @@ func (s *ResumeStep) harness(ctx context.Context, logger *slog.Logger, in Resume
 		case errors.Is(err, git.ErrCheckoutMoved) && ctx.Err() == nil:
 			res.stop(ResumeStepRefused, ResumeStepCheckout, fmt.Errorf("%w: %w", errCoderHandoff, err))
 			return false
+		case errors.Is(err, errAppServerRevision):
+			logger.Warn("discarding the resumed App Server review verdict: the reviewed revision changed or could not be verified", "err", err)
+			res.stopFor(ctx, err)
+			return false
 		case runner.IsNotStarted(err):
 			if ctx.Err() != nil {
 				res.stop(ResumeStepCanceled, ResumeStepStopRequested, err)
@@ -668,11 +672,6 @@ func (s *ResumeStep) review(ctx context.Context, logger *slog.Logger, in ResumeS
 		})
 	}
 	ok := ask()
-	if !ok && errors.Is(res.Err, errAppServerRevision) {
-		logger.Warn("discarding the resumed App Server review verdict: the reviewed revision changed or could not be verified", "err", res.Err)
-		res.stopFor(ctx, res.Err)
-		return
-	}
 	if !ok && res.Reason == ResumeStepBadResult && runner.IsRejectedAnswer(res.Err) {
 		if err := s.strict(ctx, in, wt, d.HeadSHA); err != nil {
 			res.stop(ResumeStepRefused, ResumeStepCheckout, err)

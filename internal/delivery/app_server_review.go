@@ -10,8 +10,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"dumb-factory/internal/config"
+	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/prompts"
 	"dumb-factory/internal/runner"
@@ -23,6 +25,8 @@ import (
 var errAppServerReview = errors.New("unverified Codex App Server review")
 
 var errAppServerRevision = fmt.Errorf("%w: App Server review revision changed or unverified", errPRWriteBlocked)
+
+var errAppServerDeadline = errors.New("review deadline exceeded for Codex App Server")
 
 type appServerReviewer func(context.Context, preparedReview) (*runner.ReviewResult, error)
 
@@ -116,7 +120,7 @@ func (r *appServerRevision) accept(ctx context.Context, s runner.Submission) (*r
 	if err := r.verifyCheckout(ctx); err != nil {
 		return nil, err
 	}
-	result.BaseSHA, result.BaseMayAdvance = r.base, true
+	result.BaseSHA = r.base
 	return result, nil
 }
 
@@ -141,6 +145,7 @@ func (p preparedReview) runAppServer(ctx context.Context, prURL string, snapshot
 	if err := r.verifyPublished(ctx, prURL, snapshot); err != nil {
 		return nil, err
 	}
+	result.BaseSHA, result.BaseMayAdvance = r.base, false
 	return result, nil
 }
 
@@ -166,6 +171,9 @@ func (r *appServerRevision) verifyPublished(ctx context.Context, prURL string, s
 	}
 	if !strings.EqualFold(snap.HeadSHA, r.head) {
 		return fmt.Errorf("%w: %w", errAppServerRevision, &github.HeadMismatchError{URL: prURL, Published: snap.HeadSHA, Local: r.head})
+	}
+	if !git.IsFullCommitSHA(snap.BaseSHA) || !strings.EqualFold(snap.BaseSHA, r.base) {
+		return fmt.Errorf("%w: published review base changed or missing", errAppServerRevision)
 	}
 	base, err := acpChecker().ResolveCommit(ctx, r.dir, reviewBaseRef)
 	if err != nil {
@@ -196,11 +204,23 @@ func (w *issueWorker) reviewAppServer(ctx context.Context, p preparedReview) (*r
 	}
 	var result *runner.ReviewResult
 	err = w.gate.invoke(ctx, runner.ProviderCodex, roleReview, func(ctx context.Context) error {
+		ctx, cancel := context.WithTimeoutCause(ctx, w.reviewTimeout(), errAppServerDeadline)
+		defer cancel()
 		var err error
 		result, err = p.reviewAppServer(ctx, attempt, codex.Run)
+		if err != nil && errors.Is(context.Cause(ctx), errAppServerDeadline) && !errors.Is(err, errAppServerDeadline) {
+			err = fmt.Errorf("%w after %s: %w", errAppServerDeadline, w.reviewTimeout(), err)
+		}
 		return err
 	})
 	return result, err
+}
+
+func (w *issueWorker) reviewTimeout() time.Duration {
+	if w.reviewLimit > 0 {
+		return w.reviewLimit
+	}
+	return runner.ReviewerTimeout
 }
 
 func revalidateVerdict(review *runner.ReviewResult) (*runner.ReviewResult, error) {

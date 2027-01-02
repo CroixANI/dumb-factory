@@ -13,12 +13,12 @@ import (
 )
 
 type appServerEvidence struct {
-	mu          sync.Mutex
-	closed      bool
-	unread      bool
-	ready       bool
-	headMoved   string
-	staleBaseID string
+	mu        sync.Mutex
+	closed    bool
+	unread    bool
+	ready     bool
+	headMoved string
+	base      string
 }
 
 func (e *appServerEvidence) read(read snapshotReader) snapshotReader {
@@ -37,10 +37,29 @@ func (e *appServerEvidence) read(read snapshotReader) snapshotReader {
 		if e.headMoved != "" {
 			s.HeadSHA = e.headMoved
 		}
-		if e.staleBaseID != "" {
-			s.BaseSHA = e.staleBaseID
-		}
+		s.BaseSHA = e.base
 		return s, err
+	}
+}
+
+func revisionChanges() map[string]func(t *testing.T, dir string, e *appServerEvidence) {
+	return map[string]func(t *testing.T, dir string, e *appServerEvidence){
+		"moved local base": func(t *testing.T, dir string, _ *appServerEvidence) { advanceReviewBase(t, dir) },
+		"remote-only base movement": func(_ *testing.T, _ string, e *appServerEvidence) {
+			e.change(func(e *appServerEvidence) { e.base = publishedSHA(5) })
+		},
+		"missing base evidence": func(_ *testing.T, _ string, e *appServerEvidence) {
+			e.change(func(e *appServerEvidence) { e.base = "" })
+		},
+		"changed head": func(_ *testing.T, _ string, e *appServerEvidence) {
+			e.change(func(e *appServerEvidence) { e.headMoved = publishedSHA(3) })
+		},
+		"closed PR": func(_ *testing.T, _ string, e *appServerEvidence) {
+			e.change(func(e *appServerEvidence) { e.closed = true })
+		},
+		"uncertain readback": func(_ *testing.T, _ string, e *appServerEvidence) {
+			e.change(func(e *appServerEvidence) { e.unread = true })
+		},
 	}
 }
 
@@ -80,9 +99,21 @@ func appServerLoop(t *testing.T, maxRounds int) (*reviewLoop, *fakeGH, *fakeRevi
 	l := newTestLoop(t, maxRounds, headless, successCoder(), gh)
 	l.workDir, l.branch = a.workDir, a.branch
 	l.reviewerCfg.Provider, l.reviewerCfg.Transport = runner.ProviderCodex, transportAppServer
-	evidence := &appServerEvidence{}
+	evidence := &appServerEvidence{base: gitFixture(t, a.workDir, "rev-parse", reviewBaseRef)}
 	l.snapshot = evidence.read(gh.snapshot)
 	return l, gh, headless, evidence
+}
+
+func loopEscalation(change string) (reviewOutcome, escalationReason) {
+	switch change {
+	case "changed head":
+		return reviewEscalated, headChanged
+	case "closed PR":
+		return reviewClosed, ""
+	case "uncertain readback":
+		return reviewEscalated, publishedUnread
+	}
+	return reviewEscalated, prWriteBlocked
 }
 
 func verdictComments(gh *fakeGH) int {
@@ -95,65 +126,56 @@ func verdictComments(gh *fakeGH) int {
 	return n
 }
 
-func TestAppServerReviewLoopDiscardsChangedRevisions(t *testing.T) {
-	for name, tc := range map[string]struct {
-		during     func(t *testing.T, l *reviewLoop, gh *fakeGH, e *appServerEvidence)
-		answer     error
-		want       reviewOutcome
-		escalation escalationReason
-		ready      int
-		verdicts   int
-	}{
-		"verified approval": {want: reviewApproved, ready: 1, verdicts: 1},
-		"GitHub keeps an older base ID": {
-			during: func(_ *testing.T, _ *reviewLoop, _ *fakeGH, e *appServerEvidence) {
-				e.change(func(e *appServerEvidence) { e.staleBaseID = publishedSHA(5) })
-			},
-			want: reviewApproved, ready: 1, verdicts: 1,
-		},
-		"moved base": {
-			during: func(t *testing.T, l *reviewLoop, _ *fakeGH, _ *appServerEvidence) { advanceReviewBase(t, l.workDir) },
-			want:   reviewEscalated, escalation: prWriteBlocked,
-		},
-		"changed head": {
-			during: func(_ *testing.T, _ *reviewLoop, _ *fakeGH, e *appServerEvidence) {
-				e.change(func(e *appServerEvidence) { e.headMoved = publishedSHA(3) })
-			},
-			want: reviewEscalated, escalation: headChanged,
-		},
-		"closed PR": {
-			during: func(_ *testing.T, _ *reviewLoop, _ *fakeGH, e *appServerEvidence) {
-				e.change(func(e *appServerEvidence) { e.closed = true })
-			},
-			want: reviewClosed,
-		},
+type appServerLoopCase struct {
+	before, during func(t *testing.T, dir string, e *appServerEvidence)
+	answer         error
+	want           reviewOutcome
+	escalation     escalationReason
+	ready          int
+	verdicts       int
+	attempts       int
+}
+
+func appServerLoopCases() map[string]appServerLoopCase {
+	cases := map[string]appServerLoopCase{
+		"verified approval": {want: reviewApproved, ready: 1, verdicts: 1, attempts: 1},
 		"marked Ready by someone else": {
-			during: func(_ *testing.T, _ *reviewLoop, _ *fakeGH, e *appServerEvidence) {
+			during: func(_ *testing.T, _ string, e *appServerEvidence) {
 				e.change(func(e *appServerEvidence) { e.ready = true })
 			},
-			want: reviewEscalated, escalation: prWriteBlocked,
+			want: reviewEscalated, escalation: prWriteBlocked, attempts: 1,
 		},
-		"uncertain readback": {
-			during: func(_ *testing.T, _ *reviewLoop, _ *fakeGH, e *appServerEvidence) {
-				e.change(func(e *appServerEvidence) { e.unread = true })
-			},
-			want: reviewEscalated, escalation: publishedUnread,
-		},
-		"failed attempt": {answer: errors.New("peer closed the stream"), want: reviewEscalated, escalation: reviewerFailed},
-	} {
+		"failed attempt": {answer: errors.New("peer closed the stream"), want: reviewEscalated, escalation: reviewerFailed, attempts: 1},
+	}
+	for name, change := range revisionChanges() {
+		want, escalation := loopEscalation(name)
+		cases[name+" before dispatch"] = appServerLoopCase{before: change, want: want, escalation: escalation}
+		cases[name+" during review"] = appServerLoopCase{during: change, want: want, escalation: escalation, attempts: 1}
+	}
+	return cases
+}
+
+func TestAppServerReviewLoopDiscardsChangedRevisions(t *testing.T) {
+	for name, tc := range appServerLoopCases() {
 		t.Run(name, func(t *testing.T) {
 			l, gh, headless, evidence := appServerLoop(t, 2)
+			l.prepareReview = func(ctx context.Context, a reviewAssignment, provider, transport string) (preparedReview, error) {
+				p, err := prepareSimulatedReview(ctx, a, provider, transport)
+				if err == nil && tc.before != nil {
+					tc.before(t, l.workDir, evidence)
+				}
+				return p, err
+			}
 			calls := &appServerCalls{}
-			l.reviewAppServer = calls.reviewer(func(_ int, p preparedReview) (*runner.ReviewResult, error) {
+			l.reviewAppServer = calls.reviewer(func(int, preparedReview) (*runner.ReviewResult, error) {
 				if tc.during != nil {
-					tc.during(t, l, gh, evidence)
+					tc.during(t, l.workDir, evidence)
 				}
 				if tc.answer != nil {
 					return nil, tc.answer
 				}
 				result := suggestionApproval()
 				result.Summary = "Synthetic App Server verdict"
-				result.BaseSHA, result.BaseMayAdvance = p.appServer.base, true
 				return result, nil
 			})
 			got := l.run(context.Background())
@@ -163,8 +185,53 @@ func TestAppServerReviewLoopDiscardsChangedRevisions(t *testing.T) {
 			if tc.escalation != "" && l.escalation != tc.escalation {
 				t.Fatalf("escalation = %q, want %q", l.escalation, tc.escalation)
 			}
-			if len(calls.prepared) != 1 || headless.calls != 0 {
+			if len(calls.prepared) != tc.attempts || headless.calls != 0 {
 				t.Fatalf("App Server attempts %d, headless reviews %d", len(calls.prepared), headless.calls)
+			}
+		})
+	}
+}
+
+func TestAppServerVerdictPinsTheReviewedBase(t *testing.T) {
+	l, gh, _, evidence := appServerLoop(t, 2)
+	var pinned *runner.ReviewResult
+	l.reviewAppServer = func(context.Context, preparedReview) (*runner.ReviewResult, error) {
+		pinned = requestChanges()
+		pinned.BaseMayAdvance = true
+		return pinned, nil
+	}
+	coder := successCoder()
+	l.newCoder = func(int) runner.Coder { return fixCoder{inner: coder, gh: gh} }
+	l.comment = func(ctx context.Context, repo, prURL, body string) error {
+		evidence.change(func(e *appServerEvidence) { e.base = publishedSHA(5) })
+		return gh.comment(ctx, repo, prURL, body)
+	}
+	if got := l.run(context.Background()); got != reviewEscalated || l.escalation != prWriteBlocked || coder.calls != 0 || len(gh.pushes) != 0 {
+		t.Fatalf("outcome %v, escalation %q, coder calls %d, actions %v", got, l.escalation, coder.calls, gh.actionLog)
+	}
+	if pinned.BaseMayAdvance || pinned.PinnedBase() != gitFixture(t, l.workDir, "rev-parse", reviewBaseRef) {
+		t.Fatalf("the verdict does not pin the reviewed base: %+v", pinned)
+	}
+}
+
+func TestAppServerFixWaitsForAFreshRevisionCheck(t *testing.T) {
+	for name, change := range revisionChanges() {
+		t.Run(name, func(t *testing.T) {
+			l, gh, _, evidence := appServerLoop(t, 2)
+			l.reviewAppServer = func(context.Context, preparedReview) (*runner.ReviewResult, error) { return requestChanges(), nil }
+			coder := successCoder()
+			l.newCoder = func(int) runner.Coder { return fixCoder{inner: coder, gh: gh} }
+			l.comment = func(ctx context.Context, repo, prURL, body string) error {
+				err := gh.comment(ctx, repo, prURL, body)
+				change(t, l.workDir, evidence)
+				return err
+			}
+			want, escalation := loopEscalation(name)
+			if got := l.run(context.Background()); got != want || coder.calls != 0 || len(gh.pushes) != 0 || gh.readies != 0 {
+				t.Fatalf("outcome %v, coder calls %d, actions %v", got, coder.calls, gh.actionLog)
+			}
+			if escalation != "" && l.escalation != escalation {
+				t.Fatalf("escalation = %q, want %q", l.escalation, escalation)
 			}
 		})
 	}
@@ -238,77 +305,102 @@ func TestAppServerReviewRoutesOnlyCodex(t *testing.T) {
 	}
 }
 
+func newResumeAppServerFixture(t *testing.T) (*resumeStepFixture, *appServerEvidence) {
+	t.Helper()
+	f := newResumeStepFixture(t)
+	gitFixture(t, f.clone, "checkout", "-qb", rsBranch, "origin/"+rsBranch)
+	writeFixture(t, f.clone, "AGENTS.md", "review rules")
+	writeFixture(t, f.clone, "openspec/config.yaml", "schema: spec-driven")
+	gitFixture(t, f.clone, "add", "AGENTS.md", "openspec/config.yaml")
+	gitFixture(t, f.clone, "commit", "-qm", "add requirements")
+	gitFixture(t, f.clone, "push", "-q", "origin", rsBranch)
+	f.head = gitFixture(t, f.clone, "rev-parse", "HEAD")
+	gitFixture(t, f.clone, "checkout", "-q", "main")
+	f.in.Decision = f.reviewDecision(f.head)
+	rc := f.step.Config.Reviewer
+	rc.Provider, rc.Transport = runner.ProviderCodex, transportAppServer
+	evidence := &appServerEvidence{base: gitFixture(t, f.clone, "rev-parse", reviewBaseRef)}
+	f.step.snapshot = evidence.read(func(context.Context, string, string) (github.PRSnapshot, error) {
+		s := draftSnapshot(f.head)
+		s.URL, s.Number, s.HeadRefName = rsPR, 116, rsBranch
+		return s, nil
+	})
+	return f, evidence
+}
+
+type resumeAppServerCase struct {
+	before, during func(t *testing.T, dir string, e *appServerEvidence)
+	answer         error
+	outcome        ResumeStepOutcome
+	attempts       int
+	retained       bool
+}
+
+func resumeAppServerCases() map[string]resumeAppServerCase {
+	cases := map[string]resumeAppServerCase{
+		"verified verdict": {outcome: ResumeStepDone, attempts: 1},
+		"failed attempt":   {answer: errors.New("peer closed the stream"), outcome: ResumeStepFailed, attempts: 1, retained: true},
+	}
+	for name, change := range revisionChanges() {
+		cases[name+" during review"] = resumeAppServerCase{during: change, outcome: ResumeStepRefused, attempts: 1}
+		if name != "moved local base" {
+			cases[name+" before dispatch"] = resumeAppServerCase{before: change, outcome: ResumeStepRefused}
+		}
+	}
+	return cases
+}
+
 func TestResumeAppServerReview(t *testing.T) {
-	for name, tc := range map[string]struct {
-		during  func(t *testing.T, f *resumeStepFixture, e *appServerEvidence)
-		answer  error
-		outcome ResumeStepOutcome
-	}{
-		"verified verdict": {outcome: ResumeStepDone},
-		"moved base": {
-			during:  func(t *testing.T, f *resumeStepFixture, _ *appServerEvidence) { advanceReviewBase(t, f.clone) },
-			outcome: ResumeStepRefused,
-		},
-		"changed head": {
-			during: func(_ *testing.T, _ *resumeStepFixture, e *appServerEvidence) {
-				e.change(func(e *appServerEvidence) { e.headMoved = publishedSHA(3) })
-			},
-			outcome: ResumeStepRefused,
-		},
-		"closed PR": {
-			during: func(_ *testing.T, _ *resumeStepFixture, e *appServerEvidence) {
-				e.change(func(e *appServerEvidence) { e.closed = true })
-			},
-			outcome: ResumeStepRefused,
-		},
-		"uncertain readback": {
-			during: func(_ *testing.T, _ *resumeStepFixture, e *appServerEvidence) {
-				e.change(func(e *appServerEvidence) { e.unread = true })
-			},
-			outcome: ResumeStepRefused,
-		},
-		"failed attempt": {answer: errors.New("peer closed the stream"), outcome: ResumeStepFailed},
-	} {
+	for name, tc := range resumeAppServerCases() {
 		t.Run(name, func(t *testing.T) {
-			f, wt, base := newResumeACPFixture(t)
-			rc := f.step.Config.Reviewer
-			rc.Provider, rc.Transport = runner.ProviderCodex, transportAppServer
-			published := func(context.Context, string, string) (github.PRSnapshot, error) {
-				s := draftSnapshot(f.head)
-				s.URL, s.Number, s.HeadRefName, s.BaseSHA = rsPR, 116, rsBranch, publishedSHA(5)
-				return s, nil
+			f, evidence := newResumeAppServerFixture(t)
+			base := evidence.base
+			if tc.before != nil {
+				tc.before(t, f.clone, evidence)
 			}
-			evidence := &appServerEvidence{}
-			f.step.snapshot = evidence.read(published)
 			calls := &appServerCalls{}
-			f.step.appServer = calls.reviewer(func(_ int, p preparedReview) (*runner.ReviewResult, error) {
+			f.step.appServer = calls.reviewer(func(int, preparedReview) (*runner.ReviewResult, error) {
 				if tc.during != nil {
-					tc.during(t, f, evidence)
+					tc.during(t, f.clone, evidence)
 				}
 				if tc.answer != nil {
 					return nil, tc.answer
 				}
 				result := requestChanges()
-				result.BaseSHA, result.BaseMayAdvance = p.appServer.base, true
+				result.BaseMayAdvance = true
 				return result, nil
 			})
-			res := ResumeStepResult{}
-			f.step.review(context.Background(), discardLogger(), f.in, wt, &res)
-			if res.Outcome != tc.outcome || len(calls.prepared) != 1 || f.reviewer.calls != 0 {
+			res := f.run(context.Background())
+			if res.Outcome != tc.outcome || len(calls.prepared) != tc.attempts || f.reviewer.calls != 0 {
 				t.Fatalf("resumed review: %+v, App Server attempts %d, headless reviews %d", res, len(calls.prepared), f.reviewer.calls)
 			}
-			r := calls.prepared[0].appServer
-			if r.round != f.in.Decision.Round || r.head != f.head || r.base != base || r.pr != 116 || !strings.Contains(calls.prepared[0].prompt, "2/3") {
-				t.Fatalf("resumed assignment = %+v", *r)
+			if tc.retained {
+				if res.Retained == nil {
+					t.Fatalf("released the worktree although the harness may still write: %+v", res)
+				}
+			} else {
+				if res.Retained != nil {
+					t.Fatalf("retained the worktree after a clean stop: %+v", res.Retained)
+				}
+				f.assertGone(f.wtPath())
+			}
+			if tc.attempts == 1 {
+				r := calls.prepared[0].appServer
+				if r.round != f.in.Decision.Round || r.head != f.head || r.base != base || r.pr != 116 || !strings.Contains(calls.prepared[0].prompt, "2/3") {
+					t.Fatalf("resumed assignment = %+v", *r)
+				}
 			}
 			if tc.outcome != ResumeStepDone {
-				if res.Review != nil {
+				if res.Review != nil || len(f.cp.done) != 0 {
 					t.Fatalf("kept a discarded verdict: %+v", res.Review)
 				}
 				return
 			}
-			if res.Review == nil || res.Review.Verdict != runner.VerdictRequestChanges || res.Review.BaseSHA != base || res.Provider != runner.ProviderCodex {
+			if res.Review == nil || res.Review.Verdict != runner.VerdictRequestChanges || res.Review.PinnedBase() != base || res.Provider != runner.ProviderCodex {
 				t.Fatalf("resumed verdict = %+v", res.Review)
+			}
+			if len(f.cp.done) != 1 || f.cp.done[0].Review == nil || f.cp.done[0].Review.PinnedBase() != base {
+				t.Fatalf("recorded step results = %+v", f.cp.done)
 			}
 		})
 	}
