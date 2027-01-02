@@ -26,6 +26,7 @@ type ownerPRView struct {
 	StatusLabel string
 	Reason      string
 	Resumable   bool
+	Approved    bool
 }
 
 func newOwnerPRs(snap *store.Snapshot, repository string, slots []slotView) *ownerPRsView {
@@ -47,7 +48,7 @@ func newOwnerPRs(snap *store.Snapshot, repository string, slots []slotView) *own
 		view := ownerPRView{
 			Number: pr.Number, PRURL: pr.URL, PRLabel: "PR #" + strconv.Itoa(pr.Number), Title: pr.Title,
 			Issue: pr.IssueNumber, IssueURL: store.IssueLink(repository, pr.IssueNumber),
-			Status: string(pr.Status), StatusLabel: label, Reason: pr.Reason, Resumable: pr.Resumable,
+			Status: string(pr.Status), StatusLabel: label, Reason: pr.Reason, Resumable: pr.Resumable, Approved: pr.Approved,
 		}
 		v.PRs = append(v.PRs, view)
 		slot := slices.IndexFunc(slots, func(card slotView) bool { return store.SamePR(card.PRURL, pr.URL) })

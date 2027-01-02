@@ -278,3 +278,11 @@ func TestOwnerPRTextIsBounded(t *testing.T) {
 		t.Errorf("title %d bytes, reason %d bytes", len(got.Title), len(got.Reason))
 	}
 }
+
+func TestOwnerPRApprovalIsAPublishedChange(t *testing.T) {
+	plain, approved := drainedPR(), drainedPR()
+	approved.Approved = true
+	if sameOwnerPRs(&OwnerPRs{PRs: []OwnerPR{plain}}, &OwnerPRs{PRs: []OwnerPR{approved}}) {
+		t.Error("a new approval does not change the published list")
+	}
+}

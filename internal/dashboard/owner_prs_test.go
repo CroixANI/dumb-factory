@@ -74,6 +74,23 @@ func TestOwnerPRsComeFirstInEveryView(t *testing.T) {
 	}
 }
 
+func TestApprovedDraftCardNamesTheManualStep(t *testing.T) {
+	observed := slotAt(58)
+	approved := store.OwnerPR{Number: 48, URL: "https://github.com/o/r/pull/48", Status: store.OwnerPRHumanReview, Reason: "the review approved the PR, but it is still a Draft", Approved: true}
+	resumable := approved
+	resumable.Number, resumable.URL, resumable.Status, resumable.Resumable = 49, "https://github.com/o/r/pull/49", store.OwnerPRResume, true
+	pages, _ := ownerPages(t, &store.Snapshot{GeneratedAt: slotAt(60), OwnerPRs: &store.OwnerPRs{ObservedAt: &observed, PRs: []store.OwnerPR{approved, resumable}}})
+	for mode, page := range pages {
+		waiting := dashboardSection(t, page, "waiting")
+		card := ownerCard(t, waiting, "48")
+		requireAll(t, mode, card, "Reason: the review approved the PR, but it is still a Draft", "Check the PR on GitHub, then mark it ready for review by hand.")
+		if strings.Contains(card, "resume --pr") || strings.Contains(card, "Fix the PR") {
+			t.Errorf("%s: the card names a step that does not apply: %s", mode, card)
+		}
+		requireAll(t, mode+" resumable", ownerCard(t, waiting, "49"), "<code>dumb-factory resume --pr 49</code>")
+	}
+}
+
 func TestHeldMergeWaitHasOneCard(t *testing.T) {
 	snap, _ := fullSnapshot()
 	observed := slotAt(58)

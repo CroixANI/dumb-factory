@@ -217,6 +217,7 @@ func (c *OwnerPRCollector) ownerPR(pr github.OpenPR, rec store.ReviewRecord, err
 		answer = ownerPRAnswer{}
 	}
 	entry.Resumable = answer.resumable
+	entry.Approved = recorded && !held && approvalStands(pr, rec)
 	if !answer.checkedAt.IsZero() {
 		entry.CheckedAt = &answer.checkedAt
 	}
@@ -232,7 +233,7 @@ func (c *OwnerPRCollector) ownerPR(pr github.OpenPR, rec store.ReviewRecord, err
 		return store.OwnerPR{}, false
 	case rec.Escalation != nil:
 		entry.Reason = stopReason(escalationReason(rec.Escalation.Reason), rec.Round, rec.MaxRounds)
-	case c.resumeExcluded(pr) || entry.CheckedAt != nil && !entry.Resumable:
+	case !entry.Approved && (c.resumeExcluded(pr) || entry.CheckedAt != nil && !entry.Resumable):
 		entry.Reason = reasonNoResume
 	default:
 		entry.Reason = interruptedStep(rec, pr.HeadSHA)
@@ -272,6 +273,17 @@ func releasedByPerson(rec store.ReviewRecord) bool {
 	}
 	return slices.ContainsFunc(rec.Effects, func(e store.ReviewEffect) bool {
 		return e.Kind == store.ReviewEffectLabel && e.State == store.ReviewEffectConfirmed
+	})
+}
+
+func approvalStands(pr github.OpenPR, rec store.ReviewRecord) bool {
+	v := rec.Verdict
+	if rec.Phase != store.ReviewPhaseVerdict || v == nil || v.Verdict != store.ReviewVerdictApprove || rec.Escalation != nil || rec.ResumeHandoff != nil ||
+		!strings.EqualFold(pr.HeadSHA, rec.HeadSHA) || v.BaseSHA != "" && v.BaseSHA != pr.BaseSHA || pr.Mergeable == github.MergeableConflicting {
+		return false
+	}
+	return slices.ContainsFunc(rec.Effects, func(e store.ReviewEffect) bool {
+		return confirmedComment(e) && e.Round == rec.Round && e.HeadSHA == rec.HeadSHA
 	})
 }
 

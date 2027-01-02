@@ -177,6 +177,9 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 		)
 
 		if outcome, ok := l.checkHead(ctx, rlog, round, maxRounds, headSHA, res.BaseSHA); !ok {
+			if l.escalation == publishedUnread {
+				l.resumeHint(rlog, "the review result was not saved or posted; run resume --pr to repeat it")
+			}
 			return outcome
 		}
 
@@ -212,6 +215,9 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 				continue
 			}
 			if outcome, ok := l.checkHead(ctx, rlog, round, maxRounds, headSHA, res.BaseSHA); !ok {
+				if l.escalation == publishedUnread {
+					l.resumeHint(rlog, "the review approved this commit, but the PR stays a Draft; check that its head is unchanged and mark it ready for review by hand")
+				}
 				return outcome
 			}
 			if ctx.Err() != nil {
@@ -321,18 +327,44 @@ func (l *reviewLoop) resumeHint(logger *slog.Logger, message string) {
 }
 
 func (l *reviewLoop) checkHead(ctx context.Context, logger *slog.Logger, round, maxRounds int, reviewedSHA, base string) (reviewOutcome, bool) {
-	sha, err := l.verifyReviewHead(ctx, reviewedSHA, base)
+	sha, err := l.awaitReviewHead(ctx, logger, reviewedSHA, base)
 	if ctx.Err() != nil {
 		return reviewCanceled, false
 	}
 	if err != nil {
-		return l.rejectWrite(ctx, logger, round, maxRounds, headChanged, err), false
+		reason := headChanged
+		if errors.Is(err, errPRUnread) && strings.EqualFold(sha, reviewedSHA) {
+			reason = publishedUnread
+		}
+		return l.rejectWrite(ctx, logger, round, maxRounds, reason, err), false
 	}
 	if !strings.EqualFold(sha, reviewedSHA) {
 		logger.Error("published head changed during review", "reviewed_sha", reviewedSHA, "current_sha", sha)
 		return l.escalate(ctx, logger, round, maxRounds, headChanged), false
 	}
 	return 0, true
+}
+
+func (l *reviewLoop) awaitReviewHead(ctx context.Context, logger *slog.Logger, reviewedSHA, base string) (string, error) {
+	sleep := l.sleep
+	if sleep == nil {
+		sleep = sleepCtx
+	}
+	retries := &readRetries{}
+	for {
+		sha, err := l.verifyReviewHead(ctx, reviewedSHA, base)
+		if ctx.Err() != nil || !errors.Is(err, errPRUnread) || !strings.EqualFold(sha, reviewedSHA) {
+			return sha, err
+		}
+		delay, ok := retries.next()
+		if !ok {
+			return sha, err
+		}
+		logger.Warn("failed to read the reviewed PR; repeating the checks", "err", err, "delay", delay)
+		if sleep(ctx, delay) != nil {
+			return sha, err
+		}
+	}
 }
 
 func (l *reviewLoop) reconcileReady(ctx context.Context, logger *slog.Logger, round, maxRounds int, reviewedSHA, base string, readyErr error) (reviewOutcome, bool) {
@@ -370,10 +402,13 @@ func (l *reviewLoop) verifyPublishedHead(ctx context.Context, head, base string)
 	pr := l.publication()
 	pr.reviewedBase = base
 	snap, err := readPRSnapshot(ctx, pr, l.snapshot)
-	if err != nil {
-		return fmt.Errorf("%w: %w", errPRWriteBlocked, err)
+	switch {
+	case err == nil:
+		return pr.admit(snap, head)
+	case unreadPR(err):
+		return fmt.Errorf("%w: %w", errPRUnread, err)
 	}
-	return pr.admit(snap, head)
+	return fmt.Errorf("%w: %w", errPRWriteBlocked, err)
 }
 
 func (l *reviewLoop) verifyFixHead(ctx context.Context, logger *slog.Logger, head, base string) error {
@@ -805,6 +840,7 @@ const (
 	pushFailed            escalationReason = "pushing review fixes failed"
 	headUnverified        escalationReason = "the local commit could not be verified as the published Draft head"
 	headChanged           escalationReason = "the branch or published head changed during review, so the reviewed commit is no longer current"
+	publishedUnread       escalationReason = "the pull request could not be read from GitHub, so the reviewed commit was not verified"
 	pauseHeadMoved        escalationReason = "the published head changed while automated review was paused for a provider usage limit"
 )
 

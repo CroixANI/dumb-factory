@@ -259,7 +259,7 @@ func TestOwnerPRHintAgreesWithResume(t *testing.T) {
 		{name: "fix kept locally", base: atPreservedPush, status: store.OwnerPRResume, reason: "the fix after review round 1 did not finish", resumable: true},
 		{name: "fix published", base: landed, status: store.OwnerPRResume, reason: "review round 2 has not started", resumable: true},
 		{name: "approved by a resumed review", base: resumedApproval, status: store.OwnerPRResume, reason: "the review approved the PR, but it is still a Draft", resumable: true},
-		{name: "approved without a resume", base: atApproval, status: store.OwnerPRHumanReview, reason: reasonNoResume},
+		{name: "approved without a resume", base: atApproval, status: store.OwnerPRHumanReview, reason: "the review approved the PR, but it is still a Draft"},
 		{name: "Ready not written", base: readyAbsent, status: store.OwnerPRHumanReview, reason: reasonNoResume},
 		{name: "Ready outcome unknown", base: atReady, status: store.OwnerPRHumanReview, reason: reasonNoResume},
 		{name: "push outcome unknown", base: atPush, status: store.OwnerPRHumanReview, reason: reasonNoResume},
@@ -285,6 +285,37 @@ func TestOwnerPRHintAgreesWithResume(t *testing.T) {
 			got := newOwnerEnv(t, in, 3).collect(t)
 			if got.Status != tc.status || got.Reason != tc.reason || got.Resumable != tc.resumable || got.IssueNumber != 3 {
 				t.Errorf("got %+v, want %s %q resumable %v", got, tc.status, tc.reason, tc.resumable)
+			}
+		})
+	}
+}
+
+func TestOwnerPRNamesAnApprovalOnlyWhileItStands(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		change   func(in *ResumeInput, pr *github.OpenPR)
+		approved bool
+	}{
+		{"unchanged", func(*ResumeInput, *github.OpenPR) {}, true},
+		{"reviewed base unchanged", func(in *ResumeInput, pr *github.OpenPR) { in.Record.Verdict.BaseSHA, pr.BaseSHA = decG, decG }, true},
+		{"reviewed base moved", func(in *ResumeInput, pr *github.OpenPR) { in.Record.Verdict.BaseSHA, pr.BaseSHA = decG, decB }, false},
+		{"head moved", func(_ *ResumeInput, pr *github.OpenPR) { pr.HeadSHA = decB }, false},
+		{"conflicting", func(_ *ResumeInput, pr *github.OpenPR) { pr.Mergeable = github.MergeableConflicting }, false},
+		{"held", func(_ *ResumeInput, pr *github.OpenPR) { pr.Labels = append(pr.Labels, handoffHold) }, false},
+		{"comment unproven", func(in *ResumeInput, _ *github.OpenPR) {
+			in.Record.Effects[0].State, in.Record.Effects[0].CommentID = store.ReviewEffectPending, ""
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := atApproval(t)
+			pr := openPRFrom(in)
+			tc.change(&in, &pr)
+			got := classify(t, &in.Record, pr)
+			if len(got) != 1 || got[0].Approved != tc.approved || got[0].Resumable || got[0].Status != store.OwnerPRHumanReview {
+				t.Fatalf("got %+v, want approved %v without a resume", got, tc.approved)
+			}
+			if (got[0].Reason == "the review approved the PR, but it is still a Draft") != tc.approved {
+				t.Errorf("reason = %q", got[0].Reason)
 			}
 		})
 	}
