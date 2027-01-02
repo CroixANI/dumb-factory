@@ -33,6 +33,8 @@ func (g *ProviderGate) Invoke(ctx context.Context, provider, role string, call f
 
 func (g *ProviderGate) Follow(agents *config.LiveAgents) { g.follow(agents) }
 
+func (g *ProviderGate) UsePauses(pauses *runner.PauseCoordinator) { g.pauses = pauses }
+
 func (d *Delivery) Gate() *ProviderGate { return d.gate }
 
 func (g *ProviderGate) Pauses() *runner.PauseCoordinator { return g.pauses }

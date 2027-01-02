@@ -97,7 +97,7 @@ func (g *providerGate) pauseCall(turn *agentTurn, selection agentSelection, prov
 	if turn == nil || g.agents == nil {
 		return call
 	}
-	call.Model = strings.TrimSpace(selection.agent.Model)
+	call.Model, call.Transport = strings.TrimSpace(selection.agent.Model), selection.agent.EffectiveTransport()
 	if turn.live != nil {
 		call.Agent = turn.role
 	}
@@ -127,6 +127,12 @@ func (g *providerGate) runAdmitted(ctx context.Context, permit *runner.Permit, r
 			return skipped(permit.Provider(), nil)
 		}
 		return start()
+	})
+	ctx = launch.CheckModel(ctx, func(model string) error {
+		if !called.Load() && !permit.ValidFor(model) {
+			return skipped(permit.Provider(), nil)
+		}
+		return nil
 	})
 	err := call(ctx)
 	if _, quota := runner.AsQuotaError(err); err == nil || quota || called.Load() {
@@ -247,7 +253,7 @@ func (g *providerGate) DispatchReady() (bool, <-chan struct{}, time.Time) {
 	call := runner.PauseCall{Provider: g.provider}
 	if g.agents != nil {
 		coder := g.agents.Snapshot().Coder.Settings
-		call = runner.PauseCall{Provider: coder.Provider, Agent: config.AgentCoder, Model: coder.Model}
+		call = runner.PauseCall{Provider: coder.Provider, Agent: config.AgentCoder, Model: coder.Model, Transport: coder.Transport}
 	}
 	st := g.pauses.CallStatus(call)
 	if st.Available {
@@ -256,15 +262,16 @@ func (g *providerGate) DispatchReady() (bool, <-chan struct{}, time.Time) {
 	return false, changes, st.RetryAt
 }
 
-func (g *providerGate) canStart(pinned *config.AgentConfig) bool {
+func (g *providerGate) canStart(pinned *config.AgentConfig) (bool, time.Time) {
 	if g == nil || g.once {
-		return true
+		return true, time.Time{}
 	}
 	if pinned == nil {
-		ready, _, _ := g.DispatchReady()
-		return ready
+		ready, _, next := g.DispatchReady()
+		return ready, next
 	}
-	return g.pauses.AvailableCall(runner.PauseCall{Provider: pinned.Provider, Model: strings.TrimSpace(pinned.Model)})
+	st := g.pauses.CallStatus(runner.PauseCall{Provider: pinned.Provider, Model: strings.TrimSpace(pinned.Model), Transport: pinned.EffectiveTransport()})
+	return st.Available, st.RetryAt
 }
 
 func (g *providerGate) waitAvailable(ctx context.Context, provider string) error {

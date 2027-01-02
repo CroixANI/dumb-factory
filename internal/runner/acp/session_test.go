@@ -395,3 +395,83 @@ func TestQuotaNamesTheModelOfTheSession(t *testing.T) {
 		})
 	}
 }
+
+type promptWriter struct {
+	io.Writer
+	before func()
+	wrote  chan struct{}
+}
+
+func (w *promptWriter) Write(data []byte) (int, error) {
+	if !strings.Contains(string(data), `"session/prompt"`) {
+		return w.Writer.Write(data)
+	}
+	if w.before != nil {
+		w.before()
+	}
+	n, err := w.Writer.Write(data)
+	close(w.wrote)
+	return n, err
+}
+
+func TestPromptSubmissionBoundary(t *testing.T) {
+	changed := errors.New("settings changed")
+	for _, retained := range []bool{false, true} {
+		for _, event := range []string{"switch before", "switch after", "cancel", "blocked pipe"} {
+			t.Run(event+" retained="+strconv.FormatBool(retained), func(t *testing.T) {
+				s, cmd, err := openTestSession(context.Background(), t, "reuse", &Report{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = s.close() }()
+				assignment := "1"
+				if retained {
+					if err := s.prompt(context.Background(), "1", nil, &Report{}); err != nil {
+						t.Fatal(err)
+					}
+					assignment = "2"
+				}
+				release, unlocked := make(chan struct{}), make(chan struct{})
+				writer := &promptWriter{Writer: s.client.input, wrote: make(chan struct{})}
+				if event == "blocked pipe" {
+					writer.before = func() { <-release }
+				}
+				s.client.input = writer
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				ctx, called := agentlaunch.TrackCall(ctx)
+				ctx = agentlaunch.Guard(ctx, func(start func() error) error {
+					defer close(unlocked)
+					switch event {
+					case "switch before":
+						return changed
+					case "cancel":
+						cancel()
+					}
+					err := start()
+					if event == "switch after" {
+						select {
+						case <-writer.wrote:
+						default:
+							t.Error("the settings were released before the prompt was written")
+						}
+					}
+					return err
+				})
+				go func() { <-unlocked; close(release) }()
+				err = s.prompt(ctx, assignment, nil, &Report{})
+				want := map[string]error{"switch before": changed, "cancel": context.Canceled}[event]
+				if !errors.Is(err, want) || called.Load() != (want == nil) {
+					t.Fatalf("prompt = %v, called = %t", err, called.Load())
+				}
+				received := ""
+				if path := filepath.Join(cmd.Dir, "prompt"); testcmd.Exists(path) {
+					received = testcmd.Read(path)
+				}
+				if (received == assignment) != (want == nil) {
+					t.Fatalf("the peer received %q", received)
+				}
+			})
+		}
+	}
+}

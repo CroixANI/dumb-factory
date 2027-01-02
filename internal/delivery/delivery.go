@@ -187,9 +187,12 @@ func (d *Delivery) DispatchReady() (bool, <-chan struct{}, time.Time) {
 	return d.gate.DispatchReady()
 }
 
-func (d *Delivery) CoderReady(issue github.Issue) bool {
+func (d *Delivery) CoderReady(issue github.Issue) (bool, time.Time) {
 	assigned, err := d.worker.assign(issue)
-	return err != nil || d.gate.canStart(assigned.pinned)
+	if err != nil {
+		return true, time.Time{}
+	}
+	return d.gate.canStart(assigned.pinned)
 }
 
 func (d *Delivery) ExhaustedProviders() []string {

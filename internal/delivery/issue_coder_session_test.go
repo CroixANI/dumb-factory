@@ -40,8 +40,20 @@ func retainedCoderPeer(c testcmd.Command) int {
 	var server acp.MCPServer
 	var endpoint runner.SubmissionEndpoint
 	var previous json.RawMessage
-	settings := []map[string]string{
+	settings := []map[string]any{
 		{"id": "mode", "currentValue": "accept-edits"}, {"id": "model", "currentValue": "test"}, {"id": "effort", "currentValue": "high"},
+	}
+	if testcmd.Exists(c.File("offered-models")) {
+		options := func(values ...string) []map[string]string {
+			var offered []map[string]string
+			for _, value := range values {
+				offered = append(offered, map[string]string{"value": value})
+			}
+			return offered
+		}
+		models := strings.Fields(testcmd.Read(c.File("offered-models")))
+		settings[1]["currentValue"], settings[1]["options"] = models[0], options(models...)
+		settings[2]["id"], settings[2]["options"] = "thought_level", options("low", "high")
 	}
 	for {
 		var f coderPeerFrame
@@ -93,6 +105,7 @@ func retainedCoderPeer(c testcmd.Command) int {
 				testcmd.Write(events+".branch", branch)
 			}
 			testcmd.Append(c.File("turns"), id+"\n")
+			testcmd.Append(c.File("prompted-models"), settings[1]["currentValue"].(string)+"\n")
 			if len(c.Data) > 0 {
 				switch c.Data[0] {
 				case "quota", "dirty quota":

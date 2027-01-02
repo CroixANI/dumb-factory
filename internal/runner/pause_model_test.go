@@ -672,3 +672,108 @@ func TestModelsOfOneChangeAreStoredBeforeTheWakeUp(t *testing.T) {
 		t.Fatalf("grants at the wake-up = %v", got)
 	}
 }
+
+func TestPermitChecksTheModelTheSessionUses(t *testing.T) {
+	const alias = newModel + "-high"
+	resolved := func(call PauseCall) PauseCall { call.Transport = "acp"; return call }
+	submitted := func(t *testing.T, p *Permit, model string, want bool) {
+		t.Helper()
+		if got := p.ValidFor(model); got != want {
+			t.Fatalf("permit valid for %q = %t, want %t", model, got, want)
+		}
+	}
+	exhausted := func(t *testing.T, c *PauseCoordinator, resetAt time.Time) {
+		t.Helper()
+		c.SelectModel(config.AgentReviewer, ProviderClaude, newModel)
+		admit(t, c, reviewCall(newModel), true).Done(quotaErr(resetAt))
+		c.SelectModel(config.AgentReviewer, ProviderClaude, alias)
+	}
+	t.Run("another name of the exhausted model", func(t *testing.T) {
+		c, clk, _ := modelPause(t)
+		exhausted(t, c, time.Time{})
+		before, changes := c.Status(ProviderClaude), c.Changes()
+		p := admit(t, c, resolved(reviewCall(alias)), true)
+		submitted(t, p, newModel, false)
+		p.Release()
+		select {
+		case <-changes:
+		default:
+			t.Fatal("the refusal did not wake waiters")
+		}
+		if after := c.Status(ProviderClaude); after != before {
+			t.Fatalf("status = %+v, want %+v", after, before)
+		}
+		if st := c.CallStatus(resolved(reviewCall(alias))); st.Available || !st.RetryAt.Equal(before.NextAttempt) {
+			t.Fatalf("refused name = %+v, want it to wait for the deadline", st)
+		}
+		c.SelectModel(config.AgentReviewer, ProviderClaude, oldModel)
+		c.SelectModel(config.AgentReviewer, ProviderClaude, alias)
+		refuse(t, c, resolved(reviewCall(alias)))
+		clk.Advance(time.Hour)
+		p = admit(t, c, resolved(reviewCall(alias)), true)
+		submitted(t, p, newModel, true)
+		p.Done(nil)
+		if c.Status(ProviderClaude).Paused {
+			t.Fatal("the recovery did not end the pause")
+		}
+	})
+	t.Run("full name is its own model", func(t *testing.T) {
+		c, _, _ := modelPause(t)
+		exhausted(t, c, time.Time{})
+		p := admit(t, c, resolved(reviewCall(alias)), true)
+		submitted(t, p, alias, true)
+		p.Done(nil)
+		admit(t, c, resolved(reviewCall(alias)), false).Release()
+		refuse(t, c, reviewCall(newModel))
+	})
+	t.Run("success counts for both names", func(t *testing.T) {
+		c, _, _ := modelPause(t)
+		c.SelectModel(config.AgentReviewer, ProviderClaude, alias)
+		p := admit(t, c, resolved(reviewCall(alias)), true)
+		submitted(t, p, newModel, true)
+		p.Done(nil)
+		admit(t, c, fixCall(newModel), false).Done(quotaErr(time.Time{}))
+		p = admit(t, c, resolved(fixCall(alias)), false)
+		submitted(t, p, newModel, false)
+		p.Release()
+		refuse(t, c, resolved(fixCall(alias)), fixCall(newModel))
+	})
+	t.Run("late quota of the session model", func(t *testing.T) {
+		c, _, _ := modelPause(t)
+		c.SelectModel(config.AgentReviewer, ProviderClaude, alias)
+		late := &Permit{c: c, call: fixCall(newModel)}
+		p := admit(t, c, resolved(reviewCall(alias)), true)
+		submitted(t, p, newModel, true)
+		late.Done(quotaErr(time.Time{}))
+		p.Done(nil)
+		refuse(t, c, resolved(reviewCall(alias)), fixCall(newModel))
+	})
+	for _, requested := range []string{alias, ""} {
+		t.Run("model reset after the deadline for "+requested, func(t *testing.T) {
+			c, clk, _ := modelPause(t)
+			reset := pauseStart.Add(3 * time.Hour)
+			exhausted(t, c, reset)
+			clk.Advance(time.Hour)
+			for _, recovered := range []bool{false, true} {
+				if recovered {
+					admit(t, c, fixCall(oldModel), true).Done(nil)
+				}
+				call := resolved(reviewCall(requested))
+				if !recovered {
+					p := admit(t, c, call, true)
+					submitted(t, p, newModel, false)
+					p.Release()
+				}
+				if st := c.CallStatus(call); st.Available || !st.RetryAt.Equal(reset) {
+					t.Fatalf("recovered = %t: refused call = %+v, want it to wait for %v", recovered, st, reset)
+				}
+			}
+			if requested == "" && !c.Available(ProviderClaude) {
+				t.Fatal("the refused default of ACP blocks headless calls")
+			}
+			clk.Advance(2 * time.Hour)
+			p := admit(t, c, resolved(reviewCall(requested)), false)
+			submitted(t, p, newModel, true)
+		})
+	}
+}

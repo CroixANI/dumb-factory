@@ -13,6 +13,7 @@ import (
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/launch"
+	"dumb-factory/internal/readypr"
 	"dumb-factory/internal/runner"
 )
 
@@ -651,7 +652,12 @@ func TestPinnedIssuesWaitForTheirOwnCoder(t *testing.T) {
 	plain, first, second := issueWithLabels(1), issueWithLabels(2, "model:m1"), issueWithLabels(3, "model:m2")
 	want := func(step string, ready ...bool) {
 		t.Helper()
-		if got := []bool{d.CoderReady(plain), d.CoderReady(first), d.CoderReady(second)}; !slices.Equal(got, ready) {
+		var got []bool
+		for _, issue := range []github.Issue{plain, first, second} {
+			ready, _ := d.CoderReady(issue)
+			got = append(got, ready)
+		}
+		if !slices.Equal(got, ready) {
 			t.Fatalf("%s: ready = %v, want %v", step, got, ready)
 		}
 	}
@@ -674,4 +680,78 @@ func TestPinnedIssuesWaitForTheirOwnCoder(t *testing.T) {
 	}
 	r.clock.advance(deadline)
 	want("deadline", true, true, true)
+}
+
+func TestReadyRepairFollowsItsOwnCoder(t *testing.T) {
+	r := newLiveReviewer(t, liveReviewerConfig())
+	w := &issueWorker{cfg: liveReviewerConfig(), gate: r.gate, registry: newPRRegistry()}
+	pin := config.AgentConfig{Provider: "claude", Model: "coder"}
+	monitor := func(coder *config.AgentConfig) readypr.Monitor {
+		handoff := &readypr.Handoff{}
+		w.watchReady(withPinnedCoder(context.Background(), coder), handoff, readypr.Identify("o/r", 9), 4, publishedPR{repo: "o/r", url: "https://github.com/o/r/pull/9"}, &prRepairState{})
+		return handoff.Monitor
+	}
+	pinned, live := monitor(&pin), monitor(nil)
+	want := func(step string, ready bool, next time.Time) {
+		t.Helper()
+		if got, at := pinned.CoderReady(); got != ready || !at.Equal(next) {
+			t.Fatalf("%s: ready = %t at %v, want %t at %v", step, got, at, ready, next)
+		}
+		if got, _ := live.CoderReady(); !got {
+			t.Fatalf("%s: a repair without a pinned coder does not follow the dispatch gate", step)
+		}
+	}
+	want("available", true, time.Time{})
+	deadline := r.pauseClaude()
+	r.set(config.AgentCoder, "", "m2")
+	if ready, _, _ := r.gate.DispatchReady(); !ready {
+		t.Fatal("the live coder has no early attempt")
+	}
+	want("early attempt of the live coder", false, deadline)
+	r.set(config.AgentCoder, "codex", "")
+	want("another provider", false, deadline)
+	r.clock.advance(deadline)
+	want("deadline", true, time.Time{})
+}
+
+func TestSettingsChangeAndCancellationMeetThePromptSubmission(t *testing.T) {
+	for _, event := range []string{"switch", "cancel"} {
+		t.Run(event, func(t *testing.T) {
+			r := newLiveReviewer(t, liveReviewerConfig())
+			deadline := r.pauseClaude()
+			r.set(config.AgentReviewer, "", "m2")
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			changed := make(chan struct{})
+			var sent atomic.Bool
+			err := r.invoke(ctx, r.reviewerTurn(), roleReview, func(ctx context.Context) error {
+				ctx = launch.Guard(ctx, func(start func() error) error {
+					if event == "cancel" {
+						cancel()
+						return start()
+					}
+					go func() {
+						defer close(changed)
+						r.change(config.AgentReviewer, config.AgentChange{Effort: strPtr("low")})
+						if !sent.Load() {
+							t.Error("the change came between the decision and the prompt")
+						}
+					}()
+					return start()
+				})
+				return launch.Submit(ctx, "m2", func() error { sent.Store(true); return nil })
+			})
+			if event == "switch" {
+				<-changed
+				if err != nil || !sent.Load() {
+					t.Fatalf("submission = %v, sent = %t", err, sent.Load())
+				}
+				return
+			}
+			if !errors.Is(err, context.Canceled) || sent.Load() || !r.available(r.reviewerTurn()) {
+				t.Fatalf("canceled submission = %v, sent = %t, early attempt kept = %t", err, sent.Load(), r.available(r.reviewerTurn()))
+			}
+			r.wantPausedUntil(deadline)
+		})
+	}
 }

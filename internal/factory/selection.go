@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/scheduling"
@@ -33,12 +34,14 @@ func (g GitHubIssues) DispatchState(ctx context.Context, number int) (int, bool,
 	return github.DispatchState(ctx, g.Owner, g.Repo, number)
 }
 
+type CoderReadiness func(github.Issue) (ready bool, retryAt time.Time)
+
 type SelectOptions struct {
 	Repo          string
 	RequiredLabel string
 	Approve       func(context.Context, github.Issue) error
 	CoderLabels   func(github.Issue) error
-	CoderReady    func(github.Issue) bool
+	CoderReady    CoderReadiness
 	Logger        *slog.Logger
 	Exclude       map[int]bool
 	Merged        map[int]int
@@ -167,12 +170,14 @@ func SelectIssues(ctx context.Context, src IssueSource, opts SelectOptions, limi
 				continue
 			}
 		}
-		if opts.CoderReady != nil && !opts.CoderReady(iss) {
-			if search != nil {
-				search.paused = true
+		if opts.CoderReady != nil {
+			if ready, retryAt := opts.CoderReady(iss); !ready {
+				if search != nil {
+					search.pausedIssues = append(search.pausedIssues, pausedIssue{issue: iss, retryAt: retryAt, ready: opts.CoderReady})
+				}
+				logger.Info("skipping issue while its coder waits for a provider quota", "issue", iss.Number, "labels", iss.LabelNames())
+				continue
 			}
-			logger.Info("skipping issue while its coder waits for a provider quota", "issue", iss.Number, "labels", iss.LabelNames())
-			continue
 		}
 		logger.Debug("selected workable issue",
 			"issue", iss.Number,

@@ -2,6 +2,7 @@ package factory
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -186,5 +187,31 @@ func TestPoolRecordsMergedReopenCounts(t *testing.T) {
 	}
 	if len(p.Merged) != 1 || p.Merged[1] != 10 {
 		t.Errorf("merged = %v, want only #1 with reopen count 10", p.Merged)
+	}
+}
+
+type notifyingGate struct{ *fakeGate }
+
+func (g notifyingGate) DispatchChanges() <-chan struct{} {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.changed
+}
+
+func TestPausedIssuesSurviveAFailedDiscovery(t *testing.T) {
+	gh := &fakeGitHub{claimErr: errors.New("page unavailable")}
+	p := newTestPool(gh, 1, false, nil)
+	ctx := context.Background()
+	waiting := pausedIssues{{issue: github.Issue{Number: 2}}}
+	run := poolRun{claims: newSlotClaims(1), paused: waiting}
+	for _, step := range []string{"claims", "issues"} {
+		if started, ok := p.dispatch(ctx, ctx, discardLogger(), time.Now(), &run, nil); started != 0 || ok || len(run.paused) != 1 {
+			t.Fatalf("failed read of %s: started %d, ok %t, paused %v", step, started, ok, run.paused)
+		}
+		gh.claimErr, gh.issuesErr = nil, errors.New("issues unavailable")
+	}
+	gh.issuesErr = nil
+	if _, ok := p.dispatch(ctx, ctx, discardLogger(), time.Now(), &run, nil); !ok || len(run.paused) != 0 {
+		t.Fatalf("complete discovery: ok %t, paused %v", ok, run.paused)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"time"
 
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/github"
@@ -20,6 +21,7 @@ type PendingReadyPR struct {
 	registry *prRegistry
 	trace    *runTrace
 	coder    *config.AgentConfig
+	gate     *providerGate
 	repair   ReadyRepairFunc
 	lastCI   github.FailedRunAttempt
 	slot     int
@@ -49,6 +51,13 @@ func (p *PendingReadyPR) Observe(ctx context.Context) readypr.Observation {
 		result.After = p.observer.delay(true)
 	}
 	return result
+}
+
+func (p *PendingReadyPR) CoderReady() (bool, time.Time) {
+	if p.coder == nil {
+		return true, time.Time{}
+	}
+	return p.gate.canStart(p.coder)
 }
 
 func (p *PendingReadyPR) Assign(slot int) {
@@ -142,7 +151,7 @@ func (w *issueWorker) watchReady(ctx context.Context, handoff *readypr.Handoff, 
 	handoff.Monitor = &PendingReadyPR{
 		repair:   w.repairReady,
 		observer: w.readyObserver(pr, state, client, issue),
-		issue:    issue, registry: w.registry, trace: tr, coder: pinnedCoder(ctx),
+		issue:    issue, registry: w.registry, trace: tr, coder: pinnedCoder(ctx), gate: w.gate,
 	}
 }
 

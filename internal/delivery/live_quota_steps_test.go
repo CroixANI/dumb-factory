@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -279,5 +280,121 @@ func TestQuotaOfAnOmittedModelBlocksItsEarlyAttempt(t *testing.T) {
 			l.finish(ResultCanceled)
 			l.published()
 		})
+	}
+}
+
+func (l *liveIssue) prompted() []string {
+	path := filepath.Join(l.liveCoder.bin, "prompted-models")
+	if !testcmd.Exists(path) {
+		return nil
+	}
+	return strings.Fields(testcmd.Read(path))
+}
+
+func TestACPModelNamesShareOneQuota(t *testing.T) {
+	const family, full, other = "gemini-4-neon", "gemini-4-neon-high", "gemini-4-other"
+	for _, tc := range []struct {
+		name, first, next string
+		offered           []string
+		sessions          int
+		early             string
+	}{
+		{name: "family then full name", first: family, next: full, offered: []string{family, other}, sessions: 2},
+		{name: "full name then family", first: full, next: family, offered: []string{family, other}, sessions: 1},
+		{name: "full name offered as its own model", first: family, next: full, offered: []string{family, full}, sessions: 2, early: full},
+		{name: "full name of another model", first: other, next: full, offered: []string{family, other}, sessions: 2, early: family},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			coder := acpCoder()
+			coder.Model, coder.Effort = tc.first, "high"
+			l := newLiveIssue(t, coder)
+			testcmd.Write(filepath.Join(l.liveCoder.bin, "offered-models"), strings.Join(tc.offered, " "))
+			l.plan("agy", liveQuota)
+			l.start()
+			l.asleep()
+			deadline := l.gate.pauses.Status("antigravity").NextAttempt
+			l.use("agy", "acp", tc.next)
+			available := func(model string) bool {
+				return l.gate.pauses.AvailableCall(runner.PauseCall{Provider: "antigravity", Agent: config.AgentCoder, Model: model, Transport: "acp"})
+			}
+			sessions := []string{"agy", "agy"}[:tc.sessions]
+			if tc.early != "" {
+				l.finish(ResultCanceled)
+				l.published()
+				l.wantCalls(sessions...)
+				if got := l.prompted(); len(got) != 2 || got[1] != tc.early {
+					t.Fatalf("prompted models = %q, want the early attempt on %s", got, tc.early)
+				}
+				if !available(tc.next) || !available(tc.early) || available(tc.first) {
+					t.Fatalf("available: %s = %t, %s = %t, %s = %t", tc.next, available(tc.next), tc.early, available(tc.early), tc.first, available(tc.first))
+				}
+				return
+			}
+			waitFor(t, "the refused session", func() bool {
+				return len(strings.Fields(testcmd.Read(filepath.Join(l.liveCoder.bin, "calls")))) == tc.sessions
+			})
+			l.asleep()
+			time.Sleep(50 * time.Millisecond)
+			l.asleep()
+			l.wantCalls(sessions...)
+			if got := l.prompted(); len(got) != 1 || available(tc.next) || available(tc.first) {
+				t.Fatalf("prompted models = %q; the exhausted model is available as %s = %t, %s = %t", got, tc.next, available(tc.next), tc.first, available(tc.first))
+			}
+			if st := l.gate.pauses.Status("antigravity"); !st.Paused || st.Probing || !st.NextAttempt.Equal(deadline) {
+				t.Fatalf("pause = %+v, want it until %v", st, deadline)
+			}
+			l.clock.advance(deadline)
+			l.finish(ResultCanceled)
+			l.published()
+			l.wantCalls(append(slices.Clone(sessions), "agy")...)
+			if got := l.prompted(); len(got) != 2 || len(l.steps()) != 2 {
+				t.Fatalf("prompted models = %q, steps = %+v", got, l.steps())
+			}
+		})
+	}
+}
+
+func TestRetainedSessionWaitsForTheResetOfItsVerifiedModel(t *testing.T) {
+	coder := acpCoder()
+	coder.Model, coder.Effort = "gemini-4-neon-high", "high"
+	f := newLiveFix(t, coder)
+	testcmd.Write(filepath.Join(f.liveCoder.bin, "offered-models"), "gemini-4-neon")
+	turn := f.gate.coderTurn(f.ctx)
+	session := f.loop.openSession(f.ctx, turn.agent, f.loop.branch, f.head)
+	run := func() error {
+		_, err := session.run(turn.enter(f.ctx), stepCheckRepair, matrixIssue, f.dir, f.loop.branch, session.head, "repair", func(context.Context) error { return nil })
+		return err
+	}
+	if err := run(); err != nil {
+		t.Fatal(err)
+	}
+	pauses := f.gate.pauses
+	call := func(model string, result error) {
+		t.Helper()
+		permit, ok := pauses.TryAcquireCall(runner.PauseCall{Provider: "antigravity", Agent: config.AgentReviewer, Model: model})
+		if !ok {
+			t.Fatalf("%s is not available", model)
+		}
+		permit.Done(result)
+	}
+	pauses.SelectModel(config.AgentReviewer, "antigravity", "other")
+	f.pauseCoder("antigravity")
+	pauses.SelectModel(config.AgentReviewer, "antigravity", "gemini-4-neon")
+	reset := f.clock.Now().Add(3 * time.Hour)
+	call("gemini-4-neon", &runner.QuotaError{Provider: "antigravity", ResetAt: reset})
+	f.clock.advance(f.clock.Now().Add(time.Hour))
+	call("other", nil)
+	assigned := runner.PauseCall{Provider: "antigravity", Agent: config.AgentCoder, Model: coder.Model, Transport: "acp"}
+	if !pauses.AvailableCall(assigned) {
+		t.Fatal("the coder waits before its model is known to be exhausted")
+	}
+	if err := run(); !errors.Is(err, errProviderPaused) {
+		t.Fatalf("task before the reset = %v", err)
+	}
+	if st := pauses.CallStatus(assigned); st.Available || !st.RetryAt.Equal(reset) {
+		t.Fatalf("coder after the refusal = %+v, want it to wait for %v", st, reset)
+	}
+	if turns := strings.Fields(testcmd.Read(filepath.Join(f.liveCoder.bin, "turns"))); len(turns) != 1 {
+		t.Errorf("session turns = %q, want none after the quota", turns)
 	}
 }

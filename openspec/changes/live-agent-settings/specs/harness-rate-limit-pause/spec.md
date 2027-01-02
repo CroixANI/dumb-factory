@@ -30,6 +30,10 @@ When an accepted change gives a role another explicit model of the same paused p
 - **WHEN** a request repeats the current model, changes only other settings, selects the CLI default, moves the role to a provider that is already paused or selects a model that already reached the quota in this pause
 - **THEN** the request creates no early attempt, and work without an earlier unused one keeps the ordinary deadline
 
+#### Scenario: Another name of an exhausted model
+- **WHEN** an ACP session reports that the selected name resolves to a model that already reached the quota in this pause
+- **THEN** the factory sends no prompt, and attempts with that name wait like attempts with the exhausted model
+
 #### Scenario: Deadline passes at the same time
 - **WHEN** the deadline passes while an early attempt is still unused
 - **THEN** one ordinary recovery probe runs and the early attempt expires

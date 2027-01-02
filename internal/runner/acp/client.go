@@ -205,14 +205,10 @@ func (c *client) submitPrompt(msg object) error {
 	if err != nil {
 		return err
 	}
-	if err := launch.Admit(c.ctx, func() error { return nil }); err != nil {
+	return launch.Submit(c.ctx, c.model, func() error {
+		_, err := c.input.Write(data)
 		return err
-	}
-	if _, err := c.input.Write(data); err != nil {
-		return err
-	}
-	launch.Called(c.ctx)
-	return nil
+	})
 }
 
 func (c *client) call(method string, params object, result any) error {
